@@ -285,7 +285,10 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
             raise InitError(tr("init.items_not_found", names=", ".join(unknown)))
         chosen = [i for i in chosen if i.name in only]
     ctx = Context(ws, home or os.path.expanduser("~"), consent, dict(options or {}))
+    ctx.options["plan_harness"] = any(i.name == "ws-harness" for i in chosen) and (
+        apply_only is None or "ws-harness" in apply_only)
     rows = [_row(i, evaluate(i, ctx)) for i in chosen]
+    ctx.options["plan_harness"] = False
     now = now or _now()
     prev = load_marker(ws)
     plan = {"applied": False, "ws": ws, "items": rows, "skill_version": skill_version(),
@@ -296,7 +299,7 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
         return plan
     require_consent(consent)
     plan["applied"], plan["failed"] = True, False
-    for item, row in zip(chosen, rows):
+    for item, row in sorted(zip(chosen, rows), key=lambda pair: pair[0].name == "trust"):
         if row["state"] != "missing" or item.questions or item.manual_only:
             continue
         if item.interactive_only and apply_only is None:
@@ -316,6 +319,10 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
         row["state"], row["diff"], row["fingerprint"], row["paths"] = st.state, st.diff, st.fingerprint, list(st.paths)
         if row["action"] == "applied":
             row["detail"] = st.detail
+    if any(r["name"] == "trust" and r["action"] == "applied" for r in rows):
+        for item, row in zip(chosen, rows):
+            if item.name == "ws-harness" and row["state"] == "done":
+                row["detail"] = evaluate(item, ctx).detail
     nxt = _next_marker(prev, rows, now)
     plan["marker"]["changed"] = _marker_changed(prev, nxt)
     if plan["marker"]["changed"]:
@@ -384,6 +391,22 @@ def _choose(item, inp, out):
         out.write(f"  {retry}; {tr('init.choose_help', enter=enter)}\n")
 
 
+def _final_trust(plan, home, approved, answers):
+    import target
+    item = next((i for i in approved if i.name == "trust"), None)
+    if item is None:
+        return
+    options = {"plan_harness": any(i.name == "ws-harness" for i in approved)}
+    for q, value in answers:
+        if q.key == target.KEY:
+            options["preview_target"] = value
+    row = next(r for r in plan["items"] if r["name"] == "trust")
+    status = evaluate(item, Context(plan["ws"], home, None, options))
+    if status.state == "conflict":
+        raise InitError(status.detail)
+    row.update(_row(item, status))
+
+
 def _preview(out, plan, items, answers, ws):
     import guided
     out.write("\n" + tr("init.will_write") + "\n")
@@ -434,6 +457,7 @@ def interact(ws, inp, out, home=None, registry=None, only=None, env=None, option
     res = {"plan": plan, "approved": [i.name for i in approved], "answered": [q.id for q, _ in answers],
            "skipped": sorted(set(skipped)), "written": False}
     if approved or answers or marker_only:
+        _final_trust(plan, home, approved, answers)
         _preview(out, plan, approved, answers, ws)
         out.write(tr("init.confirm"))
         out.flush()
@@ -441,7 +465,7 @@ def interact(ws, inp, out, home=None, registry=None, only=None, env=None, option
         answer = raw.strip().lower()
         out.write("\n")
         if raw != "" and answer in ("", "y", "yes"):
-            options = dict(options or {}, interactive=True)
+            options = dict(options or {}, interactive=True, approved_plan=plan)
             ctx = Context(ws, home, True, options)
             if answers:
                 guided.write_answers(ctx, answers)
@@ -498,7 +522,8 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
             risky.append(item)
         else:
             bulk.append(item)
-    _plan_once(out, plan, ws, bulk, values, risky, excluded, done)
+    deferred = [i for i in bulk if i.name == "trust" and values]
+    _plan_once(out, plan, ws, [i for i in bulk if i not in deferred], values, risky, excluded, done)
     approved, answers, skipped = list(bulk), [], []
     if values or risky:
         out.write("\n" + tr("init.once_answers", hint=guided.skip_once()) + "\n")
@@ -520,7 +545,10 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
     res = {"plan": plan, "approved": [i.name for i in approved], "answered": [q.id for q, _ in answers],
            "skipped": sorted(set(skipped)), "written": False}
     if approved or answers or marker_only:
-        if answers:
+        if deferred:
+            _final_trust(plan, home, approved, answers)
+            _preview(out, plan, deferred, answers, ws)
+        elif answers:
             out.write("\n" + tr("init.will_write") + "\n")
             for q, v in answers:
                 out.write(f"  {guided.settings_path(ws, q.key)}  ←  {v}\n")
@@ -533,7 +561,7 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
             return interact(ws, inp, out, home=home, registry=registry, only=only, env=env, options=options, now=now,
                             config=config)
         if answer in ("y", "yes"):
-            options = dict(options or {}, interactive=True)
+            options = dict(options or {}, interactive=True, approved_plan=plan)
             ctx = Context(ws, home, True, options)
             if answers:
                 guided.write_answers(ctx, answers)
@@ -574,6 +602,13 @@ def print_hook_reminder(plan, home):
     ws = plan["ws"]
     if (os.path.isfile(os.path.join(ws, ws_harness.CODEX_HOOKS))
             and not ws_harness.codex_hook_trusted(home, ws)):
+        try:
+            state = ws_harness.codex_hook_state(home)
+            for key, digest in ws_harness.codex_hook_hashes(ws):
+                if state.get(key, {}).get("trusted_hash") != digest:
+                    print(f"  [codex] {key}")
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            print(tr("items.trust_conflict", error=e))
         print(tr("harness.codex_dispatch", command=ws_harness.codex_trust_command(ws)))
 
 
