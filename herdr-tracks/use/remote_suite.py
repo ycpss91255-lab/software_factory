@@ -163,6 +163,32 @@ mkdir "$run" || {
   printf 'remote_test: mkdir run failed\n' >&2
   exit 125
 }
+if [ "$had" = 1 ] && python3 -I -c '
+import os, sys
+base = sys.argv[1]
+if not any(entry.path != sys.argv[2] and entry.name.startswith("ht-remote-") for entry in os.scandir(base)):
+    sys.exit(1)
+with open("/proc/%d/cmdline" % os.getppid(), "rb") as stream:
+    parent = stream.read().split(b"\0")
+for proc in os.scandir("/proc"):
+    if not proc.name.isdigit():
+        continue
+    try:
+        if proc.stat().st_uid != os.getuid() or not os.path.samefile(proc.path + "/fd/6", base):
+            continue
+        with open(proc.path + "/cmdline", "rb") as stream:
+            args = stream.read().split(b"\0")
+        if len(args) > 5 and args[1:5] == parent[1:5] and args[5] != os.fsencode(sys.argv[2]):
+            sys.exit(0)
+    except OSError:
+        continue
+sys.exit(1)
+' "$base" "$run"; then
+  had=0
+fi
+if [ "$had" = 0 ]; then
+  exec 6<"$base"
+fi
 cleanup() {
   for _ in 1 2 3 4 5; do
     [ ! -e "$run" ] && break
@@ -180,7 +206,7 @@ exec 4>&1
 started=$(
   nice -n 10 timeout -k 3 "$limit" unshare -rm --pid --fork --kill-child --mount-proc \
     sh -c "$ns_script" _ "$run" "$tmpfs_mb" "$mem_kb" "$parallel" "$(id -u)" "$(id -g)" "$user_script" "$@" \
-    5>&1 1>&4
+    5>&1 1>&4 6<&-
 )
 rc=$?
 exec 4>&-
