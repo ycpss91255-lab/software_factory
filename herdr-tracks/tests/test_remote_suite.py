@@ -25,6 +25,10 @@ import sys
 
 root = Path(__file__).parent
 if "-G" in sys.argv:
+    if sys.argv[-1] == "ssh://fixture%20surname@node.invalid":
+        print("user fixture surname")
+        print("hostname node.invalid")
+        sys.exit(0)
     if (root / "mode").read_text() == "parser-timeout":
         import time
         time.sleep(12)
@@ -39,6 +43,9 @@ account = (root / "remote-account").read_text()
 target = account + "@node.invalid" if private else "runner"
 details = ""
 if mode == "case-offline":
+    if "ssh://fixture%20surname@node.invalid" in sys.argv:
+        print("Connection refused: fixture surname", file=sys.stderr)
+        sys.exit(255)
     if (root / "destination").read_text() not in sys.argv:
         sys.exit("unexpected target")
     if "fixture%61cct" in (root / "destination").read_text():
@@ -285,6 +292,16 @@ class RemoteSuite(unittest.TestCase):
                 output = result.stdout + result.stderr
                 self.assertIn("Connection refused", output)
                 self.assertNotRegex(output.lower(), r"node\.invalid|fixture%61cct|fixtureacct")
+
+    def test_spaced_user_privacy(self):
+        for direct in (False, True):
+            with self.subTest(direct=direct):
+                target = "ssh://fixture%20surname@node.invalid"
+                result, rows, _ = self.execute("case-offline", direct=direct, ssh_target=target)
+                self.assertNotEqual(result.returncode, 0)
+                output = result.stdout + result.stderr + json.dumps(rows)
+                self.assertIn("Connection refused", output)
+                self.assertNotRegex(output.lower(), r"fixture|surname")
 
     def test_path_alias_privacy(self):
         with self.subTest(kind="normalized"):
