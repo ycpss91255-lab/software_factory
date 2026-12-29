@@ -181,3 +181,12 @@ class PendingFinalTest(unittest.TestCase):
         self.assertEqual(self.notes("reuse", 2), 1)
         self.assertLessEqual(self.notes("round", 2), 1)
         self.assertEqual(len(self.forge.dispatched), 1)
+
+    def test_second_base_move_while_pending_reuses_again(self):
+        self.forge.move_base("second.txt")
+        rounds = self.resume()
+        self.assertEqual(self.forge.events.count("sync"), 2)
+        self.assertEqual(sorted(rounds), ["1", "2", "3"])
+        self.assertIn(rounds["3"].get("reused_from"), (1, 2))
+        self.assertEqual([self.notes("reuse", 2), self.notes("reuse", 3)], [1, 1])
+        self.assertEqual(len(self.forge.dispatched), 2)
