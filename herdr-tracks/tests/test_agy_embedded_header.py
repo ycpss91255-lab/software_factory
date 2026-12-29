@@ -1,6 +1,7 @@
 import json
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import _paths
 import approvals
@@ -11,6 +12,11 @@ from test_approvals import CTX, CWD
 
 
 class AgyEmbeddedHeaderTest(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.object(approvals, "_sleep", lambda seconds: None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_command_contains_whole_prompt_header(self):
         for template in (PROMPT, SCREEN):
             with self.subTest(legacy=template == PROMPT):

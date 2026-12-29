@@ -1,6 +1,7 @@
 import json
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import _paths
 import approvals
@@ -13,6 +14,11 @@ LONG = "git status -- " + "a" * 180
 
 
 class AgyLineBreakTest(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.object(approvals, "_sleep", lambda seconds: None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def check_escalates(self, command, wide_command):
         for template in (PROMPT, SCREEN):
             with self.subTest(command=command, legacy=template == PROMPT):
