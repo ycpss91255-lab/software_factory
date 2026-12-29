@@ -37,20 +37,23 @@ class RmCliTest(unittest.TestCase):
                 return subprocess.run(argv, cwd=root, input=json.dumps(data),
                                       capture_output=True, text=True, timeout=10)
 
-            def decision(command):
-                result = invoke(claude, command)
+            def decision(argv, command):
+                result = invoke(argv, command)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 return json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"]
 
-            self.assertEqual(decision("rm outside"), "allow")
+            for argv in (claude, codex):
+                with self.subTest(argv=argv):
+                    self.assertEqual(decision(argv, "rm outside"), "allow")
             for command in ("rm repo/file", "rm repo/sub/../file", "rm alias/file",
                             "rm outside repo/file"):
                 with self.subTest(command=command):
-                    self.assertEqual(decision(command), "ask")
+                    self.assertEqual(decision(claude, command), "ask")
                     result = invoke(codex, command)
-                    self.assertIn(result.returncode, (0, 2), result.stderr)
+                    with self.subTest(channel="exit"):
+                        self.assertEqual(result.returncode, 2, result.stderr)
+                    with self.subTest(channel="stderr"):
+                        self.assertTrue(result.stderr.strip())
                     if result.stdout.strip():
                         output = json.loads(result.stdout)["hookSpecificOutput"]
                         self.assertNotIn(output.get("permissionDecision"), ("ask", "allow"))
-                    if result.returncode == 2:
-                        self.assertTrue(result.stderr.strip())
