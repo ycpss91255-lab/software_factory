@@ -113,6 +113,19 @@ class CommitHintScopeTest(unittest.TestCase):
         self.assertIn("python3 ", output)
         return output[output.index("python3 "):].splitlines()[0].rstrip("`")
 
+    def test_only_decorator_added(self):
+        source = self.source.replace("2, 2", "2, 3")
+        self.case.write_text(source, encoding="utf-8")
+        self.git(self.wt, "commit", "-qam", "baseline")
+        self.git(self.wt, "update-ref", "refs/remotes/origin/agent", "HEAD")
+        decorated = source.replace("    def test_total", "    @unittest.skipIf(False, 'disabled')\n    def test_total")
+        command = "python3 -I -m unittest discover -s tests -p test_old.py -k Prices"
+        output = self.submit(decorated, command)
+        self.assertIn("Ran 2 tests", self.execute(command))
+        report = self.execute(self.suggested(output))
+        self.assertIn("Ran 1 test", report)
+        self.assertIn("FAIL: test_total (test_old.Prices.test_total)", report)
+
     def test_every_broad_filter_form_suggests_only_the_changed_method(self):
         discover = "python3 -I -m unittest discover -s tests -p test_old.py"
         exact = self.submit(self.source.replace("2, 2", "2, 3"), f"{discover} -kPrices.test_total")
