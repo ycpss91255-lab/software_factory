@@ -19,9 +19,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gates"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
 import commit_lint  # noqa: E402
 from file_runner import check_execution, configured_command, file_command  # noqa: E402
+from go_runner import configured_go_command, go_red_markers  # noqa: E402
 from path_rules import configured_paths, is_test_path  # noqa: E402
 from pr_gates import PRIVACY  # noqa: E402
-from red_message import bats_failure_names, replay_commands, summary_failures  # noqa: E402
+from red_message import bats_failure_names, replay_commands, summary_failure_details  # noqa: E402
 import tool_paths  # noqa: E402
 
 ROOT = Path(tool_paths.clone_dir() or os.getcwd())
@@ -214,7 +215,8 @@ def discover_options(argv):
 
 
 def shown(where, env, argv):
-    words = [f"{key}={value}" for key, value in env.items()] + ["python3", *argv[1:]]
+    head = "python3" if argv[0] == sys.executable else argv[0]
+    words = [f"{key}={value}" for key, value in env.items()] + [head, *argv[1:]]
     return (f"cd {shlex.quote(where)} && " if where else "") + shlex.join(words)
 
 
@@ -316,12 +318,16 @@ def replay_pairs(repo, base, target):
 def run_at(clone, tmp, sha, commands, runner):
     git_in(clone, "checkout", "-q", "--detach", "-f", sha)
     git_in(clone, "clean", "-qfdx")
+    clone_root = Path(clone).resolve()
     code, outputs = 0, []
     for _, (where, env, argv) in commands:
         if runner:
             argv = file_command(runner, clone, argv[-1])
+        run_cwd = Path(clone, where).resolve() if where else clone_root
+        if not run_cwd.is_relative_to(clone_root):
+            raise ValueError(f"無法執行：目錄超出快照範圍（{where}）")
         try:
-            result = run_command(argv, cwd=os.path.join(clone, where), extra={**env, "TMPDIR": tmp},
+            result = run_command(argv, cwd=str(run_cwd), extra={**env, "TMPDIR": tmp},
                                  merge=True, timeout=REPLAY_TIMEOUT, hermetic=True)
             line_code, output = result.returncode, result.stdout
             if runner:
@@ -332,8 +338,8 @@ def run_at(clone, tmp, sha, commands, runner):
             line_code, output = -1, f"逾時（{REPLAY_TIMEOUT} 秒）"
         except OSError as exc:
             if runner:
-                raise ValueError(f"無法執行：{exc.strerror or exc}") from exc
-            line_code, output = -1, f"無法執行：{exc.strerror or exc}"
+                raise ValueError(f"無法執行 {argv[0]}：{exc.strerror or exc}") from exc
+            line_code, output = -1, f"無法執行 {argv[0]}：{exc.strerror or exc}"
         outputs.append(output)
         if line_code and not code:
             code = line_code
@@ -341,18 +347,27 @@ def run_at(clone, tmp, sha, commands, runner):
 
 
 def red_reason(message, output):
-    bats, names = summary_failures(message)
+    kind, names = summary_failure_details(message)
     if not names:
+        if kind == "go":
+            return False, "不符（失敗輸出摘要沒有列出 Go 測試失敗或編譯缺符號）"
         return True, "未比對（失敗輸出摘要沒有列出測試名稱）"
-    if bats:
+    if kind == "bats":
         failed = set(bats_failure_names(output))
+        seen = [name for name in names if name in failed]
+    elif kind == "go":
+        failed = set(go_red_markers(output))
         seen = [name for name in names if name in failed]
     else:
         seen = [name for name in names if re.search(
             rf"^(?:(?:FAIL|ERROR): {name}\b|(?:FAILED|ERROR) \S*::{name}\b)", output, re.M)]
     missing = [name for name in names if name not in seen]
+    if kind == "go":
+        if missing:
+            return False, f"不符（摘要列出的 {'、'.join(missing)} 未出現在紅燈輸出）"
+        return True, f"符合（{'、'.join(seen)}）"
     if not seen:
-        marker = "not ok" if bats else "FAIL／ERROR"
+        marker = "not ok" if kind == "bats" else "FAIL／ERROR"
         return False, f"不符（摘要列出的 {'、'.join(names)} 都沒有以 {marker} 出現在紅燈輸出）"
     return True, f"符合（{'、'.join(seen)}）" + (f"；未出現：{'、'.join(missing)}" if missing else "")
 
@@ -368,6 +383,7 @@ def show_side(side, code, output):
 
 def replay(args):
     runner = configured_command()
+    go_runner = configured_go_command()
     repo, box = os.path.abspath(args.worktree), args.box
     if not os.path.isdir(repo):
         raise ValueError("--worktree 不是目錄")
@@ -401,7 +417,17 @@ def replay(args):
                     raise ValueError("Red: 指向的不是本分支上在綠 commit 之前的 commit")
                 message = git_in(repo, "log", "-1", "--format=%B", red)
                 commands = replay_commands(message)
-                runs, tests = narrow(repo, red, commands, runner)
+                is_go = commands[0][1][2][0] == "go"
+                if is_go:
+                    if not go_runner and shutil.which("go") is None:
+                        raise ValueError("找不到 go 執行檔，且未設定 test.go_command")
+                    runs = []
+                    for _, (where, env, argv) in commands:
+                        exec_argv = [*go_runner, *argv[2:]] if go_runner else argv
+                        runs.append((shown(where, env, exec_argv), (where, env, exec_argv)))
+                    tests = set()
+                else:
+                    runs, tests = narrow(repo, red, commands, runner)
                 premise = retraction(repo, red, green, tests, premises)
                 if premise:
                     withdrawn += 1
@@ -412,10 +438,11 @@ def replay(args):
                 print(f"{head}：不通過\n  無法重跑：{exc}")
                 continue
             results = []
+            active_runner = None if is_go else runner
             for sha in (red, green):
                 key = (sha, tuple(line for line, _ in runs))
                 if key not in cache:
-                    cache[key] = run_at(clone, tmp, sha, runs, runner)
+                    cache[key] = run_at(clone, tmp, sha, runs, active_runner)
                 results.append(cache[key])
             (red_code, red_out), (green_code, green_out) = results
             matched, reason = red_reason(message, red_out)
