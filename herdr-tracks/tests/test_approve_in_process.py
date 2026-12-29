@@ -43,7 +43,7 @@ class Screens(tlr.FakeHerdr):
             return 3, json.dumps(dict(status="blocked", reason="approval_prompt", screen=screen))
         if role == "builder":
             self.built = True
-            result = tlr.GOOD_BUILD
+            result = dict(tlr.GOOD_BUILD, pr=f"https://github.com/{self.repo}/pull/12")
         elif role == "review-final":
             self.reviewed = True
             result = dict(verdict="pass", summary="通過", fixes=[])
@@ -67,7 +67,7 @@ class Screens(tlr.FakeHerdr):
                 self.issue_labels.discard(args[args.index("--remove-label") + 1])
             return ""
         if cmd == ["issue", "comment"]:
-            return "https://github.com/o/r/issues/7#issuecomment-123"
+            return f"https://github.com/{self.repo}/issues/7#issuecomment-123"
         if cmd == ["pr", "diff"]:
             return ""
         if args[0] == "api" and any("/compare/" in arg for arg in args):
@@ -80,7 +80,7 @@ class Screens(tlr.FakeHerdr):
                   baseRefName="agent", state="OPEN")
         if cmd == ["pr", "list"]:
             return json.dumps([pr] if self.built else [])
-        if cmd == ["api", "repos/o/r/commits/" + head]:
+        if cmd == ["api", f"repos/{self.repo}/commits/" + head]:
             return json.dumps(dict(commit=dict(message="docs(x): 文件（#7）"), files=[]))
         if cmd in (["pr", "view"], ["api", "graphql"]):
             if self.reviewed:
@@ -123,6 +123,8 @@ class Screens(tlr.FakeHerdr):
 
 
 class ApprovalCase(unittest.TestCase):
+    repo = None
+
     def scenario(self, prompts, changed=None):
         self.screen = Screens(prompts, changed)
         tmp = _paths.tmpdir()
@@ -137,7 +139,8 @@ class ApprovalCase(unittest.TestCase):
         config = BASE_CFG % f'code_review="{review}"\n[workspace]\ndefault_branch="agent"\n'
         if Path(tmp, "custom.toml").exists():
             config += f'[policy]\nfile="{tmp}/custom.toml"\n'
-        cfg.write_text(config)
+        self.screen.repo = self.repo or f"o/r-{Path(tmp).name}"
+        cfg.write_text(config.replace('repo="o/r"', f'repo="{self.screen.repo}"'))
         tlr.complete_marker(ws, home=home)
         out = io.StringIO()
         with mock.patch("subprocess.run", self.screen.run), mock.patch("time.sleep", side_effect=self.wait), redirect_stdout(out):
