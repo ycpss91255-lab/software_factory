@@ -63,13 +63,19 @@ if mode == "blocked" and "suite.py" in sys.argv[-1]:
     sys.exit(255)
 data = os.read(0, 65536) if "suite.py" in " ".join(sys.argv) else sys.stdin.buffer.read()
 if b"probe_ok=" in data:
-    print("cpu_cores=16", "load_1m=0", "mem_total_kb=33554432",
-          "mem_available_kb=" + ("0" if mode == "busy" else "30000000"),
+    load = "22" if mode.startswith("loaded") else "0"
+    memory = {"busy": "0", "loaded-small": "2097152"}.get(mode, "30000000")
+    print("cpu_cores=16", "load_1m=" + load, "mem_total_kb=33554432",
+          "mem_available_kb=" + memory,
           "docker=1", "probe_ok=1", sep="\\n")
 elif mode == "missing":
     print("mount: command not found", details, file=sys.stderr)
     sys.exit(127)
 elif "suite.py" in " ".join(sys.argv) or re.search(rb"suite\\.py(?!\\0)", data):
+    if mode.startswith("loaded"):
+        import shlex
+        print("workers", shlex.split(sys.argv[-1])[9])
+        mode = "0"
     print("remote-output")
     if mode.startswith("no-") or mode == "cleanup":
         sys.exit(0)
@@ -92,7 +98,7 @@ elif mode.startswith("no-") and "command -v" in sys.argv[-1]:
 
 
 class RemoteSuite(unittest.TestCase):
-    def execute(self, mode, account="fixtureacct"):
+    def execute(self, mode, account="fixtureacct", **overrides):
         root = Path(_paths.tmpdir())
         repo = root / "repo"
         repo.mkdir()
@@ -126,7 +132,7 @@ class RemoteSuite(unittest.TestCase):
         if mode.startswith("no-"):
             (root / "remote-path").write_text(RemotePreflight.remote_path(mode[3:]))
         config = root / "config.toml"
-        settings = REMOTE.copy()
+        settings = dict(REMOTE, **overrides)
         if mode.startswith("private-"):
             settings["ssh_target"] = account + "@node.invalid"
         config.write_text('[forge]\nfull_suite_command = "python3 -I suite.py"\n[remote_test]\n' +
@@ -211,6 +217,17 @@ class RemoteSuite(unittest.TestCase):
                 self.assertIn("Ran 17 tests", result.stderr)
                 self.assertIn(head, result.stdout)
                 self.assertRegex(result.stdout.replace("remote-output", ""), "runner|remote|遠端")
+
+    def test_loaded_parallel(self):
+        for mode, options, expected in (("loaded", {}, 8),
+                                        ("loaded", {"min_parallel": 5}, 5),
+                                        ("loaded-small", {"min_parallel": 5}, 2)):
+            with self.subTest(mode=mode, expected=expected):
+                result, rows, _ = self.execute(mode, **options)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(rows[0]["state"], "success")
+                self.assertIn(f"workers {expected}\n", result.stdout)
+                self.assertRegex(result.stdout, rf"parallel={expected}\b")
 
     def test_remote_unavailable(self):
         for mode, reason in (("offline", "refused|連線|unreachable"),
