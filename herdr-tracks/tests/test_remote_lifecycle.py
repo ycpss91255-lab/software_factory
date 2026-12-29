@@ -26,7 +26,9 @@ root = Path(__file__).parent
 cmd = sys.argv[-1]
 if cmd == "sh -s":
     sys.stdin.read()
-    print("cpu_cores=8\nload_1m=0\nmem_total_kb=8000000\nmem_available_kb=6000000\nprobe_ok=1")
+    state = root / "load"
+    load, memory = state.read_text().split() if state.exists() else (0, 6000000)
+    print(f"cpu_cores=8\nload_1m={load}\nmem_total_kb=8000000\nmem_available_kb={memory}\nprobe_ok=1")
     sys.exit(0)
 if "suite.py" not in cmd:
     os.execlp("sh", "sh", "-c", cmd)
@@ -186,6 +188,16 @@ class RemoteLifecycle(unittest.TestCase):
         states = [row["state"] for row in json.loads((self.root / "statuses.json").read_text())]
         self.assertEqual(states[0], "error")
         self.assertFalse({"success", "failure"} & set(states))
+
+    def test_parallel(self):
+        for name, load, memory, allowed in (("cap", 0, 6000000, {4}), ("load", 6, 6000000, {1, 2}),
+                                            ("memory", 0, 2600000, {1, 2})):
+            with self.subTest(name):
+                self.root = Path(_paths.tmpdir()).resolve()
+                self.base = self.root / "runs"
+                (self.root / "load").write_text(f"{load} {memory}")
+                self.execute("ready.write(os.environ['HERDR_REMOTE_PARALLEL'])")
+                self.assertIn(int((self.root / "ready").read_text()), allowed)
 
     def test_stale_directories(self):
         self.execute(f"ready.write(os.listdir({str(self.base)!r})[0])")
