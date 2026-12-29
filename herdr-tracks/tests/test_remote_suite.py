@@ -497,6 +497,9 @@ class RemotePreflight(unittest.TestCase):
         def run(cmd, *args, **kwargs):
             if cmd[0] != "ssh":
                 return local(cmd, *args, **kwargs)
+            if "-G" in cmd:
+                result = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+                return result.returncode, result.stdout, result.stderr
             if "runner" not in cmd:
                 return 255, "", "Connection refused: node.invalid FIXTUREACCT fixtureacct /tmp/suites"
             command = " ".join(cmd[cmd.index("runner") + 1:])
