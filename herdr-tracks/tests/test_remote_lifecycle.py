@@ -347,6 +347,60 @@ class RemoteLifecycle(unittest.TestCase):
         self.assertEqual(len(remaining), 1, "先結束的執行移除了仍在使用的資料夾")
         self.assertFalse(self.base.exists(), "兩次都結束後仍留下暫存目錄")
 
+    def start(self, name, tmp_dir):
+        repo = self.root / "repo"
+        if not repo.exists():
+            subprocess.run(["git", "init", "-q", repo], check=True)
+            (repo / "suite.py").write_text(
+                "from pathlib import Path\n"
+                "import sys, time\n"
+                "data = Path.cwd() / 'data'\n"
+                "data.write_text('active')\n"
+                "Path(sys.argv[1]).touch()\n"
+                "while not Path(sys.argv[2]).exists():\n"
+                "    time.sleep(0.02)\n"
+                "assert data.read_text() == 'active'\n")
+            subprocess.run(["git", "add", "suite.py"], cwd=repo, check=True)
+            (self.root / "ssh").write_text(SSH)
+            (self.root / "ssh").chmod(0o755)
+        config, ready, release = (self.root / f"{name}-{part}" for part in ("config", "ready", "release"))
+        config.write_text("[remote_test]\n" + "".join(
+            f"{k} = {json.dumps(v)}\n" for k, v in dict(fixtures.REMOTE, tmp_dir=tmp_dir).items()))
+        cli = Path(_paths.__file__).resolve().parents[1] / "use" / "remote_suite.py"
+        proc = subprocess.Popen(
+            [sys.executable, "-I", cli, "--config", config, "--worktree", repo,
+             "--timeout", "30", "--", "python3", "-I", "suite.py", ready, release],
+            env=dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"]),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+        def finish():
+            release.touch()
+            return proc.communicate(timeout=45)[1]
+
+        self.addCleanup(lambda: proc.returncode is None and finish())
+        deadline = time.monotonic() + 10
+        while not ready.exists() and proc.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        if not ready.exists():
+            self.fail("執行未就緒：" + finish())
+        return proc, finish
+
+    def test_alias_keeps_active_mount(self):
+        for kind in ("slash", "link"):
+            with self.subTest(kind):
+                self.root = Path(_paths.tmpdir()).resolve()
+                self.base = self.root / "runs"
+                first, finish_first = self.start("first", str(self.base))
+                active, = self.base.iterdir()
+                os.utime(active, (0, 0))
+                link = self.root / "link"
+                link.symlink_to(self.base)
+                second, finish_second = self.start("second", f"{self.base}//" if kind == "slash" else str(link))
+                kept = active.exists()
+                errors = finish_second(), finish_first()
+                self.assertTrue(kept, "同一目錄的另一種寫法使執行中的資料夾被刪除")
+                self.assertEqual((second.returncode, first.returncode), (0, 0), errors)
+
     def test_unverifiable_directory_kept(self):
         self.execute(f"ready.write(os.listdir({str(self.base)!r})[0])")
         name = (self.root / "ready").read_text()
