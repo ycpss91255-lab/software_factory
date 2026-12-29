@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import os
@@ -6,7 +7,7 @@ import subprocess
 import sys
 import tomllib
 
-from init_helpers import WsCase, codex_hook_records, init, install_harness, snapshot
+from init_helpers import WsCase, codex_hook_records, init, install_harness, snapshot, trust_home
 import use_check
 
 
@@ -114,3 +115,31 @@ class HookTrustTest(WsCase):
         for digest in expected.values():
             self.assertIn(digest, preview)
         self.assertEqual(self.records(), expected)
+
+    def install_previous_version_already_trusted(self):
+        install_harness(self.ws)
+        data = json.loads(self.hooks.read_text())
+        hooks = data["hooks"]["PreToolUse"][0]["hooks"]
+        hooks[0]["timeout"] += 1
+        hooks.pop()
+        self.hooks.write_text(json.dumps(data))
+        manifest = Path(self.ws, ".herdr-tracks/harness.json")
+        recorded = json.loads(manifest.read_text())
+        digest = "sha256:" + hashlib.sha256(self.hooks.read_bytes()).hexdigest()
+        recorded["files"][".codex/hooks.json"]["sha256"] = digest
+        manifest.write_text(json.dumps(recorded))
+        trust_home(self.home, self.ws)
+
+    def test_upgrade_needs_only_one_confirmation_to_trust_the_updated_hooks(self):
+        self.install_previous_version_already_trusted()
+        previous = codex_hook_records(self.ws)
+        self.assertEqual(self.records(), previous)
+        self.assertNotIn("hook_problem", self.gate()[1])
+        output = self.interact(only=("trust", "ws-harness"))
+        expected = codex_hook_records(self.ws)
+        pending = {k: v for k, v in expected.items() if previous.get(k) != v}
+        self.assertEqual(len(pending), 2)
+        self.assertNotIn("hook_problem", self.gate()[1])
+        self.assertEqual(self.records(), expected)
+        for digest in pending.values():
+            self.assertIn(digest, output)
