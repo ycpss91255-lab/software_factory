@@ -430,12 +430,25 @@ def lead_run_command(config, issue, slug, ws, cwd, base=None, branch_type=None, 
     return " ".join(parts)
 
 
+def _requests_description_edit(text):
+    description = r"(?:PR|issue)\s*(?:的\s*)?描述"
+    edit = r"(?:補齊|更新|修改)"
+    request = rf"{edit}\s*(?:(?:既有|現有)的?\s*)?{description}|{description}\s*(?:應|須|需|必須|需要|請)?\s*{edit}"
+    negated_or_done = r"(?:不(?:需(?:要)?|必|得|用|要|可|允許|再)?|無須|無需|禁止|勿|未|已經?)\s*$"
+    for match in re.finditer(request, text, re.IGNORECASE):
+        if not re.search(negated_or_done, text[:match.start()]):
+            return True
+    return False
+
+
 def decide(io, target, n, kind, basis, text, date=None, by="coordinator", acceptance="", return_target=None):
     import decisions
     import lead_io
     errs = report._scan(str(text or "")) + report._scan(str(basis or ""))
     errs += evidence.check_decision(str(text or ""), str(basis or ""))
     errs += report._scan(acceptance)
+    if _requests_description_edit(text or "") or _requests_description_edit(acceptance or ""):
+        errs.append("既有 PR 或 issue 描述不得編輯，請改為以留言補充")
     if errs:
         raise ValueError("決定內容未通過檢查：" + "；".join(sorted(set(errs))))
     if not re.search(r"https://[\w.-]+", basis):
