@@ -284,7 +284,7 @@ def reusable_verdict(state, rnd, pr, pid, decision=None):
         return None
     for prnd, rec in _previous(state, rnd):
         verdict = rec.get("verdict")
-        if verdict is None and (rec.get("stages") or {}).get("code_review") == "pass":
+        if prnd == rnd - 1 and verdict is None and (rec.get("stages") or {}).get("code_review") == "pass":
             verdict = {"review": "pending_final"}
             first = rec["stages"].get("first_stage") or {}
             for key in ("suggestions", "pre_existing"):
