@@ -23,13 +23,39 @@ class TestAll(unittest.TestCase):
             source += f"    def test_{index}(self):\n        self.assertTrue({passed})\n"
         (suite / "test_sample.py").write_text(source, encoding="utf-8")
 
-    def run_script(self):
+    def run_script(self, *args):
         script = Path(__file__).resolve().parents[2] / "test-all"
         self.assertTrue(script.is_file(), "缺少 test-all 入口，無法取得結束碼與輸出")
         shutil.copy2(script, self.root)
         return subprocess.run(
-            ["./test-all"], cwd=self.root, capture_output=True, text=True, timeout=30
+            ["./test-all", *args], cwd=self.root, capture_output=True, text=True, timeout=30
         )
+
+    def test_parallel_files(self):
+        self.fixture(self.suites[1], True)
+        for name in ("left", "right"):
+            (self.suites[0] / f"test_{name}.py").write_text(f"""
+import os, tempfile, time, unittest
+from pathlib import Path
+
+class Probe(unittest.TestCase):
+    def test_overlap(self):
+        root = Path(__file__).parent
+        (root / '{name}.pid').write_text(str(os.getpid()))
+        (root / '{name}.tmp').write_text(tempfile.gettempdir())
+        deadline = time.monotonic() + 3
+        while len(list(root.glob('*.pid'))) < 2 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertEqual(len(list(root.glob('*.pid'))), 2)
+""")
+        result = self.run_script("--jobs", "2")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("tests=3", result.stdout.splitlines())
+        for suffix in ("pid", "tmp"):
+            values = {p.read_text() for p in self.suites[0].glob(f"*.{suffix}")}
+            self.assertEqual(len(values), 2)
+        for directory in values:
+            self.assertFalse(Path(directory).exists())
 
     def test_total_includes_both_suites(self):
         self.fixture(self.suites[0], True)
