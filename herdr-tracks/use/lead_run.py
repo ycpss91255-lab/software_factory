@@ -1479,9 +1479,32 @@ class Runner:
             self._hold("工作樹有未完成的合併（MERGE_HEAD），請保留現場並上報。", "unrecoverable")
         return True
 
+    def _worktree_head(self):
+        if not (Path(self.wt_path) / ".git").exists():
+            return None
+        try:
+            head = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=self.wt_path, text=True, stderr=subprocess.PIPE
+            ).strip()
+        except (OSError, subprocess.CalledProcessError):
+            return None
+        return head if re.fullmatch(r"[0-9a-f]{40}", head) else None
+
+    def _record_premise_base(self, cycle):
+        state = round_restart.read_state(self.box, self.n)
+        if not state.get("premise_pending"):
+            return
+        saved = state.get("premise_base")
+        if isinstance(saved, dict) and saved.get("cycle") == cycle and saved.get("head"):
+            return
+        head = self._worktree_head()
+        if head:
+            round_restart.update_state(self.box, self.n, premise_base={"cycle": cycle, "head": head})
+
     def _writers(self, cycle=1, feedback=None):
         if self._merge_blocks_writer() or not self._writer_backup(cycle):
             return
+        self._record_premise_base(cycle)
         self.retire_writers(cycle - 1)
         _, rec = round_restart.last_round(round_restart.read_state(self.box, self.n))
         if (rec or {}).get("verdict") and isinstance(rec.get("agents"), dict):
@@ -1517,7 +1540,8 @@ class Runner:
         if not key or key == hold.get("decision"):
             return
         cycle = (st.get("writer_cycle") if isinstance(st.get("writer_cycle"), int) else 1) + 1
-        round_restart.update_state(self.box, self.n, writer_cycle=cycle, writer_base=cycle, tests_wrong_hold=None)
+        round_restart.update_state(self.box, self.n, remove=("premise_pending", "premise_base"),
+                                   writer_cycle=cycle, writer_base=cycle, tests_wrong_hold=None)
 
     def restore_writers(self):
         if "writer_cycle" in self.ctx:
@@ -1635,10 +1659,12 @@ class Runner:
         self.ensure_worktree()
         state = round_restart.read_state(self.box, self.n)
         if state.get("premise_pending"):
-            if not self._verified_strengthening():
+            base = state.get("premise_base")
+            prior = base.get("head") if isinstance(base, dict) else None
+            if not self._verified_strengthening(prior=prior):
                 self._hold_tests_wrong("測試前提變更未通過斷言、範圍與重播檢查")
                 return
-            round_restart.update_state(self.box, self.n, remove=("premise_pending",))
+            round_restart.update_state(self.box, self.n, remove=("premise_pending", "premise_base"))
         saved = state.get("writer_backup")
         if saved and (self._merge_blocks_writer() or not self._writer_backup(saved["cycle"], restore=True)):
             return
@@ -1697,14 +1723,16 @@ class Runner:
         gaps = evidence_gaps(r["evidence"])
         self.ctx["pending_feedback"] = ("builder 證據不齊：" + "；".join(gaps)) if gaps else None
 
-    def _verified_strengthening(self):
+    def _verified_strengthening(self, *, prior=None):
         category = "strengthen_tests"
         try:
             rule = policy.load(self.policy_file)["lead_whitelist"][category]
             argv = [sys.executable, "-I", os.path.join(HERE, rule["script"]), "--category", category,
                     "--worktree", self.wt_path, "--branch", self.branch, "--base", f"origin/{self.base}",
                     "--box", self.box]
-            if self.ctx.get("head"):
+            if prior and prior != self._worktree_head():
+                argv += ["--prior", prior]
+            elif self.ctx.get("head"):
                 argv += ["--pr-head", self.ctx["head"]]
             rc, out = self.sh(argv, timeout=600)
             report = json.loads(out)
@@ -1943,7 +1971,8 @@ class Runner:
             if kinds == ["approve"]:
                 approved = {"pr": cap["pr"], "feedback": cap["feedback"], "decision": key}
                 changes = {"sync_rounds": 0} if cap.get("sync") else {}
-                round_restart.update_state(self.box, self.n, cap=approved, tests_wrong_hold=None, **changes,
+                round_restart.update_state(self.box, self.n, remove=("premise_pending", "premise_base"),
+                                           cap=approved, tests_wrong_hold=None, **changes,
                                            writer_feedback=None, writers_done=None, writer_base=state.get("writer_cycle", 1))
                 return
             if kinds != ["return"]:
@@ -1964,7 +1993,8 @@ class Runner:
                 saved = state.get("writer_backup")
                 if saved and saved["phase"] == "restoring":
                     changes["writers_done"] = cycle
-            round_restart.update_state(self.box, self.n, cap=cap, **changes)
+            round_restart.update_state(self.box, self.n, remove=("premise_pending", "premise_base"),
+                                       cap=cap, **changes)
         if "head" in cap:
             self.ctx["cap"] = cap
 
