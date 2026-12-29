@@ -73,11 +73,11 @@ def available_memory_bytes():
 
 def default_jobs():
     cpus = os.cpu_count() or 1
-    cpu_limit = cpus if cpus <= 4 else max(4, cpus - 4)
+    cpu_limit = cpus if cpus <= 2 else max(2, cpus // 2)
     mem_bytes = available_memory_bytes()
     if mem_bytes is None:
         return max(1, cpu_limit)
-    by_mem = max(1, mem_bytes // (512 * 1024 * 1024))
+    by_mem = max(1, mem_bytes // (1024 * 1024 * 1024))
     return max(1, min(cpu_limit, by_mem))
 
 
@@ -296,6 +296,11 @@ def run_all(root, jobs, timeout):
     suite_ran = {}
     active = []
     job_seq = 0
+
+    def handle_sigterm(_signum, _frame):
+        raise SystemExit(128 + signal.SIGTERM)
+
+    previous_sigterm = signal.signal(signal.SIGTERM, handle_sigterm)
     try:
         for suite_rel in SUITES:
             suite_dir = root / suite_rel
@@ -420,6 +425,7 @@ def run_all(root, jobs, timeout):
             if not progressed and active:
                 time.sleep(POLL_INTERVAL)
     finally:
+        signal.signal(signal.SIGTERM, previous_sigterm)
         for job in active:
             kill_process_group(job.proc)
             remove_tree(job.worker_tmp)
