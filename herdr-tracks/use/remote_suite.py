@@ -261,6 +261,15 @@ def _local_ssh_config(cmd):
     return proc.returncode, proc.stdout, proc.stderr
 
 
+def _ssh_identity(output):
+    identity = {}
+    for line in output.splitlines():
+        fields = line.split(None, 1)
+        if len(fields) == 2 and fields[0] in ("user", "hostname"):
+            identity[fields[0]] = fields[1]
+    return identity
+
+
 def parse_config(cfg, run=_local_ssh_config):
     if "remote_test" not in cfg or cfg["remote_test"] is None:
         return None, []
@@ -281,7 +290,7 @@ def parse_config(cfg, run=_local_ssh_config):
             ssh_target = ssh_target.strip()
             try:
                 rc, output, _ = run(["ssh", "-F", os.devnull, "-G", "--", ssh_target])
-                resolved = dict(re.findall(r"^(user|hostname)[ \t]+(\S+)", output, re.MULTILINE))
+                resolved = _ssh_identity(output)
                 if rc or not resolved.get("hostname"):
                     raise ValueError
                 if ssh_target.lower().startswith("ssh://"):
