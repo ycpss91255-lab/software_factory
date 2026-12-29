@@ -64,3 +64,22 @@ class HookTrustTest(WsCase):
         self.assertTrue(result["hook_problem"])
         self.interact()
         self.assertEqual(self.records(), expected)
+
+    def test_preview_identifies_new_and_changed_hooks_before_consent(self):
+        install_harness(self.ws)
+        expected = codex_hook_records(self.ws)
+        key = next(iter(expected))
+        self.config.parent.mkdir(exist_ok=True)
+        old = "sha256:" + "0" * 64
+        self.config.write_text(f'[hooks.state."{key}"]\ntrusted_hash = "{old}"\n')
+        before = snapshot(self.home)
+        preview = self.interact("n")
+        self.assertEqual(snapshot(self.home), before)
+        self.assertIn(self.ws, preview)
+        self.assertIn(str(self.hooks), preview)
+        for digest in expected.values():
+            self.assertIn(digest, preview)
+        self.assertRegex(preview, r"(?i)new|added|新增")
+        self.assertRegex(preview, r"(?i)changed|modified|updated|改變|變更|更新|修改")
+        self.interact()
+        self.assertEqual(self.records(), expected)
