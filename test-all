@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -230,24 +231,26 @@ def worker_main(root, suite_rel, file_rel, task_path, report_path, progress_path
             pattern=file_path.name,
             top_level_dir=str(suite_dir),
         )
-    progress = Path(progress_path) if progress_path else None
 
     class TrackingResult(unittest.TextTestResult):
         def startTest(self, test):
             if progress is not None:
-                progress.write_text(test.id(), encoding="utf-8")
+                progress.write(test.id())
+                progress.flush()
             super().startTest(test)
 
         def stopTest(self, test):
             super().stopTest(test)
             if progress is not None:
-                progress.write_text("", encoding="utf-8")
+                progress.seek(0)
+                progress.truncate()
 
-    result = unittest.TextTestRunner(
-        stream=sys.stderr,
-        verbosity=0,
-        resultclass=TrackingResult,
-    ).run(suite)
+    with (open(progress_path, "w", encoding="utf-8") if progress_path else nullcontext()) as progress:
+        result = unittest.TextTestRunner(
+            stream=sys.stderr,
+            verbosity=0,
+            resultclass=TrackingResult,
+        ).run(suite)
     failed_tests = [case.id() for case, _ in result.errors]
     failed_tests.extend(case.id() for case, _ in result.failures)
     failed_tests.extend(case.id() for case in result.unexpectedSuccesses)
