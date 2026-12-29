@@ -64,6 +64,15 @@ class AgyScreenTest(unittest.TestCase):
             with self.subTest(screen=screen):
                 self.check_screen(FakeHerdr(screen), "escalate", [])
 
+    def test_two_indented_commands(self):
+        pane = FakeHerdr(SCREEN.format(command="git status\n   curl -sI https://example.com"))
+        self.check_screen(pane, "escalate", [])
+
+    def test_full_width_word_split(self):
+        first = "git status -- " + "a" * 185
+        pane = ReflowPane(SCREEN, first + "\nb.txt", first + "b.txt")
+        self.check_screen(pane, "escalate", [])
+
     def test_confirmed_wrap(self):
         first = "git status -- " + "a" * 180
         command = first + "\nfile.txt"
