@@ -90,6 +90,17 @@ class WatchTest(unittest.TestCase):
         self.poll(102)
         self.assertEqual(self.herdr.closes(), [["tab", "close", "t7"]])
 
+    def test_already_done_unclosed_issue_closes_on_next_watch(self):
+        table = running()
+        table.on_forge(7, {"kind": "done"}, 1)
+        table.pop_notification()
+        table.save(self.state)
+        self.herdr = StatefulHerdr(*world())
+        self.poll(100)
+        self.assertEqual(self.herdr.closes(), [["tab", "close", "t7"]])
+        self.poll(101)
+        self.assertEqual(self.herdr.closes(), [["tab", "close", "t7"]])
+
     def test_idle_notice_once_when_last_dispatch_finishes(self):
         table = running()
         table.dispatched(8, 0)
