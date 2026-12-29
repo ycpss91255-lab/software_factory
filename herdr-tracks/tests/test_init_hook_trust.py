@@ -28,6 +28,20 @@ class HookTrustTest(WsCase):
         init.interact_all(self.ws, Terminal(answer + "\n"), output, home=self.home, only=only, env={})
         return output.getvalue()
 
+    def test_first_confirmation_trusts_selected_repo_and_hooks(self):
+        project = Path(self.ws, "project")
+        subprocess.run(["git", "init", "-q", str(project)], check=True)
+        items = ("target-repo", "trust", "ws-harness")
+        preview = self.interact("project\nn", only=items)
+        self.interact("project\ny", only=items)
+        expected = codex_hook_records(self.ws)
+        self.assertTrue(expected)
+        self.assertEqual(self.records(), expected)
+        projects = json.loads(Path(self.home, ".claude.json").read_text())["projects"]
+        self.assertTrue(projects[str(project)]["hasTrustDialogAccepted"])
+        self.assertNotIn(os.path.join(self.ws, "src"), projects)
+        self.assertIn(f"claude: {project}", preview)
+
     def test_only_terminal_consent_can_write_trust(self):
         install_harness(self.ws)
         before = snapshot(self.home)
