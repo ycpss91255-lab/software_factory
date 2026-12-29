@@ -8,7 +8,7 @@ import policy
 from test_agy_screen import SCREEN
 from test_approvals import CTX, CWD, FakeHerdr
 
-WIDTH = 60
+WIDTH = 68
 NARROW = SCREEN.replace("─" * 202, "─" * WIDTH)
 
 
