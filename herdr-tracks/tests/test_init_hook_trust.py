@@ -83,3 +83,21 @@ class HookTrustTest(WsCase):
         self.assertRegex(preview, r"(?i)changed|modified|updated|改變|變更|更新|修改")
         self.interact()
         self.assertEqual(self.records(), expected)
+
+    def test_only_product_hooks_are_offered_and_trusted(self):
+        install_harness(self.ws)
+        expected = codex_hook_records(self.ws)
+        data = json.loads(self.hooks.read_text())
+        custom = {"type": "command", "command": "echo personal-hook"}
+        data["hooks"]["PreToolUse"][0]["hooks"].append(custom)
+        self.hooks.write_text(json.dumps(data))
+        original = self.hooks.read_bytes()
+        personal, = set(codex_hook_records(self.ws).values()) - set(expected.values())
+        preview = self.interact("n")
+        self.assertNotIn(custom["command"], preview)
+        self.assertNotIn(personal, preview)
+        self.interact()
+        self.assertEqual(self.hooks.read_bytes(), original)
+        self.assertEqual(self.records(), expected)
+        for digest in expected.values():
+            self.assertIn(digest, preview)
