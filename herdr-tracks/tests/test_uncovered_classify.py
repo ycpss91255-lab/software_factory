@@ -74,6 +74,24 @@ class FindConditionTest(Base):
         result = self.cls(cmd, "reviewer", self.wt)
         self.assertEqual((result["verdict"], result["rule"]), ("deny", "outside_read"))
 
+    def test_find_condition_name_as_value_is_not_a_condition(self):
+        for args in (
+            "-iname -newer -newer {ref}",
+            "-path -newer -newer {ref}",
+            "-regex -newer -newer {ref}",
+            "-lname -newer -newer {ref}",
+            "-printf -newer -newer {ref}",
+            "-name -samefile -newer {ref}",
+            "-iname -newer -newermm {ref}",
+        ):
+            with self.subTest(args=args):
+                cmd = f"find {self.wt} " + args.format(ref=f"{self.outside}/ref")
+                result = self.cls(cmd, "reviewer", self.wt)
+                self.assertEqual((result["verdict"], result["rule"]), ("deny", "outside_read"))
+        with self.subTest(args="-name -newer -name x"):
+            result = self.cls(f"find {self.wt} -name -newer -name x", "reviewer", self.ws)
+            self.assertEqual((result["verdict"], result["rule"]), ("auto", "local"))
+
     def test_find_rejects_shell_expansions_after_condition(self):
         for expansion in ("${X:--delete}", "{-delete,-print}", "$'-delete'"):
             with self.subTest(expansion=expansion):
