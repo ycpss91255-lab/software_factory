@@ -13,6 +13,8 @@ def row(plan):
 
 class CodexTrustsOnlyWsTest(WsCase):
     def go(self, **kw):
+        if kw.get("consent") is True:
+            kw.update(apply_only={"trust"}, options={"interactive": True})
         return init.run(self.ws, home=self.home, only=["trust"], **kw)
 
     def codex_projects(self):
