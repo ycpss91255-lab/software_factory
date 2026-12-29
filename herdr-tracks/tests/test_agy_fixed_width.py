@@ -46,6 +46,12 @@ class AgyFixedWidthTest(unittest.TestCase):
                 first = "git status ".ljust(WIDTH - 3 - left, "a")
                 self.check_screen(NARROW.format(command=f"{first}\n{last}"), "approved", [("p9", "1")], f"{first} {last}")
 
+    def test_wrapped_header_text_requires_escalation(self):
+        first = "git status -- " + "a" * 48
+        for header in ("Command", "Requesting permission for:", "Run this command?"):
+            with self.subTest(header=header):
+                self.check_screen(NARROW.format(command=f"{first}\n{header}"), "escalate", [])
+
     def test_partly_indented_line_is_not_joined(self):
         for indent in (" ", "  "):
             with self.subTest(indent=len(indent)):
