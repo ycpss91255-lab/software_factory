@@ -199,8 +199,12 @@ def discover_options(argv):
         if tok in DISCOVER_VALUE:
             if i + 1 >= len(toks):
                 return None
-            opts[DISCOVER_VALUE[tok]] = toks[i + 1]
-            if DISCOVER_VALUE[tok] != "pattern":
+            key = DISCOVER_VALUE[tok]
+            if key == "k":
+                opts.setdefault("k", []).append(toks[i + 1])
+            else:
+                opts[key] = toks[i + 1]
+            if key not in ("pattern", "k"):
                 keep += toks[i:i + 2]
             i += 2
             continue
@@ -208,10 +212,17 @@ def discover_options(argv):
             positional.append(tok)
         keep.append(tok)
         i += 1
-    if "k" in opts or len(positional) > 1:
+    if len(positional) > 1:
         return None
     opts.setdefault("start", positional[0] if positional else ".")
     return opts, keep
+
+
+def selected_tests(names, path, top, filters):
+    module = os.path.splitext(os.path.relpath(path, top))[0].replace(os.sep, ".")
+    return [name for name in names
+            if any(fnmatch.fnmatchcase(module + name[1:], pattern) if "*" in pattern
+                   else pattern in module + name[1:] for pattern in filters)]
 
 
 def shown(where, env, argv):
@@ -223,17 +234,21 @@ def shown(where, env, argv):
 def narrow(repo, red, commands, runner):
     runs = []
     tests = set()
+    empty = False
     for _, (where, env, argv) in commands:
         found = discover_options(argv)
         narrowed = []
         if found:
             opts, keep = found
             start = os.path.normpath(os.path.join(where or ".", opts["start"]))
+            top = os.path.join(where, opts["top"]) if "top" in opts else start
             for path, touched in sorted(changed_lines(repo, red, start).items()):
                 base = os.path.basename(path)
                 if not fnmatch.fnmatchcase(base, opts.get("pattern", "test*.py")):
                     continue
                 names = changed_tests(repo, red, path, touched)
+                if "k" in opts:
+                    names = selected_tests(names, path, top, opts["k"])
                 if names:
                     tests.update((path, name) for name in names)
                     ks = [part for name in names for part in ("-k", name)]
@@ -241,6 +256,8 @@ def narrow(repo, red, commands, runner):
                         narrowed.append(("", env, [*runner, path]))
                     else:
                         narrowed.append((where, env, [*argv[:5], *keep, "-p", base, *ks]))
+            if "k" in opts and not narrowed:
+                empty = True
         if runner and not narrowed:
             if found:
                 paths = [opts.get("pattern", "")]
@@ -252,8 +269,8 @@ def narrow(repo, red, commands, runner):
             narrowed = [("", env, [*runner, os.path.join(where, path)]) for path in paths]
         runs += narrowed or [(where, env, argv)]
     if runner:
-        return [(shlex.join(run[2]), run) for run in runs], tests
-    return [(shown(*run), run) for run in runs], tests
+        return [(shlex.join(run[2]), run) for run in runs], tests, empty
+    return [(shown(*run), run) for run in runs], tests, empty
 
 
 def snapshot_tests(repo, sha, paths):
@@ -424,6 +441,7 @@ def replay(args):
                 message = git_in(repo, "log", "-1", "--format=%B", red)
                 commands = replay_commands(message)
                 is_go = commands[0][1][2][0] == "go"
+                empty = False
                 if is_go:
                     if not go_runner and shutil.which("go") is None:
                         raise ValueError("找不到 go 執行檔，且未設定 test.go_command")
@@ -433,8 +451,8 @@ def replay(args):
                         runs.append((shown(where, env, exec_argv), (where, env, exec_argv)))
                     tests = set()
                 else:
-                    runs, tests = narrow(repo, red, commands, runner)
-                premise = retraction(repo, red, green, tests, premises)
+                    runs, tests, empty = narrow(repo, red, commands, runner)
+                premise = not empty and retraction(repo, red, green, tests, premises)
                 if premise:
                     withdrawn += 1
                     print(f"{head}：已由 premise 撤回（{premise}）")
@@ -454,10 +472,12 @@ def replay(args):
                 results.append(cache[key])
             (red_code, red_out), (green_code, green_out) = results
             matched, reason = red_reason(message, red_out)
-            passed = red_code != 0 and green_code == 0 and matched
+            passed = not empty and red_code != 0 and green_code == 0 and matched
             failed += not passed
             print(f"{head}：{'通過' if passed else '不通過'}")
             print(f"  指令：{' ; '.join(line for line, _ in commands)}")
+            if empty:
+                print("  -k 與紅燈改動的測試交集為空，該指令未縮小，不能判定通過")
             if [run for _, run in runs] != [run for _, run in commands]:
                 print(f"  實跑：{' ; '.join(line for line, _ in runs)}")
             show_side("紅", red_code, red_out)
