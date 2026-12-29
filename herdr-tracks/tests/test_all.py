@@ -247,6 +247,25 @@ class Probe(unittest.TestCase):
         time.sleep(max(0, begin + 5.5 - time.monotonic()))
         self.assertFalse((self.suites[0] / "finished").exists(), result.stdout + result.stderr)
 
+    def test_abnormal_end_cleans_temp(self):
+        for ending in ("os._exit(17)", "time.sleep(5)"):
+            with self.subTest(ending=ending):
+                self.fixture(self.suites[1], True)
+                (self.suites[0] / "test_probe.py").write_text(f"""
+import os, tempfile, time, unittest
+from pathlib import Path
+
+class Probe(unittest.TestCase):
+    def test_leftover(self):
+        leftover = tempfile.mkdtemp(prefix='i936-leftover-')
+        Path(__file__).with_name('leftover').write_text(leftover)
+        {ending}
+""")
+                result = self.run_script("--timeout", "3")
+                leftover = Path((self.suites[0] / "leftover").read_text())
+                self.addCleanup(shutil.rmtree, leftover, ignore_errors=True)
+                self.assertFalse(leftover.exists(), result.stdout + result.stderr)
+
     def test_total_includes_both_suites(self):
         self.fixture(self.suites[0], True)
         self.fixture(self.suites[1], True, True)
