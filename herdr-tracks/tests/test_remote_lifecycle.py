@@ -294,6 +294,54 @@ class RemoteLifecycle(unittest.TestCase):
         self.assertEqual(remaining, [active])
         self.assertFalse(self.base.exists())
 
+    def test_overlap_creator_finishes_first(self):
+        repo = self.root / "repo"
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        ssh = self.root / "ssh"
+        ssh.write_text(SSH)
+        ssh.chmod(0o755)
+        config = self.root / "config.toml"
+        settings = dict(fixtures.REMOTE, tmp_dir=str(self.base))
+        config.write_text("[remote_test]\n" + "".join(
+            f"{k} = {json.dumps(v)}\n" for k, v in settings.items()))
+        (repo / "suite.py").write_text(
+            "from pathlib import Path\n"
+            "import sys, time\n"
+            "Path(sys.argv[1]).touch()\n"
+            "while not Path(sys.argv[2]).exists():\n"
+            "    time.sleep(0.02)\n")
+        cli = Path(_paths.__file__).resolve().parents[1] / "use" / "remote_suite.py"
+        releases = [self.root / f"release-{name}" for name in ("first", "second")]
+
+        def run(ready, release):
+            return subprocess.run(
+                [sys.executable, "-I", cli, "--config", config, "--worktree", repo,
+                 "--timeout", "30", "--", "python3", "-I", "suite.py", ready, release],
+                env=dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"]),
+                capture_output=True, text=True, timeout=45)
+
+        with ThreadPoolExecutor(2) as pool:
+            runs = []
+            try:
+                for release in releases:
+                    ready = release.with_name(release.name + "-ready")
+                    runs.append(pool.submit(run, ready, release))
+                    deadline = time.monotonic() + 10
+                    while not ready.exists() and not runs[-1].done() and time.monotonic() < deadline:
+                        time.sleep(0.02)
+                    self.assertTrue(ready.exists(), "執行未就緒")
+                releases[0].touch()
+                first = runs[0].result()
+                remaining = list(self.base.iterdir())
+            finally:
+                for release in releases:
+                    release.touch()
+            second = runs[1].result()
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(len(remaining), 1, "先結束的執行移除了仍在使用的資料夾")
+        self.assertFalse(self.base.exists(), "兩次都結束後仍留下暫存目錄")
+
     def test_stale_directories(self):
         self.execute(f"ready.write(os.listdir({str(self.base)!r})[0])")
         name = (self.root / "ready").read_text()
