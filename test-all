@@ -41,6 +41,7 @@ class ActiveJob:
     worker_tmp: Path
     log_path: Path
     report_path: Path
+    progress_path: Path
 
 
 def positive_int(value):
@@ -215,7 +216,7 @@ def collect_suite_main(root, suite_rel, report_path, progress_path=None):
     return 0
 
 
-def worker_main(root, suite_rel, file_rel, task_path, report_path):
+def worker_main(root, suite_rel, file_rel, task_path, report_path, progress_path=None):
     suite_dir = (root / suite_rel).resolve()
     sys.path.insert(0, str(suite_dir))
     loader = unittest.TestLoader()
@@ -229,7 +230,24 @@ def worker_main(root, suite_rel, file_rel, task_path, report_path):
             pattern=file_path.name,
             top_level_dir=str(suite_dir),
         )
-    result = unittest.TextTestRunner(stream=sys.stderr, verbosity=0).run(suite)
+    progress = Path(progress_path) if progress_path else None
+
+    class TrackingResult(unittest.TextTestResult):
+        def startTest(self, test):
+            if progress is not None:
+                progress.write_text(test.id(), encoding="utf-8")
+            super().startTest(test)
+
+        def stopTest(self, test):
+            super().stopTest(test)
+            if progress is not None:
+                progress.write_text("", encoding="utf-8")
+
+    result = unittest.TextTestRunner(
+        stream=sys.stderr,
+        verbosity=0,
+        resultclass=TrackingResult,
+    ).run(suite)
     failed_tests = [case.id() for case, _ in result.errors]
     failed_tests.extend(case.id() for case, _ in result.failures)
     failed_tests.extend(case.id() for case in result.unexpectedSuccesses)
@@ -379,6 +397,7 @@ def run_all(root, jobs, timeout):
                 worker_tmp = Path(tempfile.mkdtemp(prefix="test-all-worker-"))
                 report_path = control_dir / f"w{job_seq}.json"
                 log_path = control_dir / f"w{job_seq}.log"
+                progress_path = control_dir / f"w{job_seq}.progress"
                 cmd = [
                     sys.executable,
                     "-I",
@@ -387,6 +406,8 @@ def run_all(root, jobs, timeout):
                     unit.suite,
                     "--report",
                     str(report_path),
+                    "--progress",
+                    str(progress_path),
                 ]
                 if unit.test_ids is not None:
                     task_path = control_dir / f"w{job_seq}.task.json"
@@ -403,7 +424,7 @@ def run_all(root, jobs, timeout):
                         stderr=subprocess.STDOUT,
                         start_new_session=True,
                     )
-                active.append(ActiveJob(unit, proc, time.monotonic(), worker_tmp, log_path, report_path))
+                active.append(ActiveJob(unit, proc, time.monotonic(), worker_tmp, log_path, report_path, progress_path))
 
             progressed = False
             still_active = []
@@ -421,8 +442,10 @@ def run_all(root, jobs, timeout):
                             report = None
                     if not isinstance(report, dict) or not isinstance(report.get("ran"), int):
                         failed = True
+                        running = read_progress(job.progress_path, "")
+                        detail = f" ({running})" if running else ""
                         print(
-                            f"FAIL: {job.unit.label} (worker exited without test summary, code={rc})",
+                            f"FAIL: {job.unit.label}{detail} (worker exited without test summary, code={rc})",
                             flush=True,
                         )
                         print_log(job.log_path)
@@ -448,7 +471,9 @@ def run_all(root, jobs, timeout):
                     kill_process_group(job.proc)
                     remove_tree(job.worker_tmp)
                     failed = True
-                    print(f"TIMEOUT: {job.unit.label} (timed out after {timeout}s)", flush=True)
+                    running = read_progress(job.progress_path, "")
+                    detail = f" ({running})" if running else ""
+                    print(f"TIMEOUT: {job.unit.label}{detail} (timed out after {timeout}s)", flush=True)
                     print_log(job.log_path)
                 else:
                     still_active.append(job)
@@ -497,7 +522,7 @@ def main(argv=None):
     if args.collect_suite:
         return collect_suite_main(root, args.collect_suite, args.report, args.progress)
     if args.worker_suite:
-        return worker_main(root, args.worker_suite, args.worker_file, args.worker_task, args.report)
+        return worker_main(root, args.worker_suite, args.worker_file, args.worker_task, args.report, args.progress)
     jobs = resolve_jobs(args.jobs)
     return run_all(root, jobs, args.timeout)
 
