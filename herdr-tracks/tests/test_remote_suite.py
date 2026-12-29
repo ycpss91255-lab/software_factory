@@ -83,10 +83,13 @@ if mode == "blocked" and "suite.py" in sys.argv[-1]:
     (root / "sending").touch()
     time.sleep(8)
     sys.exit(255)
-if mode == "archive" and "suite.py" in sys.argv[-1]:
+if mode in ("archive", "untracked") and "suite.py" in sys.argv[-1]:
     import tarfile
     with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as archive:
         for entry in archive:
+            if mode == "untracked" and entry.isfile():
+                if entry.name == ".env" or b"fixture-secret-937" in archive.extractfile(entry).read():
+                    (root / "secret-uploaded").touch()
             if entry.name == "suite.py":
                 print("owner-present", bool(entry.uname), bool(entry.gname))
     sys.exit(0)
@@ -148,6 +151,9 @@ class RemoteSuite(unittest.TestCase):
             (repo / "payload").write_bytes(bytes(4 << 20))
             git("add", "payload")
         git("commit", "-qm", "fixture")
+        if mode == "untracked":
+            (repo / ".env").write_text("TOKEN=fixture-secret-937\n")
+            self.assertIn("?? .env", git("status", "--porcelain"))
         head = git("rev-parse", "HEAD")
         for name, source in (("gh", suite.GH), ("ssh", SSH)):
             tool = root / name
@@ -192,6 +198,8 @@ class RemoteSuite(unittest.TestCase):
         else:
             result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=20)
         self.assertNotIn("local-output", result.stdout)
+        if mode == "untracked":
+            self.assertFalse((root / "secret-uploaded").exists(), "SSH 收到未追蹤的 .env 或假 token")
         if mode.startswith("no-"):
             self.assertFalse((root / "started").exists(), "缺工具仍送出建立目錄或執行測試的指令")
         if mode.startswith("private-") and mode[8:] not in ("offline", "missing", "cleanup"):
@@ -262,6 +270,13 @@ class RemoteSuite(unittest.TestCase):
                     self.assertEqual(rows[0]["state"], state)
                     self.assertIn(f"(exit {code}) tests=17", rows[0]["description"])
                     self.assertNotIn("node.invalid", result.stdout + result.stderr)
+
+    def test_direct_untracked_secret(self):
+        result, _, _ = self.execute("untracked", direct=True)
+        if result.returncode:
+            self.assertRegex(result.stdout + result.stderr, "未追蹤|未納入|untracked|工作樹不乾淨")
+        else:
+            self.assertIn("owner-present False False", result.stdout)
 
     def test_archive_owner_privacy(self):
         result, _, _ = self.execute("archive", direct=True)
