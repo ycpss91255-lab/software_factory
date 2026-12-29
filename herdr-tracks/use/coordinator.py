@@ -190,9 +190,11 @@ class StatusTable:
             return
         self._set(n, state, now)
 
-    def on_closed(self, n, now, items, residual):
+    def on_closed(self, n, now, items, residual, done=False):
         row = self.rows.setdefault(n, {"state": None, "handoff_url": None, "updated": None})
         row["closed"] = {"at": now, "items": list(items), "residual": list(residual)}
+        if done and not residual and row["state"] != "完成":
+            row["state"], row["updated"] = "完成", now
 
     def lead_gone(self, n, now):
         self._set(n, "疑似異常", now)
@@ -737,6 +739,15 @@ def run_pause(a):
     return 0
 
 
+def _cleanly_closed(row):
+    closed = (row or {}).get("closed")
+    return isinstance(closed, dict) and bool(closed) and not closed.get("residual")
+
+
+def _is_live(row):
+    return bool(row) and row.get("state") in LIVE_STATES and not _cleanly_closed(row)
+
+
 def expand_plan(state, gh=None, resources=None):
     import expand
     q = expand.load_queue(state)
@@ -747,9 +758,10 @@ def expand_plan(state, gh=None, resources=None):
         cfg = tomllib.load(f)
     gh = gh or _default_gh(cfg)
     rows = StatusTable.load(state).rows
-    live = {n for n, r in rows.items() if r.get("state") in LIVE_STATES}
+    live = {n for n, r in rows.items() if _is_live(r)}
     cap = (resources or expand.capacity)(cfg, running=len(live), machine=q["options"].get("machine"))
-    held = {n: "in_progress" if r.get("state") in LIVE_STATES else "done" if r.get("state") == "完成" else "kept"
+    held = {n: "done" if r.get("state") == "完成" or _cleanly_closed(r)
+            else "in_progress" if r.get("state") in LIVE_STATES else "kept"
             for n, r in rows.items() if r.get("state") in LIVE_STATES + KEEP_STATES + ("完成",)}
     return expand.plan(q, live, lambda n: expand.relations(gh, cfg["forge"]["repo"], n), cap, held), q
 
@@ -1108,7 +1120,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             import expand
             try:
                 if expand.test_hosts(cfg):
-                    running = sum(row.get("state") in LIVE_STATES for row in t.rows.values())
+                    running = sum(_is_live(row) for row in t.rows.values())
                     cap = (resources or expand.capacity)(cfg, running=running, machine=a.machine)
                     slots = cap["test_slots"]
                     test_host = next((name for name, count in slots.items() if count > 0), None)
@@ -1172,15 +1184,19 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
 
     if a.cmd == "sweep":
         run = run or _herdr_run
-        extra = [int(x) for x in a.done.split(",") if x.strip().isdigit()]
+        extra = list(dict.fromkeys(int(x) for x in a.done.split(",") if x.strip().isdigit()))
+        done_set = set(extra)
         found = sweep(t, run, a.machine, extra, _team_box(a))
         _emit({"orphans": found})
         if a.close:
-            for o in found:
-                n = o["issue"]
+            targets = [o["issue"] for o in found]
+            seen = set(targets)
+            targets.extend(n for n in extra if n not in seen and n in t.rows
+                           and (t.rows[n].get("state") != "完成" or not _cleanly_closed(t.rows[n])))
+            for n in targets:
                 res = close_verified(n, run, a.machine, _team_box(a, t.rows.get(n)))
                 if n in t.rows:
-                    t.on_closed(n, ts, res["closed"], res["residual"])
+                    t.on_closed(n, ts, res["closed"], res["residual"], done=n in done_set)
                 print(close_summary(n, res))
             t.save(a.state)
         return 0
