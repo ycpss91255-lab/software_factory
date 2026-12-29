@@ -3,6 +3,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -227,6 +228,24 @@ class Probe(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, output)
         self.assertIn("test_probe.py", output)
         self.assertRegex(output.lower(), "timeout|timed out|逾時")
+
+    def test_timeout_stops_worker(self):
+        self.fixture(self.suites[1], True)
+        (self.suites[0] / "test_probe.py").write_text("""
+import time, unittest
+from pathlib import Path
+
+class Probe(unittest.TestCase):
+    def test_slow(self):
+        root = Path(__file__).parent
+        (root / 'begin').write_text(str(time.monotonic()))
+        time.sleep(5)
+        (root / 'finished').touch()
+""")
+        result = self.run_script("--timeout", "3")
+        begin = float((self.suites[0] / "begin").read_text())
+        time.sleep(max(0, begin + 5.5 - time.monotonic()))
+        self.assertFalse((self.suites[0] / "finished").exists(), result.stdout + result.stderr)
 
     def test_total_includes_both_suites(self):
         self.fixture(self.suites[0], True)
