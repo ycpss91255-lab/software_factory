@@ -73,6 +73,28 @@ class Case{index}(unittest.TestCase):
         markers = [p for p in self.suites[0].glob("test_preflight.*") if p.suffix[1:].isdigit()]
         self.assertGreaterEqual(len(markers), 2)
 
+    def test_count_mismatch(self):
+        self.fixture(self.suites[1], True)
+        (self.suites[0] / "test_probe.py").write_text("""
+import os, sys, time, unittest
+
+class Probe(unittest.TestCase):
+    def test_present(self):
+        pass
+
+    def test_missing(self):
+        pass
+
+    def run(self, result=None):
+        if self._testMethodName == 'test_missing':
+            return result
+        return super().run(result)
+""")
+        result = self.run_script()
+        output = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, output)
+        self.assertIn("test_probe.py", output)
+
     def test_total_includes_both_suites(self):
         self.fixture(self.suites[0], True)
         self.fixture(self.suites[1], True, True)
