@@ -492,6 +492,21 @@ class ReplayMessageLayoutTest(unittest.TestCase):
 
 
 class ReplayNarrowTest(unittest.TestCase):
+    def test_attached_filter_without_matches_explains_empty_intersection(self):
+        r = ReplayRepo(self)
+        command = f"{DISCOVER} -kNoMatch"
+        r.write("tests/test_calc.py", TWO_CALC.format(double=""), r.wt)
+        red = r.commit(red_message(command, "FAIL: test_add"), r.wt)
+        r.green(red)
+
+        status, out = r.replay()
+
+        self.assertEqual(status, 1, out)
+        self.assertIn(command, out)
+        self.assertIn("Ran 0 tests", out)
+        self.assertRegex(out, r"交集.*空|無相符|沒有相符|未命中")
+        self.assertRegex(out, r"(未|沒有|無法|不)縮小")
+
     def test_empty_filter_intersection_runs_original_but_cannot_pass(self):
         r = ReplayRepo(self)
         path = "tests/test_calc.py"
