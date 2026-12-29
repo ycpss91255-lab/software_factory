@@ -221,6 +221,23 @@ class BypassTest(Env):
 
 
 class OverlapAndCapacityTest(Env):
+    def test_legacy_clean_close_frees_slot_and_file(self):
+        self.CAP = 1
+        self.gh = FakeGh({n: issue(n, body="use/a.py") for n in (7, 10)})
+        rc, out, err = self.batch("7,10")
+        self.assertEqual(rc, 0, out + err)
+        with open(self.state, encoding="utf-8") as f:
+            state = json.load(f)
+        row = state["rows"]["7"]
+        self.assertEqual(row["state"], "進行中")
+        row["closed"] = {"at": 101, "items": ["tab t7"], "residual": []}
+        with open(self.state, "w", encoding="utf-8") as f:
+            json.dump(state, f)
+        rc, out, err = self.call("expand", "--state", self.state, "--dry-run")
+        self.assertEqual(rc, 0, out + err)
+        plan = self.summary(out)
+        self.assertEqual(plan["ready"], [10], plan)
+
     def test_sweep_releases_only_clean_done_issue(self):
         from test_close_agents import StatefulHerdr, world
 
