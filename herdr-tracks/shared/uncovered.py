@@ -263,7 +263,31 @@ def _find_reads(args):
     return reads, None
 
 
-def _targets(toks, prog, strict=True):
+_FIND_TOKEN = re.compile(
+    r"""[();<>|&]+|(?:\\.|'[^']*'|"(?:\\.|[^"\\])*"|[^ \t\r\n();<>|&"'\\])+""",
+    re.DOTALL,
+)
+
+
+def _find_redirects(body, toks):
+    words = list(_FIND_TOKEN.finditer(body))
+    if len(words) != len(toks):
+        return None
+    args = words[1:]
+    redirects = set()
+    for i, word in enumerate(args):
+        raw = word.group()
+        if raw in _REDIR_W | _REDIR_R | _DATA:
+            redirects.add(i)
+            if i and raw.startswith(("<", ">")) and args[i - 1].end() == word.start():
+                if re.fullmatch("[0-9]+", args[i - 1].group()):
+                    redirects.add(i - 1)
+        elif raw[0] in "();<>|&":
+            return None
+    return redirects
+
+
+def _targets(toks, prog, strict=True, redirects=frozenset()):
     reads, writes, pos, raw_args = [], [], [], []
     i = 0
     while i < len(toks):
@@ -271,6 +295,10 @@ def _targets(toks, prog, strict=True):
         nxt = toks[i + 1] if i + 1 < len(toks) else None
         if t in ("(", ")", "<(", ">(") or t.endswith("(") or t.startswith(")"):
             return reads, writes, "子 shell 或行程替換"
+        if prog == "find" and i not in redirects:
+            raw_args.append(t)
+            i += 1
+            continue
         if t in _DATA:
             i += 2
             continue
@@ -283,11 +311,7 @@ def _targets(toks, prog, strict=True):
             (writes if t in _REDIR_W else reads).append(nxt)
             i += 2
             continue
-        if re.fullmatch(r"\d+", t) and nxt in _REDIR_W | _REDIR_R:
-            i += 1
-            continue
-        if prog == "find":
-            raw_args.append(t)
+        if re.fullmatch(r"\d+", t) and (prog == "find" or nxt in _REDIR_W | _REDIR_R):
             i += 1
             continue
         if t.startswith("-") and t != "-":
@@ -452,7 +476,10 @@ def _local(pol, role, body, ctx, cwd, policy_allowed, assigned=False):
         return _major("unverifiable", "指令前有環境變數設定（可改變程式行為）")
     prog = os.path.basename(toks[0])
     known = prog if prog in READ_ONLY | LOCAL_WRITE else ""
-    reads, writes, problem = _targets(toks[1:], known, strict=not policy_allowed)
+    redirects = _find_redirects(body, toks) if known == "find" else set()
+    if redirects is None:
+        return _major("unverifiable", "find 重新導向無法解析")
+    reads, writes, problem = _targets(toks[1:], known, strict=not policy_allowed, redirects=redirects)
     if problem:
         return _major("unverifiable", problem)
     if policy_allowed:
