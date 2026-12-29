@@ -169,3 +169,17 @@ class RemoteLifecycle(unittest.TestCase):
                 self.base = self.root / "runs"
                 self.execute(body, **options)
                 self.assertFalse(self.base.exists(), "本次建立的暫存目錄未移除")
+
+    def test_stale_directories(self):
+        self.execute(f"ready.write(os.listdir({str(self.base)!r})[0])")
+        name = (self.root / "ready").read_text()
+        stale, recent, filled = (self.base / (name[:-1] + end) for end in "xyz")
+        other = self.base / "other-tool"
+        for path in (stale, recent, filled, other):
+            path.mkdir(parents=True)
+        (filled / "data").touch()
+        for path in (stale, filled, other):
+            os.utime(path, (0, 0))
+        self.root = Path(_paths.tmpdir()).resolve()
+        self.execute("pass")
+        self.assertEqual(set(self.base.iterdir()), {recent, filled, other})
