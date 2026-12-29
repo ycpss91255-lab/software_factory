@@ -7,7 +7,7 @@ import decisions
 import lead
 import lead_run
 from test_cap_decision import BUILDER
-from test_lead_run import SNAP, finding, make, ok
+from test_lead_run import GOOD_BUILD, SNAP, finding, make, ok
 from test_lead_run_sync_limit import BehindIO
 from test_red_by_tester_chain import CHAIN, chain_drive, names, val
 from test_review_writer_rounds import SHA, problem
@@ -30,13 +30,14 @@ class DecisionCountTest(unittest.TestCase):
     def failed_head(self, text):
         return any(head * 40 in text for head in self.bad)
 
-    def run_lead(self, failures, bad):
+    def run_lead(self, failures, bad, builds=None):
         self.bad = bad if self.source == "suite" else ""
         self.io.conflicts = failures if self.source == "sync" else 0
         count = dict(review=failures, suite=int(failures == 3), sync=0)[self.source]
         reviews = [finding("spec", [dict(problem(REASON, needs_decision="none"), file=f"{self.io.head[0]}{i}.py")])
                    for i in range(count)]
-        drive = chain_drive()
+        drive = chain_drive(builds)
+        self.drive = drive
         drive.on("review-spec", *[ok(item) for item in reviews], ok(finding("spec")))
 
         def dispatch(argv):
@@ -65,6 +66,28 @@ class DecisionCountTest(unittest.TestCase):
         with patch.object(BehindIO, "gh", statuses):
             result = lead.run_issue(7, self.io, max_failures=1)
         return lead_run.exit_code(result["status"]), names(drive).count(BUILDER)
+
+    def test_decision_resets_once_after_blocked_builder(self):
+        good = ok(GOOD_BUILD)
+        blocked = ok(dict(GOOD_BUILD, status="blocked_real", blockers=["缺權限"], needs_decision="permission"))
+        for kind in ("approve", "return"):
+            for has_pr in (True, False):
+                with self.subTest(kind=kind, has_pr=has_pr):
+                    self.start("review")
+                    self.assertEqual(self.run_lead(2, "", [good, good, blocked]), (2, 3))
+                    self.assertIn("缺權限", self.io.issue_comments(7)[-1])
+                    current = self.io.pr_state
+                    before = self.io.head
+                    if not has_pr:
+                        self.io.pr_state = lambda issue: None if self.io.head == before else current(issue)
+                    self.io.comment(7, decisions.coordinator_comment(kind, "#852", TEXT, "2026-12-30"))
+                    self.assertIsNone(lead_run.apply_decision(self.io, 7, TEXT))
+                    failures = 1 if has_pr else 2
+                    code, count = self.run_lead(failures, "", [good] * failures + [blocked])
+                    self.assertEqual((code, count), (2, failures + 1), self.io.issue_comments(7)[-1])
+                    self.assertIn("缺權限", self.io.issue_comments(7)[-1])
+                    self.assertEqual(self.run_lead(1, ""), (2, 1))
+                    self.assertIn("needs-coordinator", self.io.held)
 
     def test_new_decision_resets_every_local_limit(self):
         for source in ("review", "suite", "sync"):
