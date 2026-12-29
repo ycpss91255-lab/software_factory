@@ -160,6 +160,30 @@ class SyncReviewTest(unittest.TestCase):
                 self.assertFalse(forge.merged)
                 self.assertIn("同一問題第二次審查退回", "\n".join(body or "" for body in forge.messages))
 
+    def test_reused_round_repeating_fixed_finding_stops_second_fix(self):
+        bug = "parse() 未檢查空字串"
+        verdict = dict(verdict="fixes", summary=bug, fixes=[dict(issue=bug, needs_decision="none")],
+                       return_reasons=["defect"])
+        forge = self.forge
+        forge.behind = 0
+
+        def observe(event):
+            if event == "builder":
+                forge.behind = 2
+                if forge.events.count("builder") > 1:
+                    raise KeyboardInterrupt
+
+        def run(n, io, max_failures):
+            return queue.lead.run_issue(n, io, max_failures=2)
+
+        with suppress(KeyboardInterrupt):
+            queue.execute(self.ws, forge, observe, verdict, run_issue=run,
+                          patch_id_fn=lambda: f"patch-{forge.events.count('builder')}")
+        self.assertEqual([e for e in forge.events if e in ("builder", "sync")][:2], ["builder", "sync"])
+        self.assertEqual(forge.events.count("builder"), 1, "同一問題第二次退回仍再派 builder")
+        self.assertFalse(forge.merged)
+        self.assertIn("同一問題第二次審查退回", "\n".join(body or "" for body in forge.messages))
+
     def merge_with_finding(self, behind, **evidence):
         found = dict(file="a.py", issue="邊界輸入崩潰", fix="補判斷", severity="major", **evidence)
         factory, drives = queue.chain_drive, []
