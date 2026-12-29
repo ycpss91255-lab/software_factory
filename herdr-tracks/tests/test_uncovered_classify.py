@@ -74,6 +74,13 @@ class FindConditionTest(Base):
         result = self.cls(cmd, "reviewer", self.wt)
         self.assertEqual((result["verdict"], result["rule"]), ("deny", "outside_read"))
 
+    def test_find_quoted_redirection_pattern_does_not_hide_newer_reference(self):
+        for pattern in ("<<", "<", ">"):
+            with self.subTest(pattern=pattern):
+                cmd = f"find . -name '{pattern}' -newer {self.outside}/ref"
+                result = self.cls(cmd, "builder", self.wt)
+                self.assertEqual((result["verdict"], result["rule"]), ("deny", "outside_read"))
+
     def test_find_condition_name_as_value_is_not_a_condition(self):
         for args in (
             "-iname -newer -newer {ref}",
