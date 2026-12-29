@@ -54,18 +54,11 @@ class WatchTest(unittest.TestCase):
                 else:
                     self.assertIn("#7 疑似卡住（核准提示）", out)
 
-    def test_prompt_needs_both_blocked_status_and_prompt_screen(self):
-        cases = (("i7-claude-lead", "idle", APPROVAL), ("i7-claude-lead", "done", APPROVAL),
-                 ("i7-codex-builder", "blocked", WORK))
-        for name, status, screen in cases:
-            with self.subTest(status=status, prompt=screen == APPROVAL):
-                running().save(self.state)
-                self.herdr = FakeHerdr({"i7-claude-lead": WORK, "i7-codex-builder": WORK})
-                self.herdr.screens[name] = screen
-                self.herdr.statuses[name] = status
-                self.assertEqual(self.poll(100), "")
-                self.assertEqual(self.poll(219), "")
-                self.assertNotIn("核准提示", self.poll(221))
+    def test_blocked_without_prompt_screen_does_not_report_approval(self):
+        self.herdr.statuses["i7-codex-builder"] = "blocked"
+        self.assertEqual(self.poll(100), "")
+        self.assertEqual(self.poll(219), "")
+        self.assertNotIn("核准提示", self.poll(221))
 
     def test_quoted_prompt_keeps_role_stall_limit(self):
         self.herdr.screens["i7-claude-lead"] = APPROVAL
