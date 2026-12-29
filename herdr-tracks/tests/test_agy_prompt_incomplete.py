@@ -15,7 +15,10 @@ class AgyIncompleteCommandTest(unittest.TestCase):
         for template in (PROMPT, SCREEN):
             for command in ("sudo ls\nRequesting permission for:\ngit status",
                             "git status\nRun this command?\nsudo ls",
-                            "git status\nRun this command?\n> 1. Yes, run command\nsudo ls"):
+                            "git status\nRun this command?\n> 1. Yes, run command\nsudo ls",
+                            "sudo ls\n   Requesting permission for:\n   git status",
+                            "git status\n   Run this command?\n   sudo ls",
+                            "git status\n   Run this command?\n   > 1. Yes, run command\n   sudo ls"):
                 with self.subTest(command=command, legacy=template == PROMPT):
                     self.check_escalates_without_keys(template.format(command=command))
 

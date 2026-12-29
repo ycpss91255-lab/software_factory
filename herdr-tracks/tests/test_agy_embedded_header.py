@@ -19,16 +19,17 @@ class AgyEmbeddedHeaderTest(unittest.TestCase):
 
     def test_command_contains_whole_prompt_header(self):
         for template in (PROMPT, SCREEN):
-            with self.subTest(legacy=template == PROMPT):
-                header = template[:template.index("   {command}")]
-                command = f"sudo ls\n{header}git status"
-                pane = ReflowPane(template, command, command)
-                audit = Path(_paths.tmpdir()) / "audit.jsonl"
-                result = approvals.handle(policy.load(), "builder", "agy", "i7-codex-builder",
-                                          CTX, CWD, pane, str(audit))
-                self.assertEqual((result["action"], pane.keys()), ("escalate", []))
-                entry, = map(json.loads, audit.read_text().splitlines())
-                self.assertEqual((entry["action"], entry["type"]), ("escalate", "command"))
+            for indent in ("", "   "):
+                with self.subTest(legacy=template == PROMPT, indent=len(indent)):
+                    header = template[:template.index("   {command}")]
+                    command = f"sudo ls\n{header}{indent}git status"
+                    pane = ReflowPane(template, command, command)
+                    audit = Path(_paths.tmpdir()) / "audit.jsonl"
+                    result = approvals.handle(policy.load(), "builder", "agy", "i7-codex-builder",
+                                              CTX, CWD, pane, str(audit))
+                    self.assertEqual((result["action"], pane.keys()), ("escalate", []))
+                    entry, = map(json.loads, audit.read_text().splitlines())
+                    self.assertEqual((entry["action"], entry["type"]), ("escalate", "command"))
 
 
 if __name__ == "__main__":
