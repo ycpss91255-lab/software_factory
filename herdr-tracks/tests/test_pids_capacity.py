@@ -40,6 +40,33 @@ class PidsCapacity(test_expand.Env):
                 self.assertIn("pids_remaining", host)
                 self.assertEqual(host["pids_remaining"], remaining)
 
+    def own_pids(self):
+        try:
+            lines = Path("/proc/self/cgroup").read_text(encoding="utf-8").splitlines()
+            group = next(x[3:] for x in lines if x.startswith("0::"))
+            folder = Path("/sys/fs/cgroup") / group.lstrip("/")
+            return int((folder / "pids.max").read_text()), int((folder / "pids.current").read_text())
+        except (OSError, StopIteration, ValueError):
+            return None
+
+    def test_cli_reads_pids_of_own_cgroup(self):
+        config = Path(self.tmp) / "local.toml"
+        config.write_text("[resources]\n", encoding="utf-8")
+        before = self.own_pids()
+        done = subprocess.run([sys.executable, "-I", resources.__file__, "--config", str(config), "--local-only"],
+                              capture_output=True, text=True, timeout=60)
+        after = self.own_pids()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        host = json.loads(done.stdout)["hosts"][0]
+        self.assertTrue(host["reachable"])
+        self.assertIn("pids_remaining", host)
+        if before is None or after is None:
+            self.assertIsNone(host["pids_remaining"])
+        else:
+            left = sorted(maximum - current for maximum, current in (before, after))
+            self.assertGreaterEqual(host["pids_remaining"], left[0] - 500)
+            self.assertLessEqual(host["pids_remaining"], left[1] + 500)
+
     def test_expand_defers_for_pids_only_when_limited(self):
         self.CAP = 0
         self.gh = test_expand.FakeGh({7: test_expand.issue(7)})
