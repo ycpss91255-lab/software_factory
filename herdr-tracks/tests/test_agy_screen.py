@@ -73,6 +73,14 @@ class AgyScreenTest(unittest.TestCase):
         pane = ReflowPane(SCREEN, first + "\nb.txt", first + "b.txt")
         self.check_screen(pane, "escalate", [])
 
+    def test_three_lines_still_wrapped_in_wide_pane(self):
+        tests = f"{CWD}/herdr-tracks/tests"
+        first = "python3 -I -m unittest discover -s"
+        last = f"{tests} -p test_agy_prompt.py"
+        command = f"{first}\n{tests} -t\n{last}"
+        pane = ReflowPane(SCREEN, command, f"{first} {tests} -t\n{last}")
+        self.check_screen(pane, "approved", [("p9", "1")], f"{first} {tests} -t {last}")
+
     def test_confirmed_wrap(self):
         first = "git status -- " + "a" * 180
         command = first + "\nfile.txt"
