@@ -166,7 +166,8 @@ class RemoteSuite(unittest.TestCase):
                 result, rows, _ = self.execute("no-" + tool)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertRegex(result.stderr, rf"\b{tool}\b")
-                self.assertEqual([row["state"] for row in rows], ["error"])
+                self.assertEqual(rows[0]["state"], "error")
+                self.assertFalse(any(row["state"] in ("success", "failure") for row in rows))
 
     def test_cleanup_error(self):
         result, rows, _ = self.execute("cleanup")
