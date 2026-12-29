@@ -27,6 +27,9 @@ import time
 
 root = Path(__file__).parent
 cmd = sys.argv[-1]
+if "-G" in sys.argv:
+    print("hostname", cmd)
+    sys.exit(0)
 if cmd == "sh -s":
     sys.stdin.read()
     state = root / "load"

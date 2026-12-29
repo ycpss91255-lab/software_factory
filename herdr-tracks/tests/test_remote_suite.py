@@ -23,6 +23,9 @@ import signal
 import sys
 
 root = Path(__file__).parent
+if "-G" in sys.argv:
+    os.environ["PATH"] = os.environ["PATH"].removeprefix(str(root) + os.pathsep)
+    os.execvp("ssh", ["ssh", *sys.argv[1:]])
 mode = (root / "mode").read_text()
 if re.search(r"(?m)^\\s*mkdir\\s", sys.argv[-1]) or "suite.py" in sys.argv[-1]:
     (root / "started").touch()
@@ -433,6 +436,8 @@ class RemoteSuite(unittest.TestCase):
 
         def ssh(cmd, **kwargs):
             self.assertEqual(cmd[0], "ssh")
+            if "-G" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, "hostname runner\n", "")
             if "python3 -I -c" in cmd[-1]:
                 raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
             return subprocess.CompletedProcess(cmd, 0, metrics if cmd[-1] == "sh -s" else "", "")
