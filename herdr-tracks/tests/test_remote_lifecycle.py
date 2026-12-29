@@ -32,6 +32,8 @@ if "suite.py" not in cmd:
 
 ready = root / "ready"
 drop = (root / "drop").exists()
+if (root / "any-owner").exists():
+    os.environ["TAR_OPTIONS"] = "--no-same-owner"
 proc = subprocess.Popen(["sh", "-c", cmd], stdin=subprocess.PIPE if drop else None)
 if drop:
     def forward():
@@ -180,6 +182,11 @@ class RemoteLifecycle(unittest.TestCase):
     def test_regular_user(self):
         result = self.execute("pass", identity=self.regular_user())
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_original_user(self):
+        (self.root / "any-owner").touch()
+        self.execute("ready.write(f'{os.getuid()} {os.getgid()}')", identity=self.regular_user())
+        self.assertEqual((self.root / "ready").read_text(), "1234 1234")
 
     def test_stale_directories(self):
         self.execute(f"ready.write(os.listdir({str(self.base)!r})[0])")
