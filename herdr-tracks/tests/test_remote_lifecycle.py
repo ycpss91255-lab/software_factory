@@ -17,6 +17,7 @@ import fcntl
 import os
 from pathlib import Path
 import resource
+import select
 import subprocess
 import sys
 import threading
@@ -34,6 +35,20 @@ if "suite.py" not in cmd:
     os.execlp("sh", "sh", "-c", cmd)
 
 ready = root / "ready"
+if (root / "detached").exists():
+    proc = subprocess.Popen(["sh", "-c", cmd], stdin=subprocess.PIPE,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    while not ready.exists() or not ready.read_text():
+        if select.select([0], [], [], 0.02)[0]:
+            proc.stdin.write(os.read(0, 65536))
+            proc.stdin.flush()
+    if os.fork():
+        print("Connection closed", file=sys.stderr, flush=True)
+        os._exit(255)
+    os.setsid()
+    os.closerange(0, 3)
+    time.sleep(60)
+    os._exit(0)
 drop = (root / "drop").exists()
 if (root / "any-owner").exists():
     os.environ["TAR_OPTIONS"] = "--no-same-owner"
@@ -199,6 +214,13 @@ class RemoteLifecycle(unittest.TestCase):
         states = [row["state"] for row in json.loads((self.root / "statuses.json").read_text())]
         self.assertEqual(states[0], "error")
         self.assertFalse({"success", "failure"} & set(states))
+
+    def test_running_residue(self):
+        (self.root / "detached").touch()
+        result = self.execute("ready.write('running')\nready.flush()\ntime.sleep(60)")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertRegex(result.stderr, "殘留|清除", "遠端仍在執行卻回報已清除")
+        self.assertEqual(len(list(self.base.iterdir())), 1, "執行中的資料夾被移除")
 
     def test_parallel(self):
         for name, load, memory, allowed in (("cap", 0, 6000000, {4}), ("load", 6, 6000000, {1, 2}),
