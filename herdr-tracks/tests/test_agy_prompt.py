@@ -21,9 +21,27 @@ Run this command?
 """
 
 
+class ReflowPane(FakeHerdr):
+    def __init__(self, prompt, command):
+        self.narrow = prompt.format(command=command)
+        self.wide = prompt.replace("─" * 202, "─" * 260).format(command=command.replace("\n", " "))
+        super().__init__(self.narrow)
+
+    def __call__(self, *args):
+        result = super().__call__(*args)
+        if args[:2] == ("pane", "neighbor"):
+            return {"result": {"neighbor": {"neighbor_pane_id": "p8"}}}
+        if args[:2] == ("pane", "resize"):
+            self.screen = self.wide if args[args.index("--pane") + 1] == "p9" else self.narrow
+        if args[:2] in (("pane", "layout"), ("pane", "resize")):
+            ratio = 0.5 if self.screen == self.narrow else 0.6
+            return {"result": {"layout": {"zoomed": False, "splits": [{"id": 1, "ratio": ratio}]}}}
+        return result
+
+
 class AgyPolicyTest(unittest.TestCase):
     def check_prompt(self, command, action):
-        pane = FakeHerdr(PROMPT.format(command=command))
+        pane = ReflowPane(PROMPT, command)
         audit = Path(_paths.tmpdir()) / "audit.jsonl"
         result = approvals.handle(policy.load(), "builder", "agy", "i7-codex-builder",
                                   CTX, CWD, pane, str(audit))
@@ -37,11 +55,11 @@ class AgyPolicyTest(unittest.TestCase):
 
     def test_wrapped_entry_approved_once(self):
         keys, _ = self.check_prompt(COMMAND, "approved")
-        self.assertIn(keys, [[("p9", "1")], [("p9", "enter")]])
+        self.assertEqual(keys, [("p9", "1")])
 
     def test_policy_denial_cancels(self):
         keys, _ = self.check_prompt("git push origin agent", "rejected")
-        self.assertIn(keys, [[("p9", "4")], [("p9", "esc")]])
+        self.assertEqual(keys, [("p9", "esc")])
 
     def test_escalation_includes_context_without_keys(self):
         keys, result = self.check_prompt("sudo ls", "escalate")

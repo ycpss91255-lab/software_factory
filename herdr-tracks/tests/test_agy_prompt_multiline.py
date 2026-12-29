@@ -4,8 +4,8 @@ from pathlib import Path
 import _paths
 import approvals
 import policy
-from test_agy_prompt import PROMPT
-from test_approvals import CTX, CWD, FakeHerdr
+from test_agy_prompt import PROMPT, ReflowPane
+from test_approvals import CTX, CWD
 
 WS, BOX = CTX["ws"], CTX["box"]
 OPEN_PR = (f"python3 -I {WS}/.herdr-tracks/app/use/open_pr.py --config\n"
@@ -15,12 +15,12 @@ OPEN_PR = (f"python3 -I {WS}/.herdr-tracks/app/use/open_pr.py --config\n"
 
 class AgyMultilineEntryTest(unittest.TestCase):
     def test_open_pr_wrapped_over_three_lines_is_approved_once(self):
-        pane = FakeHerdr(PROMPT.format(command=OPEN_PR))
+        pane = ReflowPane(PROMPT, OPEN_PR)
         audit = Path(_paths.tmpdir()) / "audit.jsonl"
         result = approvals.handle(policy.load(), "builder", "agy", "i7-codex-builder",
                                   CTX, CWD, pane, str(audit))
         self.assertEqual(result["action"], "approved")
-        self.assertIn(pane.keys(), [[("p9", "1")], [("p9", "enter")]])
+        self.assertEqual(pane.keys(), [("p9", "1")])
         self.assertEqual(len(audit.read_text().splitlines()), 1)
 
 
