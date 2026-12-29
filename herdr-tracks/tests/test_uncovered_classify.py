@@ -81,6 +81,17 @@ class FindConditionTest(Base):
                 result = self.cls(cmd, "builder", self.wt)
                 self.assertEqual((result["verdict"], result["rule"]), ("deny", "outside_read"))
 
+    def test_find_numeric_value_before_redirection_is_kept(self):
+        for args in (
+            f"-maxdepth 1 > {self.box}/o",
+            f"-name 2 > {self.box}/o",
+            f"-maxdepth 1 -name x > {self.box}/o",
+            f"-maxdepth 1 2> {self.box}/err",
+        ):
+            with self.subTest(args=args):
+                result = self.cls(f"find . {args}", "builder", self.wt)
+                self.assertEqual((result["verdict"], result["rule"]), ("auto", "local"))
+
     def test_find_condition_name_as_value_is_not_a_condition(self):
         for args in (
             "-iname -newer -newer {ref}",
