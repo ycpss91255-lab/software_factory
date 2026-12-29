@@ -6,6 +6,8 @@ import sys
 import unittest
 
 import _paths
+import test_preflight as fixtures
+import preflight
 import test_suite_integration as suite
 
 
@@ -100,3 +102,28 @@ class RemoteSuite(unittest.TestCase):
                 self.assertEqual(rows[0]["state"], "error")
                 self.assertFalse(any(row["state"] in ("success", "failure") for row in rows))
                 self.assertRegex(result.stderr.lower(), reason)
+
+
+class RemotePreflight(unittest.TestCase):
+    def failures(self, config):
+        local = fixtures.fake_run()
+
+        def run(cmd, *args, **kwargs):
+            if cmd[0] == "ssh":
+                return 127, "", "mount: command not found"
+            return local(cmd, *args, **kwargs)
+
+        rows = preflight.collect(dict(fixtures.CFG, remote_test=config), run=run, scan_root=_paths.tmpdir(),
+                                 settings_files=fixtures.SETTINGS, which=lambda cli: "/bin/" + cli)
+        return "\n".join(" ".join(map(str, row[1:])) for row in rows if not row[0])
+
+    def test_remote_settings(self):
+        for key in REMOTE:
+            with self.subTest(missing=key):
+                invalid = REMOTE.copy()
+                del invalid[key]
+                self.assertIn(key, self.failures(invalid))
+        for key in ("max_parallel", "tmpfs_mb", "memory_mb"):
+            for value in (0, -1, True, "bad"):
+                with self.subTest(key=key, value=value):
+                    self.assertIn(key, self.failures(dict(REMOTE, **{key: value})))
