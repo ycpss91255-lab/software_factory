@@ -19,6 +19,15 @@ def fix(issue, value="none"):
 
 
 class FinalReturnTest(unittest.TestCase):
+    def test_final_object_dispatches_only_actionable_issue(self):
+        items = [fix("  ", "scope"), fix("補上空值檢查")]
+        result, prompts = self.drive(items, ["defect", "defect"])
+        self.assertEqual(len(prompts), 1)
+        case = decisions.NeedsDecisionTest()
+        code = case.run_lead(decisions.FIRST, resolved=decisions.TWO, finals=[result])
+        self.assertEqual(code, 0)
+        self.assertEqual(case.fixes("補上空值檢查"), 1)
+
     def drive(self, fixes, reasons, rewritten_reasons=None, restart=False, unwritten=False):
         box = Path(_paths.tmpdir())
         task, schema = box / "task.md", box / "schema.json"
