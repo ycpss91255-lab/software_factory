@@ -154,6 +154,11 @@ class FirstDispatch(unittest.TestCase):
         self.in_src("push", "-q", "origin", f"agent:refs/heads/{self.branch}")
         self.rejected_everywhere()
 
+    def test_remote_branch_that_was_never_fetched_is_rejected(self):
+        self.in_src("push", "-q", "origin", f"agent:refs/heads/{self.branch}")
+        self.in_src("update-ref", "-d", f"refs/remotes/origin/{self.branch}")
+        self.rejected_everywhere()
+
     def test_worktree_of_someone_else_is_not_cleaned_up(self):
         self.in_src("worktree", "add", "-q", "-b", self.branch, str(self.ws / "worktree/7/demo"))
         self.prs = [pr(2824, "CLOSED", self.branch)]
