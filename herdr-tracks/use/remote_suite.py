@@ -25,21 +25,51 @@ REQUIRED_TOOLS = ("sh", "unshare", "mount", "tar", "timeout", "python3", "git", 
 RUN_PREFIX = "ht-remote-"
 SAFE_ENV_KEYS = {"HOME", "PATH", "LANG", "USER", "TZ", "SYSTEMROOT", "TEMP", "TMP", "SSH_AUTH_SOCK"}
 
-STALE_CLEANUP_PY = (
-    "import os, sys, time\n"
-    "base, prefix, age = sys.argv[1], sys.argv[2], float(sys.argv[3])\n"
-    "if not os.path.isdir(base):\n"
-    "    sys.exit(0)\n"
-    "cutoff = time.time() - age\n"
-    "for entry in os.scandir(base):\n"
-    "    if not entry.name.startswith(prefix) or not entry.is_dir(follow_symlinks=False):\n"
-    "        continue\n"
-    "    try:\n"
-    "        if entry.stat(follow_symlinks=False).st_mtime < cutoff:\n"
-    "            os.rmdir(entry.path)\n"
-    "    except OSError:\n"
-    "        pass\n"
-)
+STALE_CLEANUP_PY = r"""
+import os, sys, time
+base, prefix, age = sys.argv[1], sys.argv[2], float(sys.argv[3])
+if not os.path.isdir(base):
+    sys.exit(0)
+cutoff = time.time() - age
+candidates = {}
+for entry in os.scandir(base):
+    if not entry.name.startswith(prefix) or not entry.is_dir(follow_symlinks=False):
+        continue
+    try:
+        info = entry.stat(follow_symlinks=False)
+        if info.st_uid == os.getuid() and info.st_mtime < cutoff:
+            candidates[os.fsencode(entry.path)] = info
+    except OSError:
+        continue
+if not candidates:
+    sys.exit(0)
+try:
+    os.stat("/proc/self/cmdline")
+    for proc in os.scandir("/proc"):
+        if not proc.name.isdigit():
+            continue
+        try:
+            if proc.stat().st_uid != os.getuid():
+                continue
+            with open(proc.path + "/cmdline", "rb") as stream:
+                cmd = stream.read()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        for path in list(candidates):
+            if path in cmd:
+                del candidates[path]
+        if not candidates:
+            sys.exit(0)
+except OSError:
+    sys.exit(0)
+for path, info in candidates.items():
+    try:
+        current = os.stat(path, follow_symlinks=False)
+        if os.path.samestat(info, current) and current.st_mtime < cutoff:
+            os.rmdir(path)
+    except OSError:
+        pass
+"""
 
 INNER_USER_SCRIPT = r"""
 mem_kb=$1
