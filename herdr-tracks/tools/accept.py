@@ -282,14 +282,17 @@ def narrow(repo, red, commands, runner):
 
 def commit_hints(repo, sha, message):
     for command in replay_commands(message):
-        _, (where, _, argv) = command
+        line, (where, env, argv) = command
         found = discover_options(argv)
         if not found or "k" not in found[0]:
             continue
+        opts, keep = found
         runs, changed, _ = narrow(repo, sha, [command], None)
         if not changed:
+            discovery = [*argv[:5], *keep, "-p", opts.get("pattern", "test*.py")]
+            runs, changed, _ = narrow(repo, sha, [(line, (where, env, discovery))], None)
+        if not changed:
             continue
-        opts, _ = found
         start = os.path.normpath(os.path.join(where, opts["start"]))
         top = os.path.join(where, opts["top"]) if "top" in opts else start
         files = git_in(repo, "ls-tree", "-r", "--name-only", "-z", sha, "--", start)
