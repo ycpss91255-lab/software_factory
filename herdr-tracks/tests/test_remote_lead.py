@@ -107,3 +107,12 @@ class RemoteLead(unittest.TestCase):
                 self.assertFalse(any("review-spec-r2" in n for n in called(s)))
                 self.assertTrue(any(item[0] == "label" for item in log), log)
                 self.assertRegex(s.io.posted[-1], "清除|殘留" if mode == "residue" else "連線|中斷")
+
+    def test_recovery_continues_same_round(self):
+        for mode in ("offline", "busy"):
+            with self.subTest(mode=mode):
+                s, attempts, outputs, _ = self.exercise(mode, "0")
+                self.assertEqual(sum("builder" in n for n in called(s)), 1, outputs)
+                self.assertEqual(len(attempts), 2)
+                self.assertEqual(called(s)[-1], "i7-claude-review-final")
+                self.assertEqual(s.io.fix_rounds(), 0)
