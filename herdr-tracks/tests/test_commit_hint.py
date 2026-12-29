@@ -298,3 +298,18 @@ class Taxes(Prices):
         self.check_forms(("-s tests -t.", "-s tests -t=.", "-s tests --top-level-directory=.",
                           "-s tests --top .", "-s tests -vt ."),
                          module="tests.test_old", exact="tests.test_old.Prices.test_total")
+
+    def test_changed_mixin_method_is_named_by_the_class_that_runs_it(self):
+        self.source = """import unittest
+
+class Checks:
+    def test_total(self):
+        self.assertEqual(2, 2)
+
+class Prices(Checks, unittest.TestCase):
+    def test_old(self):
+        self.assertEqual(1, 1)
+"""
+        self.case.write_text(self.source, encoding="utf-8")
+        self.git(self.wt, "commit", "-qam", "mixin")
+        self.check_forms(("-s tests -p test_old.py",))
