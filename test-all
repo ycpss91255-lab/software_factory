@@ -1,27 +1,468 @@
 #!/usr/bin/env python3
+import argparse
+import importlib
+import json
+import math
+import os
 import re
+import shutil
+import signal
+import stat
 import subprocess
 import sys
+import tempfile
+import time
+import unittest
+from dataclasses import dataclass
 from pathlib import Path
 
+SUITES = ("herdr-tracks/tests", "worktree-tools/tests")
+VALID_TEST_FILE = re.compile(r"^test[_a-zA-Z0-9]*\.py$")
+SPLIT_THRESHOLD = 20
+CHUNK_SIZE = 10
+POLL_INTERVAL = 0.02
 
-total = 0
-failed = False
-for suite in ("herdr-tracks/tests", "worktree-tools/tests"):
-    print(suite, flush=True)
-    result = subprocess.run(
-        [sys.executable, "-I", "-m", "unittest", "discover", "-s", suite, "-q"],
-        cwd=Path(__file__).resolve().parent,
-        stderr=subprocess.PIPE,
-        text=True,
-        errors="replace",
+
+@dataclass
+class Unit:
+    suite: str
+    label: str
+    file_rel: str
+    test_ids: list[str] | None
+    expected: int
+    file_total: int
+
+
+@dataclass
+class ActiveJob:
+    unit: Unit
+    proc: subprocess.Popen
+    started: float
+    worker_tmp: Path
+    log_path: Path
+    report_path: Path
+
+
+def positive_int(value):
+    parsed = int(value)
+    if parsed < 1:
+        raise argparse.ArgumentTypeError("must be >= 1")
+    return parsed
+
+
+def positive_float(value):
+    parsed = float(value)
+    if parsed <= 0 or math.isnan(parsed) or math.isinf(parsed):
+        raise argparse.ArgumentTypeError("must be > 0")
+    return parsed
+
+
+def available_memory_bytes():
+    meminfo = Path("/proc/meminfo")
+    if meminfo.is_file():
+        text = meminfo.read_text(encoding="utf-8", errors="replace")
+        for key in ("MemAvailable", "MemFree"):
+            match = re.search(rf"^{key}:\s+(\d+)\s+kB", text, re.M)
+            if match:
+                return int(match.group(1)) * 1024
+    try:
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (AttributeError, OSError, ValueError):
+        return None
+
+
+def default_jobs():
+    cpus = os.cpu_count() or 1
+    cpu_limit = cpus if cpus <= 4 else max(4, cpus - 4)
+    mem_bytes = available_memory_bytes()
+    if mem_bytes is None:
+        return max(1, cpu_limit)
+    by_mem = max(1, mem_bytes // (512 * 1024 * 1024))
+    return max(1, min(cpu_limit, by_mem))
+
+
+def remove_tree(path):
+    if not path.exists():
+        return
+
+    def on_error(func, target, _exc):
+        try:
+            parent = os.path.dirname(target)
+            if parent:
+                os.chmod(parent, stat.S_IRWXU)
+            os.chmod(target, stat.S_IRWXU)
+            func(target)
+        except OSError:
+            pass
+
+    shutil.rmtree(path, onexc=on_error)
+
+
+def kill_process_group(proc):
+    if proc.poll() is not None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    except OSError:
+        proc.terminate()
+    try:
+        proc.wait(timeout=0.5)
+        return
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except OSError:
+        proc.kill()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def write_json_atomic(path, payload):
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def find_test_files(suite_dir):
+    found = []
+
+    def walk(directory, prefix):
+        for entry in sorted(directory.iterdir()):
+            if entry.is_file() and VALID_TEST_FILE.match(entry.name):
+                mod_name = f"{prefix}.{entry.stem}" if prefix else entry.stem
+                found.append((entry.relative_to(suite_dir).as_posix(), mod_name))
+            elif entry.is_dir() and entry.name != "__pycache__" and entry.name.isidentifier():
+                if (entry / "__init__.py").is_file():
+                    sub_prefix = f"{prefix}.{entry.name}" if prefix else entry.name
+                    walk(entry, sub_prefix)
+
+    walk(suite_dir, "")
+    return found
+
+
+def flatten_suite(suite):
+    cases = []
+
+    def walk(item):
+        if isinstance(item, unittest.TestSuite):
+            for child in item:
+                walk(child)
+        else:
+            cases.append(item)
+
+    walk(suite)
+    return cases
+
+
+def collect_suite_main(root, suite_rel, report_path):
+    suite_dir = (root / suite_rel).resolve()
+    sys.path.insert(0, str(suite_dir))
+    loader = unittest.TestLoader()
+    files_info = []
+    empty_files = []
+    for file_rel, mod_name in find_test_files(suite_dir):
+        try:
+            module = importlib.import_module(mod_name)
+            loaded = loader.loadTestsFromModule(module, pattern="test*.py")
+        except BaseException:
+            files_info.append({
+                "file": file_rel,
+                "tests": [],
+                "expected": 1,
+                "splittable": False,
+            })
+            continue
+        cases = flatten_suite(loaded)
+        if not cases:
+            empty_files.append(file_rel)
+            continue
+        ids = [case.id() for case in cases]
+        has_failed = any(case.__class__.__name__ == "_FailedTest" for case in cases)
+        own_ids = all(tid.startswith(mod_name + ".") for tid in ids)
+        unique_ids = len(set(ids)) == len(ids)
+        splittable = (not hasattr(module, "load_tests")) and (not has_failed) and own_ids and unique_ids
+        files_info.append({
+            "file": file_rel,
+            "tests": ids,
+            "expected": len(ids),
+            "splittable": splittable,
+        })
+    write_json_atomic(Path(report_path), {"files": files_info, "empty": empty_files})
+    return 0
+
+
+def worker_main(root, suite_rel, file_rel, task_path, report_path):
+    suite_dir = (root / suite_rel).resolve()
+    sys.path.insert(0, str(suite_dir))
+    loader = unittest.TestLoader()
+    if task_path:
+        test_ids = json.loads(Path(task_path).read_text(encoding="utf-8"))
+        suite = loader.loadTestsFromNames(test_ids)
+    else:
+        file_path = suite_dir / file_rel
+        suite = loader.discover(
+            start_dir=str(file_path.parent),
+            pattern=file_path.name,
+            top_level_dir=str(suite_dir),
+        )
+    result = unittest.TextTestRunner(stream=sys.stderr, verbosity=0).run(suite)
+    failed_tests = [case.id() for case, _ in result.errors]
+    failed_tests.extend(case.id() for case, _ in result.failures)
+    failed_tests.extend(case.id() for case in result.unexpectedSuccesses)
+    write_json_atomic(
+        Path(report_path),
+        {
+            "ran": result.testsRun,
+            "ok": result.wasSuccessful(),
+            "failed_tests": failed_tests,
+        },
     )
-    print(result.stderr, end="")
-    summaries = re.findall(r"^Ran (\d+) tests? in ", result.stderr, re.MULTILINE)
-    count = int(summaries[-1]) if summaries else 0
-    total += count
-    if result.returncode or not count:
-        failed = True
+    return 0 if result.wasSuccessful() else 1
 
-print(f"tests={total}")
-sys.exit(int(failed))
+
+def worker_env(temp_dir):
+    env = os.environ.copy()
+    env.pop("HERDR_TRACKS_CONFIG", None)
+    temp_str = str(temp_dir)
+    env["TMPDIR"] = temp_str
+    env["TEMP"] = temp_str
+    env["TMP"] = temp_str
+    return env
+
+
+def run_collector(script, root, suite_rel, control_dir, timeout):
+    report_path = control_dir / f"collect-{suite_rel.replace('/', '_')}.json"
+    log_path = control_dir / f"collect-{suite_rel.replace('/', '_')}.log"
+    collect_tmp = Path(tempfile.mkdtemp(prefix="test-all-collect-"))
+    cmd = [
+        sys.executable,
+        "-I",
+        str(script),
+        "--collect-suite",
+        suite_rel,
+        "--report",
+        str(report_path),
+    ]
+    proc = None
+    try:
+        with open(log_path, "wb") as stream:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=root,
+                env=worker_env(collect_tmp),
+                stdout=stream,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        try:
+            rc = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            kill_process_group(proc)
+            return None, f"TIMEOUT: {suite_rel} (collection timed out after {timeout}s)", log_path
+    finally:
+        if proc is not None and proc.poll() is None:
+            kill_process_group(proc)
+        remove_tree(collect_tmp)
+    if rc != 0 or not report_path.is_file():
+        return None, f"FAIL: {suite_rel} (collection failed with code {rc})", log_path
+    try:
+        data = json.loads(report_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return None, f"FAIL: {suite_rel} (invalid collection report: {exc})", log_path
+    return data, None, log_path
+
+
+def print_log(log_path):
+    if not log_path.is_file():
+        return
+    text = log_path.read_text(encoding="utf-8", errors="replace").strip()
+    if text:
+        print(text, flush=True)
+
+
+def run_all(root, jobs, timeout):
+    script = Path(__file__).resolve()
+    control_dir = Path(tempfile.mkdtemp(prefix="test-all-ctrl-"))
+    failed = False
+    units = []
+    suite_expected = {}
+    suite_ran = {}
+    active = []
+    job_seq = 0
+    try:
+        for suite_rel in SUITES:
+            suite_dir = root / suite_rel
+            if not suite_dir.is_dir():
+                failed = True
+                print(f"MISSING: {suite_rel}", flush=True)
+                continue
+            data, error, log_path = run_collector(script, root, suite_rel, control_dir, timeout)
+            if error:
+                failed = True
+                print(error, flush=True)
+                print_log(log_path)
+                continue
+            for empty_rel in data.get("empty", []):
+                print(f"empty: {suite_rel}/{empty_rel}", flush=True)
+            files_info = data.get("files", [])
+            expected = sum(item["expected"] for item in files_info)
+            suite_expected[suite_rel] = expected
+            suite_ran[suite_rel] = 0
+            if expected == 0:
+                failed = True
+                print(f"FAIL: {suite_rel} (no tests collected)", flush=True)
+                continue
+            for item in files_info:
+                file_rel = item["file"]
+                label = f"{suite_rel}/{file_rel}"
+                file_expected = item["expected"]
+                if item["splittable"] and jobs > 1 and file_expected > SPLIT_THRESHOLD:
+                    parts = max(2, min(jobs, math.ceil(file_expected / CHUNK_SIZE)))
+                    tests = item["tests"]
+                    for part in range(parts):
+                        chunk = tests[part::parts]
+                        if chunk:
+                            units.append(Unit(suite_rel, label, file_rel, chunk, len(chunk), file_expected))
+                else:
+                    units.append(Unit(suite_rel, label, file_rel, None, file_expected, file_expected))
+
+        units.sort(key=lambda u: -u.file_total)
+        pending = list(units)
+
+        while pending or active:
+            while pending and len(active) < jobs:
+                unit = pending.pop(0)
+                job_seq += 1
+                worker_tmp = Path(tempfile.mkdtemp(prefix="test-all-worker-"))
+                report_path = control_dir / f"w{job_seq}.json"
+                log_path = control_dir / f"w{job_seq}.log"
+                cmd = [
+                    sys.executable,
+                    "-I",
+                    str(script),
+                    "--worker-suite",
+                    unit.suite,
+                    "--report",
+                    str(report_path),
+                ]
+                if unit.test_ids is not None:
+                    task_path = control_dir / f"w{job_seq}.task.json"
+                    task_path.write_text(json.dumps(unit.test_ids), encoding="utf-8")
+                    cmd.extend(["--worker-task", str(task_path)])
+                else:
+                    cmd.extend(["--worker-file", unit.file_rel])
+                with open(log_path, "wb") as stream:
+                    proc = subprocess.Popen(
+                        cmd,
+                        cwd=root,
+                        env=worker_env(worker_tmp),
+                        stdout=stream,
+                        stderr=subprocess.STDOUT,
+                        start_new_session=True,
+                    )
+                active.append(ActiveJob(unit, proc, time.monotonic(), worker_tmp, log_path, report_path))
+
+            progressed = False
+            still_active = []
+            now = time.monotonic()
+            for job in active:
+                rc = job.proc.poll()
+                if rc is not None:
+                    progressed = True
+                    remove_tree(job.worker_tmp)
+                    report = None
+                    if job.report_path.is_file():
+                        try:
+                            report = json.loads(job.report_path.read_text(encoding="utf-8"))
+                        except (OSError, json.JSONDecodeError):
+                            report = None
+                    if not isinstance(report, dict) or not isinstance(report.get("ran"), int):
+                        failed = True
+                        print(
+                            f"FAIL: {job.unit.label} (worker exited without test summary, code={rc})",
+                            flush=True,
+                        )
+                        print_log(job.log_path)
+                        continue
+                    ran = report["ran"]
+                    ok = bool(report.get("ok"))
+                    failed_tests = report.get("failed_tests") or []
+                    suite_ran[job.unit.suite] = suite_ran.get(job.unit.suite, 0) + ran
+                    if not ok or rc != 0:
+                        failed = True
+                        names = ", ".join(failed_tests) if failed_tests else "unknown"
+                        print(f"FAIL: {job.unit.label} ({names})", flush=True)
+                        print_log(job.log_path)
+                    if ran != job.unit.expected:
+                        failed = True
+                        print(
+                            f"FAIL: {job.unit.label} (count mismatch: expected {job.unit.expected}, ran {ran})",
+                            flush=True,
+                        )
+                        print_log(job.log_path)
+                elif now - job.started >= timeout:
+                    progressed = True
+                    kill_process_group(job.proc)
+                    remove_tree(job.worker_tmp)
+                    failed = True
+                    print(f"TIMEOUT: {job.unit.label} (timed out after {timeout}s)", flush=True)
+                    print_log(job.log_path)
+                else:
+                    still_active.append(job)
+            active = still_active
+            if not progressed and active:
+                time.sleep(POLL_INTERVAL)
+    finally:
+        for job in active:
+            kill_process_group(job.proc)
+            remove_tree(job.worker_tmp)
+        remove_tree(control_dir)
+
+    total_expected = sum(suite_expected.values())
+    total_ran = sum(suite_ran.values())
+    for suite_rel, expected in suite_expected.items():
+        ran = suite_ran.get(suite_rel, 0)
+        if ran != expected:
+            failed = True
+            print(
+                f"FAIL: {suite_rel} (count mismatch: expected {expected}, ran {ran})",
+                flush=True,
+            )
+    if total_ran != total_expected or total_ran == 0:
+        failed = True
+    print(f"tests={total_ran}", flush=True)
+    return 1 if failed else 0
+
+
+def parse_args(argv):
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("--jobs", "-j", type=positive_int, default=None)
+    parser.add_argument("--timeout", type=positive_float, default=300.0)
+    parser.add_argument("--collect-suite", help=argparse.SUPPRESS)
+    parser.add_argument("--worker-suite", help=argparse.SUPPRESS)
+    parser.add_argument("--worker-file", help=argparse.SUPPRESS)
+    parser.add_argument("--worker-task", help=argparse.SUPPRESS)
+    parser.add_argument("--report", help=argparse.SUPPRESS)
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    root = Path(__file__).resolve().parent
+    if args.collect_suite:
+        return collect_suite_main(root, args.collect_suite, args.report)
+    if args.worker_suite:
+        return worker_main(root, args.worker_suite, args.worker_file, args.worker_task, args.report)
+    jobs = args.jobs if args.jobs is not None else default_jobs()
+    return run_all(root, jobs, args.timeout)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
