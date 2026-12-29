@@ -22,19 +22,22 @@ Run this command?
 
 
 class ReflowPane(FakeHerdr):
-    def __init__(self, prompt, command):
+    def __init__(self, prompt, command, wide_command=None):
         self.narrow = prompt.format(command=command)
-        self.wide = prompt.replace("─" * 202, "─" * 260).format(command=command.replace("\n", " "))
+        self.wide = prompt.replace("─" * 202, "─" * 260).format(
+            command=command.replace("\n", " ") if wide_command is None else wide_command)
+        self.widened = False
         super().__init__(self.narrow)
 
     def __call__(self, *args):
         result = super().__call__(*args)
         if args[:2] == ("pane", "neighbor"):
             return {"result": {"neighbor": {"neighbor_pane_id": "p8"}}}
-        if args[:2] == ("pane", "resize"):
-            self.screen = self.wide if args[args.index("--pane") + 1] == "p9" else self.narrow
+        if args[:2] == ("pane", "resize") and args[args.index("--direction") + 1] in ("left", "right"):
+            self.widened = args[args.index("--pane") + 1] == "p9"
+            self.screen = self.wide if self.widened else self.narrow
         if args[:2] in (("pane", "layout"), ("pane", "resize")):
-            ratio = 0.5 if self.screen == self.narrow else 0.6
+            ratio = 0.6 if self.widened else 0.5
             return {"result": {"layout": {"zoomed": False, "splits": [{"id": 1, "ratio": ratio}]}}}
         return result
 
