@@ -1854,17 +1854,22 @@ class Runner:
         state = round_restart.read_state(self.box, self.n)
         if state.get("local_counts_decision") == key:
             return
+        self.ctx.pop("local_dispatched", None)
         round_restart.update_state(self.box, self.n, local_counts={}, local_events={}, local_counts_decision=key)
 
     def _local_decision(self, category, feedback, source, event):
         limit = self.LOCAL_LIMITS.get(source, 0)
         if not limit or not event:
             return False
+        dispatched = self.ctx.setdefault("local_dispatched", set())
+        if (source, event) in dispatched:
+            return False
         state = round_restart.read_state(self.box, self.n)
         counts = dict(state.get("local_counts") or {})
         events = dict(state.get("local_events") or {})
         seen = list(events.get(source) or [])
         if event in seen:
+            dispatched.add((source, event))
             return True
         used = max(int(counts.get(source, 0)), len(seen))
         if used >= limit:
@@ -1885,6 +1890,7 @@ class Runner:
         if category == "測試前提":
             changes["premise_pending"] = True
         round_restart.update_state(self.box, self.n, **changes)
+        dispatched.add((source, event))
         return True
 
     def local_fix(self, feedback, sync=False):
