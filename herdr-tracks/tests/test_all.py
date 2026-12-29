@@ -112,6 +112,24 @@ class Probe(unittest.TestCase):
         self.assertIn("test_unexpected_success", output)
         self.assertIn("probe-diagnostic", output)
 
+    def test_worker_exit(self):
+        for code in (0, 17):
+            with self.subTest(code=code):
+                self.fixture(self.suites[1], True)
+                (self.suites[0] / "test_probe.py").write_text("""
+import os, sys, time, unittest
+
+class Probe(unittest.TestCase):
+    def test_exit(self):
+        print('early-exit', file=sys.stderr, flush=True)
+        os._exit(CODE)
+""".replace("CODE", str(code)))
+                result = self.run_script()
+                output = result.stdout + result.stderr
+                self.assertNotEqual(result.returncode, 0, output)
+                self.assertIn("test_probe.py", output)
+                self.assertIn("early-exit", output)
+
     def test_total_includes_both_suites(self):
         self.fixture(self.suites[0], True)
         self.fixture(self.suites[1], True, True)
