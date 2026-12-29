@@ -38,6 +38,9 @@ if mode == "case-offline":
 if target not in sys.argv or os.getenv("GH_TOKEN"):
     sys.exit("unexpected target or credential")
 cores = "16"
+if mode == "key-error":
+    print("Identity file", "~/fixture-key", sys.argv[sys.argv.index("-i") + 1], file=sys.stderr)
+    sys.exit(255)
 if mode == "physical":
     if "suite.py" in sys.argv[-1]:
         import shlex
@@ -271,6 +274,12 @@ class RemoteSuite(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("destination 遠端執行目錄 遠端執行目錄 遠端暫存目錄", result.stdout)
             self.assertNotIn(str(base), result.stdout + result.stderr)
+
+    def test_key_path_privacy(self):
+        result, _, _ = self.execute("key-error", direct=True, ssh_key="~/fixture-key")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Identity file 本機金鑰 本機金鑰", result.stderr)
+        self.assertNotIn("fixture-key", result.stdout + result.stderr)
 
     def test_direct_privacy(self):
         for mode, marker in (("0", "Ran 17 tests"), ("7", "Traceback"),
