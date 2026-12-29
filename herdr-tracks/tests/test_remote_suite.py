@@ -127,3 +127,6 @@ class RemotePreflight(unittest.TestCase):
             for value in (0, -1, True, "bad"):
                 with self.subTest(key=key, value=value):
                     self.assertIn(key, self.failures(dict(REMOTE, **{key: value})))
+
+    def test_remote_tools(self):
+        self.assertIn("mount", self.failures(REMOTE.copy()))
