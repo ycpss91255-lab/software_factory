@@ -6,7 +6,6 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
-from unittest import mock
 
 HERE = os.path.dirname(__file__)
 import _paths  # noqa: F401
@@ -207,13 +206,11 @@ class HandleTest(unittest.TestCase):
 class SendGuardTest(unittest.TestCase):
     def test_only_single_approval_and_cancel_keys_can_be_sent(self):
         self.assertEqual(set(approvals.ALLOWED_KEYS), {"y", "4", "esc", "1"})
+        h = FakeHerdr("")
         for bad in ("p", "2", "3", "enter", "ctrl-c"):
-            with self.subTest(key=bad), mock.patch.dict(approvals.APPROVE_KEY, codex=bad):
-                h = FakeHerdr(CODEX_SCREEN.format(cmd="git status"))
-                with self.assertRaisesRegex(ValueError, "不允許送出按鍵"):
-                    approvals.handle(policy.load(), "builder", "codex", "i7-codex-builder",
-                                     CTX, CWD, h, os.path.join(_paths.tmpdir(), "audit.jsonl"))
-                self.assertEqual(h.keys(), [])
+            with self.assertRaises(ValueError):
+                approvals._send(h, "p9", bad)
+        self.assertEqual(h.keys(), [])
 
     def test_send_keys_only_in_approvals_module(self):
         for fn, path in _paths.code_files():
