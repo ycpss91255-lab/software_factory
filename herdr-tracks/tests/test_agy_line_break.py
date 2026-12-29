@@ -32,10 +32,10 @@ class AgyLineBreakTest(unittest.TestCase):
 
     def test_break_remains_after_widening(self):
         for first in ("git status", LONG):
-            self.check_escalates(first + "\nsudo ls", first + "\nsudo ls")
+            self.check_escalates(first + "\n   sudo ls", first + "\n   sudo ls")
 
     def test_only_some_breaks_disappear_after_widening(self):
-        self.check_escalates(LONG + "\nfile.txt\nsudo ls", LONG + " file.txt\nsudo ls")
+        self.check_escalates(LONG + "\nfile.txt\n   sudo ls", LONG + " file.txt\n   sudo ls")
 
 
 if __name__ == "__main__":

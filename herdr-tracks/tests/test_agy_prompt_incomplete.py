@@ -23,7 +23,7 @@ class AgyIncompleteCommandTest(unittest.TestCase):
         for template in (PROMPT, SCREEN):
             for first in ("git status", "git status -- " + "a" * 180):
                 with self.subTest(first_length=len(first), legacy=template == PROMPT):
-                    self.check_escalates_without_keys(template.format(command=first + "\nsudo ls"))
+                    self.check_escalates_without_keys(template.format(command=first + "\n   sudo ls"))
 
     def check_escalates_without_keys(self, screen):
         pane = FakeHerdr(screen)
