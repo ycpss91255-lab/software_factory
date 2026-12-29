@@ -122,3 +122,62 @@ class SyncReviewTest(unittest.TestCase):
                 if stop == "spec" or changed:
                     expected.extend(["review-spec", "review-standards", "tester"])
                 self.assertCountEqual(self.new_head_roles(), expected)
+
+
+class RemoteForge(queue.GitForge):
+    def __init__(self, ws):
+        super().__init__(ws, file_changes=True)
+        self.messages = []
+        self.move_base("first.txt")
+
+    def move_base(self, name):
+        queue.git(self.remote, "switch", "agent")
+        (self.remote / name).write_text("upstream\n")
+        queue.git(self.remote, "add", name)
+        queue.git(self.remote, "commit", "-m", name)
+        self.behind = 1
+
+    def __call__(self, cmd, env=None, stdin=None):
+        if cmd[1:3] == ["issue", "comment"]:
+            self.messages.append(stdin or "")
+        return super().__call__(cmd, env, stdin)
+
+
+class PendingFinalTest(unittest.TestCase):
+    def setUp(self):
+        self.ws = _paths.tmpdir()
+        self.forge = RemoteForge(self.ws)
+        self.specs = []
+
+        def die(event):
+            self.count(event)
+            if event == "final":
+                self.forge.reviewed = None
+                raise KeyboardInterrupt
+
+        with self.assertRaises(KeyboardInterrupt):
+            queue.execute(self.ws, self.forge, die, real_patch_id=True)
+        self.assertEqual(self.forge.events.count("sync"), 1)
+
+    def count(self, event):
+        if event == "spec":
+            self.specs.append(self.forge.head)
+
+    def resume(self):
+        code, result = queue.execute(self.ws, self.forge, self.count, real_patch_id=True)
+        self.assertEqual(len(self.specs), 1, "內容相同卻重派第一段")
+        self.assertEqual(code, 0, result)
+        self.assertTrue(self.forge.merged)
+        self.assertEqual(self.forge.dispatched[-1], (self.forge.head, self.forge.head))
+        return json.loads(Path(self.ws, ".box/lead-7.state.json").read_text())["rounds"]
+
+    def notes(self, kind, rnd):
+        return sum(f"<!-- herdr-tracks:review-{kind}:{rnd} " in body for body in self.forge.messages)
+
+    def test_interrupted_final_resumes_same_round_without_repeating(self):
+        rounds = self.resume()
+        self.assertEqual(sorted(rounds), ["1", "2"])
+        self.assertEqual(rounds["2"].get("reused_from"), 1)
+        self.assertEqual(self.notes("reuse", 2), 1)
+        self.assertLessEqual(self.notes("round", 2), 1)
+        self.assertEqual(len(self.forge.dispatched), 1)
