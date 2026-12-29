@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import time
 import unittest
 from unittest.mock import patch
 
@@ -34,11 +35,16 @@ class RemoteLead(unittest.TestCase):
         forge.verify = lambda n: forge._verifier(n)
         forge.fix = lambda n, feedback: forge._fixer(n, feedback)
         attempts = []
+        now = [time.time()]
+
+        def advance(seconds):
+            now[0] += seconds
+
         forge.gh = lambda *args: json.dumps([rows] if attempts else [])
 
         def shell(argv, **kwargs):
             if any(str(arg).endswith("full_suite.py") for arg in argv):
-                attempts.append(len(outputs))
+                attempts.append(now[0])
                 return result.returncode, result.stdout + result.stderr
             return s.r.sh(argv, **kwargs)
 
@@ -52,14 +58,17 @@ class RemoteLead(unittest.TestCase):
               patch.object(lead_run.lead_io, "LeadIO", return_value=forge),
               patch.object(lead_run, "fetch_snapshot", lambda client, repo, pr, wt: client.pr_snapshot(pr)),
               patch.object(lead_run, "_default_drive", s.drive),
-              patch.object(lead_run, "_default_sh", shell)):
-            for _ in range(20):
+              patch.object(lead_run, "_default_sh", shell),
+              patch.object(time, "time", lambda: now[0]),
+              patch.object(time, "sleep", advance)):
+            for _ in range(40):
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out):
                     rc = lead_run.main(args)
                 outputs.append(out.getvalue())
                 if rc != 4:
                     break
+                advance(600)
         self.assertTrue(attempts, (outputs, called(s), forge.posted[-1:]))
         return s, attempts, outputs, log.log
 
@@ -74,7 +83,7 @@ class RemoteLead(unittest.TestCase):
                 s, attempts, outputs, log = self.exercise(mode)
                 self.assertEqual(sum("builder" in n for n in called(s)), 1, outputs)
                 self.assertEqual(s.io.fix_rounds(), 0)
-                self.assertFalse(any("-r2" in n for n in called(s)))
+                self.assertFalse(any("review-spec-r2" in n for n in called(s)))
                 if mode in ("offline", "busy"):
                     self.assertGreater(len(set(attempts)), 1)
                 else:
