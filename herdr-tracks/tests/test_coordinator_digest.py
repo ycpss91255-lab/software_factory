@@ -735,6 +735,7 @@ class Digest(unittest.TestCase):
             raise lead_io.MergeConflictError(12, "agent", "文件衝突")
 
         source.verify = conflict
+        source.merge_base_command = lambda issue: "python3 -I merge_base.py --worktree <worktree>"
         lead.run_issue(7, source, max_failures=2)
         self.deliver(source)
         self.prepare({"kind": "approve"})
