@@ -13,6 +13,22 @@ import coordinator
 import test_final_gate_queue as gate
 
 
+class Aligned:
+    def __init__(self, channel, barrier):
+        self.channel = channel
+        self.barrier = barrier
+        self.recv = channel.recv
+
+    def __reduce__(self):
+        return Aligned, (self.channel, self.barrier)
+
+    def send(self, event):
+        self.channel.send(event)
+        if self.barrier:
+            self.barrier.wait(15)
+            self.barrier = None
+
+
 class FinalFIFO(unittest.TestCase):
     setUp = gate.QueueTest.setUp
     start = gate.QueueTest.start
@@ -110,6 +126,36 @@ class FinalFIFO(unittest.TestCase):
         owner = self.hold()
         queue = {n: self.enqueue(n, ws) for n, ws in ((83, _paths.tmpdir()), (81, None), (82, _paths.tmpdir()))}
         self.check_order(owner, queue)
+
+    def test_simultaneous_arrivals_get_distinct_positions(self):
+        owner = self.hold()
+        issues = (46, 43, 48, 44, 47, 45)
+        barrier = self.context.Barrier(len(issues))
+        queue = {}
+        for n in issues:
+            channel, child = self.context.Pipe()
+            proc = self.context.Process(target=gate.worker, args=(
+                self.ws, n, Aligned(child, barrier), "pass", self.merged, self.ws))
+            proc.start()
+            child.close()
+            self.addCleanup(channel.close)
+            self.addCleanup(proc.join, 5)
+            self.addCleanup(proc.kill)
+            queue[channel] = n
+        for channel in queue:
+            self.assertEqual(self.receive(channel), "spec")
+        self.assertFalse(wait(queue, timeout=0.6), "名額仍被占用就已派工")
+        report = self.status(90, *issues)
+        self.finish(owner)
+        order = []
+        while queue:
+            ready = wait(queue, timeout=15)
+            self.assertTrue(ready, f"等待逾時，已派工 {order}")
+            self.assertEqual(self.receive(ready[0]), "final")
+            order.append(queue.pop(ready[0]))
+            self.finish(ready[0])
+        for rank, n in enumerate(order, 1):
+            self.assertRegex(report, rf"(?m)^(?=.*#{n}\b).*(?<!\d){rank}(?!\d)")
 
     def test_same_head_keeps_position(self):
         owner = self.hold()
