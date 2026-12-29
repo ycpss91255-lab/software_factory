@@ -1705,6 +1705,7 @@ class Runner:
         rc, out = self.sh(argv, timeout=120)
         if rc != 0:
             raise DriveFailed(f"建立 worktree 失敗：{out[:300]}")
+        round_restart.update_state(self.box, self.n, created_branch=self.branch)
 
     def _resolve_red(self, files):
         cycle = self.ctx.get("writer_cycle", 1)
@@ -4009,7 +4010,9 @@ def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reas
                 if starting:
                     io.require_delivery = True
                     try:
-                        err = startup_records(io, a, resolved, lint_since, skip_reason)
+                        err = None if a.abandon is not None else io.first_dispatch_error(a.ws, a.issue)
+                        if not err:
+                            err = startup_records(io, a, resolved, lint_since, skip_reason)
                         if not err and hasattr(io, "_pending_comments") and any(io._pending_comments(a.issue)):
                             io.flush()
                     except lead_io.TemporaryGhError as exc:

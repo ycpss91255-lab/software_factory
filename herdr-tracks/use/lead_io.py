@@ -5,6 +5,7 @@ import uuid
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 from datetime import datetime
@@ -21,6 +22,8 @@ import handoff  # noqa: E402
 import herdr_drive  # noqa: E402
 import report  # noqa: E402
 import resources  # noqa: E402
+import round_restart  # noqa: E402
+import target  # noqa: E402
 
 LEAD_DECIDES = ("approve", "reject", "return", "merge")
 LABEL_COLOR = "d93f0b"
@@ -797,13 +800,40 @@ class LeadIO:
     def ignored_on_branch(self, issue):
         return {p.get("number") for p in self._branch_prs(issue)} & set(self.ignore_prs)
 
+    def first_dispatch_error(self, ws, issue):
+        src = target.path(ws)
+        if not os.path.exists(os.path.join(src, ".git")):
+            return
+        if round_restart.read_state(self.box, issue).get("created_branch") == self.branch:
+            return
+        for comment in self.issue_comments(issue, fresh=True):
+            block = handoff.parse(comment)
+            if block and not handoff.validate(block) and block.get("issue") == issue:
+                return
+        prs = self._branch_prs(None)
+        hint = f"分支 {self.branch} 已被使用，請更換 --slug"
+        if prs:
+            return hint + "（PR " + "、".join(f"#{p['number']}" for p in prs) + "）"
+        ref = f"refs/heads/{self.branch}"
+        for args, missing in ((["show-ref", "--verify", "--quiet", ref], 1),
+                              (["ls-remote", "--exit-code", "--heads", "origin", ref], 2)):
+            try:
+                result = subprocess.run(["git", *args], cwd=src, capture_output=True, timeout=30,
+                                        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+            except (OSError, subprocess.TimeoutExpired):
+                return f"無法檢查分支 {self.branch}（git {args[0]}）"
+            if result.returncode == 0:
+                return hint
+            if result.returncode != missing:
+                return f"無法檢查分支 {self.branch}（git {args[0]} 結束碼 {result.returncode}）"
+
     def _branch_prs(self, issue, cached=False):
         head = ["--head", self.branch] if self.branch else []
         args = ("pr", "list", "-R", self.repo, "--state", "all", "--limit", "100", *head,
                 "--json", "number,state,body,headRefOid,headRefName")
         out = self._cached(*args, fallback=None)[0] if cached else self._gh(*args)[1]
         pat = re.compile(rf"(?:Closes|Fixes|Resolves|Refs)\s+#{issue}\b", re.I)
-        hits = [p for p in _parse_json(out or "[]", "gh pr list") if pat.search(p.get("body") or "")]
+        hits = [p for p in _parse_json(out or "[]", "gh pr list") if issue is None or pat.search(p.get("body") or "")]
         if self.branch:
             hits = [p for p in hits if p.get("headRefName") == self.branch]
         return hits
