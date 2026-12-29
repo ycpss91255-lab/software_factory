@@ -240,6 +240,7 @@ class Probe(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, output)
         self.assertIn("test_probe.py", output)
         self.assertRegex(output.lower(), "timeout|timed out|逾時")
+        self.assertIn("Probe.test_slow", output)
 
     def test_import_stage_failure_names_file(self):
         for statement in ("time.sleep(10)", "os._exit(17)"):
