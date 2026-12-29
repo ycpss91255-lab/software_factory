@@ -37,6 +37,8 @@ ready = root / "ready"
 drop = (root / "drop").exists()
 if (root / "any-owner").exists():
     os.environ["TAR_OPTIONS"] = "--no-same-owner"
+if (root / "denied").exists():
+    Path("/proc/sys/user/max_user_namespaces").write_text("0")
 if (root / "capped").exists():
     resource.setrlimit(resource.RLIMIT_AS, (400 << 20, 400 << 20))
 proc = subprocess.Popen(["sh", "-c", cmd], stdin=subprocess.PIPE if drop else None)
@@ -185,6 +187,15 @@ class RemoteLifecycle(unittest.TestCase):
         result = self.execute("pass", started=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertRegex(result.stderr.lower(), "ulimit|記憶體|memory")
+        states = [row["state"] for row in json.loads((self.root / "statuses.json").read_text())]
+        self.assertEqual(states[0], "error")
+        self.assertFalse({"success", "failure"} & set(states))
+
+    def test_namespace_denied(self):
+        (self.root / "denied").touch()
+        result = self.execute("pass", started=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertRegex(result.stderr.lower(), "unshare|namespace|命名空間")
         states = [row["state"] for row in json.loads((self.root / "statuses.json").read_text())]
         self.assertEqual(states[0], "error")
         self.assertFalse({"success", "failure"} & set(states))
