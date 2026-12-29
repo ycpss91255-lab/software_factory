@@ -428,7 +428,7 @@ def _anonymous_member(member):
 def pack_worktree(worktree):
     root = os.path.abspath(worktree)
     listed = subprocess.run(
-        ["git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        ["git", "-C", root, "ls-files", "-z", "--cached"],
         env=ssh_env(),
         capture_output=True,
         timeout=60,
