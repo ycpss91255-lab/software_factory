@@ -1,0 +1,73 @@
+import contextlib
+import io
+import shlex
+import subprocess
+import unittest
+
+import _paths  # noqa: F401
+import test_commit_roles as roles
+import test_commit_tdd as tdd
+
+
+class CommitHintTest(unittest.TestCase):
+    git = tdd.RealGitTest.git
+    commit = tdd.RealGitTest.commit
+
+    def setUp(self):
+        roles.ExistingTestPermissions.setUp(self)
+        self.source = """import unittest
+
+class Prices(unittest.TestCase):
+    def test_old(self):
+        self.assertEqual(1, 1)
+
+    def test_total(self):
+        self.assertEqual(2, 2)
+"""
+        self.case.write_text(self.source, encoding="utf-8")
+        self.git(self.wt, "commit", "-qam", "prices")
+        self.git(self.wt, "update-ref", "refs/remotes/origin/agent", "HEAD")
+        roles.RoleBase.role_record(self, "test_writer", roles.TW, roles.TW_EMAIL)
+        for key in tdd.IDENT.keys() - {"PATH"}:
+            self.env[key] = roles.TW_EMAIL if key.endswith("EMAIL") else roles.TW
+
+    def submit(self, expected, option):
+        self.case.write_text(self.source.replace("2, 2", f"2, {expected}"), encoding="utf-8")
+        self.git(self.wt, "add", "tests/test_old.py")
+        message = f"""test(prices): red — 計算總價（#303）
+
+指令：
+  python3 -I -m unittest discover -s tests -p test_old.py{option}
+
+失敗輸出摘要：
+  FAIL: test_total (test_old.Prices.test_total)
+  AssertionError: 2 != {expected}
+
+為何因預期原因失敗：
+  總價仍為 2，預期為 {expected}。
+
+對應 seam：Prices
+"""
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc, out = self.commit(message, "red.txt")
+        self.assertEqual(rc, 0, out + err.getvalue())
+        self.assertIn(f"2, {expected}", self.git(self.wt, "show", "HEAD:tests/test_old.py"))
+        return out + err.getvalue()
+
+    def test_suggest_only_changed_method_for_broad_filter(self):
+        for expected, option in [(3, ""), (4, " -k Prices.test_total")]:
+            output = self.submit(expected, option)
+            self.assertNotIn("unittest", output)
+            self.assertNotIn("-k", output)
+        output = self.submit(5, " -k Prices")
+        self.assertIn("python3 ", output)
+        command = output[output.index("python3 "):].splitlines()[0].rstrip("`")
+        argv = shlex.split(command)
+        self.assertIn(argv[:argv.index("unittest") + 1],
+                      [["python3", "-I", "-m", "unittest"], ["python3", "-m", "unittest"]])
+        result = subprocess.run(argv, cwd=self.wt, env=self.env,
+                                capture_output=True, text=True)
+        report = result.stdout + result.stderr
+        self.assertIn("Ran 1 test", report)
+        self.assertIn("FAIL: test_total (test_old.Prices.test_total)", report)
