@@ -100,6 +100,23 @@ class PidsCapacity(test_expand.Env):
                 else:
                     self.assertEqual(plan["ready"], [7])
 
+    def test_expand_requires_400_remaining_pids_per_team(self):
+        self.CAP = 0
+        self.gh = test_expand.FakeGh({7: test_expand.issue(7)})
+        rc, out, err = self.batch("7")
+        self.assertEqual(rc, 0, out + err)
+        for remaining in (399, 400):
+            with self.subTest(remaining=remaining):
+                rc, out, err = self.dry_run(4901 + remaining)
+                self.assertEqual(rc, 0, out + err)
+                plan = self.summary(out)
+                if remaining == 399:
+                    self.assertEqual([(d["issue"], d["reason"]) for d in plan["deferred"]], [(7, "pids")])
+                    self.assertEqual(plan["ready"], [])
+                else:
+                    self.assertEqual(plan["ready"], [7])
+                    self.assertEqual(plan["capacity"]["hosts"][0]["slots"], 1)
+
     def test_expand_reports_host_not_admitted_when_pids_low(self):
         with open(self.cfg, "a", encoding="utf-8") as config:
             config.write("[resources]\nper_job_cores=16\n")
