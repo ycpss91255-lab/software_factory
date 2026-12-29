@@ -7,6 +7,7 @@ from unittest.mock import patch
 import _paths
 import round_restart
 import test_final_gate_queue as queue
+from test_lead_run import finding
 
 
 class PendingReviewTest(unittest.TestCase):
@@ -158,6 +159,30 @@ class SyncReviewTest(unittest.TestCase):
                 self.assertEqual(forge.events.count("builder"), 1, "同一問題第二次退回仍再派 builder")
                 self.assertFalse(forge.merged)
                 self.assertIn("同一問題第二次審查退回", "\n".join(body or "" for body in forge.messages))
+
+    def merge_with_finding(self, behind, **evidence):
+        found = dict(file="a.py", issue="邊界輸入崩潰", fix="補判斷", severity="major", **evidence)
+        factory, drives = queue.chain_drive, []
+
+        def drive_with_finding(*args):
+            drives.append(factory(*args))
+            drives[-1].on("review-spec", queue.ok(finding("spec", [found])))
+            return drives[-1]
+
+        self.sent.clear()
+        self.forge = RecordingForge()
+        self.forge.behind = behind
+        with patch.object(queue, "chain_drive", drive_with_finding):
+            code, result = queue.execute(_paths.tmpdir(), self.forge, patch_id_fn=lambda: "same")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.forge.events.count("sync"), behind)
+        self.assertEqual(sum("review-spec" in name for _, name in self.sent), 1)
+        return next(tasks[-1] for name, tasks in drives[0].tasks.items() if "review-final" in name)
+
+    def test_first_stage_suggestion_reaches_final_after_reuse(self):
+        for behind in (0, 1):
+            with self.subTest(behind=behind):
+                self.assertIn("邊界輸入崩潰", self.merge_with_finding(behind))
 
 
 class RemoteForge(queue.GitForge):
