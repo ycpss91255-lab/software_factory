@@ -39,6 +39,109 @@ class Base(unittest.TestCase):
         return approvals.decide(self.pol, role, {"type": "command", "command": cmd}, self.ctx, cwd or self.wt)[0]
 
 
+class FindConditionTest(Base):
+    def test_find_condition_values_are_not_paths(self):
+        for condition in ("-name VERSION", "-type f"):
+            with self.subTest(condition=condition):
+                result = self.cls(f"find {self.wt} {condition}", "reviewer", self.ws)
+                self.assertEqual(result["verdict"], "auto", result["rule"])
+
+        for args, rule in (
+            (f"{self.outside} -type f", "outside_read"),
+            (f"-name VERSION -newer {self.outside}/ref", "outside_read"),
+            ("-type f -exec echo {} +", "unverifiable"),
+            ("-name VERSION -delete", "unverifiable"),
+        ):
+            with self.subTest(args=args):
+                result = self.cls(f"find {self.wt} {args}", "reviewer", self.wt)
+                self.assertEqual((result["verdict"], result["rule"]), ("deny", rule))
+
+    def test_find_locations_after_leading_options_are_checked(self):
+        for option in ("-H", "-L", "-P"):
+            with self.subTest(option=option, location="readable"):
+                result = self.cls(f"find {option} {self.wt} -name VERSION", "reviewer", self.ws)
+                self.assertEqual((result["verdict"], result["rule"]), ("auto", "local"))
+            with self.subTest(option=option, location="outside"):
+                result = self.cls(f"find {option} {self.outside} -name VERSION", "reviewer", self.wt)
+                self.assertEqual((result["verdict"], result["rule"]), ("deny", "outside_read"))
+
+    def test_find_name_pattern_is_not_expanded_to_worktree_entries(self):
+        result = self.cls("find . -name 'l*'", "reviewer", self.wt)
+        self.assertEqual((result["verdict"], result["rule"]), ("auto", "local"))
+
+    def test_find_name_value_does_not_hide_newer_reference(self):
+        cmd = f"find {self.wt} -name -newer -newer {self.outside}/ref"
+        result = self.cls(cmd, "reviewer", self.wt)
+        self.assertEqual((result["verdict"], result["rule"]), ("deny", "outside_read"))
+
+    def test_find_quoted_redirection_pattern_does_not_hide_newer_reference(self):
+        for pattern in ("<<", "<", ">"):
+            with self.subTest(pattern=pattern):
+                cmd = f"find . -name '{pattern}' -newer {self.outside}/ref"
+                result = self.cls(cmd, "builder", self.wt)
+                self.assertEqual((result["verdict"], result["rule"]), ("deny", "outside_read"))
+
+    def test_find_quoted_redirection_location_does_not_hide_next_location(self):
+        for location in ("'<<'", '"<<"'):
+            with self.subTest(location=location):
+                result = self.cls(f"find . {location} {self.outside} -name x", "builder", self.wt)
+                self.assertEqual((result["verdict"], result["rule"]), ("deny", "outside_read"))
+
+    def test_find_numeric_value_before_redirection_is_kept(self):
+        for args in (
+            f"-maxdepth 1 > {self.box}/o",
+            f"-name 2 > {self.box}/o",
+            f"-maxdepth 1 -name x > {self.box}/o",
+            f"-maxdepth 1 2> {self.box}/err",
+        ):
+            with self.subTest(args=args):
+                result = self.cls(f"find . {args}", "builder", self.wt)
+                self.assertEqual((result["verdict"], result["rule"]), ("auto", "local"))
+
+    def test_find_numeric_debug_value_before_redirection_does_not_hide_location(self):
+        result = self.cls(f"find -D 2 > {self.box}/o {self.outside} -name x", "builder", self.wt)
+        self.assertEqual((result["verdict"], result["rule"]), ("deny", "outside_read"))
+
+    def test_find_condition_name_as_value_is_not_a_condition(self):
+        for args in (
+            "-iname -newer -newer {ref}",
+            "-path -newer -newer {ref}",
+            "-regex -newer -newer {ref}",
+            "-lname -newer -newer {ref}",
+            "-printf -newer -newer {ref}",
+            "-name -samefile -newer {ref}",
+            "-iname -newer -newermm {ref}",
+        ):
+            with self.subTest(args=args):
+                cmd = f"find {self.wt} " + args.format(ref=f"{self.outside}/ref")
+                result = self.cls(cmd, "reviewer", self.wt)
+                self.assertEqual((result["verdict"], result["rule"]), ("deny", "outside_read"))
+        with self.subTest(args="-name -newer -name x"):
+            result = self.cls(f"find {self.wt} -name -newer -name x", "reviewer", self.ws)
+            self.assertEqual((result["verdict"], result["rule"]), ("auto", "local"))
+
+    def test_find_rejects_shell_expansions_after_condition(self):
+        for expansion in ("${X:--delete}", "{-delete,-print}", "$'-delete'"):
+            with self.subTest(expansion=expansion):
+                result = self.cls(f"find {self.wt} -type f {expansion}", "reviewer", self.wt)
+                self.assertEqual((result["verdict"], result["rule"]), ("deny", "unverifiable"))
+
+    def test_find_rejects_variables_without_visible_action(self):
+        for args in ("-type f $X", "-name $X"):
+            with self.subTest(args=args):
+                result = self.cls(f"find {self.wt} {args}", "reviewer", self.wt)
+                self.assertEqual((result["verdict"], result["rule"]), ("deny", "unverifiable"))
+
+    def test_find_reference_file_conditions_are_checked(self):
+        for condition in ("-newer", "-anewer", "-cnewer", "-samefile"):
+            with self.subTest(condition=condition, reference="readable"):
+                result = self.cls(f"find {self.wt} -name VERSION {condition} {self.wt}/ref", "reviewer", self.ws)
+                self.assertEqual((result["verdict"], result["rule"]), ("auto", "local"))
+            with self.subTest(condition=condition, reference="outside"):
+                result = self.cls(f"find {self.wt} -type d {condition} ref", "reviewer", self.ws)
+                self.assertEqual((result["verdict"], result["rule"]), ("deny", "outside_read"))
+
+
 class AutoAllowTest(Base):
     LOCAL = ("chmod +x scripts/run.sh", "find . -name '*.py'", "jq . a.json > {box}/b.json", "chmod -R u+w sub",
              "cd sub && realpath x", "ln a.txt sub/b.txt", "cut -d, -f1 data.csv > {box}/out.csv")
