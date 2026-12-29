@@ -131,11 +131,36 @@ def _join_command(block):
     return cmd, ambiguous
 
 
+def _agy_prompt(lines):
+    clean = [line.strip() for line in lines]
+    for i in reversed(range(len(clean) - 1)):
+        if clean[i] != "Run this command?" or clean[i + 1] != "> 1. Yes, run command":
+            continue
+        prompt = {"type": "command", "agy": True, "command": "", "reason": ""}
+        start = next((j for j in reversed(range(i)) if clean[j] == "Requesting permission for:"), None)
+        if start is None:
+            return prompt
+        header = next((j for j in reversed(range(start)) if clean[j] == "Command"), None)
+        if header is None or not clean[header + 1].startswith("Reason:"):
+            return prompt
+        prompt["reason"] = " ".join(clean[header + 1:start]).removeprefix("Reason:").strip()
+        block = lines[start + 1:i]
+        if not block or not all(line.strip() for line in block) or "4. No, cancel" not in clean[i + 2:]:
+            return prompt
+        command, ambiguous = _join_command(block)
+        if not ambiguous and not _DOLLAR.match(block[0]) and not re.search(r"…|\.\.\.", command):
+            prompt["command"] = command
+        return prompt
+
+
 def parse_prompt(screen):
     text = screen or ""
     lines = text.splitlines()
     if _TRUST_Q.search(text):
         return {"type": "trust"}
+    agy = _agy_prompt(lines)
+    if agy:
+        return agy
     for i, ln in enumerate(lines):
         if _question(lines, i, _CODEX_INPUT_Q):
             return {"type": "terminal_input"}

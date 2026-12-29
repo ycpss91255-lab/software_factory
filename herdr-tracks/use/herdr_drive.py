@@ -345,6 +345,8 @@ def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_
         call(["agent", "send-keys", target, value])
 
     key = CLEAR_INPUT_KEY.get(kind)
+    if kind == "agy" and parse_prompt(read()):
+        return {"waiting": "approval_prompt"}
     if key:
         sleep = sleep or time.sleep
         n = 0
@@ -1150,12 +1152,16 @@ def run():
             scr = redact(screen(a.name))
             emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": scr}, 3)
         if status in ("idle", "done"):
+            scr = screen(a.name) if a.kind == "agy" else None
+            if scr and parse_prompt(scr):
+                emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": redact(scr)}, 3)
             data, err = check_result(submitting_retry=True)
             if data is not None:
                 state["phase"] = "done"
                 json.dump(state, open(state_path, "w"))
                 emit({"status": "ok", "result": data, "cached": False}, 0)
-            scr = screen(a.name)
+            if scr is None:
+                scr = screen(a.name)
             check_hook_review(scr)
             fail_if_turn_not_started(scr)
             if state["fixes"] >= a.max_fixes:

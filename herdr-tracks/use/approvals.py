@@ -44,7 +44,8 @@ from command_approval import classify_command, test_writer_may_edit, test_writer
 import uncovered  # noqa: E402
 
 ALLOWED_KEYS = {"y": "codex 單次批准", "4": "claude 單次批准（Yes, but ask again next time）", "esc": "拒絕"}
-APPROVE_KEY = {"codex": "y", "claude": "4"}
+ALLOWED_KEYS["1"] = "agy 單次批准"
+APPROVE_KEY = {"codex": "y", "claude": "4", "agy": "1"}
 REJECT_KEY = "esc"
 TARGET_MAX = 120
 GROW_STEP = 0.1
@@ -106,6 +107,8 @@ def _quote_head(text):
 
 def classify_prompt(pol, role, prompt, ctx, cwd=None):
     t = prompt.get("type")
+    if prompt.get("agy") and not prompt["command"]:
+        return "escalate", "agy 提示不完整或換行有歧義，請放大 pane 後重讀", "major", "ambiguous"
     if t == "terminal_input":
         return "reject", "禁止送出終端機輸入，請改用 git add <檔案> 或 git commit -m <訊息> 等非互動寫法", "contract", "terminal_input"
     if t == "trust":
@@ -286,6 +289,10 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None, *, exp
     if "result_hash" not in rctx:
         rctx["result_hash"] = uncovered.round_hash(ctx.get("box"), agent)
     verdict, why, cls, rule = classify_prompt(pol, role, prompt, rctx, cwd)
+    if bool(prompt.get("agy")) != (kind == "agy"):
+        verdict, why, cls, rule = "escalate", "提示與 agent 種類不符", "major", "unverifiable"
+    elif kind == "agy" and verdict != "escalate" and _read_screen(herdr, pane) != screen:
+        verdict, why, cls, rule = "escalate", "提示已改變", "major", "unverifiable"
     if expected_screen is not None and ((not resolve and verdict != "approve") or _read_screen(herdr, pane) != screen):
         return {"action": "none", "reason": "未獲准或提示已改變"}
     action = {"approve": "approved", "reject": "rejected", "escalate": "escalate"}[verdict]
@@ -309,7 +316,11 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None, *, exp
     entry = {"ts": now or _now(), "role": role, "type": prompt["type"], "action": action, "verdict": verdict_name,
              "class": cls, "rule": rule, "target": _mask(target), "basis": _mask(why)}
     _log(audit_file, entry)
-    return {"action": action, "type": prompt["type"], "target": entry["target"], "basis": entry["basis"]}
+    result = {"action": action, "type": prompt["type"], "target": entry["target"], "basis": entry["basis"]}
+    if prompt.get("agy") and action == "escalate":
+        result.update(pane=pane, reason=_mask(prompt["reason"], truncate=False), target=_mask(target, truncate=False))
+        result["basis"] = f"{result['basis']}（pane {pane}，{result['reason']}）"
+    return result
 
 
 def reject_superseded(herdr, agent, role=None, audit_file=None, now=None):
