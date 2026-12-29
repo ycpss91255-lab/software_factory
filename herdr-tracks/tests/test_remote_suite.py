@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 import unittest
 
 import _paths
@@ -27,6 +28,13 @@ if "runner" not in sys.argv or os.getenv("GH_TOKEN"):
     sys.exit("unexpected target or credential")
 if mode == "offline":
     print("Connection refused", file=sys.stderr)
+    sys.exit(255)
+if mode == "blocked" and "suite.py" in sys.argv[-1]:
+    import select
+    import time
+    select.select([0], [], [])
+    (root / "sending").touch()
+    time.sleep(8)
     sys.exit(255)
 data = os.read(0, 65536) if "suite.py" in " ".join(sys.argv) else sys.stdin.buffer.read()
 if b"probe_ok=" in data:
@@ -76,6 +84,9 @@ class RemoteSuite(unittest.TestCase):
         git("config", "user.email", "fixture@example.invalid")
         (repo / "suite.py").write_text("print('local-output')\nprint('tests=3')\n")
         git("add", "suite.py")
+        if mode == "blocked":
+            (repo / "payload").write_bytes(bytes(4 << 20))
+            git("add", "payload")
         git("commit", "-qm", "fixture")
         head = git("rev-parse", "HEAD")
         for name, source in (("gh", suite.GH), ("ssh", SSH)):
@@ -92,10 +103,25 @@ class RemoteSuite(unittest.TestCase):
         config.write_text('[forge]\nfull_suite_command = "python3 -I suite.py"\n[remote_test]\n' +
                           "".join(f"{key} = {json.dumps(value)}\n" for key, value in REMOTE.items()))
         env["PATH"] = str(root) + os.pathsep + env["PATH"]
-        result = subprocess.run([sys.executable, "-I", Path(_paths.__file__).resolve().parents[1] /
+        command = [sys.executable, "-I", Path(_paths.__file__).resolve().parents[1] /
                                  "use/full_suite.py", "--worktree", repo, "--config", config,
-                                 "--pr", "12", "--account", "fin-acct", "--head", head],
-                                env=env, capture_output=True, text=True, timeout=20)
+                                 "--pr", "12", "--account", "fin-acct", "--head", head]
+        if mode == "blocked":
+            with subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  text=True) as proc:
+                deadline = time.monotonic() + 10
+                while not (root / "sending").exists():
+                    if proc.poll() is not None or time.monotonic() >= deadline:
+                        proc.kill()
+                        self.fail("SSH 未收到封存檔")
+                    time.sleep(0.02)
+                start = time.monotonic()
+                proc.terminate()
+                out, err = proc.communicate(timeout=15)
+                self.assertLess(time.monotonic() - start, 5, "中斷等待 SSH 自行退出")
+                result = subprocess.CompletedProcess(command, proc.returncode, out, err)
+        else:
+            result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=20)
         self.assertNotIn("local-output", result.stdout)
         return result, json.loads(log.read_text()), head
 
@@ -137,6 +163,11 @@ class RemoteSuite(unittest.TestCase):
         self.assertIn("cleanup denied", result.stderr)
         self.assertEqual(rows[0]["state"], "error")
         self.assertFalse(any(row["state"] in ("success", "failure") for row in rows))
+
+    def test_blocked_upload(self):
+        result, rows, _ = self.execute("blocked")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(rows[0]["state"], "error")
 
     def test_remote_empty(self):
         result, rows, _ = self.execute("empty")
