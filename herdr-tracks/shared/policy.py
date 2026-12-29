@@ -26,6 +26,7 @@ import sys
 import tomllib
 
 ROLES = ("coordinator", "admin", "lead", "supervisor", "builder", "tester", "reviewer", "researcher", "test_writer")
+GO_TEST_ROLES = frozenset({"test_writer", "builder", "tester"})
 TRUST_ROLES = ("init",) + ROLES
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT = os.path.join(HERE, "..", "policy.default.toml")
@@ -316,7 +317,7 @@ def _split(cmd):
 
 
 _PIPEFAIL = re.compile(r"^\s*set\s+-o\s+pipefail[ \t]*(?:;|&&|\n)\s*(?=\S)")
-_TEST_RUN = re.compile(r"^(?:python3?(?:\s+-I)?\s+-m\s+(?:unittest|pytest)|pytest)\b")
+_TEST_RUN = re.compile(r"^(?:python3?(?:\s+-[IB]+)*\s+-m\s+(?:unittest|pytest)|pytest)\b")
 _TEST_FILTER = re.compile(r"^(?:rg|grep|tail)\b")
 
 
@@ -823,6 +824,75 @@ def _repo_command(seg, ctx, cwd):
     return result.returncode == 0 and bool(result.stdout.strip())
 
 
+def _configured_go_command():
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import go_runner
+    try:
+        return go_runner.configured_go_command()
+    except (OSError, ValueError):
+        return None
+
+
+def _go_shell_expansion(body):
+    quote = None
+    chars = iter(body)
+    for ch in chars:
+        if ch == quote:
+            quote = None
+        elif quote == "'":
+            continue
+        elif ch == "\\":
+            next(chars, None)
+        elif ch in "$`":
+            return True
+        elif not quote:
+            if ch in "'\"":
+                quote = ch
+            elif ch in "{}*?[<>":
+                return True
+    return False
+
+
+def _go_test_decision(role, names, body, cwd, worktree):
+    try:
+        raw_toks = shlex.split(body)
+    except ValueError:
+        return None
+    if raw_toks[-1:] == ["2>&1"]:
+        raw_toks = raw_toks[:-1]
+        body = body.rstrip().removesuffix("2>&1")
+    if not raw_toks:
+        return None
+    go_cmd = _configured_go_command()
+    if raw_toks[:2] == ["go", "test"]:
+        args = raw_toks[2:]
+    elif go_cmd and raw_toks[:len(go_cmd)] == go_cmd:
+        args = raw_toks[len(go_cmd):]
+    else:
+        return None
+    if role not in GO_TEST_ROLES:
+        return "deny", f"角色 {role} 不可執行 Go 測試或設定的 Go 包裝指令"
+    if names:
+        return "deny", "Go 測試與包裝指令不得帶環境變數前綴"
+    if _go_shell_expansion(body):
+        return "deny", "Go 測試與包裝指令不得使用 shell 展開，正規表示式請用單引號"
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import go_runner
+    try:
+        packages = go_runner.validate_go_test_args(args)
+    except ValueError as exc:
+        return "deny", str(exc)
+    root = _real(worktree) if worktree else None
+    if not cwd or not root or not _under(_real(cwd), root):
+        return "deny", "Go 測試須在該 issue 的 worktree 內執行"
+    for package in packages:
+        if not _under(_real(os.path.join(cwd, package)), root):
+            return "deny", f"Go 套件超出 worktree：{package}"
+    return "allow", ""
+
+
 def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
     if re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", seg):
         outer_error = "git 指令含控制字元，請移除後再執行"
@@ -917,6 +987,9 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
         scoped = _herdr(pol, role, htoks, ctx)
         if scoped:
             return scoped
+    go_decision = _go_test_decision(role, names, body, ctx.get("go_cwd", cwd), ctx.get("worktree"))
+    if go_decision:
+        return go_decision
     for r in pol["commands"]["allow"]:
         if (r["roles"] is None or role in r["roles"]) and r["rx"].match(body):
             return "allow", ""
@@ -957,8 +1030,15 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
             continue
         v, why = _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error)
         if re.match(r"^cd\s", _assignments(seg)[1]):
+            go_cwd = ctx.get("go_cwd", cwd)
+            target = re.fullmatch(r"""cd\s+(['"]?)([\w./-]+)\1""", seg)
+            chained = v == "allow" and seps[i:i+1] == ["&&"] and all(s == "&&" for s in seps[:i])
+            if chained and go_cwd and target and target[2] != "-":
+                ctx = dict(ctx, go_cwd=os.path.normpath(os.path.join(go_cwd, target[2])))
+            else:
+                ctx = dict(ctx, go_cwd=None)
             cd = re.fullmatch(r"cd\s+(/[\w./-]+)", seg)
-            if v == "allow" and cd and seps[i:i+1] == ["&&"] and all(s == "&&" for s in seps[:i]):
+            if chained and cd:
                 cwd = cd[1]
             else:
                 ctx = dict(ctx, repo_commands_blocked=True)

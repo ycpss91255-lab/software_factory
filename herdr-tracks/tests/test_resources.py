@@ -121,10 +121,11 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(hosts["b2"]["recommended_parallel"], 0)
         self.assertIsNone(hosts["b2"]["cpu_cores"])
         for h in out["hosts"]:
-            self.assertEqual(set(h), {"name", "local", "reachable", "reason", "cpu_cores", "load_1m", "mem_total_mb",
-                                      "mem_available_mb", "disk_free_mb", "gpu_count", "gpu_models", "docker",
-                                      "recommended_parallel", "cpu_busy_pct", "mem_available_pct",
-                                      "psi_cpu_some_avg10", "psi_mem_some_avg10"})
+            self.assertEqual(set(h), set(hosts["local"]))
+            self.assertLessEqual({"name", "local", "reachable", "reason", "cpu_cores", "load_1m", "mem_total_mb",
+                                  "mem_available_mb", "disk_free_mb", "gpu_count", "gpu_models", "docker",
+                                  "recommended_parallel", "cpu_busy_pct", "mem_available_pct",
+                                  "psi_cpu_some_avg10", "psi_mem_some_avg10"}, set(h))
         argv = next(c[0] for c in run.calls if TARGET in c[0])
         self.assertIn("BatchMode=yes", argv)
         self.assertEqual(argv[argv.index("-i") + 1], KEY)

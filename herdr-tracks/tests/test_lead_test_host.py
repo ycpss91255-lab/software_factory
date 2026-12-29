@@ -22,12 +22,14 @@ class HostTest(dispatch.Env):
     def test_assigned_host_reaches_lead_judgment_task(self):
         home = self.tmp + "/home"
         complete_marker(self.tmp + "/p_ws", home=home)
-        Path(self.cfg).write_text(BASE_CFG % 'code_review="codex"\n[coordinator]\nname="coord-main"\n[workspace]\ndefault_branch="agent"\n')
+        screen = ScriptedScreens([FORMAT])
+        screen.repo = f"o/r-{Path(self.tmp).name}"
+        config = BASE_CFG % 'code_review="codex"\n[coordinator]\nname="coord-main"\n[workspace]\ndefault_branch="agent"\n'
+        Path(self.cfg).write_text(config.replace('repo="o/r"', f'repo="{screen.repo}"'))
         calls = self.dispatch_program(test_host="lab-seven")
         command, = [c[-1] for c in calls if c[:2] == ("pane", "run") and "lead_run.py" in c[-1]]
         args = shlex.split(command)
         start = next(i for i, word in enumerate(args) if word.endswith("/lead_run.py"))
-        screen = ScriptedScreens([FORMAT])
         with mock.patch("subprocess.run", side_effect=screen.run) as run, mock.patch("time.sleep"), redirect_stdout(io.StringIO()):
             rc = lead_run.main(args[start + 1:] + ["--no-behavior"], home=home)
         self.assertEqual(rc, 0)
