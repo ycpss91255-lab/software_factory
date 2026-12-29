@@ -13,7 +13,7 @@ DEFAULT_PER_JOB_CORES = 2
 DEFAULT_PER_JOB_MEM_MB = 4096
 DEFAULT_SSH_TIMEOUT = 10
 DEFAULT_INTERVAL = 30
-PIDS_PER_TEAM = 128
+PIDS_PER_TEAM = 400
 MONITOR_DEFAULTS = {"cpu_busy_high": 80, "cpu_busy_recover": 65, "mem_available_low": 15, "mem_available_recover": 25,
                     "psi_cpu_high": 40, "psi_cpu_recover": 30, "psi_mem_high": 10, "psi_mem_recover": 5,
                     "sustain_samples": 3}
