@@ -98,6 +98,36 @@ class WatchTest(unittest.TestCase):
         self.assertIn("#9 需 coordinator 決定", second)
         self.assertNotIn("目前沒有進行中的派工", first)
 
+    def test_redispatch_during_tab_close_is_kept_open_and_watched(self):
+        for done in ((7,), (7, 8)):
+            with self.subTest(done=done):
+                table = running()
+                for n in done:
+                    table.dispatched(n, 0)
+                    table.on_forge(n, {"kind": "done"}, 1)
+                table.save(self.state)
+                herdr = StatefulHerdr(*world())
+                redispatched = []
+
+                def redispatch_on_close(argv):
+                    result = herdr(argv)
+                    if herdr.calls[-1][:2] == ["tab", "close"] and not redispatched:
+                        others = [n for n in done if f"t{n}" != herdr.calls[-1][2]]
+                        redispatched.extend(others or done)
+                        table = coordinator.StatusTable.load(self.state)
+                        table.dispatched(redispatched[0], 100)
+                        table.save(self.state)
+                    return result
+
+                self.herdr = redispatch_on_close
+                self.poll(100, forge=lambda n: None)
+                self.assertEqual(len(redispatched), 1)
+                closed = herdr.closes()
+                self.assertEqual(len(closed), 1, closed)
+                second = self.poll(101, forge=lambda n: {"kind": "needs-coordinator"})
+                self.assertIn(f"#{redispatched[0]} 需 coordinator 決定", second)
+                self.assertEqual(herdr.closes(), closed)
+
     def test_done_retries_residual_on_next_watch(self):
         self.herdr = StatefulHerdr(*world(), never={"t7"})
         self.report = {"kind": "done"}
