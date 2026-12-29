@@ -153,11 +153,12 @@ user_script=$8
 shift 8
 had=1
 if [ ! -d "$base" ]; then
-  had=0
-  mkdir -p "$base" || {
-    printf 'remote_test: mkdir base failed\n' >&2
+  if mkdir "$base" 2>/dev/null; then
+    had=0
+  elif [ ! -d "$base" ]; then
+    printf 'remote_test: cannot create tmp_dir, check that its parent exists and is writable\n' >&2
     exit 125
-  }
+  fi
 fi
 mkdir "$run" || {
   [ "$had" = 1 ] || rmdir "$base" 2>/dev/null || true
@@ -639,7 +640,7 @@ def _run_remote(worktree, command, rcfg, timeout, run_dir):
     mem_kb = rcfg["memory_mb"] * 1024
     remote_cmd = " ".join([
         "sh", "-c", shlex.quote(REMOTE_EXEC_SCRIPT), "_",
-        shlex.quote(rcfg["tmp_dir"]),
+        shlex.quote(os.path.normpath(rcfg["tmp_dir"])),
         shlex.quote(run_dir),
         str(timeout),
         str(rcfg["tmpfs_mb"]),
