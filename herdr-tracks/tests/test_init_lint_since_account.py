@@ -1,10 +1,15 @@
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
 
-import init_items
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "init"))
+try:
+    import init_items
+finally:
+    sys.path.pop(0)
 
 
 class Done:
