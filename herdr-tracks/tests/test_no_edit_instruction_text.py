@@ -126,6 +126,16 @@ class NoEditInstructionTest(unittest.TestCase):
                     self.assertRegex(task, rf"{item}[^。\n]*以\s*PR\s*留言為準")
                 self.assertRegex(task, r"留言(?:齊全|完整|補齊)[^。\n]*完成")
 
+    def test_reviewers_judge_by_comments_when_a_decision_asks_for_description_edits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runner, _, _ = make(tmp)
+            runner.ctx.update(pr=12, round=2, head="a" * 40)
+            tasks = {axis: runner.review_task(axis, 12) for axis in ("spec", "standards", "tester")}
+            tasks["final"] = runner.final_task(2, [], {})
+        for role, task in tasks.items():
+            with self.subTest(role=role):
+                self.assertRegex(task, r"即使[^。\n]*決定[^。\n]*PR\s*描述補齊[^。\n]*以[^。\n]*留言(?:判斷|為準)")
+
     def test_review_tasks_do_not_ask_to_edit(self):
         with tempfile.TemporaryDirectory() as tmp:
             r, _, _ = make(tmp)
