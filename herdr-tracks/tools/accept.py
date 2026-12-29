@@ -183,19 +183,23 @@ def changed_tests(repo, red, path, touched=None, *, include_inherited=False):
             raise ValueError(f"{red} 無法解析 {path}")
         return []
     classes = {}
+    mixins = {"object"}
     for node in tree.body:
         if not isinstance(node, ast.ClassDef):
             continue
         methods = {}
         if include_inherited:
-            for base in node.bases:
+            if all(isinstance(base, ast.Name) and base.id in mixins for base in node.bases):
+                mixins.add(node.name)
+            for base in reversed(node.bases):
                 if isinstance(base, ast.Name):
                     methods.update(classes.get(base.id, {}))
         for item in node.body:
             if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test"):
                 methods[item.name] = item
         classes[node.name] = methods
-    return [f"*.{cls}.{item.name}" for cls, methods in classes.items() for item in methods.values()
+    return [f"*.{cls}.{item.name}" for cls, methods in classes.items() if cls not in mixins
+            for item in methods.values()
             if touched is None or touched & set(range(item.lineno, item.end_lineno + 1))]
 
 
@@ -266,7 +270,7 @@ def narrow(repo, red, commands, runner, *, qualify_module=False):
                 base = os.path.basename(path)
                 if not fnmatch.fnmatchcase(base, opts.get("pattern", "test*.py")):
                     continue
-                names = changed_tests(repo, red, path, touched)
+                names = changed_tests(repo, red, path, touched, include_inherited=qualify_module)
                 if "k" in opts:
                     names = selected_tests(names, path, top, opts["k"])
                 if names:
