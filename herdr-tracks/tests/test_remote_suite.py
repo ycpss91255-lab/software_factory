@@ -169,6 +169,13 @@ class RemoteSuite(unittest.TestCase):
                 self.assertEqual(rows[0]["state"], "error")
                 self.assertFalse(any(row["state"] in ("success", "failure") for row in rows))
 
+    def test_missing_load_tool(self):
+        result, rows, _ = self.execute("no-cut")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertRegex(result.stderr, r"\bcut\b")
+        self.assertEqual(rows[0]["state"], "error")
+        self.assertFalse(any(row["state"] in ("success", "failure") for row in rows))
+
     def test_cleanup_error(self):
         result, rows, _ = self.execute("cleanup")
         self.assertNotIn("remote-output", result.stdout)
@@ -263,6 +270,12 @@ class RemotePreflight(unittest.TestCase):
 
     def test_missing_run_tools(self):
         for tool in ("mkdir", "rmdir", "sleep", "id"):
+            with self.subTest(tool=tool):
+                errors = self.failures(dict(REMOTE, tmp_dir=_paths.tmpdir()), missing=tool)
+                self.assertRegex(errors, rf"\b{tool}\b")
+
+    def test_missing_probe_tools(self):
+        for tool in ("awk", "cut"):
             with self.subTest(tool=tool):
                 errors = self.failures(dict(REMOTE, tmp_dir=_paths.tmpdir()), missing=tool)
                 self.assertRegex(errors, rf"\b{tool}\b")
