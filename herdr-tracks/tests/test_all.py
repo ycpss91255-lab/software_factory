@@ -240,6 +240,17 @@ class Probe(unittest.TestCase):
         self.assertIn("test_probe.py", output)
         self.assertRegex(output.lower(), "timeout|timed out|逾時")
 
+    def test_import_stage_failure_names_file(self):
+        for statement in ("time.sleep(10)", "os._exit(17)"):
+            with self.subTest(statement=statement):
+                self.fixture(self.suites[0], True)
+                self.fixture(self.suites[1], True)
+                (self.suites[0] / "test_probe.py").write_text(f"import os, time\n{statement}\n")
+                result = self.run_script("--timeout", "3")
+                output = result.stdout + result.stderr
+                self.assertNotEqual(result.returncode, 0, output)
+                self.assertIn("test_probe.py", output)
+
     def test_timeout_stops_worker(self):
         self.fixture(self.suites[1], True)
         (self.suites[0] / "test_probe.py").write_text("""
