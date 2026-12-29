@@ -56,7 +56,7 @@ try:
         except (FileNotFoundError, ProcessLookupError):
             continue
         for path in list(candidates):
-            if path in cmd:
+            if b"/" + os.path.basename(path) in cmd:
                 del candidates[path]
         if not candidates:
             sys.exit(0)
@@ -178,7 +178,7 @@ for proc in os.scandir("/proc"):
             continue
         with open(proc.path + "/cmdline", "rb") as stream:
             args = stream.read().split(b"\0")
-        if len(args) > 5 and args[1:5] == parent[1:5] and args[5] != os.fsencode(sys.argv[2]):
+        if len(args) > 5 and args[1:4] == parent[1:4] and args[5] != os.fsencode(sys.argv[2]):
             sys.exit(0)
     except OSError:
         continue
@@ -188,6 +188,7 @@ sys.exit(1)
 fi
 if [ "$had" = 0 ]; then
   exec 6<"$base"
+  base=$(cd -P "$base" && pwd -P) || had=1
 fi
 cleanup() {
   for _ in 1 2 3 4 5; do
