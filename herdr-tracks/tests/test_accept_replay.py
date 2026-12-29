@@ -559,6 +559,8 @@ class ReplayNarrowTest(unittest.TestCase):
         extra = DOUBLE.replace("test_double", "test_zero").replace("double(2), 4", "double(0), 0")
         for filters, selected in (
             ("-k test_add -k test_double", {"test_double"}),
+            ("-ktest_add -ktest_double", {"test_double"}),
+            ("-k test_add -ktest_double", {"test_double"}),
             ("-k '*.CalcTest.test_[ad]*'", {"test_double"}),
             ("-k test_calc.CalcTest.", {"test_double", "test_zero"}),
         ):
