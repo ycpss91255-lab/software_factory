@@ -18,6 +18,10 @@ class RemoteLead(unittest.TestCase):
         head = suites[0][2]
         s = two_stage()
         root = Path(s.tmp)
+        src = str(Path(s.r.ws) / "src")
+        (root / ".claude.json").write_text(json.dumps({
+            "projects": {src: {"hasTrustDialogAccepted": True}}
+        }))
         config = root / "c.toml"
         config.write_text(
             '[roles]\ncoding="codex"\nreview="claude"\nfinal_review="claude"\n'
@@ -63,7 +67,6 @@ class RemoteLead(unittest.TestCase):
         outputs = []
         with (patch.object(lead_run.use_check, "gate", return_value=(0, {"warnings": []})),
               patch.object(lead_run.sandbox, "gate", return_value=(0, {})),
-              patch.object(lead_run, "src_trust_block", return_value=None),
               patch.object(lead_run.team_layout, "subprocess_run", s.fh),
               patch.object(lead_run.lead_io, "LeadIO", return_value=forge),
               patch.object(lead_run, "fetch_snapshot", lambda client, repo, pr, wt: client.pr_snapshot(pr)),
@@ -74,7 +77,7 @@ class RemoteLead(unittest.TestCase):
             for _ in range(40):
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out):
-                    rc = lead_run.main(args)
+                    rc = lead_run.main(args, home=s.tmp)
                 outputs.append(out.getvalue())
                 if resume and rc != 4 and attempts:
                     resume = False
