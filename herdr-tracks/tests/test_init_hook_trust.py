@@ -193,3 +193,18 @@ class HookTrustTest(WsCase):
             with self.subTest(name=name):
                 self.assertEqual(snapshot(self.home), before)
                 self.assertEqual(rc, 3, output)
+
+    def test_preview_of_a_changed_hook_differs_from_a_never_trusted_one(self):
+        install_harness(self.ws)
+        trust_codex_hooks(self.home, self.ws)
+        key, digest = next(iter(codex_hook_records(self.ws).items()))
+        trusted = self.config.read_text()
+        record = f'[hooks.state."{key}"]\ntrusted_hash = "{digest}"\n'
+        self.assertIn(record, trusted)
+        self.config.write_text(trusted.replace(record, ""))
+        added = self.interact("n")
+        self.config.write_text(trusted.replace(digest, "sha256:" + "0" * 64))
+        changed = self.interact("n")
+        self.assertNotEqual(added, changed)
+        self.assertIn(digest, added)
+        self.assertIn(digest, changed)
