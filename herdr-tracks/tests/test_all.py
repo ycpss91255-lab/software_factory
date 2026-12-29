@@ -130,6 +130,15 @@ class Probe(unittest.TestCase):
                 self.assertIn("test_probe.py", output)
                 self.assertIn("early-exit", output)
 
+    def test_empty_file(self):
+        for suite in self.suites:
+            self.fixture(suite, True)
+        (self.suites[0] / "test_empty.py").touch()
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("tests=2", result.stdout.splitlines())
+        self.assertIn("test_empty.py", result.stdout + result.stderr)
+
     def test_total_includes_both_suites(self):
         self.fixture(self.suites[0], True)
         self.fixture(self.suites[1], True, True)
