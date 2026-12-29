@@ -98,7 +98,7 @@ elif mode.startswith("no-") and "command -v" in sys.argv[-1]:
 
 
 class RemoteSuite(unittest.TestCase):
-    def execute(self, mode, account="fixtureacct", **overrides):
+    def execute(self, mode, account="fixtureacct", direct=False, **overrides):
         root = Path(_paths.tmpdir())
         repo = root / "repo"
         repo.mkdir()
@@ -141,6 +141,9 @@ class RemoteSuite(unittest.TestCase):
         command = [sys.executable, "-I", Path(_paths.__file__).resolve().parents[1] /
                                  "use/full_suite.py", "--worktree", repo, "--config", config,
                                  "--pr", "12", "--account", "fin-acct", "--head", head]
+        if direct:
+            command = [sys.executable, "-I", command[2].with_name("remote_suite.py"), "--worktree", repo,
+                       "--config", config, "--", "python3", "-I", "suite.py"]
         if mode == "blocked":
             with subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                   text=True) as proc:
@@ -195,6 +198,20 @@ class RemoteSuite(unittest.TestCase):
                 output = result.stdout + result.stderr + json.dumps(rows)
                 for value in ("fixtureacct", "node.invalid", REMOTE["tmp_dir"]):
                     self.assertNotIn(value, output)
+
+    def test_direct_privacy(self):
+        for mode, marker in (("0", "Ran 17 tests"), ("7", "Traceback"),
+                             ("offline", "Connection refused"), ("residue", "cleanup denied")):
+            with self.subTest(mode=mode):
+                result, _, _ = self.execute("private-" + mode, direct=True)
+                self.assertIn(marker, result.stderr)
+                if mode.isdigit():
+                    self.assertEqual(result.returncode, int(mode))
+                    self.assertIn("destination 遠端測試機", result.stdout)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                for value in ("fixtureacct", "node.invalid", REMOTE["tmp_dir"]):
+                    self.assertNotIn(value, result.stdout + result.stderr)
 
     def test_privacy_keeps_count(self):
         for account in ("test", "tests"):
