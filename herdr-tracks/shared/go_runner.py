@@ -11,7 +11,8 @@ GO_PKG_PART_RX = re.compile(r"[A-Za-z0-9_.+-]+")
 GO_COMMAND_ARG_RX = re.compile(r"[\w./:@%+=,-]+")
 GO_FAIL_RX = re.compile(r"^[ \t]*--- FAIL:[ \t]+(Test\S+?)(?:[ \t]+\([^)\r\n]+\))?[ \t]*$", re.M)
 GO_BUILD_UNDEFINED_RX = re.compile(
-    r"^[ \t]*(?:\./)?([^\s:]+_test\.go):\d+(?::\d+)?:[ \t]+undefined:[ \t]+([A-Za-z_][A-Za-z0-9_.]*)\b",
+    r"^[ \t]*(?:\./)?([^\s:]+_test\.go):\d+(?::\d+)?:[ \t]+undefined:[ \t]+"
+    r"([^\W\d]\w*(?:\.[^\W\d]\w*)*)(?=\s|$)",
     re.M,
 )
 
@@ -104,8 +105,10 @@ def go_failure_names(text):
 def go_build_failures(text):
     if "[build failed]" not in text:
         return []
-    items = (f"{re.sub(r'^(?:\./)+', '', path)}: undefined: {symbol}"
-             for path, symbol in GO_BUILD_UNDEFINED_RX.findall(text))
+    items = []
+    for path, symbol in GO_BUILD_UNDEFINED_RX.findall(text):
+        path = re.sub(r"^(?:\./)+", "", path)
+        items.append(f"{path}: undefined: {symbol}")
     return list(dict.fromkeys(items))
 
 
