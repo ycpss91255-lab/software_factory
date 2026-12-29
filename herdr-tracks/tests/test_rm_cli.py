@@ -57,3 +57,23 @@ class RmCliTest(unittest.TestCase):
                     if result.stdout.strip():
                         output = json.loads(result.stdout)["hookSpecificOutput"]
                         self.assertNotIn(output.get("permissionDecision"), ("ask", "allow"))
+
+    def test_codex_blocks_unresolvable_rm_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "loop").symlink_to("loop", target_is_directory=True)
+            app = root / ".herdr-tracks" / "app"
+            app.parent.mkdir()
+            app.symlink_to(Path(__file__).resolve().parents[1], target_is_directory=True)
+            config = ws_harness.codex_hooks(str(root))
+            codex, = (
+                shlex.split(hook["command"])
+                for group in config["hooks"]["PreToolUse"] if group["matcher"] == "Bash"
+                for hook in group["hooks"] if "gh_explicit_account.py" in hook["command"]
+            )
+            data = {"tool_name": "Bash", "cwd": str(root), "tool_input": {"command": "rm loop/file"}}
+            result = subprocess.run(codex, cwd=root, input=json.dumps(data),
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertTrue(result.stderr.strip())
+            self.assertNotIn('"ask"', result.stdout)
