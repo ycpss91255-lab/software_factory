@@ -56,6 +56,15 @@ class FindConditionTest(Base):
                 result = self.cls(f"find {self.wt} {args}", "reviewer", self.wt)
                 self.assertEqual((result["verdict"], result["rule"]), ("deny", rule))
 
+    def test_find_locations_after_leading_options_are_checked(self):
+        for option in ("-H", "-L", "-P"):
+            with self.subTest(option=option, location="readable"):
+                result = self.cls(f"find {option} {self.wt} -name VERSION", "reviewer", self.ws)
+                self.assertEqual((result["verdict"], result["rule"]), ("auto", "local"))
+            with self.subTest(option=option, location="outside"):
+                result = self.cls(f"find {option} {self.outside} -name VERSION", "reviewer", self.wt)
+                self.assertEqual((result["verdict"], result["rule"]), ("deny", "outside_read"))
+
 
 class AutoAllowTest(Base):
     LOCAL = ("chmod +x scripts/run.sh", "find . -name '*.py'", "jq . a.json > {box}/b.json", "chmod -R u+w sub",
