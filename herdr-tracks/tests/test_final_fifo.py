@@ -1,3 +1,5 @@
+import contextlib
+import io
 import multiprocessing
 from multiprocessing.connection import wait
 import os
@@ -7,6 +9,7 @@ import signal
 import unittest
 
 import _paths
+import coordinator
 import test_final_gate_queue as gate
 
 
@@ -52,6 +55,19 @@ class FinalFIFO(unittest.TestCase):
                 updated = re.sub(pattern, str(survivor.pid).encode(), data)
                 if updated != data:
                     record.write_bytes(updated)
+
+    def status(self, *issues):
+        state = str(Path(self.ws, "status.json"))
+        box = str(Path(self.ws, ".box"))
+        table = coordinator.StatusTable()
+        for n in issues:
+            table.dispatched(n, 100, box=box)
+        table.save(state)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = coordinator.main(["status", "--state", state, "--box", box], now=101)
+        self.assertEqual(code, 0, output.getvalue())
+        return output.getvalue()
 
     def check_order(self, owner, queue):
         first = next(iter(queue.values()))
@@ -123,6 +139,14 @@ class FinalFIFO(unittest.TestCase):
         self.assertEqual(self.receive(earlier), "final")
         self.finish(earlier)
         self.assertEqual(self.receive(returned), "final")
+
+    def test_status_skips_dead_front_with_reused_pid(self):
+        self.hold()
+        front, _ = self.enqueue(64)
+        survivor, _ = self.enqueue(63)
+        self.pause(survivor)
+        self.stop_and_reuse_pid(front, 64, survivor)
+        self.assertRegex(self.status(90, 64, 63), r"(?m)^(?=.*#63\b).*(?<!\d)1(?!\d)")
 
     def test_status_shows_positions_and_active_pr(self):
         import contextlib
