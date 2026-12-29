@@ -57,6 +57,34 @@ class Probe(unittest.TestCase):
         for directory in values:
             self.assertFalse(Path(directory).exists())
 
+    def peak_overlap(self, count, *args):
+        self.fixture(self.suites[1], True)
+        for index in range(count):
+            (self.suites[0] / f"test_slot{index}.py").write_text(f"""
+import time, unittest
+from pathlib import Path
+
+class Probe(unittest.TestCase):
+    def test_slot(self):
+        root = Path(__file__).parent
+        begin = time.monotonic()
+        (root / '{index}.begin').touch()
+        deadline = begin + 3
+        while len(list(root.glob('*.begin'))) < 2 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        time.sleep(0.3)
+        (root / '{index}.span').write_text(f'{{begin}} {{time.monotonic()}}')
+""")
+        result = self.run_script(*args)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"tests={count + 1}", result.stdout.splitlines())
+        spans = [tuple(map(float, p.read_text().split())) for p in self.suites[0].glob("*.span")]
+        self.assertEqual(len(spans), count)
+        return max(sum(begin <= moment < end for begin, end in spans) for moment, _ in spans)
+
+    def test_jobs_limit(self):
+        self.assertEqual(self.peak_overlap(4, "--jobs", "2"), 2)
+
     def test_split_long_file(self):
         self.fixture(self.suites[1], True)
         source = "import os, unittest\nfrom pathlib import Path\n"
