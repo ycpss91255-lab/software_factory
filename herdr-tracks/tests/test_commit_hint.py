@@ -290,3 +290,11 @@ class Taxes(Prices):
         self.git(self.wt, "commit", "-qm", "other")
         self.check_forms(("-s tests -ptest_old.py", "-s tests -p=test_old.py", "-s tests --pattern=test_old.py",
                           "-s tests --pat test_old.py", "-s tests -vp test_old.py"), exact="Prices.test_total")
+
+    def test_top_option_spellings_suggest_a_runnable_method(self):
+        self.case.with_name("__init__.py").write_text("", encoding="utf-8")
+        self.git(self.wt, "add", "tests/__init__.py")
+        self.git(self.wt, "commit", "-qm", "package")
+        self.check_forms(("-s tests -t.", "-s tests -t=.", "-s tests --top-level-directory=.",
+                          "-s tests --top .", "-s tests -vt ."),
+                         module="tests.test_old", exact="tests.test_old.Prices.test_total")
