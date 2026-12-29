@@ -1244,12 +1244,9 @@ class Runner:
         if self.writes_red() and cycle > 1:
             body += (f"\n\n寫測試的 tester 已處理第 {cycle} 輪測試，結論見 issue 的交接留言。"
                      "重新讀取分支上的紅燈 commit 後繼續；"
-                     "仍有問題請回報 tests_wrong 並依實際情況填 needs_decision。只有新原因且不需決策（none）時，"
-                     "才可交回原 test_writer，通過前提檢查後續派。同一修正週期最多自行處理兩次，"
-                     "驗證加強測試後直接續派也計次，第三次一律上報。"
-                     + ("若同一問題持續發生，lead 會先退回寫測試的 tester 一次，第二次才上報。"
-                        if round_restart.read_state(self.box, self.n).get("writer_base") == cycle else
-                        "若同一原因已處理或需要決策，仍認為有誤就再回報 tests_wrong，lead 會上報。"))
+                     "仍有問題請回報 tests_wrong 並依實際情況填 needs_decision。"
+                     "不需要決策（none）時，同一修正週期最多自行處理兩次（驗證加強測試後直接續派也計次），"
+                     "第三次一律上報；需要決策或缺分類時立即上報。")
         approval = self.commit_approval("coding", self.roles["coding"])
         task = "\n\n".join(x for x in (self._rules(self.builder_name()), approval, self._changed_tests(), head + body, self._decision_text(found),
                                        self._seam_text(), evidence) if x)
@@ -1749,17 +1746,19 @@ class Runner:
         if strikes >= 2 and state.get("strengthened_cycle") == cycle:
             strikes += 1
         previous = state.get("writer_feedback") or ""
-        cause = round_restart.cause_key(why)
-        new_reason = (decision_value(r) == "none"
-                      and bool(cause) and cause != round_restart.cause_key(previous))
-        if strikes == 2 and new_reason and self._verified_strengthening():
+        held = isinstance(state.get("tests_wrong_hold"), dict)
+        allowed = not held and decision_value(r) == "none"
+        if allowed and strikes == 2 and self._verified_strengthening():
             round_restart.update_state(self.box, self.n, strengthened_cycle=cycle)
             self._builder((feedback or "") + "\n加強測試已驗證並留證，請依現有測試繼續實作。", sync=sync)
             return
-        if strikes > 2 or (strikes == 2 and not (new_reason and self._local_decision("測試前提", why, [why]))):
+        if not allowed or strikes > 2 or (strikes == 2 and not self._local_decision("測試前提", why, [why])):
             context = f"\n前次回報：{previous}" if previous and previous != why else ""
+            note = ("已等待新的決定" if held else
+                    "需要決策或缺少決策分類" if decision_value(r) != "none" else
+                    "寫測試的 tester 已依回報處理過")
             self._hold_tests_wrong(
-                f"builder 第 {strikes} 次回報測試有誤（寫測試的 tester 已依回報處理過），不再自動往返。\n\n"
+                f"builder 第 {strikes} 次回報測試有誤（{note}），不再自動往返。\n\n"
                 + lead.root_cause_report(blocked_reason(r)) + context,
                 cycle=cycle, writer_feedback=why,
             )
