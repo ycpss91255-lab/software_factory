@@ -159,3 +159,13 @@ class RemoteLifecycle(unittest.TestCase):
     def test_directories(self):
         self.execute("pass")
         self.assertFalse(self.base.exists(), "本次建立的暫存目錄未移除")
+
+    def test_directories_failure(self):
+        for name, body, options in (("exit", "raise SystemExit(7)", {}),
+                                    ("timeout", "time.sleep(12)", {"limit": 2}),
+                                    ("eof", "time.sleep(5)", {"drop": True})):
+            with self.subTest(name):
+                self.root = Path(_paths.tmpdir()).resolve()
+                self.base = self.root / "runs"
+                self.execute(body, **options)
+                self.assertFalse(self.base.exists(), "本次建立的暫存目錄未移除")
