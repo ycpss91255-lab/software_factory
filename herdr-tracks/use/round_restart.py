@@ -328,16 +328,33 @@ def round_record(state, rnd):
 _TARGET_KEYS = ("pr", "head", "patch_id", "decision")
 
 
+def cause_key(reason):
+    return "".join(reason.split()).casefold().rstrip("。.!！?？,，;；")
+
+
+def _problem_key(problem):
+    return (*problem[:-1], cause_key(problem[-1]))
+
+
 def repeated_problems(state, rnd, previous_review=None):
     current = round_record(state, rnd)
     problems = current.get("problems", [])
-    if not problems:
+    if not problems or current.get("reused_from") is not None:
         return []
+    fixed = set()
     for number, previous in _previous(state, rnd):
+        if (previous.get("fix") or {}).get("done"):
+            fixed.add(number)
+        source = previous.get("reused_from")
+        if source is not None:
+            if number in fixed:
+                fixed.add(source)
+            continue
         if previous.get("pr") != current.get("pr") or previous.get("decision") != current.get("decision"):
             continue
-        if (previous.get("fix") or {}).get("done"):
-            common = [p for p in problems if p in previous.get("problems", [])
+        if number in fixed:
+            earlier = {_problem_key(p) for p in previous.get("problems", [])}
+            common = [p for p in problems if _problem_key(p) in earlier
                       and (len(p) == 2 or number == previous_review)]
             if common:
                 return common
@@ -345,7 +362,8 @@ def repeated_problems(state, rnd, previous_review=None):
 
 
 def record_verdict(box, issue, rnd, pr, pid, passed, feedback, reused_from=None, suggestions=(), pre_existing=(), head=None,
-                   decision=None, problems=(), writer_first=False, dispatch_decision=None, review_items=None):
+                   decision=None, problems=(), writer_first=False, dispatch_decision=None, review_items=None,
+                   needs_decision=None):
     state = read_state(box, issue)
     rounds = dict(_rounds(state))
     rec = dict(round_record(state, rnd))
@@ -354,6 +372,8 @@ def record_verdict(box, issue, rnd, pr, pid, passed, feedback, reused_from=None,
                        "suggestions": list(suggestions), "pre_existing": list(pre_existing)}}
     if review_items:
         new["review_items"] = review_items
+    if needs_decision:
+        new["verdict"]["needs_decision"] = list(needs_decision)
     if writer_first:
         new["verdict"]["role"] = "test_writer"
     if problems:

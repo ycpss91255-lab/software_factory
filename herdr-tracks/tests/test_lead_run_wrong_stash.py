@@ -13,7 +13,7 @@ class WrongStashTest(unittest.TestCase):
         return subprocess.check_output(["git", *args], cwd=self.root, text=True)
 
     def setUp(self):
-        wrong = dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=["題目清單已變更"])
+        wrong = dict(GOOD_BUILD, status="tests_wrong", pr="", needs_decision="none", blockers=["題目清單已變更"])
         self.drive = chain_drive([ok(wrong), ok(GOOD_BUILD)])
         self.runner, _, _ = make(_paths.tmpdir(), drive=self.dispatch, resolved=CHAIN)
         self.root = Path(self.runner.wt_path)
