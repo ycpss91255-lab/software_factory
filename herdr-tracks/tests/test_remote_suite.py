@@ -38,7 +38,7 @@ elif mode == "missing":
     sys.exit(127)
 elif "suite.py" in " ".join(sys.argv) or re.search(rb"suite\\.py(?!\\0)", data):
     print("remote-output")
-    if mode == "no-cat":
+    if mode in ("no-cat", "cleanup"):
         sys.exit(0)
     if mode == "killed":
         os.kill(os.getpid(), signal.SIGKILL)
@@ -49,6 +49,9 @@ elif "suite.py" in " ".join(sys.argv) or re.search(rb"suite\\.py(?!\\0)", data):
         sys.exit(0)
     print("Ran 17 tests in 0.1s", file=sys.stderr)
     sys.exit(int(mode))
+elif mode == "cleanup" and "python3 -I -c" in sys.argv[-1]:
+    print("cleanup denied", file=sys.stderr)
+    sys.exit(1)
 elif mode == "no-cat" and "command -v" in sys.argv[-1]:
     os.environ["PATH"] = (root / "remote-path").read_text()
     os.execl("/bin/sh", "sh", "-c", sys.argv[-1])
@@ -124,6 +127,14 @@ class RemoteSuite(unittest.TestCase):
         self.assertNotIn("remote-output", result.stdout)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("cat", result.stderr)
+        self.assertEqual(rows[0]["state"], "error")
+        self.assertFalse(any(row["state"] in ("success", "failure") for row in rows))
+
+    def test_cleanup_error(self):
+        result, rows, _ = self.execute("cleanup")
+        self.assertNotIn("remote-output", result.stdout)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("cleanup denied", result.stderr)
         self.assertEqual(rows[0]["state"], "error")
         self.assertFalse(any(row["state"] in ("success", "failure") for row in rows))
 
