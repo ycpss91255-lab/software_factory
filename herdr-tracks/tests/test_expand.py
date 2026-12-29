@@ -280,6 +280,30 @@ class OverlapAndCapacityTest(Env):
         self.assertEqual(rc, 0, out + err)
         self.assertEqual((rows["7"]["state"], self.summary(out)["ready"]), ("完成", [10]))
 
+    def test_redispatch_after_sweep_is_in_progress_and_blocks_again(self):
+        from test_close_agents import StatefulHerdr, world
+
+        self.gh = FakeGh({n: issue(n, body="use/a.py") for n in (7, 10)})
+        rc, out, err = self.batch("7,10")
+        self.assertEqual(rc, 0, out + err)
+        self.herdr = StatefulHerdr(*world())
+        rc, out, err = self.call("sweep", "--state", self.state, "--done", "7", "--close")
+        self.assertEqual(rc, 0, out + err)
+        with open(self.state, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["rows"]["7"]["closed"]["residual"], [])
+        rc, out, err = self.call("dispatch", "--config", self.cfg, "--issue", "7", "--slug", "again", "--ws", self.ws,
+                                 "--cwd", self.tmp, "--state", self.state)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.launched, [7, 7])
+        with open(self.state, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["rows"]["7"]["state"], "進行中")
+        rc, out, err = self.call("expand", "--state", self.state, "--dry-run")
+        self.assertEqual(rc, 0, out + err)
+        plan = self.summary(out)
+        self.assertEqual(plan["ready"], [])
+        self.assertEqual([(x["issue"], x["reason"], x["blockers"]) for x in plan["deferred"]],
+                         [(10, "file_overlap", [7])])
+
     def test_sweep_releases_done_issue_whose_resources_are_already_gone(self):
         self.gh = FakeGh({n: issue(n, body=f"use/{name}.py") for n, name in [(7, "a"), (9, "c"), (10, "a")]})
         rc, out, err = self.batch("7,9,10")
