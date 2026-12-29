@@ -25,26 +25,29 @@ import body_lint  # noqa: E402
 from init_i18n import tr  # noqa: E402
 
 
-def _targets(ws):
-    return trust.ws_targets(ws)
+def _targets(ctx):
+    if not ctx.consent and "preview_target" in ctx.options:
+        return [ctx.ws, os.path.join(ctx.ws, target.validate(ctx.options["preview_target"]))]
+    return trust.ws_targets(ctx.ws)
 
 
-def _authorized(ws, path):
-    verdict, why = policy.decide_trust(policy.load(), "init", path, {"ws": ws})
+def _authorized(ws, path, repo):
+    verdict, why = policy.decide_trust(policy.load(), "init", path, {"ws": ws, "target": repo})
     if verdict != "allow":
         raise init.InitError(why)
 
 
 def _changes(ctx):
     out = []
-    for path in _targets(ctx.ws):
-        _authorized(ctx.ws, path)
+    paths = _targets(ctx)
+    for path in paths:
+        _authorized(ctx.ws, path, paths[1])
         kinds = trust.ws_kinds(ctx.ws, path)
         for k in kinds:
             if trust.state(k, ctx.home, path, strict=True) == "unknown":
                 raise ValueError(tr("items.trust_unparsable", kind=k))
         out += trust.plan(ctx.home, path, kinds)
-    extra = [r for k in trust.KINDS for r in trust.stray(k, ctx.home, ctx.ws)]
+    extra = [r for k in trust.KINDS for r in trust.stray(k, ctx.home, ctx.ws, repo=paths[1])]
     if extra:
         raise ValueError(tr("items.trust_stray", records=", ".join(sorted(set(extra)))))
     return out
@@ -90,7 +93,7 @@ def trust_check(ctx):
     except (ValueError, init.InitError) as e:
         return init.Status("conflict", tr("items.trust_conflict", error=e))
     if not ch and not hooks:
-        return init.Status("done", tr("items.trust_done"), paths=tuple(_targets(ctx.ws)))
+        return init.Status("done", tr("items.trust_done"), paths=tuple(_targets(ctx)))
     diff = "\n".join(f"{c['file']}: {c['preview'].replace(chr(10), ' / ')}" for c in ch)
     return init.Status("missing", _detail(ctx, ch, hooks), diff)
 

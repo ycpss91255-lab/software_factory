@@ -285,7 +285,8 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
             raise InitError(tr("init.items_not_found", names=", ".join(unknown)))
         chosen = [i for i in chosen if i.name in only]
     ctx = Context(ws, home or os.path.expanduser("~"), consent, dict(options or {}))
-    ctx.options["plan_harness"] = any(i.name == "ws-harness" for i in chosen)
+    ctx.options["plan_harness"] = any(i.name == "ws-harness" for i in chosen) and (
+        apply_only is None or "ws-harness" in apply_only)
     rows = [_row(i, evaluate(i, ctx)) for i in chosen]
     ctx.options["plan_harness"] = False
     now = now or _now()
@@ -390,6 +391,22 @@ def _choose(item, inp, out):
         out.write(f"  {retry}; {tr('init.choose_help', enter=enter)}\n")
 
 
+def _final_trust(plan, home, approved, answers):
+    import target
+    item = next((i for i in approved if i.name == "trust"), None)
+    if item is None:
+        return
+    options = {"plan_harness": any(i.name == "ws-harness" for i in approved)}
+    for q, value in answers:
+        if q.key == target.KEY:
+            options["preview_target"] = value
+    row = next(r for r in plan["items"] if r["name"] == "trust")
+    status = evaluate(item, Context(plan["ws"], home, None, options))
+    if status.state == "conflict":
+        raise InitError(status.detail)
+    row.update(_row(item, status))
+
+
 def _preview(out, plan, items, answers, ws):
     import guided
     out.write("\n" + tr("init.will_write") + "\n")
@@ -440,6 +457,7 @@ def interact(ws, inp, out, home=None, registry=None, only=None, env=None, option
     res = {"plan": plan, "approved": [i.name for i in approved], "answered": [q.id for q, _ in answers],
            "skipped": sorted(set(skipped)), "written": False}
     if approved or answers or marker_only:
+        _final_trust(plan, home, approved, answers)
         _preview(out, plan, approved, answers, ws)
         out.write(tr("init.confirm"))
         out.flush()
@@ -504,7 +522,8 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
             risky.append(item)
         else:
             bulk.append(item)
-    _plan_once(out, plan, ws, bulk, values, risky, excluded, done)
+    deferred = [i for i in bulk if i.name == "trust" and values]
+    _plan_once(out, plan, ws, [i for i in bulk if i not in deferred], values, risky, excluded, done)
     approved, answers, skipped = list(bulk), [], []
     if values or risky:
         out.write("\n" + tr("init.once_answers", hint=guided.skip_once()) + "\n")
@@ -526,7 +545,10 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
     res = {"plan": plan, "approved": [i.name for i in approved], "answered": [q.id for q, _ in answers],
            "skipped": sorted(set(skipped)), "written": False}
     if approved or answers or marker_only:
-        if answers:
+        if deferred:
+            _final_trust(plan, home, approved, answers)
+            _preview(out, plan, deferred, answers, ws)
+        elif answers:
             out.write("\n" + tr("init.will_write") + "\n")
             for q, v in answers:
                 out.write(f"  {guided.settings_path(ws, q.key)}  ←  {v}\n")

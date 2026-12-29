@@ -49,9 +49,9 @@ def _wt_pattern(rec, ws):
     return len(rest) == 2 and all(rest)
 
 
-def stray(kind, home, ws):
+def stray(kind, home, ws, *, repo=None):
     _, text = _read(home, kind)
-    src = target.path(ws)
+    src = repo or target.path(ws)
     out = []
     for r in _trusted_paths(kind, text):
         if not _covers(ws, r) or _same(r, ws) or _same(r, src):
