@@ -270,8 +270,9 @@ def verified_change(args):
     if args.category != "strengthen_tests" or not args.branch or not args.base or not args.box:
         raise ValueError
     head = git("rev-parse", "HEAD")
-    prior = git("rev-parse", "--verify", f"refs/remotes/origin/{args.branch}^{{commit}}")
-    if args.pr_head and args.pr_head != prior:
+    ref = f"{args.prior}^{{commit}}" if args.prior else f"refs/remotes/origin/{args.branch}^{{commit}}"
+    prior = git("rev-parse", "--verify", ref)
+    if not args.prior and args.pr_head and args.pr_head != prior:
         raise ValueError
     if not clean() or prior == head or git("merge-base", prior, head) != prior:
         raise ValueError
@@ -353,6 +354,7 @@ def main():
     parser.add_argument("--after", type=Path)
     parser.add_argument("--worktree")
     parser.add_argument("--branch")
+    parser.add_argument("--prior")
     parser.add_argument("--pr-head")
     parser.add_argument("--base")
     parser.add_argument("--box")
