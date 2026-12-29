@@ -124,6 +124,22 @@ class DecideTest(unittest.TestCase):
                     coordinator.decide(io, "issue", 7, "return", URL, text)
                 self.assertEqual(io.posted, [])
 
+    def test_decide_records_mentions_without_an_edit_request(self):
+        for text in (
+            "不應修改 PR 描述，請以留言補充",
+            "禁止再修改 PR 描述，請以留言補充",
+            "審查不得要求補齊 PR 描述",
+            "不再要求 PR 描述補齊",
+            "不應更新 PR 描述",
+            "不能修改 PR 描述",
+            "「請更新 PR 描述」的提議已駁回，請以留言補充",
+            "PR 描述更新與否不影響審查",
+        ):
+            with self.subTest(text=text):
+                io = FakeIO()
+                coordinator.decide(io, "issue", 7, "return", URL, text)
+                self.assertIn("決定：" + text, io.posted[0][2])
+
     def test_decide_comment_includes_acceptance(self):
         for acceptance in (None, "", "重跑兩次皆通過"):
             with self.subTest(acceptance=acceptance):
