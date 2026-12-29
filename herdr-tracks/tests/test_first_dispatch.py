@@ -144,6 +144,16 @@ class FirstDispatch(unittest.TestCase):
         for detail in (self.branch, "--slug", *details):
             self.assertIn(detail, message)
 
+    def rejected_everywhere(self, *details):
+        for dispatch in (True, False):
+            with self.subTest(dispatch=dispatch):
+                self.effects.clear()
+                self.rejected(*details, dispatch=dispatch)
+
+    def test_branch_that_only_exists_on_the_remote_is_rejected(self):
+        self.in_src("push", "-q", "origin", f"agent:refs/heads/{self.branch}")
+        self.rejected_everywhere()
+
     def test_unowned_closed_pr_is_rejected(self):
         self.prs = [pr(2824, "CLOSED", self.branch)]
         self.rejected("2824")
