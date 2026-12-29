@@ -237,8 +237,9 @@ def shown(where, env, argv):
 def narrow(repo, red, commands, runner):
     runs = []
     tests = set()
-    empty = False
-    for _, (where, env, argv) in commands:
+    unmatched = []
+    fallback = []
+    for line, (where, env, argv) in commands:
         found = discover_options(argv)
         narrowed = []
         if found:
@@ -259,8 +260,7 @@ def narrow(repo, red, commands, runner):
                         narrowed.append(("", env, [*runner, path]))
                     else:
                         narrowed.append((where, env, [*argv[:5], *keep, "-p", base, *ks]))
-            if "k" in opts and not narrowed:
-                empty = True
+        missed = found and "k" in opts and not narrowed
         if runner and not narrowed:
             if found:
                 paths = [opts.get("pattern", "")]
@@ -270,10 +270,14 @@ def narrow(repo, red, commands, runner):
             if not paths or not all(paths):
                 raise ValueError("無法執行：找不到可交給執行器的測試檔")
             narrowed = [("", env, [*runner, os.path.join(where, path)]) for path in paths]
-        runs += narrowed or [(where, env, argv)]
-    if runner:
-        return [(shlex.join(run[2]), run) for run in runs], tests, empty
-    return [(shown(*run), run) for run in runs], tests, empty
+        batch = narrowed or [(where, env, argv)]
+        if missed:
+            unmatched.append(line)
+            fallback.extend(batch)
+        else:
+            runs.extend(batch)
+    actual = [(shlex.join(run[2]) if runner else shown(*run), run) for run in runs or fallback]
+    return actual, tests, unmatched
 
 
 def snapshot_tests(repo, sha, paths):
@@ -444,7 +448,7 @@ def replay(args):
                 message = git_in(repo, "log", "-1", "--format=%B", red)
                 commands = replay_commands(message)
                 is_go = commands[0][1][2][0] == "go"
-                empty = False
+                unmatched = []
                 if is_go:
                     if not go_runner and shutil.which("go") is None:
                         raise ValueError("找不到 go 執行檔，且未設定 test.go_command")
@@ -454,7 +458,8 @@ def replay(args):
                         runs.append((shown(where, env, exec_argv), (where, env, exec_argv)))
                     tests = set()
                 else:
-                    runs, tests, empty = narrow(repo, red, commands, runner)
+                    runs, tests, unmatched = narrow(repo, red, commands, runner)
+                empty = len(unmatched) == len(commands)
                 premise = not empty and retraction(repo, red, green, tests, premises)
                 if premise:
                     withdrawn += 1
@@ -479,6 +484,8 @@ def replay(args):
             failed += not passed
             print(f"{head}：{'通過' if passed else '不通過'}")
             print(f"  指令：{' ; '.join(line for line, _ in commands)}")
+            for line in unmatched:
+                print(f"  沒有選到這筆改到的測試：{line}")
             if empty:
                 print("  -k 與紅燈改動的測試交集為空，該指令未縮小，不能判定通過")
             if [run for _, run in runs] != [run for _, run in commands]:
