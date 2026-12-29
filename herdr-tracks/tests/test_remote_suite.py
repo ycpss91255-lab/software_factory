@@ -25,6 +25,14 @@ import sys
 
 root = Path(__file__).parent
 if "-G" in sys.argv:
+    if sys.argv[-1] == "suite-alias":
+        if "-F" in sys.argv:
+            print("user defaultacct")
+            print("hostname suite-alias")
+        else:
+            print("user aliasacct")
+            print("hostname 192.0.2.37")
+        sys.exit(0)
     if sys.argv[-1] == "ssh://fixture%20surname@node.invalid":
         print("user fixture surname")
         print("hostname node.invalid")
@@ -43,6 +51,9 @@ account = (root / "remote-account").read_text()
 target = account + "@node.invalid" if private else "runner"
 details = ""
 if mode == "case-offline":
+    if "suite-alias" in sys.argv:
+        print("Connection refused: aliasacct at 192.0.2.37", file=sys.stderr)
+        sys.exit(255)
     if "ssh://fixture%20surname@node.invalid" in sys.argv:
         print("Connection refused: fixture surname", file=sys.stderr)
         sys.exit(255)
@@ -302,6 +313,16 @@ class RemoteSuite(unittest.TestCase):
                 output = result.stdout + result.stderr + json.dumps(rows)
                 self.assertIn("Connection refused", output)
                 self.assertNotRegex(output.lower(), r"fixture|surname")
+
+    def test_ssh_alias_privacy(self):
+        for direct in (False, True):
+            with self.subTest(direct=direct):
+                target = "suite-alias"
+                result, rows, _ = self.execute("case-offline", direct=direct, ssh_target=target)
+                self.assertNotEqual(result.returncode, 0)
+                output = result.stdout + result.stderr + json.dumps(rows)
+                self.assertIn("Connection refused", output)
+                self.assertNotRegex(output.lower(), r"192\.0\.2\.37|aliasacct")
 
     def test_path_alias_privacy(self):
         with self.subTest(kind="normalized"):
