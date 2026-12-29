@@ -13,8 +13,9 @@ from test_two_stage_review import LeadIO, called, two_stage
 
 
 class RemoteLead(unittest.TestCase):
-    def exercise(self, mode):
-        result, rows, head = remote.RemoteSuite().execute(mode)
+    def exercise(self, *modes):
+        suites = [remote.RemoteSuite().execute(mode) for mode in modes]
+        head = suites[0][2]
         s = two_stage()
         root = Path(s.tmp)
         config = root / "c.toml"
@@ -40,11 +41,15 @@ class RemoteLead(unittest.TestCase):
         def advance(seconds):
             now[0] += seconds
 
-        forge.gh = lambda *args: json.dumps([rows] if attempts else [])
+        forge.gh = lambda *args: json.dumps([current()[1]] if attempts else [])
+
+        def current():
+            return suites[min(len(attempts), len(suites)) - 1]
 
         def shell(argv, **kwargs):
             if any(str(arg).endswith("full_suite.py") for arg in argv):
                 attempts.append(now[0])
+                result = current()[0]
                 return result.returncode, result.stdout + result.stderr
             return s.r.sh(argv, **kwargs)
 
@@ -92,3 +97,13 @@ class RemoteLead(unittest.TestCase):
                 reason = {"offline": "連線|連不上|連接", "busy": "資源|記憶體",
                           "missing": "工具|mount", "cleanup": "清除|清理|殘留"}
                 self.assertRegex(s.io.posted[-1], reason[mode])
+
+    def test_running_environment_keeps_round(self):
+        for mode in ("residue", "dropped"):
+            with self.subTest(mode=mode):
+                s, _, outputs, log = self.exercise(mode)
+                self.assertEqual(sum("builder" in n for n in called(s)), 1, outputs)
+                self.assertEqual(s.io.fix_rounds(), 0)
+                self.assertFalse(any("review-spec-r2" in n for n in called(s)))
+                self.assertTrue(any(item[0] == "label" for item in log), log)
+                self.assertRegex(s.io.posted[-1], "清除|殘留" if mode == "residue" else "連線|中斷")
