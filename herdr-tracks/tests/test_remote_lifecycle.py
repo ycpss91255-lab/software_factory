@@ -130,3 +130,7 @@ class RemoteLifecycle(unittest.TestCase):
         self.assertNotIn("RESIDUE_PIDS", result.stderr)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("tests=1", result.stdout)
+
+    def test_exit_code(self):
+        result = self.execute("raise SystemExit(7)")
+        self.assertEqual(result.returncode, 7, result.stderr)
