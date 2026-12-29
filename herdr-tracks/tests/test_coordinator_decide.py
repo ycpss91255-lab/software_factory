@@ -76,6 +76,19 @@ class CoordinatorCommentTest(unittest.TestCase):
 
 
 class DecideTest(unittest.TestCase):
+    def test_decide_redirects_description_edits_to_comments(self):
+        for text in ("PR 描述補齊對照表", "更新 PR 描述的項數", "修改 issue 描述"):
+            with self.subTest(text=text):
+                io = FakeIO()
+                with self.assertRaisesRegex(ValueError, "留言.*補充"):
+                    coordinator.decide(io, "issue", 7, "return", URL, text)
+                self.assertEqual(io.posted, [])
+        for text in ("以 PR 留言補充對照表", "PR 描述已有對照表", "不需更新 issue 描述"):
+            with self.subTest(text=text):
+                io = FakeIO()
+                coordinator.decide(io, "issue", 7, "return", URL, text)
+                self.assertIn("決定：" + text, io.posted[0][2])
+
     def test_decide_comment_includes_acceptance(self):
         for acceptance in (None, "", "重跑兩次皆通過"):
             with self.subTest(acceptance=acceptance):
