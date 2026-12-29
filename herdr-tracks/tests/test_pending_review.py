@@ -1,5 +1,6 @@
 import json
 import unittest
+from contextlib import suppress
 from pathlib import Path
 from unittest.mock import patch
 
@@ -130,6 +131,33 @@ class SyncReviewTest(unittest.TestCase):
                 if stop == "spec" or changed:
                     expected.extend(["review-spec", "review-standards", "tester"])
                 self.assertCountEqual(self.new_head_roles(), expected)
+
+    def test_final_repeating_finding_after_reuse_stops_second_fix(self):
+        bug = "parse() 未檢查空字串"
+        verdict = dict(verdict="fixes", summary=bug, fixes=[dict(issue=bug, needs_decision="none")],
+                       return_reasons=["defect"])
+        for behind in (0, 1):
+            with self.subTest(behind=behind):
+                self.sent.clear()
+                self.forge = forge = RecordingForge()
+                forge.behind = behind
+
+                def pid():
+                    return f"patch-{forge.events.count('builder')}"
+
+                def observe(event):
+                    if forge.events.count("builder") > 1:
+                        raise KeyboardInterrupt
+
+                def run(n, io, max_failures):
+                    return queue.lead.run_issue(n, io, max_failures=2)
+
+                with suppress(KeyboardInterrupt):
+                    queue.execute(_paths.tmpdir(), forge, observe, verdict, patch_id_fn=pid, run_issue=run)
+                self.assertEqual(forge.events.count("sync"), behind)
+                self.assertEqual(forge.events.count("builder"), 1, "同一問題第二次退回仍再派 builder")
+                self.assertFalse(forge.merged)
+                self.assertIn("同一問題第二次審查退回", "\n".join(body or "" for body in forge.messages))
 
 
 class RemoteForge(queue.GitForge):
