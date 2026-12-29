@@ -272,6 +272,8 @@ def parse_config(cfg):
                 or "\n" in tmp_dir or "\r" in tmp_dir
                 or not tmp_dir.startswith("/") or ".." in PurePosixPath(tmp_dir).parts):
             errors.append(("tmp_dir", "tmp_dir 必須是不含 .. 的單行絕對路徑"))
+        elif PurePosixPath(tmp_dir.strip()).parent == PurePosixPath(tmp_dir.strip()):
+            errors.append(("tmp_dir", "tmp_dir 不得指向根目錄"))
     for key in POSITIVE_INT_KEYS:
         if key in raw:
             value = raw[key]
