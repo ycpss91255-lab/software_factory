@@ -48,17 +48,17 @@ def app_dir(ws):
     return os.path.join(ws, APP_REL)
 
 
-def hook_cmd(ws, script):
-    return "python3 -I " + shlex.quote(os.path.join(app_dir(ws), "hooks", script))
+def hook_cmd(ws, script, *, codex=False):
+    command = "python3 -I " + shlex.quote(os.path.join(app_dir(ws), "hooks", script))
+    if codex and script == "gh_explicit_account.py":
+        command += " --codex"
+    return command
 
 
 def _bash_entries(ws, codex=False):
     hooks = []
     for script in BASH_HOOKS:
-        command = hook_cmd(ws, script)
-        if codex and script == "gh_explicit_account.py":
-            command += " --codex"
-        hook = {"type": "command", "command": command}
+        hook = {"type": "command", "command": hook_cmd(ws, script, codex=codex)}
         if codex:
             hook["timeout"] = HOOK_TIMEOUT_S
         hooks.append(hook)
@@ -76,7 +76,7 @@ def claude_settings(ws):
 
 def codex_hooks(ws):
     entries = _bash_entries(ws, codex=True)
-    entries[0]["hooks"].append({"type": "command", "command": hook_cmd(ws, "policy_guard.py"),
+    entries[0]["hooks"].append({"type": "command", "command": hook_cmd(ws, "policy_guard.py", codex=True),
                                 "timeout": HOOK_TIMEOUT_S})
     return {"hooks": {"PreToolUse": entries}}
 
@@ -277,7 +277,7 @@ def product_hook_hashes(ws, installing):
             rel = os.path.join(APP_REL, "hooks", script)
             source = _read(os.path.join(APP_SRC, "hooks", script))
             if state_of(ws, rel, "file", source) == "ok":
-                commands.add(hook_cmd(ws, script))
+                commands.add(hook_cmd(ws, script, codex=True))
         for group in events["PreToolUse"]:
             group["hooks"] = [h for h in group["hooks"] if h["command"] in commands]
     return dict(codex_hook_hashes(ws, events))
