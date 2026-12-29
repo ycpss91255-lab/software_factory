@@ -34,6 +34,48 @@ class TestAll(unittest.TestCase):
             ["./test-all", *args], cwd=self.root, capture_output=True, text=True, timeout=30
         )
 
+    def test_parallel_final_gates(self):
+        self.fixture(self.suites[1], True)
+        for module, case in (("test_lead_grace", "GraceTest"),
+                             ("test_lead_reviewer_grace", "ReviewerGraceTest")):
+            (self.suites[0] / f"test_parallel_{module}.py").write_text(f"""
+import os, socket, sys, threading, time, unittest
+from pathlib import Path
+
+class Parallel(unittest.TestCase):
+    def test_grace(self):
+        os.environ.pop("HERDR_TRACKS_TEST_LANG_CONFIG", None)
+        sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})
+        import {module}
+
+        class Grace({module}.{case}):
+            def completed(self, tmp):
+                drive = self.screen.drive
+
+                def observe(argv):
+                    if argv[argv.index("--name") + 1].endswith("-review-final"):
+                        root = Path(__file__).parent
+                        with socket.socket(socket.AF_UNIX) as marker:
+                            marker.bind(os.path.relpath(root / "{module}.final"))
+                        deadline = time.monotonic() + 5
+                        while len(list(root.glob("*.final"))) < 2:
+                            self.assertLess(time.monotonic(), deadline, "兩個最後把關未同時進入")
+                            threading.Event().wait(0.02)
+                    return drive(argv)
+
+                self.screen.drive = observe
+                super().completed(tmp)
+
+        result = unittest.TestResult()
+        unittest.defaultTestLoader.loadTestsFromTestCase(Grace).run(result)
+        self.assertEqual(result.testsRun, 1)
+        self.assertTrue(result.wasSuccessful(), result.errors + result.failures)
+""")
+        result = self.run_script("-j", "2")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("tests=3", result.stdout.splitlines())
+        self.assertEqual(len(list(self.suites[0].glob("*.final"))), 2)
+
     def test_parallel_files(self):
         self.fixture(self.suites[1], True)
         for name in ("left", "right"):
