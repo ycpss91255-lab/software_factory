@@ -54,3 +54,11 @@ class FinalFIFO(unittest.TestCase):
         queue = {n: self.enqueue(n) for n in (24, 12, 36, 17, 29)}
         self.stop(front)
         self.check_order(owner, queue)
+
+    def test_same_head_keeps_position(self):
+        owner = self.hold()
+        original, _ = self.enqueue(41)
+        later = self.enqueue(42)
+        self.stop(original)
+        restarted = self.enqueue(41)
+        self.check_order(owner, {41: restarted, 42: later})
