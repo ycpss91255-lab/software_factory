@@ -282,12 +282,7 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None, *, exp
         prompt = _grow_and_read(herdr, pane, then=lambda: _grow_and_read(herdr, pane, "left", "right",
                                                                           _unreadable_prompt)) or prompt
     elif _ambiguous_prompt(prompt):
-        wide = _grow_and_read(herdr, pane, "left", "right", _ambiguous_prompt)
-        if not prompt.get("agy"):
-            prompt = wide or prompt
-        elif (wide and wide.get("agy") and wide["command"] == prompt["visible"]
-              and wide["reason"] == prompt["reason"]):
-            prompt = wide
+        prompt = _grow_and_read(herdr, pane, "left", "right", _ambiguous_prompt) or prompt
     if prompt is None:
         return {"action": "none", "reason": "畫面上沒有核准提示"}
     rctx = dict(ctx, agent=agent)

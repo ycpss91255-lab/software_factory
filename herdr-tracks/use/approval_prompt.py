@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import re
+import unicodedata
 
 _CODEX_Q = re.compile(r"Would you like to run the following command\?")
 _CODEX_INPUT_Q = re.compile(r"^\s*Would you like to send input to terminal \d+\?\s*$")
@@ -131,6 +132,22 @@ def _join_command(block):
     return cmd, ambiguous
 
 
+def _agy_command(lines, width):
+    block = "\n".join(line.rstrip() for line in lines).strip("\n").splitlines()
+    if not block or not re.match(r"^   \S", block[0]) or _DOLLAR.match(block[0]):
+        return ""
+    for previous, continuation in zip(block, block[1:]):
+        if not continuation or continuation[0].isspace() or previous.endswith(("-", "/")):
+            return ""
+        if width and sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in previous) >= width:
+            return ""
+    block[0] = block[0][3:]
+    command = " ".join(block)
+    if "Run this command?" in block or re.search(r"…|\.\.\.", command):
+        return ""
+    return command
+
+
 def _agy_prompt(lines):
     clean = [line.strip() for line in lines]
     for i in reversed(range(len(clean) - 1)):
@@ -148,16 +165,8 @@ def _agy_prompt(lines):
         if details and not details[0].startswith("Reason:"):
             return prompt
         prompt["reason"] = " ".join(details).removeprefix("Reason:").strip()
-        block = "\n".join(clean[start + 1:i]).strip().splitlines()
-        if not block or not all(block) or "Run this command?" in block or _DOLLAR.match(block[0]):
-            return prompt
-        command = " ".join(block)
-        if re.search(r"…|\.\.\.", command):
-            return prompt
-        if len(block) > 1:
-            prompt.update(ambiguous=True, visible=command)
-        else:
-            prompt["command"] = command
+        width = next((len(s) for s in clean[header + 1:start] if re.fullmatch("─+", s)), None)
+        prompt["command"] = _agy_command(lines[start + 1:i], width)
         return prompt
 
 
