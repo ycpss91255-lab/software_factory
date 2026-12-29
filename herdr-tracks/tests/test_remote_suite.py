@@ -275,6 +275,16 @@ class RemoteSuite(unittest.TestCase):
             self.assertIn("destination 遠端執行目錄 遠端執行目錄 遠端暫存目錄", result.stdout)
             self.assertNotIn(str(base), result.stdout + result.stderr)
 
+    def test_absent_alias_privacy(self):
+        base = Path(_paths.tmpdir())
+        actual = base / "physical"
+        actual.mkdir()
+        (base / "alias").symlink_to(actual)
+        result, _, _ = self.execute("physical", direct=True, tmp_dir=f"{base}//alias/./suites/")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("destination 遠端執行目錄 遠端執行目錄 遠端暫存目錄", result.stdout)
+        self.assertNotIn(str(base), result.stdout + result.stderr)
+
     def test_key_path_privacy(self):
         result, _, _ = self.execute("key-error", direct=True, ssh_key="~/fixture-key")
         self.assertNotEqual(result.returncode, 0)
