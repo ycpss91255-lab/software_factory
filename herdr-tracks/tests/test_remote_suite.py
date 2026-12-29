@@ -606,14 +606,19 @@ class RemotePreflight(unittest.TestCase):
     def check_target(self, target, missing_ssh=False):
         local = fixtures.fake_run()
         probes = []
+        parses = []
+        strict = ["ssh", "-F", "/dev/null", "-G", "--", target]
 
         def run(cmd, *args, **kwargs):
             if cmd[0] != "ssh":
                 return local(cmd, *args, **kwargs)
             if "-G" in cmd:
-                self.assertEqual(cmd, ["ssh", "-F", "/dev/null", "-G", "--", target])
+                parses.append(cmd)
                 if missing_ssh:
                     raise FileNotFoundError("ssh")
+                if cmd != strict:
+                    self.assertEqual([arg for arg in cmd if arg != "--"], ["ssh", "-G", target])
+                    return 255, "", "Bad configuration option"
                 result = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
                 return result.returncode, result.stdout, result.stderr
             probes.append(cmd)
@@ -622,6 +627,7 @@ class RemotePreflight(unittest.TestCase):
         cfg = dict(fixtures.CFG, remote_test=dict(REMOTE, ssh_target=target))
         rows = preflight.collect(cfg, run=run, scan_root=_paths.tmpdir(),
                                  settings_files=fixtures.SETTINGS, which=lambda cli: "/bin/" + cli)
+        self.assertIn(strict, parses)
         errors = "\n".join(" ".join(map(str, row[1:])) for row in rows if not row[0])
         return errors, probes
 
