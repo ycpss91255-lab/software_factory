@@ -52,9 +52,16 @@ def hook_cmd(ws, script):
     return "python3 -I " + shlex.quote(os.path.join(app_dir(ws), "hooks", script))
 
 
-def _bash_entries(ws, timeout=False):
-    hooks = [dict({"type": "command", "command": hook_cmd(ws, h)}, **({"timeout": HOOK_TIMEOUT_S} if timeout else {}))
-             for h in BASH_HOOKS]
+def _bash_entries(ws, codex=False):
+    hooks = []
+    for script in BASH_HOOKS:
+        command = hook_cmd(ws, script)
+        if codex and script == "gh_explicit_account.py":
+            command += " --codex"
+        hook = {"type": "command", "command": command}
+        if codex:
+            hook["timeout"] = HOOK_TIMEOUT_S
+        hooks.append(hook)
     return [{"matcher": "Bash", "hooks": hooks}]
 
 
@@ -68,7 +75,7 @@ def claude_settings(ws):
 
 
 def codex_hooks(ws):
-    entries = _bash_entries(ws, timeout=True)
+    entries = _bash_entries(ws, codex=True)
     entries[0]["hooks"].append({"type": "command", "command": hook_cmd(ws, "policy_guard.py"),
                                 "timeout": HOOK_TIMEOUT_S})
     return {"hooks": {"PreToolUse": entries}}
