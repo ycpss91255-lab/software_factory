@@ -89,6 +89,26 @@ class DecideTest(unittest.TestCase):
                 coordinator.decide(io, "issue", 7, "return", URL, text)
                 self.assertIn("決定：" + text, io.posted[0][2])
 
+    def test_decide_judges_description_edits_per_item(self):
+        rejected = ("接受缺口並記錄，先同步主線再重新審查。\n\n"
+                    "1. 規則不允許改寫已推送的歷史，之後的審查不再以此退回。\n"
+                    "2. 合併時不刪除或放寬斷言。\n"
+                    "3. PR 描述補齊三組對照與目前的測試項數。\n"
+                    "4. 遠端完整測試由 coordinator 重新執行。")
+        with self.subTest(text=rejected):
+            io = FakeIO()
+            with self.assertRaisesRegex(ValueError, "留言.*補充"):
+                coordinator.decide(io, "issue", 7, "return", URL, rejected)
+            self.assertEqual(io.posted, [])
+        for text in ("以 PR 留言作為補充紀錄，不需要修改。\n\n"
+                     "1. 先前決定寫「PR 描述」的部分，改為以 PR 留言為準。\n"
+                     "2. 之後的審查不再以 PR 描述未更新退回。",
+                     "1. 修改測試後重新審查。\n2. PR 描述已有對照表。"):
+            with self.subTest(text=text):
+                io = FakeIO()
+                coordinator.decide(io, "issue", 7, "return", URL, text)
+                self.assertIn("決定：" + text, io.posted[0][2])
+
     def test_decide_comment_includes_acceptance(self):
         for acceptance in (None, "", "重跑兩次皆通過"):
             with self.subTest(acceptance=acceptance):
