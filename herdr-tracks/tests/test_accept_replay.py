@@ -540,6 +540,33 @@ class ReplayNarrowTest(unittest.TestCase):
                     self.assertEqual(sum(method in line for line in runs), 1, out)
                 self.assertNotIn("test_other", "".join(runs))
 
+    def test_filters_intersect_changed_tests_with_unittest_matching_rules(self):
+        extra = DOUBLE.replace("test_double", "test_zero").replace("double(2), 4", "double(0), 0")
+        for filters, selected in (
+            ("-k test_add -k test_double", {"test_double"}),
+            ("-k '*.CalcTest.test_[ad]*'", {"test_double"}),
+            ("-k test_calc.CalcTest.", {"test_double", "test_zero"}),
+        ):
+            with self.subTest(filters=filters):
+                r = ReplayRepo(self)
+                command = f"{DISCOVER} {filters}"
+                path = "tests/test_calc.py"
+                r.write(path, TWO_CALC.format(double=""), r.wt)
+                first = r.commit(red_message(command, "FAIL: test_add"), r.wt)
+                r.write(path, TWO_CALC.format(double=DOUBLE + extra), r.wt)
+                second = r.commit(red_message(command, "ERROR: test_double"), r.wt)
+                r.green(first)
+                r.green(second, body="def add(a, b):\n    return a + b\n\ndef double(a):\n    return a * 2\n")
+
+                status, out = r.replay()
+
+                self.assertEqual(status, 0, out)
+                runs = [line for line in out.splitlines() if "實跑：" in line]
+                self.assertEqual(len(runs), 2, out)
+                for line, expected in zip(runs, ({"test_add"}, selected)):
+                    methods = {name for name in ("test_add", "test_double", "test_zero") if name in line}
+                    self.assertEqual(methods, expected, line)
+
 
     def test_other_author_removing_restored_test_invalidates_earlier_retraction(self):
         r = ReplayRepo(self)
