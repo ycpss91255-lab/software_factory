@@ -492,6 +492,26 @@ class ReplayMessageLayoutTest(unittest.TestCase):
 
 
 class ReplayNarrowTest(unittest.TestCase):
+    def test_empty_filter_intersection_runs_original_but_cannot_pass(self):
+        r = ReplayRepo(self)
+        path = "tests/test_calc.py"
+        r.write(path, TWO_CALC.format(double=""), r.wt)
+        r.commit("chore: 建立既有相加案例（#1）", r.wt)
+        command = f"{DISCOVER} -k test_add"
+        r.write(path, TWO_CALC.format(double=DOUBLE), r.wt)
+        red = r.commit(red_message(command, "FAIL: test_add"), r.wt)
+        r.green(red)
+
+        status, out = r.replay()
+
+        self.assertEqual(status, 1, out)
+        self.assertIn(command, out)
+        self.assertIn("FAIL: test_add", out)
+        self.assertIn("綠 退出碼 0", out)
+        self.assertRegex(out, r"交集.*空|無相符|沒有相符|未命中")
+        self.assertRegex(out, r"(未|沒有|無法|不)縮小")
+
+
     def test_class_filter_replays_every_changed_match_and_excludes_other_reds(self):
         for fixed in (True, False):
             with self.subTest(fixed=fixed):
