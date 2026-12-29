@@ -26,6 +26,9 @@ def approvals_accepts_kind(kind):
 
 
 class ApproveKindTest(unittest.TestCase):
+    def test_handle_accepts_agy(self):
+        self.assertTrue(approvals_accepts_kind("agy"))
+
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, True)
