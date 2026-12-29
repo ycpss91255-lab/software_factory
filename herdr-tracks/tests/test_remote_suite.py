@@ -30,6 +30,11 @@ private = mode.startswith("private-")
 account = (root / "remote-account").read_text()
 target = account + "@node.invalid" if private else "runner"
 details = ""
+if mode == "case-offline":
+    if (root / "destination").read_text() not in sys.argv:
+        sys.exit("unexpected target")
+    print("Connection refused: node.invalid FIXTUREACCT fixtureacct", file=sys.stderr)
+    sys.exit(255)
 if target not in sys.argv or os.getenv("GH_TOKEN"):
     sys.exit("unexpected target or credential")
 cores = "16"
@@ -157,6 +162,8 @@ class RemoteSuite(unittest.TestCase):
             (root / "remote-path").write_text(RemotePreflight.remote_path(mode.split("-", 1)[1]))
         config = root / "config.toml"
         settings = dict(REMOTE, **overrides)
+        if mode == "case-offline":
+            (root / "destination").write_text(settings["ssh_target"])
         if mode.startswith("private-"):
             settings["ssh_target"] = account + "@node.invalid"
         config.write_text('[forge]\nfull_suite_command = "python3 -I suite.py"\n[remote_test]\n' +
@@ -222,6 +229,15 @@ class RemoteSuite(unittest.TestCase):
                 output = result.stdout + result.stderr + json.dumps(rows)
                 for value in ("fixtureacct", "node.invalid", REMOTE["tmp_dir"]):
                     self.assertNotIn(value, output)
+
+    def test_case_and_uri_privacy(self):
+        for target in ("fixtureacct@NODE.INVALID", "ssh://fixtureacct@node.invalid:2222"):
+            with self.subTest(target=target):
+                result, _, _ = self.execute("case-offline", direct=True, ssh_target=target)
+                self.assertNotEqual(result.returncode, 0)
+                output = result.stdout + result.stderr
+                self.assertRegex(output, "連線|Connection refused")
+                self.assertNotRegex(output.lower(), r"node\.invalid|fixtureacct")
 
     def test_direct_privacy(self):
         for mode, marker in (("0", "Ran 17 tests"), ("7", "Traceback"),
