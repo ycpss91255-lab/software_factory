@@ -16,6 +16,7 @@ SSH = r"""#!/usr/bin/env python3
 import fcntl
 import os
 from pathlib import Path
+import resource
 import subprocess
 import sys
 import threading
@@ -34,6 +35,8 @@ ready = root / "ready"
 drop = (root / "drop").exists()
 if (root / "any-owner").exists():
     os.environ["TAR_OPTIONS"] = "--no-same-owner"
+if (root / "capped").exists():
+    resource.setrlimit(resource.RLIMIT_AS, (400 << 20, 400 << 20))
 proc = subprocess.Popen(["sh", "-c", cmd], stdin=subprocess.PIPE if drop else None)
 if drop:
     def forward():
@@ -84,7 +87,7 @@ class RemoteLifecycle(unittest.TestCase):
         self.root = Path(_paths.tmpdir()).resolve()
         self.base = self.root / "runs"
 
-    def execute(self, body, limit=15, drop=False, identity=()):
+    def execute(self, body, limit=15, drop=False, identity=(), started=True):
         root = self.root
         repo = root / "repo"
         repo.mkdir()
@@ -124,7 +127,7 @@ class RemoteLifecycle(unittest.TestCase):
                                  "--worktree", repo, "--config", config, "--head", head,
                                  "--pr", "12", "--account", "fin-acct"],
                                 env=env, capture_output=True, text=True, timeout=25)
-        self.assertTrue((root / "ready").exists(), result.stderr)
+        self.assertEqual((root / "ready").exists(), started, result.stderr)
         return result
 
     def test_success(self):
@@ -187,6 +190,15 @@ class RemoteLifecycle(unittest.TestCase):
         (self.root / "any-owner").touch()
         self.execute("ready.write(f'{os.getuid()} {os.getgid()}')", identity=self.regular_user())
         self.assertEqual((self.root / "ready").read_text(), "1234 1234")
+
+    def test_memory_limit(self):
+        (self.root / "capped").touch()
+        result = self.execute("pass", started=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertRegex(result.stderr.lower(), "ulimit|記憶體|memory")
+        states = [row["state"] for row in json.loads((self.root / "statuses.json").read_text())]
+        self.assertEqual(states[0], "error")
+        self.assertFalse({"success", "failure"} & set(states))
 
     def test_stale_directories(self):
         self.execute(f"ready.write(os.listdir({str(self.base)!r})[0])")
