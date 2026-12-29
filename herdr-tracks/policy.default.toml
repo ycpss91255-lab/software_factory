@@ -287,7 +287,7 @@ roles = ["admin"]
 [[commands.allow]]
 pattern = '^gh\s+(?:api\s+(?!.*(?:-X|--method))\S+|repo\s+view|label\s+list)'
 [[commands.allow]]
-pattern = '^(?:python3?(?:\s+-I)?\s+-m\s+(?:unittest|pytest)|pytest|bash\s+\S*test\S*|shellcheck|ruff|node)\b'
+pattern = '^(?:python3?(?:\s+-[IB]+)*\s+-m\s+(?:unittest|pytest)|pytest|bash\s+\S*test\S*|shellcheck|ruff|node)\b'
 [[commands.allow]]
 pattern = '^python3?(?:\s+-I)?\s+\S*(?:herdr-tracks|herdr_tracks)(?:/app)?/(?:init|use|shared)/\S+\.py\b'
 [[commands.allow]]

@@ -317,7 +317,7 @@ def _split(cmd):
 
 
 _PIPEFAIL = re.compile(r"^\s*set\s+-o\s+pipefail[ \t]*(?:;|&&|\n)\s*(?=\S)")
-_TEST_RUN = re.compile(r"^(?:python3?(?:\s+-I)?\s+-m\s+(?:unittest|pytest)|pytest)\b")
+_TEST_RUN = re.compile(r"^(?:python3?(?:\s+-[IB]+)*\s+-m\s+(?:unittest|pytest)|pytest)\b")
 _TEST_FILTER = re.compile(r"^(?:rg|grep|tail)\b")
 
 

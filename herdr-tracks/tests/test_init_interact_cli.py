@@ -117,7 +117,8 @@ class NoTtyTest(Base):
         self.assertFalse(os.path.exists(os.path.join(self.ws, ".herdr-tracks")))
 
     def test_nothing_missing_exits_0(self):
-        self.go("--apply", "--yes", "--only", "trust", expect=3)
+        rc, output = run_pty(["--ws", self.ws, "--home", self.home, "--only", "trust"], "y\n")
+        self.assertEqual(rc, 0, output)
         self.assertEqual(subprocess.run([sys.executable, "-I", TOOL, "init", "--ws", self.ws, "--home", self.home,
                                          "--only", "trust"], capture_output=True, text=True, env=env_with()).returncode, 0)
 
