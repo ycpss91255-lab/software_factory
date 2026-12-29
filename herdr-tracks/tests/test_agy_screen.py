@@ -74,7 +74,7 @@ class AgyScreenTest(unittest.TestCase):
         self.check_screen(pane, "escalate", [])
 
     def test_three_lines_still_wrapped_in_wide_pane(self):
-        tests = f"{CWD}/herdr-tracks/tests"
+        tests = "herdr-tracks/tests"
         first = "python3 -I -m unittest discover -s"
         last = f"{tests} -p test_agy_prompt.py"
         command = f"{first}\n{tests} -t\n{last}"
