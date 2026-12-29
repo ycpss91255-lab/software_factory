@@ -134,3 +134,8 @@ class RemoteLifecycle(unittest.TestCase):
     def test_exit_code(self):
         result = self.execute("raise SystemExit(7)")
         self.assertEqual(result.returncode, 7, result.stderr)
+
+    def test_background(self):
+        result = self.execute("if not os.fork():\n    os.closerange(0, 3)\n    time.sleep(12)")
+        self.assertFalse((self.root / "alive").exists(), "背景程序仍持有鎖")
+        self.assertEqual(result.returncode, 0, result.stderr)
