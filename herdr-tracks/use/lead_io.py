@@ -722,8 +722,16 @@ class LeadIO:
         return label in names or (label == "needs-decision" and any(n in report.LEGACY_LABELS for n in names))
 
     def has_comment(self, issue, task_hash):
-        recs = _current_round(self, issue, recorded_comments(self, issue))
-        return any(_is_escalation(r["body"], task_hash) for r in recs)
+        def matches(records):
+            return any(_is_escalation(r["body"], task_hash) for r in _current_round(self, issue, records))
+
+        try:
+            records = recorded_comments(self, issue)
+        except GhError as exc:
+            if transient(exc) and matches(list(self._pending_comments(issue))):
+                return True
+            raise
+        return matches(records)
 
     def escalation_comment_url(self, issue, task_hash):
         self.flush()
