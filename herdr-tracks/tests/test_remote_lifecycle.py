@@ -58,24 +58,6 @@ if ready.exists():
 sys.exit(rc)
 """
 
-DRIVER = """
-import sys
-sys.path.insert(0, sys.argv.pop(1))
-limit = int(sys.argv.pop(1))
-import full_suite
-run = full_suite.remote_test.run_remote
-
-def limited(*args, **kwargs):
-    kwargs["timeout"] = limit
-    return run(*args, **kwargs)
-
-full_suite.remote_test.run_remote = limited
-try:
-    sys.exit(full_suite.main())
-except ValueError as error:
-    sys.exit(str(error))
-"""
-
 
 class RemoteLifecycle(unittest.TestCase):
     def setUp(self):
@@ -87,7 +69,7 @@ class RemoteLifecycle(unittest.TestCase):
         self.root = Path(_paths.tmpdir()).resolve()
         self.base = self.root / "runs"
 
-    def execute(self, body, limit=15, drop=False, identity=(), started=True):
+    def execute(self, body, limit=None, drop=False, identity=(), started=True):
         root = self.root
         repo = root / "repo"
         repo.mkdir()
@@ -123,7 +105,11 @@ class RemoteLifecycle(unittest.TestCase):
         config.write_text('[forge]\nfull_suite_command = "python3 -I suite.py"\n[remote_test]\n' +
                           "".join(f"{k} = {json.dumps(v)}\n" for k, v in settings.items()))
         use = Path(_paths.__file__).resolve().parents[1] / "use"
-        result = subprocess.run([*NAMESPACE, *identity, sys.executable, "-I", "-c", DRIVER, use, str(limit),
+        if limit is not None:
+            timer = root / "timeout"
+            timer.write_text(f'#!/bin/sh\nshift 3\nexec /usr/bin/timeout -k 3 {limit} "$@"\n')
+            timer.chmod(0o755)
+        result = subprocess.run([*NAMESPACE, *identity, sys.executable, "-I", use / "full_suite.py",
                                  "--worktree", repo, "--config", config, "--head", head,
                                  "--pr", "12", "--account", "fin-acct"],
                                 env=env, capture_output=True, text=True, timeout=25)
