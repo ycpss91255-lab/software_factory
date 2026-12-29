@@ -435,6 +435,17 @@ class RemoteLifecycle(unittest.TestCase):
         self.execute("pass")
         self.assertTrue(manual.is_dir(), "誤刪 ht-remote-manual")
 
+    def test_keep_near_miss_directories(self):
+        names = {"ht-remote-" + suffix for suffix in (
+            "0123456789a", "0123456789abc", "0123456789AB", "0123456789ag", "0123456789ab-old")}
+        for name in names:
+            path = self.base / name
+            path.mkdir(parents=True)
+            os.utime(path, (0, 0))
+        self.execute("pass")
+        kept = {path.name for path in self.base.iterdir()} if self.base.exists() else set()
+        self.assertEqual(names - kept, set(), "誤刪不符合命名格式的資料夾")
+
     def test_stale_directories(self):
         self.execute(f"ready.write(os.listdir({str(self.base)!r})[0])")
         name = (self.root / "ready").read_text()
