@@ -492,6 +492,35 @@ class ReplayMessageLayoutTest(unittest.TestCase):
 
 
 class ReplayNarrowTest(unittest.TestCase):
+    def test_class_filter_replays_every_changed_match_and_excludes_other_reds(self):
+        for fixed in (True, False):
+            with self.subTest(fixed=fixed):
+                r = ReplayRepo(self)
+                command = f"{DISCOVER} -k CalcTest."
+                path = "tests/test_calc.py"
+                r.write(path, TWO_CALC.format(double=""), r.wt)
+                first = r.commit(red_message(command, "FAIL: test_add"), r.wt)
+                extra = DOUBLE.replace("test_double", "test_zero").replace("double(2), 4", "double(0), 0")
+                excluded = "\nclass Other(unittest.TestCase):\n    def test_other(self):\n        self.fail()\n"
+                r.write(path, TWO_CALC.format(double=DOUBLE + extra) + excluded, r.wt)
+                second = r.commit(red_message(command, "ERROR: test_double"), r.wt)
+                green1 = r.green(first)
+                result = "a * 2" if fixed else "4"
+                green2 = r.green(second, body=f"def add(a, b):\n    return a + b\n\ndef double(a):\n    return {result}\n")
+
+                status, out = r.replay()
+
+                self.assertEqual(status, 0 if fixed else 1, out)
+                self.assertRegex(out, rf"紅 {first[:12]}\S* 綠 {green1[:12]}\S*：通過")
+                verdict = "通過" if fixed else "不通過"
+                self.assertRegex(out, rf"紅 {second[:12]}\S* 綠 {green2[:12]}\S*：{verdict}")
+                runs = [line for line in out.splitlines() if "實跑：" in line]
+                self.assertEqual(len(runs), 2, out)
+                for method in ("test_add", "test_double", "test_zero"):
+                    self.assertEqual(sum(method in line for line in runs), 1, out)
+                self.assertNotIn("test_other", "".join(runs))
+
+
     def test_other_author_removing_restored_test_invalidates_earlier_retraction(self):
         r = ReplayRepo(self)
         path = "tests/test_calc.py"
