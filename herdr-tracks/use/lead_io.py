@@ -41,12 +41,7 @@ def recorded_comments(io, issue, *, bodies=False):
     invalidate_issue_if_cached(io, issue)
     read = io.issue_comments if bodies else io.issue_comment_records
     pending = list(io._pending_comments(issue)) if hasattr(io, "_pending_comments") else []
-    try:
-        records = list(read(issue))
-    except GhError as exc:
-        if not pending or not transient(exc):
-            raise
-        records = []
+    records = list(read(issue))
     return records + ([r["body"] for r in pending] if bodies else pending)
 
 
@@ -731,6 +726,7 @@ class LeadIO:
         return any(_is_escalation(r["body"], task_hash) for r in recs)
 
     def escalation_comment_url(self, issue, task_hash):
+        self.flush()
         out = self._gh("issue", "view", str(issue), "-R", self.repo, "--json", "comments",
                        "--jq", "[.comments[] | {author: .author.login, body: .body, url: .url}]")[1]
         data = _parse_json(out or "[]", "gh issue view")
