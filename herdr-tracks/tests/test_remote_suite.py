@@ -329,6 +329,12 @@ class RemoteSuite(unittest.TestCase):
                 self.assertIn(head, result.stdout)
                 self.assertRegex(result.stdout.replace("remote-output", ""), "runner|remote|遠端")
 
+    def test_default_min_below_eight(self):
+        result, _, _ = self.execute("loaded", direct=True, max_parallel=4)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("workers 4\n", result.stdout)
+        self.assertRegex(result.stdout, r"parallel=4\b")
+
     def test_loaded_parallel(self):
         for mode, options, expected in (("loaded", {}, 8),
                                         ("loaded", {"min_parallel": 5}, 5),
