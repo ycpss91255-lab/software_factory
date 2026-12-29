@@ -60,6 +60,16 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(self.poll(219), "")
         self.assertNotIn("核准提示", self.poll(221))
 
+    def test_prompt_screen_still_reports_approval_for_idle_done_or_unknown(self):
+        for status in ("idle", "done", "unknown"):
+            with self.subTest(status=status):
+                running().save(self.state)
+                self.herdr = FakeHerdr({"i7-claude-lead": APPROVAL, "i7-codex-builder": WORK})
+                self.herdr.statuses["i7-claude-lead"] = status
+                self.assertEqual(self.poll(100), "")
+                self.assertEqual(self.poll(219), "")
+                self.assertIn("#7 疑似卡住（核准提示）", self.poll(221))
+
     def test_quoted_prompt_keeps_role_stall_limit(self):
         self.herdr.screens["i7-claude-lead"] = APPROVAL
         self.herdr.statuses["i7-claude-lead"] = "working"
