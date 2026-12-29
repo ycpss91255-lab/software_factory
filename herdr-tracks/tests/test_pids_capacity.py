@@ -3,6 +3,7 @@ import json
 
 import _paths  # noqa: F401
 import resources
+import expand
 import test_expand
 from test_expand import setUpModule  # noqa: F401
 
@@ -33,3 +34,21 @@ class PidsCapacity(test_expand.Env):
                     self.assertGreater(host["recommended_parallel"], 0)
                 self.assertIn("pids_remaining", host)
                 self.assertEqual(host["pids_remaining"], remaining)
+
+    def test_expand_defers_for_pids_only_when_limited(self):
+        self.CAP = 0
+        self.gh = test_expand.FakeGh({7: test_expand.issue(7)})
+        rc, out, err = self.batch("7")
+        self.assertEqual(rc, 0, out + err)
+        for maximum in ("max", None, 6000, 4915):
+            with self.subTest(maximum=maximum):
+                sample = self.sample(maximum)
+                self.resources = lambda cfg, **kw: expand.capacity(cfg, collect=lambda _: sample, **kw)
+                rc, out, err = self.call("expand", "--state", self.state, "--dry-run")
+                self.assertEqual(rc, 0, out + err)
+                plan = self.summary(out)
+                if maximum == 4915:
+                    self.assertEqual([(d["issue"], d["reason"]) for d in plan["deferred"]], [(7, "pids")])
+                    self.assertEqual(plan["ready"], [])
+                else:
+                    self.assertEqual(plan["ready"], [7])
