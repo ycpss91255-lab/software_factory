@@ -118,7 +118,7 @@ def templates_apply(ctx):
 def core_items():
     return [
         init.Item("trust", init_contract.REQUIRED_ITEMS["trust"], trust_check,
-                  tr("items.trust_question"), trust_apply),
+                  tr("items.trust_question"), trust_apply, interactive_only=True),
         init.Item("issue-pr-templates", init_contract.REQUIRED_ITEMS["issue-pr-templates"], templates_check,
                   tr("items.tpl_question"), templates_apply),
     ]
