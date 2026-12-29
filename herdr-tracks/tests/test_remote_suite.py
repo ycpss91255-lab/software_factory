@@ -531,6 +531,11 @@ class RemotePreflight(unittest.TestCase):
     def test_reject_root_tmp_dir(self):
         self.assertIn("tmp_dir", self.failures(dict(REMOTE, tmp_dir="/")))
 
+    def test_reject_root_aliases(self):
+        for value in ("//", "/.", "/./"):
+            with self.subTest(value=value):
+                self.assertIn("tmp_dir", self.failures(dict(REMOTE, tmp_dir=value)))
+
     def test_min_parallel_limit(self):
         config = dict(REMOTE, tmp_dir=_paths.tmpdir(), min_parallel=17)
         self.assertIn("min_parallel", self.failures(config))
