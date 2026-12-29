@@ -1,12 +1,17 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
+import subprocess
 import time
 import unittest
 from unittest.mock import patch
 
 import _paths
+from _snapshot_gh import snapshot_reply
+from init_helpers import complete_marker
+from sandbox_helpers import DOCKERFILE, FakeDocker
 import lead_run
 import test_remote_suite as remote
 from test_two_stage_review import LeadIO, called, two_stage
@@ -18,12 +23,24 @@ class RemoteLead(unittest.TestCase):
         head = suites[0][2]
         s = two_stage()
         root = Path(s.tmp)
-        src = str(Path(s.r.ws) / "src")
-        (root / ".claude.json").write_text(json.dumps({
-            "projects": {src: {"hasTrustDialogAccepted": True}}
-        }))
+        complete_marker(s.r.ws, home=s.tmp)
+        src = Path(s.r.ws) / "src"
+        src.mkdir(exist_ok=True)
+        (src / "Dockerfile").write_text(DOCKERFILE)
+        docker = FakeDocker()
+        run = subprocess.run
+
+        def probe(argv, *args, **kwargs):
+            if argv[:3] == ["gh", "auth", "token"]:
+                return subprocess.CompletedProcess(argv, 0, "fixture", "")
+            if argv[0] == "docker":
+                return subprocess.CompletedProcess(argv, *docker(argv[1:]))
+            return run(argv, *args, **kwargs)
+
         config = root / "c.toml"
         config.write_text(
+            f'[workspace]\nws_dir={json.dumps(s.r.ws)}\n'
+            '[sandbox]\nenabled=true\nbase_image="proj:devel"\n'
             '[roles]\ncoding="codex"\nreview="claude"\nfinal_review="claude"\n'
             '[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="led"\nbuilder="bld"\n'
             'test_writer="tw"\nacceptance="acc"\nreviewer="rev"\nfinal_reviewer="fin-acct"\n'
@@ -46,7 +63,20 @@ class RemoteLead(unittest.TestCase):
         def advance(seconds):
             now[0] += seconds
 
-        forge.gh = lambda *args: json.dumps([current()[1]] if attempts else [])
+        def github(*args):
+            if args[:2] in (("pr", "view"), ("api", "graphql")):
+                return snapshot_reply(args, dict(forge.snap, commits=[{"oid": head}]))
+            if args[:2] == ("api", f"repos/o/r/commits/{head}"):
+                return json.dumps({"commit": {"message": "docs(demo): 說明（#7）",
+                                              "author": {"email": "bld@users.noreply.github.com"}},
+                                   "files": []})
+            if args[:2] == ("pr", "diff"):
+                return ""
+            if any("/statuses" in arg for arg in args):
+                return json.dumps([current()[1]] if attempts else [])
+            raise AssertionError(args)
+
+        forge.gh = github
 
         def current():
             if resumed_at:
@@ -65,11 +95,10 @@ class RemoteLead(unittest.TestCase):
         args = ["--config", str(config), "--issue", "7", "--slug", "demo", "--ws", s.r.ws,
                 "--cwd", s.tmp, "--box", s.box, "--base", "agent", "--max-failures", "1"]
         outputs = []
-        with (patch.object(lead_run.use_check, "gate", return_value=(0, {"warnings": []})),
-              patch.object(lead_run.sandbox, "gate", return_value=(0, {})),
+        with (patch.dict(os.environ, HOME=s.tmp),
+              patch.object(subprocess, "run", probe),
               patch.object(lead_run.team_layout, "subprocess_run", s.fh),
               patch.object(lead_run.lead_io, "LeadIO", return_value=forge),
-              patch.object(lead_run, "fetch_snapshot", lambda client, repo, pr, wt: client.pr_snapshot(pr)),
               patch.object(lead_run, "_default_drive", s.drive),
               patch.object(lead_run, "_default_sh", shell),
               patch.object(time, "time", lambda: now[0]),
