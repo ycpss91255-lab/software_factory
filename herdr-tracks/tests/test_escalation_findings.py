@@ -152,15 +152,14 @@ class EscalationFindings(unittest.TestCase):
         for item in self.items:
             self.assertEqual("轉述，未驗證" in item, fixes[1] in item)
 
-    def test_reused_final_reports_only_remaining_fixes(self):
+    def test_rereviewed_final_reports_only_new_fixes(self):
         from test_stale_verdict import HEAD_A, HEAD_B
         from test_two_stage_review import TWO
 
+        old = ["a.py:7 缺少出口", "full-suite 失敗 (exit 1)"]
         fixes = ["a.py:5 缺少入口", "a.py:6 圍欄內寫推測時整塊跳過"]
-        suite = "full-suite 失敗 (exit 1)"
-        second = "a.py:7 缺少出口"
-        first = dict(verdict="fixes", summary="需修正", fixes=[*fixes, suite])
-        s = two_stage(final=(first, dict(first, fixes=[second])))
+        first = dict(verdict="fixes", summary="需修正", fixes=old, return_reasons=["defect", "full_suite"])
+        s = two_stage(final=(first, dict(first, fixes=fixes, return_reasons=["defect"])))
         runner, _, _ = make(s.tmp, drive=s.drive, io=s.io, herdr_run=s.fh, resolved=TWO,
                             patch_id_fn=lambda: "72d530d0613f")
         head = HEAD_A
@@ -171,8 +170,8 @@ class EscalationFindings(unittest.TestCase):
         head = HEAD_B
         s.io.snap = dict(s.io.snap, head_sha=head)
         self.capture(runner)
-        self.assertNotIn(second, self.body)
-        self.assertNotIn(suite, self.body)
+        for item in old:
+            self.assertNotIn(item, self.body)
         self.check_items(*fixes)
         for item in self.items:
             self.assertEqual("轉述，未驗證" in item, fixes[1] in item)
