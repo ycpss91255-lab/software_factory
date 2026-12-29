@@ -66,6 +66,20 @@ _FIND_LEAD_OPTS = {"-H", "-L", "-P"}
 _FIND_OPT_O = re.compile(r"^-O\d+$")
 _FIND_FILE_TESTS = {"-newer", "-anewer", "-cnewer", "-samefile"}
 _FIND_NEWER_XY = re.compile(r"^-newer[aBcm][aBcm]$")
+_FIND_NEWER_XT = re.compile(r"^-newer[aBcm]t$")
+_FIND_VALUE_TESTS = {
+    "-amin", "-atime", "-cmin", "-context", "-ctime", "-fstype", "-gid", "-group",
+    "-ilname", "-iname", "-inum", "-ipath", "-iregex", "-iwholename", "-links", "-lname",
+    "-maxdepth", "-mindepth", "-mmin", "-mtime", "-name", "-path", "-perm", "-printf",
+    "-regex", "-regextype", "-size", "-type", "-uid", "-used", "-user", "-wholename", "-xtype",
+}
+_FIND_NOARG_TESTS = {
+    "!", ",", "-a", "-and", "-d", "-daystart", "-depth", "-empty", "-executable", "-false",
+    "-follow", "-help", "--help", "-ignore_readdir_race", "-ls", "-mount", "-noignore_readdir_race",
+    "-nogroup", "-noleaf", "-not", "-nouser", "-nowarn", "-o", "-or", "-print", "-print0",
+    "-prune", "-quit", "-readable", "-true", "-version", "--version", "-warn", "-writable", "-xdev",
+}
+_FIND_EXPANSION = re.compile(r"[$`]|\{.*(?:,|\.\.).*\}", re.S)
 _REDIR_W = {">", ">>", ">|", "&>", "&>>", ">&"}
 _REDIR_R = {"<", "<&"}
 _DATA = {"<<", "<<-", "<<<"}
@@ -201,12 +215,17 @@ def _check_paths(pol, role, ctx, reads, writes, cwd):
 
 
 def _find_reads(args):
+    for t in args:
+        if _FIND_EXPANSION.search(t):
+            return [], f"find 參數含變數或大括號展開：{t[:80]}"
     i = 0
     while i < len(args):
         t = args[i]
         if t in _FIND_LEAD_OPTS or _FIND_OPT_O.fullmatch(t):
             i += 1
         elif t == "-D":
+            if i + 1 >= len(args):
+                return [], "find 選項 -D 缺少參數"
             i += 2
         elif t == "--":
             i += 1
@@ -224,12 +243,24 @@ def _find_reads(args):
         reads.append(".")
     while i < len(args):
         t = args[i]
-        if (t in _FIND_FILE_TESTS or _FIND_NEWER_XY.fullmatch(t)) and i + 1 < len(args):
+        if t in _FIND_BAD:
+            return reads, "find 帶 -exec／-delete／-fprint 等動作"
+        if t in _FIND_FILE_TESTS or _FIND_NEWER_XY.fullmatch(t):
+            if i + 1 >= len(args):
+                return reads, f"find 條件 {t[:40]} 缺少參數"
             reads.append(args[i + 1])
             i += 2
             continue
-        i += 1
-    return reads
+        if t in _FIND_VALUE_TESTS or _FIND_NEWER_XT.fullmatch(t):
+            if i + 1 >= len(args):
+                return reads, f"find 條件 {t[:40]} 缺少參數"
+            i += 2
+            continue
+        if t in _FIND_NOARG_TESTS:
+            i += 1
+            continue
+        return reads, f"find 含未知或未涵蓋的條件：{t[:40]}"
+    return reads, None
 
 
 def _targets(toks, prog, strict=True):
@@ -275,8 +306,9 @@ def _targets(toks, prog, strict=True):
     if prog == "find":
         if strict and re.search(r"://", " ".join(raw_args)):
             return reads, writes, "參數含網址"
-        reads += _find_reads(raw_args)
-        return reads, writes, None
+        find_reads, problem = _find_reads(raw_args)
+        reads += find_reads
+        return reads, writes, problem
     if strict and re.search(r"://", " ".join(pos)):
         return reads, writes, "參數含網址"
     if prog == "chmod" and pos:
