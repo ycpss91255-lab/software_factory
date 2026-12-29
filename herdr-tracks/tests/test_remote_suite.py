@@ -78,6 +78,13 @@ if mode == "blocked" and "suite.py" in sys.argv[-1]:
     (root / "sending").touch()
     time.sleep(8)
     sys.exit(255)
+if mode == "archive" and "suite.py" in sys.argv[-1]:
+    import tarfile
+    with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as archive:
+        for entry in archive:
+            if entry.name == "suite.py":
+                print("owner-present", bool(entry.uname), bool(entry.gname))
+    sys.exit(0)
 data = os.read(0, 65536) if "suite.py" in " ".join(sys.argv) else sys.stdin.buffer.read()
 if b"probe_ok=" in data:
     load = "22" if mode.startswith("loaded") else "0"
@@ -239,6 +246,11 @@ class RemoteSuite(unittest.TestCase):
                     self.assertEqual(rows[0]["state"], state)
                     self.assertIn(f"(exit {code}) tests=17", rows[0]["description"])
                     self.assertNotIn("node.invalid", result.stdout + result.stderr)
+
+    def test_archive_owner_privacy(self):
+        result, _, _ = self.execute("archive", direct=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("owner-present False False", result.stdout)
 
     def test_remote_result(self):
         for code, state in ((0, "success"), (7, "failure")):
