@@ -151,6 +151,25 @@ class CommitHintScopeTest(unittest.TestCase):
         self.assertIn("FAIL: test_old (test_old.Prices.test_old)", report)
         self.assertIn("FAIL: test_total (test_old.Prices.test_total)", report)
 
+    def test_same_name_in_undiscovered_directory_gives_no_hint(self):
+        nested = self.case.parent / "sub"
+        nested.mkdir()
+        (nested / "__init__.py").write_text("", encoding="utf-8")
+        (nested / "test_other.py").write_text(self.source, encoding="utf-8")
+        self.git(self.wt, "add", "tests/sub")
+        self.git(self.wt, "commit", "-qm", "package")
+        command = "python3 -I -m unittest discover -s tests -k Prices.test_total"
+        output = self.submit(self.source.replace("2, 2", "2, 3"), command)
+        self.assertIn("Ran 2 tests", self.execute(command))
+        self.assertIn("Ran 1 test", self.execute(self.suggested(output)))
+        self.git(self.wt, "rm", "-q", "tests/sub/__init__.py")
+        self.git(self.wt, "commit", "-qm", "directory")
+        output = self.submit(self.source.replace("2, 2", "2, 4"), command)
+        report = self.execute(command)
+        self.assertIn("Ran 1 test", report)
+        self.assertIn("FAIL: test_total (test_old.Prices.test_total)", report)
+        self.assertNotIn("unittest", output)
+
     def test_filter_matching_an_unchanged_file_suggests_only_the_changed_test(self):
         self.case.with_name("test_other.py").write_text(self.source, encoding="utf-8")
         self.git(self.wt, "add", "tests/test_other.py")
