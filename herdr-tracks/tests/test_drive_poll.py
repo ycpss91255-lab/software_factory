@@ -25,6 +25,7 @@ class PollTest(unittest.TestCase):
         out = io.StringIO()
         with mock.patch.object(sys, "argv", argv), \
                 mock.patch.object(hd, "ensure_agent"), \
+                mock.patch.object(hd, "screen", return_value=""), \
                 mock.patch.object(hd, "herdr", side_effect=fake_herdr), \
                 mock.patch.object(hd, "agent_status", return_value=status), \
                 mock.patch.object(hd.time, "sleep"), \
