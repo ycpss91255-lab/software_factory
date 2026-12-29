@@ -24,6 +24,8 @@ import sys
 
 root = Path(__file__).parent
 mode = (root / "mode").read_text()
+if re.search(r"(?m)^\\s*mkdir\\s", sys.argv[-1]) or "suite.py" in sys.argv[-1]:
+    (root / "started").touch()
 if "runner" not in sys.argv or os.getenv("GH_TOKEN"):
     sys.exit("unexpected target or credential")
 if mode == "offline":
@@ -46,7 +48,7 @@ elif mode == "missing":
     sys.exit(127)
 elif "suite.py" in " ".join(sys.argv) or re.search(rb"suite\\.py(?!\\0)", data):
     print("remote-output")
-    if mode in ("no-cat", "cleanup"):
+    if mode.startswith("no-") or mode == "cleanup":
         sys.exit(0)
     if mode == "killed":
         os.kill(os.getpid(), signal.SIGKILL)
@@ -60,7 +62,7 @@ elif "suite.py" in " ".join(sys.argv) or re.search(rb"suite\\.py(?!\\0)", data):
 elif mode == "cleanup" and "python3 -I -c" in sys.argv[-1]:
     print("cleanup denied", file=sys.stderr)
     sys.exit(1)
-elif mode == "no-cat" and "command -v" in sys.argv[-1]:
+elif mode.startswith("no-") and "command -v" in sys.argv[-1]:
     os.environ["PATH"] = (root / "remote-path").read_text()
     os.execl("/bin/sh", "sh", "-c", sys.argv[-1])
 """
@@ -97,8 +99,8 @@ class RemoteSuite(unittest.TestCase):
         log = root / "statuses.json"
         log.write_text("[]")
         (root / "mode").write_text(mode)
-        if mode == "no-cat":
-            (root / "remote-path").write_text(RemotePreflight.remote_path("cat"))
+        if mode.startswith("no-"):
+            (root / "remote-path").write_text(RemotePreflight.remote_path(mode[3:]))
         config = root / "config.toml"
         config.write_text('[forge]\nfull_suite_command = "python3 -I suite.py"\n[remote_test]\n' +
                           "".join(f"{key} = {json.dumps(value)}\n" for key, value in REMOTE.items()))
@@ -123,6 +125,8 @@ class RemoteSuite(unittest.TestCase):
         else:
             result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=20)
         self.assertNotIn("local-output", result.stdout)
+        if mode.startswith("no-"):
+            self.assertFalse((root / "started").exists(), "缺工具仍送出建立目錄或執行測試的指令")
         return result, json.loads(log.read_text()), head
 
     def test_remote_result(self):
@@ -155,6 +159,14 @@ class RemoteSuite(unittest.TestCase):
         self.assertIn("cat", result.stderr)
         self.assertEqual(rows[0]["state"], "error")
         self.assertFalse(any(row["state"] in ("success", "failure") for row in rows))
+
+    def test_missing_run_tools(self):
+        for tool in ("mkdir", "rmdir", "sleep", "id"):
+            with self.subTest(tool=tool):
+                result, rows, _ = self.execute("no-" + tool)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertRegex(result.stderr, rf"\b{tool}\b")
+                self.assertEqual([row["state"] for row in rows], ["error"])
 
     def test_cleanup_error(self):
         result, rows, _ = self.execute("cleanup")
@@ -247,6 +259,12 @@ class RemotePreflight(unittest.TestCase):
 
     def test_no_cat(self):
         self.assertIn("cat", self.failures(dict(REMOTE, tmp_dir=_paths.tmpdir()), missing="cat"))
+
+    def test_missing_run_tools(self):
+        for tool in ("mkdir", "rmdir", "sleep", "id"):
+            with self.subTest(tool=tool):
+                errors = self.failures(dict(REMOTE, tmp_dir=_paths.tmpdir()), missing=tool)
+                self.assertRegex(errors, rf"\b{tool}\b")
 
     def test_remote_namespace(self):
         self.assertIn("unshare", self.failures(dict(REMOTE, tmp_dir=_paths.tmpdir()), missing="unshare"))
