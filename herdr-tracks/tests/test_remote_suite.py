@@ -1,0 +1,91 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+
+import _paths
+import test_suite_integration as suite
+
+
+REMOTE = dict(ssh_target="runner", tmp_dir="/tmp/suites", max_parallel=4,
+              tmpfs_mb=1024, memory_mb=512)
+
+SSH = """#!/usr/bin/env python3
+import os
+from pathlib import Path
+import sys
+
+root = Path(__file__).parent
+mode = (root / "mode").read_text()
+if "runner" not in sys.argv or os.getenv("GH_TOKEN"):
+    sys.exit("unexpected target or credential")
+if mode == "offline":
+    print("Connection refused", file=sys.stderr)
+    sys.exit(255)
+data = sys.stdin.buffer.read()
+if b"probe_ok=" in data:
+    print("cpu_cores=16", "load_1m=0", "mem_total_kb=33554432",
+          "mem_available_kb=" + ("0" if mode == "busy" else "30000000"),
+          "docker=1", "probe_ok=1", sep="\\n")
+elif mode == "missing":
+    print("mount: command not found", file=sys.stderr)
+    sys.exit(127)
+elif "suite.py" in " ".join(sys.argv) or b"suite.py" in data:
+    print("remote-output")
+    print("Ran 17 tests in 0.1s", file=sys.stderr)
+    sys.exit(int(mode))
+"""
+
+
+class RemoteSuite(unittest.TestCase):
+    def execute(self, mode):
+        root = Path(_paths.tmpdir())
+        repo = root / "repo"
+        repo.mkdir()
+        env = dict(os.environ, HOME=str(root), GIT_CONFIG_NOSYSTEM="1")
+        for key in list(env):
+            if key.startswith("GIT_") and key != "GIT_CONFIG_NOSYSTEM":
+                del env[key]
+
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=repo, env=env, text=True).strip()
+
+        git("init", "-q")
+        git("config", "user.name", "fixture")
+        git("config", "user.email", "fixture@example.invalid")
+        (repo / "suite.py").write_text("print('local-output')\nprint('tests=3')\n")
+        git("add", "suite.py")
+        git("commit", "-qm", "fixture")
+        head = git("rev-parse", "HEAD")
+        for name, source in (("gh", suite.GH), ("ssh", SSH)):
+            tool = root / name
+            tool.write_text(source)
+            tool.chmod(0o755)
+        (root / "account.json").write_text(json.dumps([head, "fin-acct"]))
+        log = root / "statuses.json"
+        log.write_text("[]")
+        (root / "mode").write_text(mode)
+        config = root / "config.toml"
+        config.write_text('[forge]\nfull_suite_command = "python3 -I suite.py"\n[remote_test]\n' +
+                          "".join(f"{key} = {json.dumps(value)}\n" for key, value in REMOTE.items()))
+        env["PATH"] = str(root) + os.pathsep + env["PATH"]
+        result = subprocess.run([sys.executable, "-I", Path(_paths.__file__).resolve().parents[1] /
+                                 "use/full_suite.py", "--worktree", repo, "--config", config,
+                                 "--pr", "12", "--account", "fin-acct", "--head", head],
+                                env=env, capture_output=True, text=True, timeout=20)
+        self.assertNotIn("local-output", result.stdout)
+        return result, json.loads(log.read_text()), head
+
+    def test_remote_result(self):
+        for code, state in ((0, "success"), (7, "failure")):
+            with self.subTest(code=code):
+                result, rows, head = self.execute(str(code))
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertEqual(rows[0]["state"], state)
+                self.assertIn(f"(exit {code}) tests=17", rows[0]["description"])
+                self.assertIn("remote-output", result.stdout)
+                self.assertIn("Ran 17 tests", result.stderr)
+                self.assertIn(head, result.stdout)
+                self.assertRegex(result.stdout.replace("remote-output", ""), "runner|remote|遠端")
