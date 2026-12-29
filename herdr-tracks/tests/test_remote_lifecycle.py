@@ -151,6 +151,11 @@ class RemoteLifecycle(unittest.TestCase):
         self.assertFalse((self.root / "alive").exists(), "背景程序仍持有鎖")
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_existing_directory(self):
+        self.base.mkdir()
+        self.execute("pass")
+        self.assertEqual(list(self.base.iterdir()), [], "原有的暫存目錄應保留且沒有殘留")
+
     def test_directories(self):
         self.execute("pass")
         self.assertFalse(self.base.exists(), "本次建立的暫存目錄未移除")
