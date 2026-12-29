@@ -81,6 +81,12 @@ class FindConditionTest(Base):
                 result = self.cls(cmd, "builder", self.wt)
                 self.assertEqual((result["verdict"], result["rule"]), ("deny", "outside_read"))
 
+    def test_find_quoted_redirection_location_does_not_hide_next_location(self):
+        for location in ("'<<'", '"<<"'):
+            with self.subTest(location=location):
+                result = self.cls(f"find . {location} {self.outside} -name x", "builder", self.wt)
+                self.assertEqual((result["verdict"], result["rule"]), ("deny", "outside_read"))
+
     def test_find_numeric_value_before_redirection_is_kept(self):
         for args in (
             f"-maxdepth 1 > {self.box}/o",
