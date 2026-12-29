@@ -132,7 +132,8 @@ def observe(n, run, machine=None, ws=None, box=None, git=None, lines=SCREEN_LINE
                 continue
             text = herdr_drive.redact(herdr_drive.strip_input_box(text or ""))
             agents[name] = {"role": role_of(name), "hash": screen_hash(text, lines),
-                            "approval": approvals.parse_prompt(text) is not None}
+                            "approval": a.get("agent_status") != "working"
+                            and approvals.parse_prompt(text) is not None}
     obs = {"agents": agents, "commit": commit_marker(ws, n, git), "handoff": handoff_marker(box, n)}
     if box:
         until = round_restart.read_state(box, n).get("quota_until")
