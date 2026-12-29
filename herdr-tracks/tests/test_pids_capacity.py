@@ -40,6 +40,11 @@ class PidsCapacity(test_expand.Env):
                 self.assertIn("pids_remaining", host)
                 self.assertEqual(host["pids_remaining"], remaining)
 
+    def test_output_distinguishes_unread_pids_from_unlimited(self):
+        unread, unlimited = self.sample(None)["hosts"][0], self.sample("max")["hosts"][0]
+        self.assertEqual(unread["recommended_parallel"], unlimited["recommended_parallel"])
+        self.assertNotEqual(unread, unlimited)
+
     def own_pids(self):
         try:
             lines = Path("/proc/self/cgroup").read_text(encoding="utf-8").splitlines()
