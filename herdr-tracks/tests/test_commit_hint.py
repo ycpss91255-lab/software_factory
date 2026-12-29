@@ -125,3 +125,18 @@ class CommitHintScopeTest(unittest.TestCase):
                 report = self.execute(self.suggested(output))
                 self.assertIn("Ran 1 test", report)
                 self.assertIn("FAIL: test_total (test_old.Prices.test_total)", report)
+
+    def test_suggestion_keeps_every_changed_method_and_drops_the_rest(self):
+        command = "python3 -I -m unittest discover -s tests -p test_old.py -k Prices"
+        both = self.source.replace("1, 1", "1, 5").replace("2, 2", "2, 5")
+        self.assertNotIn("unittest", self.submit(both, command))
+        self.assertIn("Ran 2 tests", self.execute(command))
+        extra = "\n    def test_zero(self):\n        self.assertEqual(0, 0)\n"
+        self.case.write_text(both + extra, encoding="utf-8")
+        self.git(self.wt, "commit", "-qam", "zero")
+        output = self.submit(both.replace("1, 5", "1, 6").replace("2, 5", "2, 6") + extra, command)
+        self.assertIn("Ran 3 tests", self.execute(command))
+        report = self.execute(self.suggested(output))
+        self.assertIn("Ran 2 tests", report)
+        self.assertIn("FAIL: test_old (test_old.Prices.test_old)", report)
+        self.assertIn("FAIL: test_total (test_old.Prices.test_total)", report)
