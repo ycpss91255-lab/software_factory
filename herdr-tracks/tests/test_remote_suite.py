@@ -38,6 +38,8 @@ elif mode == "missing":
     sys.exit(127)
 elif "suite.py" in " ".join(sys.argv) or re.search(rb"suite\\.py(?!\\0)", data):
     print("remote-output")
+    if mode == "no-cat":
+        sys.exit(0)
     if mode == "killed":
         os.kill(os.getpid(), signal.SIGKILL)
     if mode == "dropped":
@@ -47,6 +49,9 @@ elif "suite.py" in " ".join(sys.argv) or re.search(rb"suite\\.py(?!\\0)", data):
         sys.exit(0)
     print("Ran 17 tests in 0.1s", file=sys.stderr)
     sys.exit(int(mode))
+elif mode == "no-cat" and "command -v" in sys.argv[-1]:
+    os.environ["PATH"] = (root / "remote-path").read_text()
+    os.execl("/bin/sh", "sh", "-c", sys.argv[-1])
 """
 
 
@@ -78,6 +83,8 @@ class RemoteSuite(unittest.TestCase):
         log = root / "statuses.json"
         log.write_text("[]")
         (root / "mode").write_text(mode)
+        if mode == "no-cat":
+            (root / "remote-path").write_text(RemotePreflight.remote_path("cat"))
         config = root / "config.toml"
         config.write_text('[forge]\nfull_suite_command = "python3 -I suite.py"\n[remote_test]\n' +
                           "".join(f"{key} = {json.dumps(value)}\n" for key, value in REMOTE.items()))
@@ -112,6 +119,14 @@ class RemoteSuite(unittest.TestCase):
                 self.assertFalse(any(row["state"] in ("success", "failure") for row in rows))
                 self.assertRegex(result.stderr.lower(), reason)
 
+    def test_no_cat(self):
+        result, rows, _ = self.execute("no-cat")
+        self.assertNotIn("remote-output", result.stdout)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("cat", result.stderr)
+        self.assertEqual(rows[0]["state"], "error")
+        self.assertFalse(any(row["state"] in ("success", "failure") for row in rows))
+
     def test_remote_empty(self):
         result, rows, _ = self.execute("empty")
         self.assertIn("remote-output", result.stdout)
@@ -135,7 +150,8 @@ class RemoteSuite(unittest.TestCase):
 
 
 class RemotePreflight(unittest.TestCase):
-    def remote_path(self, missing):
+    @staticmethod
+    def remote_path(missing):
         tools = Path(_paths.tmpdir()) / "bin"
         tools.mkdir()
         for name in {"mount", "unshare"} - {missing}:
@@ -186,6 +202,9 @@ class RemotePreflight(unittest.TestCase):
 
     def test_remote_tools(self):
         self.assertIn("mount", self.failures(dict(REMOTE, tmp_dir=_paths.tmpdir()), missing="mount"))
+
+    def test_no_cat(self):
+        self.assertIn("cat", self.failures(dict(REMOTE, tmp_dir=_paths.tmpdir()), missing="cat"))
 
     def test_remote_namespace(self):
         self.assertIn("unshare", self.failures(dict(REMOTE, tmp_dir=_paths.tmpdir()), missing="unshare"))
