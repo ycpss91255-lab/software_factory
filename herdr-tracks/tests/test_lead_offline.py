@@ -141,6 +141,23 @@ class OfflineLead(unittest.TestCase):
                                  "needs-coordinator #788 https://github.com/org/repo/issues/788#issuecomment-1")
                 self.assertEqual(len(comments), 1)
 
+    def test_same_report_after_decision_notifies_with_new_comment(self):
+        comments, labels = [], []
+        url = "https://github.com/org/repo/issues/788#issuecomment-"
+        self.online = True
+        before = lead.run_issue(788, self.reporting(comments, labels))
+        self.assertEqual(before.get("session_message"), f"needs-coordinator #788 {url}1")
+        comments.append(dict(author="owner", body="決定：維持範圍\n\n[decision:owner-1]", url=f"{url}2"))
+        labels.clear()
+        self.reporting(comments, labels).issue_comment_records(788)
+        self.online = False
+        offline = lead.run_issue(788, self.reporting(comments, labels))
+        self.assertIsNone(offline.get("session_message"))
+        self.online = True
+        after = lead.run_issue(788, self.reporting(comments, labels))
+        self.assertEqual(after.get("session_message"), f"needs-coordinator #788 {url}3")
+        self.assertEqual(len(comments), 3)
+
     def test_uncached_offline_record_does_not_duplicate_remote_marker(self):
         for name, record in (
             ("lint-exempt", lambda c: c.record_lint_exempt(788, 900)),
