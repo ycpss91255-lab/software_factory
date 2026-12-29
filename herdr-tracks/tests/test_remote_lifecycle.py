@@ -131,6 +131,11 @@ class RemoteLifecycle(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("tests=1", result.stdout)
 
+    def test_timeout(self):
+        result = self.execute("time.sleep(12)", limit=2)
+        self.assertEqual(result.returncode, 124, result.stderr)
+        self.assertFalse((self.root / "alive").exists())
+
     def test_exit_code(self):
         result = self.execute("raise SystemExit(7)")
         self.assertEqual(result.returncode, 7, result.stderr)
