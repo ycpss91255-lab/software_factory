@@ -53,6 +53,34 @@ class Probe(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("tests=2", result.stdout.splitlines())
 
+    def test_isolated_worker_abnormal_end_names_test(self):
+        self.fixture(self.suites[1], True)
+        for ending in ("os._exit(17)", "time.sleep(10)"):
+            with self.subTest(ending=ending):
+                (self.suites[0] / "test_isolated.py").write_text(f"""
+import os
+import sys
+import time
+import unittest
+
+sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})
+import isolation
+isolation.install()
+
+class Probe(unittest.TestCase):
+    def test_first(self):
+        self.assertTrue(isolation.installed())
+
+    def test_interrupted(self):
+        {ending}
+""", encoding="utf-8")
+                with patch.dict(os.environ, TMPDIR="/tmp"):
+                    result = self.run_script("-j", "2", "--timeout", "3")
+                output = result.stdout + result.stderr
+                self.assertNotEqual(result.returncode, 0, output)
+                self.assertIn("test_isolated.py", output)
+                self.assertIn("Probe.test_interrupted", output)
+
     def test_parallel_final_gates(self):
         self.fixture(self.suites[1], True)
         for module, case in (("test_lead_grace", "GraceTest"),
