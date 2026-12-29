@@ -26,6 +26,7 @@ root = Path(__file__).parent
 if "-G" in sys.argv:
     os.environ["PATH"] = os.environ["PATH"].removeprefix(str(root) + os.pathsep)
     os.execvp("ssh", ["ssh", *sys.argv[1:]])
+(root / "contacted").touch()
 mode = (root / "mode").read_text()
 if re.search(r"(?m)^\\s*mkdir\\s", sys.argv[-1]) or "suite.py" in sys.argv[-1]:
     (root / "started").touch()
@@ -212,6 +213,8 @@ class RemoteSuite(unittest.TestCase):
         else:
             result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=20)
         self.assertNotIn("local-output", result.stdout)
+        if mode == "invalid-target":
+            self.assertFalse((root / "contacted").exists(), "無效的 ssh_target 仍嘗試連線")
         if mode == "untracked":
             self.assertFalse((root / "secret-uploaded").exists(), "SSH 收到未追蹤的 .env 或假 token")
         if mode.startswith("no-"):
@@ -376,6 +379,15 @@ class RemoteSuite(unittest.TestCase):
                 self.assertIn("remote-output", result.stdout)
                 self.assertEqual(rows[0]["state"], "error")
                 self.assertNotIn(result.returncode, (0, 1))
+
+    def test_invalid_target_stops(self):
+        for direct in (False, True):
+            for target in ("ssh://@node.invalid", "fixture@"):
+                with self.subTest(direct=direct, target=target):
+                    result, rows, _ = self.execute("invalid-target", direct=direct, ssh_target=target)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("ssh_target", result.stderr)
+                    self.assertFalse(any(row["state"] in ("success", "failure") for row in rows))
 
     def test_remote_unavailable(self):
         for mode, reason in (("offline", "refused|連線|unreachable"),
