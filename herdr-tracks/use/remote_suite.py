@@ -3,6 +3,7 @@ import argparse
 import io
 import math
 import os
+import re
 from pathlib import PurePosixPath
 import shlex
 import signal
@@ -64,7 +65,8 @@ mount -t tmpfs -o "size=${tmpfs_mb}m,mode=0700,nosuid,nodev" tmpfs "$run" || {
   printf 'remote_test: mount tmpfs failed\n' >&2
   exit 125
 }
-mkdir -p "$run/repo" "$run/home" "$run/tmp" "$run/home/.cache" "$run/home/.config" "$run/home/.local/share" || {
+export HOME="$run/profile"
+mkdir -p "$run/repo" "$run/tmp" "$HOME/.cache" "$HOME/.config" "$HOME/.local/share" || {
   printf 'remote_test: mkdir workspace failed\n' >&2
   exit 125
 }
@@ -72,13 +74,12 @@ tar -xf - --no-same-owner -C "$run/repo" <&3 || {
   printf 'remote_test: tar extract failed\n' >&2
   exit 125
 }
-export HOME="$run/home"
 export TMPDIR="$run/tmp"
 export TEMP="$run/tmp"
 export TMP="$run/tmp"
-export XDG_CACHE_HOME="$run/home/.cache"
-export XDG_CONFIG_HOME="$run/home/.config"
-export XDG_DATA_HOME="$run/home/.local/share"
+export XDG_CACHE_HOME="$HOME/.cache"
+export XDG_CONFIG_HOME="$HOME/.config"
+export XDG_DATA_HOME="$HOME/.local/share"
 export HERDR_REMOTE_PARALLEL="$parallel"
 export HERDR_REMOTE_MEMORY_MB="$((mem_kb / 1024))"
 export MALLOC_ARENA_MAX=2
@@ -451,7 +452,41 @@ def _feed(stream, data):
         pass
 
 
+def parse_count(stdout, stderr):
+    totals = re.findall(r"^Ran (\d+) tests? in ", stderr, re.M)
+    if not totals:
+        totals = re.findall(r"^tests=(\d+)$", stdout, re.M)
+    return int(totals[-1]) if totals else 0
+
+
 def run_remote(worktree, command, rcfg, timeout=1800):
+    target = rcfg["ssh_target"]
+    account, _, host = target.rpartition("@")
+    base = rcfg["tmp_dir"].rstrip("/") or "/"
+    name = RUN_PREFIX + uuid.uuid4().hex[:12]
+    run_dir = base.rstrip("/") + "/" + name
+    labels = {host: "遠端測試機", target: "遠端測試機", base: "遠端暫存目錄",
+              run_dir: "遠端執行目錄", name: "遠端執行目錄"}
+    if account:
+        labels[account] = "遠端帳號"
+    pattern = re.compile("|".join(map(re.escape, sorted(labels, key=len, reverse=True))))
+
+    def mask(value):
+        return pattern.sub(lambda match: labels[match.group()], value)
+
+    try:
+        result = _run_remote(worktree, command, rcfg, timeout, run_dir)
+    except RemoteTestError as exc:
+        raise type(exc)(mask(str(exc)), stdout=mask(exc.stdout), stderr=mask(exc.stderr)) from None
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RemoteTestError(mask(str(exc))) from None
+    result["count"] = parse_count(result["stdout"], result["stderr"])
+    result["stdout"] = mask(result["stdout"])
+    result["stderr"] = mask(result["stderr"])
+    return result
+
+
+def _run_remote(worktree, command, rcfg, timeout, run_dir):
     if not os.path.isdir(worktree):
         raise RemoteTestError(f"工作樹不存在：{worktree}")
     if not command or not all(isinstance(arg, str) for arg in command):
@@ -460,8 +495,6 @@ def run_remote(worktree, command, rcfg, timeout=1800):
     parallel, metrics = probe_remote(rcfg)
     cleanup_stale_empty(rcfg, max_age=timeout)
     archive = pack_worktree(worktree)
-    run_id = uuid.uuid4().hex[:12]
-    run_dir = rcfg["tmp_dir"].rstrip("/") + "/" + RUN_PREFIX + run_id
     mem_kb = rcfg["memory_mb"] * 1024
     remote_cmd = " ".join([
         "sh", "-c", shlex.quote(REMOTE_EXEC_SCRIPT), "_",
@@ -557,9 +590,6 @@ def run_remote(worktree, command, rcfg, timeout=1800):
         "stdout": stdout,
         "stderr": stderr,
         "parallel": parallel,
-        "target": rcfg["ssh_target"],
-        "run_dir": run_dir,
-        "metrics": metrics,
     }
 
 

@@ -95,27 +95,19 @@ def _load_settings(config):
     return shlex.split(command), remote_cfg
 
 
-def _parse_count(stdout, stderr):
-    totals = re.findall(r"^Ran (\d+) tests? in ", stderr, re.M)
-    if not totals:
-        totals = re.findall(r"^tests=(\d+)$", stdout, re.M)
-    return int(totals[-1]) if totals else 0
-
-
 def _run_suite(cmd, *, head=None, worktree=None, remote_cfg=None):
     if remote_cfg is not None:
         result = remote_test.run_remote(worktree, cmd, remote_cfg, timeout=1800)
-        print(f"遠端測試機={result['target']} commit={head} parallel={result['parallel']} {shlex.join(cmd)}",
-              flush=True)
+        print(f"遠端測試機 commit={head} parallel={result['parallel']}", flush=True)
         print(result["stdout"], end="")
         print(result["stderr"], end="", file=sys.stderr)
-        count = _parse_count(result["stdout"], result["stderr"])
+        count = result["count"]
         return result["returncode"] or (0 if count else 1), count
     print(shlex.join(cmd), flush=True)
     result = _run(cmd, timeout=1800)
     print(result.stdout, end="")
     print(result.stderr, end="", file=sys.stderr)
-    count = _parse_count(result.stdout, result.stderr)
+    count = remote_test.parse_count(result.stdout, result.stderr)
     return result.returncode or (0 if count else 1), count
 
 
