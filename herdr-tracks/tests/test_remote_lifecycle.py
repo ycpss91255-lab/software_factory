@@ -34,6 +34,10 @@ if cmd == "sh -s":
     print(f"cpu_cores=8\nload_1m={load}\nmem_total_kb=8000000\nmem_available_kb={memory}\nprobe_ok=1")
     sys.exit(0)
 if "suite.py" not in cmd:
+    if (root / "no-proc").exists() and "ht-remote-" in cmd:
+        os.execlp("unshare", "unshare", "-rm", "sh", "-c",
+                  'mount -t tmpfs tmpfs /proc && touch "$1" && exec sh -c "$2"',
+                  "_", str(root / "proc-hidden"), cmd)
     os.execlp("sh", "sh", "-c", cmd)
 
 ready = root / "ready"
@@ -135,7 +139,8 @@ class RemoteLifecycle(unittest.TestCase):
                                  "--worktree", repo, "--config", config, "--head", head,
                                  "--pr", "12", "--account", "fin-acct"],
                                 env=env, capture_output=True, text=True, timeout=25)
-        self.assertEqual((root / "ready").exists(), started, result.stderr)
+        if started is not None:
+            self.assertEqual((root / "ready").exists(), started, result.stderr)
         return result
 
     def test_success(self):
@@ -341,6 +346,18 @@ class RemoteLifecycle(unittest.TestCase):
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertEqual(len(remaining), 1, "先結束的執行移除了仍在使用的資料夾")
         self.assertFalse(self.base.exists(), "兩次都結束後仍留下暫存目錄")
+
+    def test_unverifiable_directory_kept(self):
+        self.execute(f"ready.write(os.listdir({str(self.base)!r})[0])")
+        name = (self.root / "ready").read_text()
+        stale = self.base / (name[:-1] + ("1" if name.endswith("0") else "0"))
+        stale.mkdir(parents=True)
+        os.utime(stale, (0, 0))
+        self.root = Path(_paths.tmpdir()).resolve()
+        (self.root / "no-proc").touch()
+        self.execute("pass", started=None)
+        self.assertTrue((self.root / "proc-hidden").exists(), "清除指令未在無程序資訊的環境執行")
+        self.assertTrue(stale.exists(), "無法確認程序時仍刪除資料夾")
 
     def test_stale_directories(self):
         self.execute(f"ready.write(os.listdir({str(self.base)!r})[0])")
