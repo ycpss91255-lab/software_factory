@@ -61,7 +61,11 @@ _GIT_REWRITE = {"rebase", "filter-branch", "filter-repo", "replace"}
 _GH_SETTINGS = {"repo", "ruleset", "secret", "variable", "label", "release", "workflow", "run", "cache", "project",
                 "gist", "extension", "alias", "config", "org"}
 _GH_SPEND = {"codespace", "auth", "ssh-key", "gpg-key", "attestation"}
-_FIND_BAD = {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"}
+_FIND_BAD = {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls", "-files0-from"}
+_FIND_LEAD_OPTS = {"-H", "-L", "-P"}
+_FIND_OPT_O = re.compile(r"^-O\d+$")
+_FIND_FILE_TESTS = {"-newer", "-anewer", "-cnewer", "-samefile"}
+_FIND_NEWER_XY = re.compile(r"^-newer[aBcm][aBcm]$")
 _REDIR_W = {">", ">>", ">|", "&>", "&>>", ">&"}
 _REDIR_R = {"<", "<&"}
 _DATA = {"<<", "<<-", "<<<"}
@@ -196,8 +200,40 @@ def _check_paths(pol, role, ctx, reads, writes, cwd):
     return worst
 
 
+def _find_reads(args):
+    i = 0
+    while i < len(args):
+        t = args[i]
+        if t in _FIND_LEAD_OPTS or _FIND_OPT_O.fullmatch(t):
+            i += 1
+        elif t == "-D":
+            i += 2
+        elif t == "--":
+            i += 1
+            break
+        else:
+            break
+    reads = []
+    while i < len(args):
+        t = args[i]
+        if (t.startswith("-") and t != "-") or t == "!":
+            break
+        reads.append(t)
+        i += 1
+    if not reads:
+        reads.append(".")
+    while i < len(args):
+        t = args[i]
+        if (t in _FIND_FILE_TESTS or _FIND_NEWER_XY.fullmatch(t)) and i + 1 < len(args):
+            reads.append(args[i + 1])
+            i += 2
+            continue
+        i += 1
+    return reads
+
+
 def _targets(toks, prog, strict=True):
-    reads, writes, pos = [], [], []
+    reads, writes, pos, raw_args = [], [], [], []
     i = 0
     while i < len(toks):
         t = toks[i]
@@ -216,6 +252,13 @@ def _targets(toks, prog, strict=True):
             (writes if t in _REDIR_W else reads).append(nxt)
             i += 2
             continue
+        if re.fullmatch(r"\d+", t) and nxt in _REDIR_W | _REDIR_R:
+            i += 1
+            continue
+        if prog == "find":
+            raw_args.append(t)
+            i += 1
+            continue
         if t.startswith("-") and t != "-":
             if "=" in t and "/" in t.split("=", 1)[1]:
                 reads.append(t.split("=", 1)[1])
@@ -227,11 +270,13 @@ def _targets(toks, prog, strict=True):
                 writes.append(t.split("=", 1)[1])
             i += 1
             continue
-        if re.fullmatch(r"\d+", t) and nxt in _REDIR_W | _REDIR_R:
-            i += 1
-            continue
         pos.append(t)
         i += 1
+    if prog == "find":
+        if strict and re.search(r"://", " ".join(raw_args)):
+            return reads, writes, "參數含網址"
+        reads += _find_reads(raw_args)
+        return reads, writes, None
     if strict and re.search(r"://", " ".join(pos)):
         return reads, writes, "參數含網址"
     if prog == "chmod" and pos:
