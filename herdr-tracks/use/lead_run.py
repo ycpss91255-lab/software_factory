@@ -2800,9 +2800,11 @@ class Runner:
                         round_restart.update_state(self.box, self.n, remote_wait=wait)
                     if now - wait["start"] < ROUND_POLL_S:
                         raise Waiting("running", f"等待遠端測試機恢復：{detail}")
-                    round_restart.update_state(self.box, self.n, remove=("remote_wait",))
-                    raise DriveFailed(f"等待遠端測試機逾時：{detail}")
-                raise DriveFailed(f"遠端測試環境異常：{detail}")
+                    detail = f"等待遠端測試機逾時：{detail}"
+                else:
+                    detail = f"遠端測試環境異常：{detail}"
+                round_restart.update_state(self.box, self.n, remove=("remote_wait",))
+                raise DriveFailed(detail)
         if (row.get("state") == "pending" and rc in (0, 124)) or (ci and not row):
             raise Waiting("running", "等待完整測試狀態")
         if "suite" not in data:
