@@ -1,0 +1,85 @@
+import contextlib
+import io
+import json
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+import _paths
+import lead_run
+import test_remote_suite as remote
+from test_two_stage_review import LeadIO, called, two_stage
+
+
+class RemoteLead(unittest.TestCase):
+    def exercise(self, mode):
+        result, rows, head = remote.RemoteSuite().execute(mode)
+        s = two_stage()
+        root = Path(s.tmp)
+        config = root / "c.toml"
+        config.write_text(
+            '[roles]\ncoding="codex"\nreview="claude"\nfinal_review="claude"\n'
+            '[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="led"\nbuilder="bld"\n'
+            'test_writer="tw"\nacceptance="acc"\nreviewer="rev"\nfinal_reviewer="fin-acct"\n'
+            '[remote_test]\n' + "".join(f"{k}={json.dumps(v)}\n" for k, v in remote.REMOTE.items()))
+        forge = s.io
+        log = LeadIO([])
+        forge.issue_url = log.issue_url
+        forge.comment = log.comment
+        forge.posted = log.comments
+        forge.add_label = log.add_label
+        forge.record_decision = log.record_decision
+        forge.pr_state = lambda n: dict(number=12, state="OPEN", headRefOid=head)
+        forge.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_sha=head, head_ref=forge.branch)
+        forge.verify = lambda n: forge._verifier(n)
+        forge.fix = lambda n, feedback: forge._fixer(n, feedback)
+        attempts = []
+        forge.gh = lambda *args: json.dumps([rows] if attempts else [])
+
+        def shell(argv, **kwargs):
+            if any(str(arg).endswith("full_suite.py") for arg in argv):
+                attempts.append(len(outputs))
+                return result.returncode, result.stdout + result.stderr
+            return s.r.sh(argv, **kwargs)
+
+        args = ["--config", str(config), "--issue", "7", "--slug", "demo", "--ws", s.r.ws,
+                "--cwd", s.tmp, "--box", s.box, "--base", "agent", "--max-failures", "1"]
+        outputs = []
+        with (patch.object(lead_run.use_check, "gate", return_value=(0, {"warnings": []})),
+              patch.object(lead_run.sandbox, "gate", return_value=(0, {})),
+              patch.object(lead_run, "src_trust_block", return_value=None),
+              patch.object(lead_run.team_layout, "subprocess_run", s.fh),
+              patch.object(lead_run.lead_io, "LeadIO", return_value=forge),
+              patch.object(lead_run, "fetch_snapshot", lambda client, repo, pr, wt: client.pr_snapshot(pr)),
+              patch.object(lead_run, "_default_drive", s.drive),
+              patch.object(lead_run, "_default_sh", shell)):
+            for _ in range(20):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    rc = lead_run.main(args)
+                outputs.append(out.getvalue())
+                if rc != 4:
+                    break
+        self.assertTrue(attempts, (outputs, called(s), forge.posted[-1:]))
+        return s, attempts, outputs, log.log
+
+    def test_failure_returns_to_builder(self):
+        s, _, outputs, _ = self.exercise("7")
+        self.assertEqual(sum("builder" in n for n in called(s)), 2, outputs)
+        self.assertIn("full-suite 失敗", s.drive.tasks["i7-codex-builder"][1])
+
+    def test_environment_escalates_without_fix(self):
+        for mode in ("offline", "busy", "missing", "cleanup"):
+            with self.subTest(mode=mode):
+                s, attempts, outputs, log = self.exercise(mode)
+                self.assertEqual(sum("builder" in n for n in called(s)), 1, outputs)
+                self.assertEqual(s.io.fix_rounds(), 0)
+                self.assertFalse(any("-r2" in n for n in called(s)))
+                if mode in ("offline", "busy"):
+                    self.assertGreater(len(set(attempts)), 1)
+                else:
+                    self.assertEqual(len(attempts), 1)
+                self.assertTrue(any(item[0] == "label" for item in log), log)
+                reason = {"offline": "連線|連不上|連接", "busy": "資源|記憶體",
+                          "missing": "工具|mount", "cleanup": "清除|清理|殘留"}
+                self.assertRegex(s.io.posted[-1], reason[mode])
