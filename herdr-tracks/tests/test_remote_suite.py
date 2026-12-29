@@ -27,7 +27,7 @@ if "runner" not in sys.argv or os.getenv("GH_TOKEN"):
 if mode == "offline":
     print("Connection refused", file=sys.stderr)
     sys.exit(255)
-data = sys.stdin.buffer.read()
+data = os.read(0, 65536) if "suite.py" in " ".join(sys.argv) else sys.stdin.buffer.read()
 if b"probe_ok=" in data:
     print("cpu_cores=16", "load_1m=0", "mem_total_kb=33554432",
           "mem_available_kb=" + ("0" if mode == "busy" else "30000000"),
