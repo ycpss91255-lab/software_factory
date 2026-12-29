@@ -7,6 +7,7 @@ import bounded_run  # noqa: E402
 import ghscan  # noqa: E402
 import policy  # noqa: E402
 import push_branch  # noqa: E402
+import remote_test  # noqa: E402
 import roles  # noqa: E402
 import target  # noqa: E402
 import tool_paths  # noqa: E402
@@ -667,6 +668,31 @@ def check_ssh_key(add, key_cfg, key_exists, login_ok):
         add(False, "SSH 私鑰存在", shown, f"ssh-keygen -t ed25519 -f {shown}")
 
 
+def check_remote_test(add, cfg, run, which):
+    if "remote_test" not in cfg or cfg["remote_test"] is None:
+        return
+    rcfg, errors = remote_test.parse_config(cfg)
+    if errors:
+        for key, msg in errors:
+            add(False, f"遠端測試機設定：{key}", msg, f"在設定檔 [remote_test] 補齊或修正 {key}")
+        return
+    add(True, "遠端測試機設定",
+        f"{rcfg['ssh_target']}（tmp_dir={rcfg['tmp_dir']}、max_parallel={rcfg['max_parallel']}、"
+        f"tmpfs_mb={rcfg['tmpfs_mb']}、memory_mb={rcfg['memory_mb']}）")
+    if not which("ssh"):
+        add(False, "遠端測試機 SSH 用戶端", "找不到 ssh", "安裝 OpenSSH 用戶端")
+        return
+    rc, out, err = run([*remote_test.ssh_base(rcfg, connect_timeout=8), remote_test.tool_check_command()])
+    if rc != 0:
+        add(False, "遠端測試機連線與工具檢查", err or out or f"退出碼 {rc}", "確認 SSH 免密碼登入與遠端網路連線")
+        return
+    missing = [line.strip() for line in (out or "").splitlines() if line.strip()]
+    if missing:
+        add(False, "遠端測試機必要工具", f"缺少：{', '.join(missing)}", f"在遠端測試機安裝：{', '.join(missing)}")
+    else:
+        add(True, "遠端測試機必要工具", ", ".join(remote_test.REQUIRED_TOOLS))
+
+
 def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, settings_files=None):
     rows = []
 
@@ -801,6 +827,7 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
                             check_permissions(add, role, acct, f, lambda a, acct=acct: rp.gh(acct, a), "遠端 ")
             except RemotePaneError as e:
                 add(False, "遠端 gh 檢查（herdr pane）", str(e), "確認遠端 herdr 在跑；必要時 herdr machine reconnect（需要你自己輸入密碼）")
+    check_remote_test(add, cfg, run, which)
     return rows
 
 
