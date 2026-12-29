@@ -4,6 +4,10 @@ from test_lead_restart import ScriptedCase
 
 
 class RecreatedRolesTest(ScriptedCase):
+    def wait(self, seconds):
+        if seconds >= 1:
+            super().wait(seconds)
+
     def test_agent_missing_at_restart_gets_its_first_prompt_handled_once(self):
         for role, command, key in (("builder", "git push origin HEAD", "esc"),
                                    ("review-spec", "git status", "y"),

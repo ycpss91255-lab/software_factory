@@ -4,6 +4,10 @@ from test_lead_restart import ScriptedCase
 
 
 class RecreatedAgentTest(ScriptedCase):
+    def wait(self, seconds):
+        if seconds >= 1:
+            super().wait(seconds)
+
     def test_recreated_builder_handles_same_prompt_immediately(self):
         tmp = _paths.tmpdir()
         self.screen = InterruptedScreens(solved=False)
