@@ -31,6 +31,28 @@ class FinalFIFO(unittest.TestCase):
         proc.join(5)
         self.assertFalse(proc.is_alive())
 
+    def pause(self, proc):
+        os.kill(proc.pid, signal.SIGSTOP)
+        os.waitpid(proc.pid, os.WUNTRACED)
+
+    def stop_and_reuse_pid(self, front, n, survivor):
+        records = {Path(self.ws, ".box", f"lead-{n}.state.json")}
+        proc = Path("/proc", str(front.pid))
+        for info in (proc / "fdinfo").iterdir():
+            try:
+                if "FLOCK" in info.read_text():
+                    records.add((proc / "fd" / info.name).readlink())
+            except FileNotFoundError:
+                continue
+        self.stop(front)
+        pattern = rb"(?<!\d)" + str(front.pid).encode() + rb"(?!\d)"
+        for record in records:
+            if record.is_file():
+                data = record.read_bytes()
+                updated = re.sub(pattern, str(survivor.pid).encode(), data)
+                if updated != data:
+                    record.write_bytes(updated)
+
     def check_order(self, owner, queue):
         first = next(iter(queue.values()))
         os.kill(first[0].pid, signal.SIGSTOP)
@@ -63,25 +85,8 @@ class FinalFIFO(unittest.TestCase):
         first = self.enqueue(73)
         second = self.enqueue(72)
         for waiter, _ in (first, second):
-            os.kill(waiter.pid, signal.SIGSTOP)
-            os.waitpid(waiter.pid, os.WUNTRACED)
-        records = {Path(self.ws, ".box", "lead-71.state.json")}
-        proc = Path("/proc", str(front.pid))
-        for info in (proc / "fdinfo").iterdir():
-            try:
-                if "FLOCK" in info.read_text():
-                    records.add((proc / "fd" / info.name).readlink())
-            except FileNotFoundError:
-                continue
-        self.stop(front)
-        for record in records:
-            if not record.is_file():
-                continue
-            data = record.read_bytes()
-            pattern = rb'(?i)(\b(?:waiting_)?pid\b["\s:=]+)' + str(front.pid).encode() + rb'\b'
-            updated = re.sub(pattern, lambda match: match[1] + str(second[0].pid).encode(), data)
-            if updated != data:
-                record.write_bytes(updated)
+            self.pause(waiter)
+        self.stop_and_reuse_pid(front, 71, second[0])
         os.kill(second[0].pid, signal.SIGCONT)
         self.check_order(owner, {73: first, 72: second})
 
