@@ -17,6 +17,7 @@ import init_templates
 import policy
 import target
 import trust
+import ws_harness
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gates"))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
@@ -24,44 +25,90 @@ import body_lint  # noqa: E402
 from init_i18n import tr  # noqa: E402
 
 
-def _targets(ws):
-    return trust.ws_targets(ws)
+def _targets(ctx):
+    if not ctx.consent and "preview_target" in ctx.options:
+        return [ctx.ws, os.path.join(ctx.ws, target.validate(ctx.options["preview_target"]))]
+    return trust.ws_targets(ctx.ws)
 
 
-def _authorized(ws, path):
-    verdict, why = policy.decide_trust(policy.load(), "init", path, {"ws": ws})
+def _authorized(ws, path, repo):
+    verdict, why = policy.decide_trust(policy.load(), "init", path, {"ws": ws, "target": repo})
     if verdict != "allow":
         raise init.InitError(why)
 
 
 def _changes(ctx):
     out = []
-    for path in _targets(ctx.ws):
-        _authorized(ctx.ws, path)
+    paths = _targets(ctx)
+    for path in paths:
+        _authorized(ctx.ws, path, paths[1])
         kinds = trust.ws_kinds(ctx.ws, path)
         for k in kinds:
             if trust.state(k, ctx.home, path, strict=True) == "unknown":
                 raise ValueError(tr("items.trust_unparsable", kind=k))
         out += trust.plan(ctx.home, path, kinds)
-    extra = [r for k in trust.KINDS for r in trust.stray(k, ctx.home, ctx.ws)]
+    extra = [r for k in trust.KINDS for r in trust.stray(k, ctx.home, ctx.ws, repo=paths[1])]
     if extra:
         raise ValueError(tr("items.trust_stray", records=", ".join(sorted(set(extra)))))
     return out
 
 
+def _hook_changes(ctx):
+    planned = False
+    installing = False
+    if ctx.options.get("plan_harness"):
+        conflicts, todo = ws_harness.inspect(ctx.ws)
+        installing = not conflicts
+        planned = installing and any(rel == ws_harness.CODEX_HOOKS and kind in ("file", "update")
+                                     for rel, kind, _ in todo)
+    if not planned and not os.path.isfile(os.path.join(ctx.ws, ws_harness.CODEX_HOOKS)):
+        return {}
+    source = ws_harness.product_hook_hashes(ctx.ws, installing)
+    actual = source if planned else dict(ws_harness.codex_hook_hashes(ctx.ws))
+    state = ws_harness.codex_hook_state(ctx.home)
+    remaining = list(source.values())
+    changes = {}
+    for key, digest in actual.items():
+        if digest in remaining:
+            remaining.remove(digest)
+            if state.get(key, {}).get("trusted_hash") != digest:
+                changes[key] = digest
+    return changes
+
+
+def _detail(ctx, ch, hooks):
+    lines = [f"{c['kind']}: {c['path']}" for c in ch]
+    if hooks:
+        state = ws_harness.codex_hook_state(ctx.home)
+        for key, digest in hooks.items():
+            label = tr("items.hook_changed" if key in state else "items.hook_new")
+            lines.append(f"{label} {key} {digest}")
+    return "; ".join(lines)
+
+
 def trust_check(ctx):
     try:
         ch = _changes(ctx)
+        hooks = _hook_changes(ctx)
     except (ValueError, init.InitError) as e:
         return init.Status("conflict", tr("items.trust_conflict", error=e))
-    if not ch:
-        return init.Status("done", tr("items.trust_done"), paths=tuple(_targets(ctx.ws)))
+    if not ch and not hooks:
+        return init.Status("done", tr("items.trust_done"), paths=tuple(_targets(ctx)))
     diff = "\n".join(f"{c['file']}: {c['preview'].replace(chr(10), ' / ')}" for c in ch)
-    return init.Status("missing", "; ".join(f"{c['kind']}: {c['path']}" for c in ch), diff)
+    return init.Status("missing", _detail(ctx, ch, hooks), diff)
 
 
 def trust_apply(ctx):
-    trust.apply(ctx.home, _changes(ctx), backup_dir=trust.backup_dir(ctx.ws))
+    ch = _changes(ctx)
+    hooks = _hook_changes(ctx)
+    plan = ctx.options.get("approved_plan")
+    if plan:
+        approved = next(r["detail"] for r in plan["items"] if r["name"] == "trust")
+        if approved != _detail(ctx, ch, hooks):
+            raise init.InitError(tr("items.trust_changed"))
+    backup = trust.backup_dir(ctx.ws)
+    trust.apply(ctx.home, ch, backup_dir=backup)
+    trust.apply_hooks(ctx.home, hooks, backup)
 
 
 TEMPLATES = os.path.abspath(init_templates.DEFAULT_TEMPLATES)
@@ -118,7 +165,7 @@ def templates_apply(ctx):
 def core_items():
     return [
         init.Item("trust", init_contract.REQUIRED_ITEMS["trust"], trust_check,
-                  tr("items.trust_question"), trust_apply),
+                  tr("items.trust_question"), trust_apply, interactive_only=True),
         init.Item("issue-pr-templates", init_contract.REQUIRED_ITEMS["issue-pr-templates"], templates_check,
                   tr("items.tpl_question"), templates_apply),
     ]

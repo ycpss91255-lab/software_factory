@@ -11,6 +11,7 @@ import forge_state
 import handoff
 import session_message
 import team_layout
+from test_close_agents import StatefulHerdr, world
 from test_ws_code_names import configure_code
 from test_coordinator_stuck import APPROVAL, WORK, FakeGit, FakeHerdr, running
 
@@ -44,13 +45,164 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(rc, 0, err.getvalue())
         return out.getvalue().strip()
 
+    def test_prompt_requires_blocked_when_status_available(self):
+        for status in ("blocked", None, "working"):
+            with self.subTest(status=status):
+                running().save(self.state)
+                name = "i7-codex-builder" if status == "blocked" else "i7-claude-lead"
+                self.herdr = FakeHerdr({"i7-claude-lead": WORK, "i7-codex-builder": WORK})
+                self.herdr.screens[name] = APPROVAL
+                self.herdr.statuses[name] = status
+                self.assertEqual(self.poll(100), "")
+                self.assertEqual(self.poll(219), "")
+                out = self.poll(221)
+                if status == "working":
+                    self.assertNotIn("核准提示", out)
+                else:
+                    self.assertIn("#7 疑似卡住（核准提示）", out)
+
+    def test_blocked_without_prompt_screen_does_not_report_approval(self):
+        self.herdr.statuses["i7-codex-builder"] = "blocked"
+        self.assertEqual(self.poll(100), "")
+        self.assertEqual(self.poll(219), "")
+        self.assertNotIn("核准提示", self.poll(221))
+
+    def test_prompt_screen_still_reports_approval_for_idle_done_or_unknown(self):
+        for status in ("idle", "done", "unknown"):
+            with self.subTest(status=status):
+                running().save(self.state)
+                self.herdr = FakeHerdr({"i7-claude-lead": APPROVAL, "i7-codex-builder": WORK})
+                self.herdr.statuses["i7-claude-lead"] = status
+                self.assertEqual(self.poll(100), "")
+                self.assertEqual(self.poll(219), "")
+                self.assertIn("#7 疑似卡住（核准提示）", self.poll(221))
+
+    def test_quoted_prompt_keeps_role_stall_limit(self):
+        self.herdr.screens["i7-claude-lead"] = APPROVAL
+        self.herdr.statuses["i7-claude-lead"] = "working"
+        self.assertEqual(self.poll(100), "")
+        out = self.poll(3700)
+        self.assertIn("#7 疑似卡住", out)
+        self.assertNotIn("核准提示", out)
+
+    def test_quoted_prompt_lead_still_counts_toward_team_stall(self):
+        self.herdr.screens["i7-claude-lead"] = APPROVAL
+        self.herdr.statuses["i7-claude-lead"] = "working"
+        self.assertEqual(self.poll(100), "")
+        self.assertEqual(self.poll(2300), "")
+        out = self.poll(2600)
+        self.assertIn("#7 疑似卡住", out)
+        self.assertNotIn("核准提示", out)
+
     def test_done_with_handoff_once_across_watch_restarts(self):
         url = "https://example.invalid/o/r/issues/7#issuecomment-10"
         self.assertEqual(self.poll(100), "")
         self.report = {"kind": "done", "handoff_url": url}
-        self.assertEqual(self.poll(101).splitlines().count(f"#7 完成 {url}"), 1)
+        notices = [line for line in self.poll(101).splitlines() if line.startswith("#7 完成")]
+        self.assertEqual(len(notices), 1)
+        self.assertTrue(notices[0].startswith(f"#7 完成 {url}"))
         self.assertEqual(self.poll(102), "")
         self.assertEqual(self.poll(401), "")
+
+    def test_done_closes_once_and_keeps_human_issues(self):
+        for kind in ("needs-decision", "ready-for-human", "needs-coordinator", "needs-info"):
+            with self.subTest(kind=kind):
+                table = running()
+                table.dispatched(8, 0)
+                table.save(self.state)
+                agents, tabs = world()
+                agents[0]["tab_id"] = "t9"
+                self.herdr = StatefulHerdr(agents, tabs)
+                reports = {7: {"kind": "done"}, 8: {"kind": kind}}
+                output = self.poll(100, forge=reports.get)
+                expected = [["pane", "close", "p7a"], ["tab", "close", "t7"]]
+                self.assertCountEqual(self.herdr.closes(), expected)
+                self.assertRegex(output, r"(?m)^#7 完成.*已關閉")
+                self.herdr.agents.append(agents[0])
+                self.herdr.tabs.append(tabs[0])
+                self.assertEqual(self.poll(101, forge=reports.get), "")
+                self.assertCountEqual(self.herdr.closes(), expected)
+
+    def test_dispatch_during_tab_close_stays_watched(self):
+        herdr = StatefulHerdr(*world())
+        close = ["tab", "close", "t7"]
+
+        def dispatch_on_close(argv):
+            result = herdr(argv)
+            if herdr.calls[-1] == close:
+                table = coordinator.StatusTable.load(self.state)
+                table.dispatched(9, 100)
+                table.save(self.state)
+            return result
+
+        self.herdr = dispatch_on_close
+        reports = {7: {"kind": "done"}}
+        first = self.poll(100, forge=reports.get)
+        self.assertRegex(first, r"(?m)^#7 完成.*已關閉")
+        self.assertEqual(herdr.closes(), [close])
+        herdr.tabs.append({"tab_id": "t7", "label": "i7"})
+        reports[9] = {"kind": "needs-coordinator"}
+        second = self.poll(101, forge=reports.get)
+        self.assertEqual(herdr.closes(), [close])
+        self.assertIn("#9 需 coordinator 決定", second)
+        self.assertNotIn("目前沒有進行中的派工", first)
+
+    def test_redispatch_during_tab_close_is_kept_open_and_watched(self):
+        for done in ((7,), (7, 8)):
+            with self.subTest(done=done):
+                table = running()
+                for n in done:
+                    table.dispatched(n, 0)
+                    table.on_forge(n, {"kind": "done"}, 1)
+                table.save(self.state)
+                herdr = StatefulHerdr(*world())
+                redispatched = []
+
+                def redispatch_on_close(argv):
+                    result = herdr(argv)
+                    if herdr.calls[-1][:2] == ["tab", "close"] and not redispatched:
+                        others = [n for n in done if f"t{n}" != herdr.calls[-1][2]]
+                        redispatched.extend(others or done)
+                        table = coordinator.StatusTable.load(self.state)
+                        table.dispatched(redispatched[0], 100)
+                        table.save(self.state)
+                    return result
+
+                self.herdr = redispatch_on_close
+                self.poll(100, forge=lambda n: None)
+                self.assertEqual(len(redispatched), 1)
+                closed = herdr.closes()
+                self.assertEqual(len(closed), 1, closed)
+                second = self.poll(101, forge=lambda n: {"kind": "needs-coordinator"})
+                self.assertIn(f"#{redispatched[0]} 需 coordinator 決定", second)
+                self.assertEqual(herdr.closes(), closed)
+
+    def test_done_retries_residual_on_next_watch(self):
+        self.herdr = StatefulHerdr(*world(), never={"t7"})
+        self.report = {"kind": "done"}
+        first = self.poll(100)
+        attempts = self.herdr.closes()
+        self.herdr.never.clear()
+        self.herdr.calls.clear()
+        self.report = None
+        self.poll(101)
+        self.assertEqual(self.herdr.closes(), [["tab", "close", "t7"]])
+        self.assertIn(["tab", "close", "t7"], attempts)
+        self.assertRegex(first, r"(?m)^#7 完成.*殘留.*(?:t7|i7|[1-9]\d*\s*項)")
+        self.herdr.tabs.append({"tab_id": "t7", "label": "i7"})
+        self.poll(102)
+        self.assertEqual(self.herdr.closes(), [["tab", "close", "t7"]])
+
+    def test_already_done_unclosed_issue_closes_on_next_watch(self):
+        table = running()
+        table.on_forge(7, {"kind": "done"}, 1)
+        table.pop_notification()
+        table.save(self.state)
+        self.herdr = StatefulHerdr(*world())
+        self.poll(100)
+        self.assertEqual(self.herdr.closes(), [["tab", "close", "t7"]])
+        self.poll(101)
+        self.assertEqual(self.herdr.closes(), [["tab", "close", "t7"]])
 
     def test_idle_notice_once_when_last_dispatch_finishes(self):
         table = running()
