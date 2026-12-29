@@ -57,6 +57,22 @@ class Probe(unittest.TestCase):
         for directory in values:
             self.assertFalse(Path(directory).exists())
 
+    def test_split_long_file(self):
+        self.fixture(self.suites[1], True)
+        source = "import os, unittest\nfrom pathlib import Path\n"
+        for index in range(100):
+            source += f"""
+class Case{index}(unittest.TestCase):
+    def test_probe(self):
+        Path(__file__).with_suffix('.' + str(os.getpid())).touch()
+"""
+        (self.suites[0] / "test_preflight.py").write_text(source)
+        result = self.run_script("--jobs", "2")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("tests=101", result.stdout.splitlines())
+        markers = [p for p in self.suites[0].glob("test_preflight.*") if p.suffix[1:].isdigit()]
+        self.assertGreaterEqual(len(markers), 2)
+
     def test_total_includes_both_suites(self):
         self.fixture(self.suites[0], True)
         self.fixture(self.suites[1], True, True)
