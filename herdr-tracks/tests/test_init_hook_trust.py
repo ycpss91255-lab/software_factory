@@ -42,6 +42,14 @@ class HookTrustTest(WsCase):
         self.assertNotIn(os.path.join(self.ws, "src"), projects)
         self.assertIn(f"claude: {project}", preview)
 
+    def test_skipping_harness_still_trusts_workspace(self):
+        self.interact("e\ny\nn\ny", only=("trust", "ws-harness"))
+        self.assertFalse(self.hooks.exists())
+        self.assertFalse(self.records())
+        data = tomllib.loads(self.config.read_text()) if self.config.exists() else {}
+        projects = data.get("projects", {})
+        self.assertEqual(projects.get(self.ws, {}).get("trust_level"), "trusted")
+
     def test_only_terminal_consent_can_write_trust(self):
         install_harness(self.ws)
         before = snapshot(self.home)
