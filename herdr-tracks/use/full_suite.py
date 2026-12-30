@@ -167,6 +167,13 @@ def _launchers():
     return parents
 
 
+def _stop_group(proc):
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
 def _monitor(proc, events, log, total, single, interrupted):
     deadline = time.monotonic() + total
     parent = os.getppid()
@@ -177,8 +184,15 @@ def _monitor(proc, events, log, total, single, interrupted):
     with selectors.DefaultSelector() as streams:
         streams.register(proc.stdout, selectors.EVENT_READ, stdout)
         streams.register(proc.stderr, selectors.EVENT_READ, stderr)
-        while streams.get_map() or proc.poll() is None:
-            for key, _ in streams.select(0.05):
+        finished = False
+        while True:
+            if not finished and proc.poll() is not None:
+                finished = True
+                _stop_group(proc)
+            ready = streams.select(0 if finished else 0.05)
+            if finished and not ready:
+                break
+            for key, _ in ready:
                 data = os.read(key.fd, 65536)
                 if not data:
                     streams.unregister(key.fd)
@@ -242,10 +256,8 @@ def _local_suite(cmd, forge, log_dir):
                 try:
                     return _monitor(proc, events, log, total, single, interrupted)
                 finally:
-                    try:
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
+                    if proc.returncode is None:
+                        _stop_group(proc)
         finally:
             for sig, handler in previous.items():
                 signal.signal(sig, handler)
