@@ -98,6 +98,7 @@
 | `lead.py:_run_issue:escalate` | coordinator | 必要 CI 逾時 |
 | `lead.py:_run_issue:escalate` | coordinator | 合併失敗 |
 | `lead.py:_run_issue:_escalate` | coordinator | 送出已判定的重大或重複事件 |
+| `lead.py:close_team:_escalate` | coordinator | 收尾前決策稽核發現缺漏、越權或格式錯誤，須先補正決策紀錄 |
 | `lead.py:close_team:_escalate` | coordinator | 清理未完成 |
 | `lead.py:close_team:_escalate` | coordinator | 清理例外 |
 | `lead.py:_guarded:_escalate` | coordinator | 未預期失敗 |
