@@ -49,6 +49,16 @@ class RefRaceTest(ApprovalCase):
         self.assertEqual(rc, 0, result)
         self.assertEqual(self.screen.final_calls, 1)
 
+    def test_persistent_race_stops_with_last_error(self):
+        rc, result = self.review(persistent=True)
+        attempts = len(self.screen.commands)
+        self.assertGreater(attempts, 1, result)
+        self.assertEqual(rc, 3, result)
+        self.assertIn("needs-coordinator", result["report"])
+        reports = self.screen.comments + [result.get("detail", "")]
+        self.assertTrue(any(f"attempt={attempts}" in report and ERROR in report for report in reports))
+        self.assertEqual(self.screen.final_calls, 0)
+
     def test_base_retry_precedes_comparison(self):
         self.screen = BaseFetchFailure()
         self.screen.error = ERROR
