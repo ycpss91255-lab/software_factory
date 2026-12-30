@@ -14,7 +14,7 @@ _DEST = re.compile(r"^\s*Destinations?:\s*(.*)$")
 _PATH_START = re.compile(r"^(?:/|~|\.{1,2}/|[A-Za-z]:[\\/])")
 _END = re.compile(r"^\s*(?:Press enter|Description:)")
 _PIPEFAIL_LINE = re.compile(r"^\s*set\s+-o\s+pipefail\s*$")
-_HEADER = re.compile(r"^\s*•\s+(?:Added|Edited|Deleted)\s+(\S.*)$")
+_HEADER = re.compile(r"^• (?:Added|Edited|Deleted) (\S.*)$")
 _COUNTS = re.compile(r"\s*\(\+\d+\s*-\d+\)\s*$")
 _DOLLAR = re.compile(r"^\s*\$\s+")
 _COLLAPSED = re.compile(r"^\s*\[(?:…|\.\.\.)\s*\d+\s+lines?\]")
@@ -31,6 +31,13 @@ def _collapsed(lines):
 
 def _header_paths(lines):
     out = set()
+    end = len(lines)
+    while end and not lines[end - 1]:
+        end -= 1
+    start = end
+    while start and lines[start - 1]:
+        start -= 1
+    lines = lines[start:end]
     for i, ln in enumerate(lines):
         m = _HEADER.match(ln)
         if not m:
@@ -69,10 +76,12 @@ def _edit_paths(lines, known=frozenset()):
             items[-1].append((s, False))
         elif items and not _PATH_START.match(s):
             items[-1].append((s, False))
-        elif items and any(k.startswith("".join(t for t, _ in items[-1]) + s) for k in known):
-            items[-1].append((s, True))
         else:
-            items.append([(s, False)])
+            prefix = "".join(t for t, _ in items[-1]) if items else ""
+            if prefix and prefix not in known and s not in known and any(k.startswith(prefix + s) for k in known):
+                items[-1].append((s, True))
+            else:
+                items.append([(s, False)])
     out = []
     for item in filter(None, items):
         whole = "".join(t for t, _ in item)
