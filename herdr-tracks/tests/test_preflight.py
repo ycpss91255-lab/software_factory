@@ -26,9 +26,56 @@ CFG = {
 }
 MACHINE = {"label": "Win", "ssh_target": "u@h", "ssh_key": "/k"}
 
+USER_IDS = {"a1": 101, "a2": 102, "a3": 103, "outsider": 200}
+NOT_FOUND = (1, json.dumps({"message": "Not Found", "status": "404"}), "gh: Not Found (HTTP 404)")
+
+
+def api_path(args):
+    return next((a for a in args if "/" in a), "").lstrip("/").split("?")[0]
+
+
+def fake_accounts(args, teams, org_admins):
+    parts = api_path(args).split("/")
+    infos = [{"id": tid, "slug": slug, "name": slug} for tid, (slug, _) in teams.items()]
+
+    def ok(data):
+        return 0, json.dumps([data] if "--slurp" in args else data), ""
+
+    if parts in (["orgs", "o", "teams"], ["repos", "o", "r", "teams"]):
+        return ok(infos)
+    if parts[:3] == ["orgs", "o", "teams"]:
+        key, rest = parts[3], parts[4:]
+    elif parts[0] == "teams":
+        key, rest = parts[1], parts[2:]
+    elif parts[0] == "organizations" and parts[2:3] == ["team"]:
+        key, rest = parts[3], parts[4:]
+    else:
+        key, rest = None, None
+    if key is not None:
+        found = [(info, teams[info["id"]][1]) for info in infos if key in (info["slug"], str(info["id"]))]
+        if not found:
+            return NOT_FOUND
+        info, members = found[0]
+        if not rest:
+            return ok(info)
+        if rest == ["members"]:
+            return ok([{"login": m, "id": USER_IDS[m.lower()]} for m in members])
+        if rest[0] in ("members", "memberships") and rest[1].lower() in {m.lower() for m in members}:
+            return ok({"state": "active", "role": "member"}) if rest[0] == "memberships" else (0, "", "")
+        return NOT_FOUND
+    if parts[0] in ("user", "users") and len(parts) == 2:
+        hit = [(u, i) for u, i in USER_IDS.items() if parts[1].lower() in (u, str(i))]
+        return ok({"login": hit[0][0], "id": hit[0][1]}) if hit else NOT_FOUND
+    if parts[:3] == ["orgs", "o", "memberships"] and parts[3].lower() in USER_IDS:
+        return ok({"state": "active", "role": "admin" if parts[3].lower() in org_admins else "member"})
+    if parts == ["orgs", "o", "members"]:
+        return ok([{"login": u, "id": USER_IDS[u]} for u in org_admins])
+    return NOT_FOUND if parts[0] in ("orgs", "organizations", "user", "users", "teams") else None
+
 
 def fake_run(fail=(), machines=None, perms=None, rulesets=None, scopes="repo, read:org",
-             remote_perms=None, calls=None, remote_logged_out=(), panes=None, remote_status=""):
+             remote_perms=None, calls=None, remote_logged_out=(), panes=None, remote_status="",
+             teams=None, org_admins=("a1",)):
     perms = {"a1": "ADMIN", "a2": "WRITE", "a3": "TRIAGE", **(perms or {})}
     rulesets = [] if rulesets is None else rulesets
     rperms = {**perms, **(remote_perms or {})}
@@ -43,6 +90,9 @@ def fake_run(fail=(), machines=None, perms=None, rulesets=None, scopes="repo, re
         if args[:2] == ["repo", "view"]:
             return 0, json.dumps({"viewerPermission": pm.get(acct, "READ")}), ""
         if args[:1] == ["api"] and args[1:2] != ["-i"]:
+            found = fake_accounts(args, teams or {}, org_admins)
+            if found is not None:
+                return found
             if args[1].endswith("/rulesets"):
                 return (0, json.dumps([{"id": r["id"]} for r in rulesets]), "") if rulesets is not False else (1, "", "403")
             if "/rulesets/" in args[1]:
@@ -312,28 +362,16 @@ class PermissionTest(unittest.TestCase):
 
     def test_ruleset_bypass_agent_in_team(self):
         team = {"actor_type": "Team", "actor_id": 9, "bypass_mode": "always"}
-        base = fake_run(rulesets=[{"id": 1, "bypass_actors": []},
-                                  {"id": 2, "bypass_actors": [team]}])
-        queries = []
-
-        def run(cmd, timeout=15, env=None):
-            if cmd[:2] == ["gh", "api"]:
-                path = next((arg.lstrip("/") for arg in cmd if "/" in arg), "")
-                if "rulesets" in path or "teams/" in path:
-                    queries.append((env or {}).get("GH_TOKEN"))
-                if "teams/" in path:
-                    if "/memberships/a2" in path:
-                        return 0, json.dumps({"state": "active"}), ""
-                    if "/memberships/" in path:
-                        return 1, "", "404"
-                    if path.endswith("/members"):
-                        return 0, json.dumps([{"login": "a2"}]), ""
-                    return 0, json.dumps({"id": 9, "slug": "dev"}), ""
-            return base(cmd, timeout=timeout, env=env)
-
-        rows = preflight.collect(CFG, settings_files=SETTINGS, run=run, which=W)
-        self.assertEqual(set(queries), {"tok-a1"})
-        self.assertIn("ruleset bypass 名單", names(rows, False))
+        calls = []
+        rows = self._local(rulesets=[{"id": 1, "bypass_actors": []}, {"id": 2, "bypass_actors": [team]}],
+                           teams={9: ("dev", ["A2"])}, calls=calls)
+        tokens = {(env or {}).get("GH_TOKEN") for cmd, env in calls if cmd[:2] == ["gh", "api"]
+                  and any(part in api_path(cmd) for part in ("rulesets", "teams", "/team/"))}
+        self.assertEqual(tokens, {"tok-a1"})
+        row = next(r for r in rows if r[1] == "ruleset bypass 名單")
+        self.assertIs(row[0], False)
+        self.assertRegex(row[2] + row[3], "(?i)a2")
+        self.assertNotRegex(row[2], "未確認|無法判定")
 
     def test_ruleset_bypass_unknown(self):
         team = {"actor_type": "Team", "actor_id": 9}
