@@ -301,6 +301,29 @@ class LoginScreenTest(unittest.TestCase):
         self.assertEqual((code, data["status"], self.inputs), (0, "ok", ["prompt"]), data)
         self.assertEqual(data["result"], {"value": 42})
 
+    def test_blank_screen_before_dispatch_gets_no_input(self):
+        for kind in LOGIN:
+            with self.subTest(kind=kind):
+                code, data, _ = self.drive(kind, initial_screen="")
+                self.assertEqual(self.inputs, [])
+                self.assertEqual((code, data["status"], data["reason"]), (3, "blocked", "unknown"))
+
+    def test_blank_screen_before_dispatch_waits_for_the_composer(self):
+        for kind, composer in (*COMPOSER.items(), ("agy", AGY_IDLE)):
+            with self.subTest(kind=kind):
+                before_input = []
+
+                def read():
+                    frame = composer if self.pauses else ""
+                    if not self.inputs:
+                        before_input.append(frame)
+                        self.assertLess(len(before_input), 12)
+                    return frame
+
+                code, data, _ = self.drive(kind, finish=True, initial_screen=read)
+                self.assertEqual((code, data["status"], self.inputs), (0, "ok", ["prompt"]), data)
+                self.assertEqual(before_input[-1], composer)
+
     def test_codex_and_agy_prompts_before_dispatch(self):
         codex = """  Folder access
   /w/demo
