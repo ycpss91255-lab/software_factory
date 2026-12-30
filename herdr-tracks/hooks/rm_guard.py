@@ -147,6 +147,34 @@ def agent_removal(cwd, paths):
     respond("allow", f"所有 rm 目標都在 {temp} 內")
 
 
+def agy_denial(command, cwd):
+    base = Path(cwd) if isinstance(cwd, str) else None
+    prefix, separator, rest = command.partition("&&")
+    if separator:
+        try:
+            words = shlex.split(prefix)
+        except ValueError:
+            return None
+        if len(words) != 2 or words[0] != "cd":
+            return None
+        if base is not None:
+            base /= words[1]
+        command = rest
+    paths = targets(command)
+    if not paths:
+        return None
+    if base is None or not base.is_absolute():
+        if any(not Path(name).is_absolute() for name in paths):
+            return "無法確認 cwd，已擋下相對路徑的 rm"
+        base = Path()
+    try:
+        reason = check_worktrees(base, paths, deny=True, emit_allow=False)
+    except (ValueError, OSError, RuntimeError):
+        return "無法判斷 rm 目標"
+    if reason:
+        return reason + "，受版控的檔案請改用 git rm"
+
+
 def evaluate(data, codex=False):
     if data.get("tool_name") != "Bash":
         return
@@ -158,6 +186,10 @@ def evaluate(data, codex=False):
         return agent_removal(cwd, paths)
     if not cwd.is_absolute():
         return "rm 的工作目錄不是絕對路徑" if codex else None
+    return check_worktrees(cwd, paths, deny=codex)
+
+
+def check_worktrees(cwd, paths, *, deny, emit_allow=True):
     uncertain = False
     for name in paths:
         target = cwd / name
@@ -168,17 +200,17 @@ def evaluate(data, codex=False):
                 resolved = resolve_path(target)
                 root = tree_root(resolved) or nested_tree(resolved if name.endswith("/") else entry)
         except (OSError, RuntimeError):
-            if codex:
+            if deny:
                 return f"無法解析 rm 目標 {name}"
             uncertain = True
             continue
         if root:
             reason = f"rm 目標 {name} 涉及 Git 工作樹 {root}"
-            if codex:
+            if deny:
                 return reason
             respond("ask", reason)
             return
-    if not uncertain:
+    if emit_allow and not uncertain:
         respond("allow", "所有 rm 目標都在 Git 工作樹外")
 
 
