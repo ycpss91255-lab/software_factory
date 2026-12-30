@@ -59,3 +59,11 @@ class SuiteFixTaskTest(unittest.TestCase):
         for filename in ("test_parser.py", "test_socket.py"):
             with self.subTest(filename=filename):
                 self.assertIn(filename, task)
+
+    def test_fix_lists_timed_out_and_unimportable_test_files(self):
+        task = self.fix_task(
+            "TIMEOUT: herdr-tracks/tests/test_slow.py (test_slow.Slow.test_wait) (timed out after 60s)\n"
+            "ERROR: test_broken (unittest.loader._FailedTest.test_broken)\n")
+        for filename in ("test_slow.py", "test_broken.py"):
+            with self.subTest(filename=filename):
+                self.assertIn(filename, task)
