@@ -180,6 +180,16 @@ def shell_commands(command):
     yield words, ""
 
 
+def git_runs_command(args):
+    index = 0
+    while index < len(args) and args[index].startswith("-"):
+        index += 2 if args[index] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace") else 1
+    if index >= len(args):
+        return False
+    action = next((arg for arg in args[index + 1:] if not arg.startswith("-")), None)
+    return (args[index], action) in {("submodule", "foreach"), ("bisect", "run")}
+
+
 def agy_denial(command, cwd):
     base = Path(cwd) if isinstance(cwd, str) else None
     paths = []
@@ -208,7 +218,7 @@ def agy_denial(command, cwd):
         while index < len(words) and re.match(r"[A-Za-z_][A-Za-z_0-9]*=", words[index]):
             index += 1
         if index < len(words) and os.path.basename(words[index]) == "git":
-            if "submodule" in words[index:] and "foreach" in words[index:]:
+            if git_runs_command(args[index + 1:]):
                 return AGY_UNSUPPORTED
             continue
         if head in AGY_EXECUTORS and words[1:3] == ["git", "rm"]:
