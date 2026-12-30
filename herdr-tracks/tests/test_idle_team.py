@@ -112,6 +112,18 @@ class IdleTeam(Base):
         self.cli("sweep", "--close", "--box", self.box)
         self.released()
 
+    def test_watch_closes_paused_team_after_work(self):
+        self.start_team()
+        self.fh.agents[1]["agent_status"] = "working"
+        self.pause()
+        watch = ("watch", "--all", "--stuck", "--once", "--ws", self.ws)
+        self.cli(*watch, forge=lambda n, **kwargs: {})
+        self.assertEqual(self.table()["slots"], self.slots)
+        self.assertCountEqual(self.fh.rects(self.tid())[0], self.slots.values())
+        self.fh.agents[1]["agent_status"] = "idle"
+        self.cli(*watch, forge=lambda n, **kwargs: {})
+        self.released()
+
     def test_coded_workspace_waits_for_work_and_closes_only_its_own_team(self):
         self.slots = self.team(("builder",))
         table = self.table()
