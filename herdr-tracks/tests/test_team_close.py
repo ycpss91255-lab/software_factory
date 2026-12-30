@@ -125,6 +125,16 @@ class CloseDecisionAuditTest(HookCase):
         self.assertNotIn("close_agents", io.log)
         self.assertNotIn("cleanup", io.log)
 
+    def test_legacy_strings_do_not_disable_object_checks(self):
+        body = handoff.render("交接", block("已確認", dec()))
+        self.assert_stopped(DecisionAuditIO(body), "d1", reported=False)
+
+    def test_legacy_strings_allow_close_with_valid_object(self):
+        io = DecisionAuditIO(handoff.render("交接", block("已確認", dec())), comment_for(dec()))
+        result = lead.close_team(7, io, "merged", 12, "abc1234", False)
+        self.assertEqual(result["status"], "done")
+        self.assertIn("cleanup", io.log)
+
     def test_matching_decision_allows_normal_close(self):
         io = DecisionAuditIO(handoff.render("交接", block(dec())), comment_for(dec()))
         result = lead.close_team(7, io, "merged", 12, "abc1234", False)
