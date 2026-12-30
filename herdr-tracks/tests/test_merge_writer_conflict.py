@@ -279,6 +279,23 @@ class WriterConflictTest(Repo):
         self.assertIn("test_total", reason)
         self.assertRegex(reason, r"(?<!\d)3(?!\d)")
 
+    def test_writer_combines_each_list_separately(self):
+        def content(names, steps):
+            return ("def test_lists(self):\n"
+                    f"    self.assertEqual(names, {names})\n"
+                    f"    self.assertEqual(steps, {steps})\n")
+
+        self.common = content("['init']", "['run']")
+        feature = content("['init', 'left']", "['run', 'run']")
+        base = content("['init', 'right']", "['run', 'stop']")
+        both = content("['init', 'left', 'right']", "['run', 'run', 'stop']")
+        self.check_choice(feature, base, {
+            "other list": content("['init', 'left', 'stop']", "['run', 'run', 'right']"),
+            "positional message": content("['init', 'left'], 'right'", "['run', 'run', 'stop']"),
+            "repeated item": content("['init', 'left', 'right']", "['run', 'stop']"),
+            "subject": both.replace("(names,", "(['init', 'left', 'right'],"),
+        }, both)
+
     def test_clean_base_edit_of_a_premise_test_still_merges(self):
         self.common = "import sys\n" + "\n" * 6 + self.common
         base = self.common.replace("import sys", "import os")
