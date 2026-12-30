@@ -633,6 +633,15 @@ class ReplayRedReasonTest(unittest.TestCase):
         self.assertEqual(status, 0, out)
         self.assertRegex(out, r"紅燈原因：符合（test_add）")
 
+    def test_legacy_matching_name_without_result_line_is_rejected(self):
+        r = ReplayRepo(self)
+        self.red_with_summary(r, "test_add失敗：add 回傳 0")
+
+        status, out = r.replay()
+
+        self.assertEqual(status, 1, out)
+        self.assertIn("紅燈原因：不符", out)
+
     def test_summary_without_test_names_is_reported_as_not_compared(self):
         r = ReplayRepo(self)
         self.red_with_summary(r, "FAILED (failures=1)")
