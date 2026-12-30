@@ -474,7 +474,7 @@ def _owned_label(n, label):
     return bool(parts) and parts[-1] == f"i{n}"
 
 
-def recorded_targets(n, run, machine, box):
+def recorded_targets(n, run, machine, box, keep_tabs=()):
     table, problem = team_layout.load_table(box, n)
     if problem:
         raise RuntimeError(problem)
@@ -488,7 +488,7 @@ def recorded_targets(n, run, machine, box):
     live = {p["pane_id"] for p in panes if p.get("tab_id") == tab
             and (not h.workspace or p.get("workspace_id", h.workspace) == h.workspace)}
     recorded = set(table["slots"].values())
-    if live and live <= recorded:
+    if tab not in keep_tabs and live and live <= recorded:
         return [("tab", tab)]
     return [("pane", pane) for pane in sorted(live & recorded)]
 
@@ -517,15 +517,26 @@ def _live_team(n, run, machine, box, code):
     return mine, owned
 
 
-def close_issue_resources(n, run, machine=None, box=None):
+def _dispatch_snapshot(run, machine, workspace):
+    h = team_layout.Herdr(run, machine, workspace)
+    tabs = {t["tab_id"] for t in h.call("tab", "list", *h._ws())["tabs"]}
+    panes = h.call("pane", "list", *h._ws())["panes"]
+    tabs.update(p["tab_id"] for p in panes)
+    return tabs, {p["pane_id"] for p in panes}
+
+
+def close_issue_resources(n, run, machine=None, box=None, *, keep_tabs=(), keep_panes=()):
     code = herdr_space.box_code(box)
-    targets = recorded_targets(n, run, machine, box) if code else None
+    targets = recorded_targets(n, run, machine, box, keep_tabs) if code else None
     if targets is None:
         mine, tabs = _live_team(n, run, machine, box, code)
+        tabs = [tab for tab in tabs if tab not in keep_tabs]
         targets = [("tab", tab) for tab in tabs]
         targets.extend(("pane", a["pane_id"]) for a in mine if a.get("tab_id") not in tabs)
     closed = []
     for kind, target in targets:
+        if kind == "pane" and target in keep_panes:
+            continue
         rc, _ = run(_h(machine, [kind, "close", target]))
         if rc == 0:
             closed.append(f"{kind} {target}")
@@ -1152,6 +1163,8 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
                                a.branch_type, a.no_behavior, skip_issue_lint=a.skip_issue_lint)
         if test_host:
             cmd += " --test-host=" + shlex.quote(test_host)
+        snapshot = None
+        snapshot_error = "尚未啟動 lead"
         try:
             workspace = pre.get("herdr_workspace_id", a.workspace)
             code = herdr_space.code_for(a.ws)
@@ -1163,6 +1176,10 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
                 except (name_conflicts.Conflict, ValueError) as exc:
                     _emit({"blocked": a.issue, "error": str(exc)})
                     return name_conflicts.EXIT
+            try:
+                snapshot = _dispatch_snapshot(run or _herdr_run, a.machine, workspace if code else None)
+            except Exception as exc:  # noqa: BLE001
+                snapshot_error = f"無法確認派工前的分頁與 pane，保留資源：{exc}"
             name = launcher(a.issue, a.config, workspace, a.ws, gh_user, cmd=cmd, box=_team_box(a),
                             coordinator=coord, **({"test_host": test_host} if test_host else {}))
         except Exception as e:  # noqa: BLE001
@@ -1173,7 +1190,10 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
                 pass
             result = {"error": str(e)[:300], "blocked": a.issue, "reason": reason, "hint": hint}
             try:
-                result["closed"] = close_issue_resources(a.issue, run or _herdr_run, a.machine, _team_box(a))
+                if snapshot is None:
+                    raise RuntimeError(snapshot_error)
+                result["closed"] = close_issue_resources(a.issue, run or _herdr_run, a.machine, _team_box(a),
+                                                         keep_tabs=snapshot[0], keep_panes=snapshot[1])
             except Exception as ce:  # noqa: BLE001
                 result["closed"] = []
                 result["cleanup_error"] = str(ce)[:200]
