@@ -57,6 +57,13 @@ class EvidenceTest(unittest.TestCase):
 
 
 class DeliveryEvidenceTest(ApprovalCase):
+    def test_worker_screen_words_keep_the_stuck_command(self):
+        command = "git log --grep=可能"
+        tmp = self.scenario({"builder": [command] * 400})
+        rc, result = self.cli(tmp)
+        self.assertEqual((rc, result["status"]), (2, "blocked"), result)
+        self.assertIn(command, "".join(self.screen.comments))
+
     def test_notification_alone_keeps_batch_pending(self):
         tmp = self.scenario({})
         self.screen = Delivery(self.audit, 127)
