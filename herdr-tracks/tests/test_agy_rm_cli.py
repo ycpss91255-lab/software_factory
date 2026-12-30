@@ -207,6 +207,9 @@ class AgyRelativeRmTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertDenied(self.invoke(command, cwd=str(self.root)))
 
+    def test_abbreviated_rm_option_does_not_hide_target(self):
+        self.assertDenied(self.invoke("rm --recurs sub", cwd=str(self.root)))
+
     def test_rm_as_data_is_ignored(self):
         for command in ("grep rm file", "git rm file", "echo 'rm'", "echo form"):
             with self.subTest(command=command):
