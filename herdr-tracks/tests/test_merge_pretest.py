@@ -141,3 +141,14 @@ final_reviewer = "final"
         peak = max(sum(a <= start < b for a, b, _ in self.events)
                    for start, _, _ in self.events)
         self.assertEqual(peak, 2)
+
+    def test_exclude_failure(self):
+        self.prepare()
+        (self.root / 'fail').touch()
+        rows = self.predict()
+        self.assertEqual(rows[1]['status'], 'failed')
+        self.assertIn('test_candidate', ' '.join(rows[1]['failed_tests']))
+        for n, expected in [(2, ['item2']), (3, ['item2', 'item3'])]:
+            self.assertEqual(rows[n]['status'], 'passed')
+            self.assertIn(expected, self.contents)
+        self.assertIn(['item1'], self.contents)
