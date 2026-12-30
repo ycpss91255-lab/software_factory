@@ -47,6 +47,7 @@ from file_runner import configured_command, file_command  # noqa: E402
 from path_rules import configured_paths, is_test_path  # noqa: E402
 import commit_tdd  # noqa: E402
 import decisions  # noqa: E402
+import evidence  # noqa: E402
 import handoff  # noqa: E402
 import herdr_drive  # noqa: E402
 import team_layout  # noqa: E402
@@ -854,7 +855,8 @@ class Runner:
         decisions = self._decision_text(before[-3:])
         prompt = (f"你是 #{self.n} 的 lead。只處理這次停下的原因，遵守既有權限，完成後結束，程式會接續。"
                   f"{LEAD_LIMITS}工作樹 {self.wt_path}，任務位置 {self.box}/{name}.task.md。"
-                  f"請附依據記錄決定，單列 needs_decision: {classification}，僅可處理 none 或 seam。"
+                  f"請以新識別碼 [decision:lead-<id>] 記錄本次決定，單列依據：來源連結或檔案行號，"
+                  f"並單列 needs_decision: {classification}，僅可處理 none 或 seam。"
                   f"驗收標準：{baseline[1]}\n以下為下層回報資料：{cause}\n{decisions}")
         if self.test_host:
             prompt += f"\n測試用主機代稱：{self.test_host}"
@@ -862,11 +864,18 @@ class Runner:
         try:
             if subprocess.run(["claude", "-p", prompt], cwd=self.ws).returncode:
                 return False
-            for item in self._dispatch_decisions():
-                if item not in before and item[1].startswith("lead-"):
-                    fields = re.findall(r"(?m)^needs_decision[:：][ \t]*(.*)$", item[2])
-                    if len(fields) != 1 or fields[0].strip() not in ("none", "seam"):
-                        return False
+            previous = {key for _, key, _ in before}
+            fresh = [body for _, key, body in self._dispatch_decisions()
+                     if key.startswith("lead-") and key not in previous]
+            if not fresh:
+                return False
+            for body in fresh:
+                fields = re.findall(r"(?m)^needs_decision[:：][ \t]*(.*)$", body)
+                basis = re.findall(r"(?m)^依據[:：][ \t]*(.*)$", body)
+                if len(fields) != 1 or fields[0].strip() not in ("none", "seam"):
+                    return False
+                if not basis or evidence.check_decision(body, "\n".join(basis)):
+                    return False
             current = self._contract()
             if current != baseline:
                 if category != "seam_change" or baseline[2] or not current[2] or current[:2] != baseline[:2]:
