@@ -145,6 +145,20 @@ final_reviewer = "final"
         self.code = result.returncode
         return {r['pr']: r for r in rows}
 
+    def test_ignore_expired_ticket(self):
+        self.prepare()
+        ticket = dict(key=os.urandom(32).hex(), number=1, pr=1, head=self.heads[1])
+        state = self.root / '.box' / 'lead-1.state.json'
+        state.write_text(json.dumps(dict(final_ticket=ticket)))
+        env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ['PATH'],
+                   HOME=str(self.root), TMPDIR=str(self.root), GH_TOKEN='fixture')
+        result = subprocess.run([sys.executable, '-I', str(CLI), '--config', str(self.config),
+                                 '--max-parallel', '2'], cwd=self.src, env=env,
+                                capture_output=True, text=True, timeout=45)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), '')
+        self.assertEqual(list((self.root / 'events').iterdir()), [])
+
     def test_parallel_prefixes(self):
         self.prepare()
         rows = self.predict('3,1,2')
