@@ -123,8 +123,16 @@ def _limit(forge, key, default):
 
 def _instrument(cmd, env, events):
     index = 0
-    if re.fullmatch(r"python[\d.]*", os.path.basename(cmd[0])):
-        index = 1
+    while index < len(cmd) and os.path.basename(cmd[index]) == "env":
+        index += 1
+        if index < len(cmd) and cmd[index] == "--":
+            index += 1
+        while index < len(cmd) and "=" in cmd[index] and not cmd[index].startswith("-"):
+            index += 1
+    if index == len(cmd):
+        return cmd
+    if re.fullmatch(r"python[\d.]*", os.path.basename(cmd[index])):
+        index += 1
         while index < len(cmd):
             option = cmd[index]
             if option == "--":
