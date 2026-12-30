@@ -624,6 +624,15 @@ class ReplayRedReasonTest(unittest.TestCase):
         self.assertRegex(out, rf"紅 {red[:12]}\S* 綠 {green[:12]}\S*：不通過")
         self.assertRegex(out, r"紅燈原因：不符.*test_subtract")
 
+    def test_absent_result_name_is_listed_beside_the_matching_one(self):
+        r = ReplayRepo(self)
+        self.red_with_summary(r, "FAIL: test_add\n  FAIL: test_subtract")
+
+        status, out = r.replay()
+
+        self.assertEqual(status, 0, out)
+        self.assertIn("紅燈原因：符合（test_add）；未出現：test_subtract", out)
+
     def test_name_followed_directly_by_chinese_text_is_still_matched(self):
         r = ReplayRepo(self)
         self.red_with_summary(r, "FAIL: test_add失敗：add 回傳 0")
