@@ -65,14 +65,14 @@ init 的 `ws-harness` 項目把下列 Bash 設定（節錄）寫在 `<ws>/.claud
 
 | 指令 | 結果 |
 |---|---|
-| `gh issue／pr edit`，旗標只有 `--add-label`、`--remove-label`、`--add-assignee`、`--remove-assignee`、`--add-reviewer`、`--remove-reviewer`、`--add-project`、`--remove-project`、`--milestone`、`--remove-milestone`、`-R` | 放行 |
+| `gh issue／pr edit`，旗標只有 `--add-label`、`--remove-label`、`--add-assignee`、`--remove-assignee`、`--add-reviewer`、`--remove-reviewer`、`--add-project`、`--remove-project`、`--milestone`、`--remove-milestone`、`-R` | 一般標籤放行。`--remove-label` 移除上報標籤（含舊標籤）時擋下，請用 `coordinator.py decide` |
 | `gh pr edit` 的 `--base <分支>`、`--base=<分支>`、`-B <分支>`（只改目標分支，**基底不算內容**，#231），可與上面的放行旗標並用 | 放行 |
 | `gh pr edit --base` 與 `--title`、`--body`、`--body-file`、`-t`、`-b`、`-F` 或未知旗標混用；`gh issue edit --base`（issue 沒有基底）；`gh api -X PATCH …/pulls/N`（即使只帶 `base`） | 擋下（改基底只走 `gh pr edit --base`） |
 | `gh issue／pr edit` 帶 `--title`、`--body`、`--body-file` 或任何不在上面清單的旗標 | 擋下 |
 | `gh issue／pr comment --edit-last`、`--delete-last` | 擋下 |
 | `gh api` 以 PATCH／PUT／DELETE 打 issues、pulls、comments、reviews；或對 `…/issues/N`、`…/comments/ID` 帶 `-f`／`-F`／`--input` | 擋下 |
-| `gh api graphql` 的 update／delete Issue、IssueComment、PullRequest、PullRequestReview 等 mutation | 擋下 |
-| 新增留言、建立 issue／PR、標籤與指派、唯讀查詢、非 Bash 工具 | 放行 |
+| `gh api graphql` 的 update／delete Issue、IssueComment、PullRequest、PullRequestReview 等 mutation，以及 `removeLabelsFromLabelable`、`clearLabelsFromLabelable` | 擋下。以 ID 移除無法辨識標籤名稱，普通標籤請用 `gh issue edit --remove-label` |
+| 新增留言、建立 issue／PR、一般標籤與指派、唯讀查詢、非 Bash 工具 | 放行 |
 | 輸入不是合法 JSON、Bash 指令不是字串、含 `gh` 但無法解析 | 擋下（**fail-closed**，與 `gh_explicit_account.py` 的 fail-open 相反） |
 
 ## 安裝與生效範圍
