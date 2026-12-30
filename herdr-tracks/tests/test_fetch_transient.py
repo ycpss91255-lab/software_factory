@@ -53,6 +53,17 @@ class FetchTransientTest(ApprovalCase):
                 self.assertEqual(self.screen.fetches, 2)
                 self.assertEqual(rc, 0, result)
 
+    def test_interrupted_connection_recovers(self):
+        for error in ("fatal: SSL_ERROR_SYSCALL in connection to example.invalid:443",
+                      "fatal: early EOF",
+                      "fatal: Connection was reset",
+                      "fatal: No route to host"):
+            with self.subTest(error=error):
+                rc, result = self.fetch(error)
+                self.assertEqual(self.screen.waits.count(60), 1, result)
+                self.assertEqual(self.screen.fetches, 2)
+                self.assertEqual(rc, 0, result)
+
     def test_server_error_exhausts_budget(self):
         rc, result = self.fetch("fatal: The requested URL returned error: 502", 62)
         self.assertEqual(self.screen.waits, [60] * 61)
