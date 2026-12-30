@@ -74,7 +74,7 @@ python3 -I .herdr-tracks/app/use/lead_run.py --config <設定檔> --issue <n> --
 | 結束碼 | 意義 | lead 要做的事 |
 |---|---|---|
 | 0 | done | 結束 |
-| 2 | blocked（已上報） | coordinator 監看 forge 留言與標籤，舊隊伍若有常駐 lead 才由它轉送上報 |
+| 2 | blocked（角色啟動失敗或已上報） | `reason=start_failed` 由 lead 處理，不轉送。其餘由 coordinator 監看 forge 留言與標籤，舊隊伍若有常駐 lead 才由它轉送上報 |
 | 3 | 需要決定，或 GitHub 連續失敗達到等待上限 | 查看標準輸出的原因。GitHub 逾時時程式依序排入上報留言與 `needs-coordinator` 標籤，連線恢復後由既有佇列補送 |
 | 4 | 短暫重試後仍無法取得同一 issue 的執行鎖 | 保留原程序，由它繼續工作。狀態刷新時的短暫鎖定解除後，重試即可取得鎖 |
 | 1 | 參數或設定錯誤 | 回報使用者 |
@@ -128,7 +128,8 @@ python3 -I .herdr-tracks/app/use/lead_run.py --config <設定檔> --issue <n> --
 
 ## 每輪重啟（#247）
 reviewer（Spec、Standards 各一）與 tester **每一輪 review 都是全新 agent**（新 session，不帶上一輪對話，避免被上一輪判斷錨定）；包含退回修正後的下一輪。builder 沿用同一個 agent 與 session（續跑，保留實作 context）。這由 `lead_run.py` 的程式強制（`use/round_restart.py`），沒有續用上一輪 reviewer 或 tester 的路徑，不靠文字約定。
-- **重啟檢查（`round_restart.start_round`）：** `Runner.verify` 在每輪閘門通過後、派工前呼叫。依序：① 檢查 issue 上的輪次標記沒有倒退或重複；② 對 tester、reviewer-spec、reviewer-standards 各自先呼叫 `team_layout.retire_slot` 關閉舊 pane，再依 `herdr agent list` 以 pane id 關掉該角色殘留的 agent（失敗重試一次），驗證 agent 與 pane 都不在；③ 寫入本輪記錄；④ 之後 `herdr_drive` 以 `ensure_slot` 在同一位置啟動新 agent（位置表順序不變，見 `team-layout.md`）。**派工前**：該角色所有還活著的 agent 一律先關閉（不判斷它新舊，所以舊 agent 不可能被沿用）；agent 名稱沿用先前任何一輪的記錄就拒絕派工；herdr 呼叫失敗（無法確認舊 agent 已關）一律不派工；仍關不掉就丟 `RestartFailed`，`verify` 回傳阻礙，`lead.judge` 以 `coordinator_decision` 上報，issue 加 `needs-coordinator`（#367），issue team 保留。上報訊息只寫角色與 pane（不含 CLI 名稱，交接區塊不得有 agent 名稱，#24）；完整名稱只在狀態檔與每輪留言的敘述。
+- **重啟檢查（`round_restart.start_round`）：** `Runner.verify` 在每輪閘門通過後、派工前呼叫。依序：① 檢查 issue 上的輪次標記沒有倒退或重複；② 對 tester、reviewer-spec、reviewer-standards 各自先呼叫 `team_layout.retire_slot` 關閉舊 pane，再依 `herdr agent list` 以 pane id 關掉該角色殘留的 agent（失敗重試一次），驗證 agent 與 pane 都不在；③ 寫入本輪記錄；④ 之後 `herdr_drive` 以 `ensure_slot` 在同一位置啟動新 agent（位置表順序不變，見 `team-layout.md`）。**派工前**：該角色所有還活著的 agent 一律先關閉（不判斷它新舊，所以舊 agent 不可能被沿用）；agent 名稱沿用先前任何一輪的記錄就拒絕派工；herdr 呼叫失敗（無法確認舊 agent 已關）一律不派工；仍關不掉就丟 `RestartUnavailable`，保留隊伍，停給 lead 檢查角色與 pane 後重跑。重啟檢查訊息只寫角色與 pane，不含 CLI 名稱（#24）。
+- **角色啟動失敗（#977）**：初派或換輪重啟失敗由該 issue 的 lead 查看 `detail` 中的角色和原因，沿用同一決定與任務重跑，或換用設定中的另一家。只有 `detail` 列出候選時才換家。在本 issue 原先使用的專用設定檔 `[roles]` 指定候選，保持 `--config` 路徑不變重跑同一任務。寫測試者用 `test_writers`，只替換失敗者所在的項目，保留順序、供應商不得重複，並遵守與 builder 的隔離規則。驗收用 `acceptance`，規格或標準審查用 `code_review`，最後把關用 `final_review`，builder 用 `coding`，研究用 `research`。兩個審查角色共用 `code_review`，換家只套用到失敗的角色。保留 init 記錄、帳號與角色隔離，換家後仍失敗或同輪其他角色停住時可沿用同一指令與設定接續，該輪完成後還原設定。同一 PR 同一輪會記住換家後完成審查或驗收的供應商，沿用已完成的結果，不要求新決定。同一任務跨次累計嘗試次數與原因，已耗盡的供應商不再列為候選。只有 lead 無法處理時才上報，附已試次數與原因，例如登入失效交給人、額度耗盡且沒有其他家可用才交 coordinator。coordinator 只介入 lead 本身停住的情況。
 - **同時派出（#317）：** 每輪的 tester、reviewer-spec、reviewer-standards 同時派出：`Runner.verify` 先以 `herdr_drive --poll-s 0` 逐一交派（只交派不等；交派依序以免同時改 issue team 版面），三位都在跑之後才等結果：以 10 秒為單位輪流查看仍在工作的角色，合計最多 480 秒（`ROUND_SLICE_S`、`ROUND_POLL_S`）；任一角色停在核准畫面就立即連同其他停住的角色回報，不等其他角色完成（#665）。某一位仍在跑（結束碼 4 等待中）時其他位已在工作，重跑只繼續等待，不重複交派。
 - **名稱與識別：** 第 1 輪沿用 `i<n>-<agent>-review-spec`、`-review-standards`、`-tester`；第 2 輪起加 `-r<輪次>`（例如 `i7-claude-review-spec-r2`）。識別是 `spec-r2`、`standards-r2`、`tester-r2`（不含 agent 或模型名稱，#24），寫入審查任務、狀態檔與 issue 留言。**派工後** `confirm_fresh` 再確認新 agent 的 session 不同於先前任何一輪，且（herdr 有提供啟動時間時）不早於本輪開始；不符就不採用這一輪的結果並上報（herdr 目前沒有啟動時間欄位，所以主要靠 session 與本輪開始時間記錄）。
 - **狀態檔：** `<box>/lead-<n>.state.json` 的 `rounds` 記每輪的開始時間、各面向的識別、名稱、pane、session，以及被取代的上一輪 agent 與關閉結果；與 `fix_rounds` 合併寫入，互不覆蓋。重跑（結束碼 4 處理後以相同指令重跑）時輪次不變：本輪已重啟過就**不再動任何 agent**，不會關掉正在工作的 reviewer。
@@ -191,7 +192,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 | 需要使用者決定：範圍、seam、跳過、不可逆操作（lead 無權，#124） | `needs_decision` |
 | 真正需要人處理的阻礙：重大清單、權限不足、登入、人工測試 | `unrecoverable` |
 | 與其他 issue 的改動衝突 | `cross_issue_conflict` |
-| lead_run 內建停止點：達上限且無法依 #852 續派、head 未變、驅動 agent 失敗、換輪重啟失敗（#367） | `coordinator_decision` |
+| lead_run 內建停止點：達上限且無法依 #852 續派、head 未變、沒有其他家可用且額度耗盡 | `coordinator_decision` |
 
 上報動作：在 issue 留決策請求留言（結尾有交接區塊）、依原因加標籤（`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`，對應表見 `escalation.md`，程式用同一張表 `report.REASON_LABELS`）；決策請求留言寫好後，`lead_run.py` 在結果 JSON 之後多印一行 `<標籤> #<n> <留言連結>`，lead 以 Claude Code 的 SendMessage 把這一行原樣送給 coordinator session（設定檔 `[coordinator] name`，派工時必填），不加其他內容；done 不送（session message 固定格式（#380，程式強制），見下方「session message」）。套用時 `LeadIO.add_label` 一併移除同一 issue 的其他狀態標籤（含 `needs-triage`），同一 issue 只留一個狀態標籤。使用者決定後由 lead 以同一個指令加 `--decision "<決定>"` 重跑（見下方「上報後接續」），記錄決策、移除 label 與重新派工都由程式完成。
 
@@ -272,7 +273,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 - 新任務取代舊提示（#535）：帶新的 `--decision` 等使任務內容改變後重跑時，若同一位 agent 還停在上一個任務的指令或檔案編輯核准提示（含收合提示），`herdr_drive` 先送 `esc` 拒絕（只送 esc，絕不批准），等 agent 離開 blocked 後把新任務交派給同一位 agent，並以規則 `superseded` 記入稽核檔（角色與 `approve_cmd` 相同，由 lead_run 以 `--audit-role` 傳入）；任務沒變、第一次交派或非核准畫面（信任、登入等）不送鍵，照原流程回 blocked。`herdr agent prompt` 被 herdr 以 `agent_blocked` 拒絕時回 blocked、不把新任務記成已送出，下次重跑會再交派。
 - 交派前先記 hash（#550、#807）：`herdr_drive` 在交派前把新任務的 hash 寫入 `<box>/<agent>.state.json`。遇到 `agent_blocked`、輸入框清不掉或送出前已有核准提示時，還原舊狀態。若回報 `agent_prompt_stalled`，只有在狀態為 `idle` 或 `done`、輸入框仍完整顯示本次派工且沒有核准提示時，才補送一次 Enter。補送後每隔 0.5 秒查詢一次，最多十次，遇到 `working` 或 `blocked` 就停止輪詢。逾時仍為 `idle` 或 `done` 且本次草稿仍在，就還原舊狀態，讓重跑能重新交派。遇到核准提示不送按鍵，回報 blocked，若確認本次草稿尚未送出也還原舊狀態。無法確認未送出或在 `--wait` 期間被中止時保留本輪 hash，讓 approvals 放行 agent 寫自己的結果檔與留言檔（#411、#530）。
 - codex 回合啟動失敗（#604）：交派後畫面出現 codex 的「■ Failed to start turn: …」時，`herdr_drive` 以 reason `codex_turn_start_failed` 回報，錯誤訊息帶 codex 的原因，不再回報「交派後 agent 沒有開始動作」。idle 時也不重送，避免最後誤報「結果檔仍不合格」。codex 以啟動當下的權限設定比對，重送不會成功，要重新啟動該 agent。重跑角色的成因與預防見 `boundaries.md`「重跑紅綠的角色只授權 `<box>/replay`」。
-- 每次判定都追加到 `<box>/approvals-<issue>.jsonl`（含分類與規則 id），完成時自動附在最終交接留言的「## 核准紀錄」段落（角色、類型、動作、依據、經遮蔽的指令摘要），並附「自動判定」摘要（自動放行、拒絕、上報的次數與各規則，#305）。讀取紀錄失敗不影響完成。`approve_cmd` 帶 `--repo <repo>`，讓 `external_repo` 判得出其他 repo。
+- 每次判定都追加到本機 `<box>/approvals-<issue>.jsonl`（含分類與規則 id）。最終交接留言的「## 核准紀錄」只列批准、拒絕、上報的總數與各角色次數，以及自動判定各分類與規則的次數。逐筆依據和指令摘要留在本機（#305、#1005）。讀取紀錄失敗不影響完成。`approve_cmd` 帶 `--repo <repo>`，讓 `external_repo` 判得出其他 repo。
 - 預先授權：builder 啟動帶 `--add-dir <ws>/src/.git` 與 `--add-dir <ws>/.box`（commit 訊息檔與記錄，#303），commit 不必逐次核准；本機 claude 已帶 `--add-dir <ws>`，位於其下的目錄由 herdr_drive 略去（#660）；細節與限制見 `boundaries.md`「核准提示與按鍵」。reviewer 與驗收 tester 只帶 `--add-dir <box>/replay`，供 `accept.py --replay` 建快照（#600）。
 
 ## 上報清單（#986）

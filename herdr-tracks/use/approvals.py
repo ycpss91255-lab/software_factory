@@ -23,6 +23,7 @@ __doc__ = """核准提示處理（#205）：agent 在 herdr pane 內遇到核准
 import argparse
 import datetime
 import json
+from collections import Counter
 import os
 import re
 import subprocess
@@ -378,16 +379,18 @@ def audit_section(path):
     es = _entries(path)
     if not es:
         return ""
-    n = {"approved": 0, "rejected": 0, "escalate": 0}
+    total = Counter()
+    roles = {}
     for e in es:
-        n[e.get("action")] = n.get(e.get("action"), 0) + 1
-    rows = ["| 時間 | 角色 | 類型 | 動作 | 依據 | 摘要 |", "|---|---|---|---|---|---|"]
-    names = {"approved": "批准", "rejected": "拒絕", "escalate": "上報"}
-    for e in es:
-        cell = lambda k: _mask(str(e.get(k, ""))).replace("|", "\\|")  # noqa: E731
-        rows.append(f"| {e.get('ts', '')} | {cell('role')} | {cell('type')} | {names.get(e.get('action'), cell('action'))} "
-                    f"| {cell('basis')} | {cell('target')} |")
-    return (f"## 核准紀錄\n共 {len(es)} 次：批准 {n['approved']}、拒絕 {n['rejected']}、上報 {n['escalate']}\n"
+        action = e.get("action")
+        total[action] += 1
+        roles.setdefault(e.get("role") or "未指定", Counter())[action] += 1
+
+    def counts(n):
+        return f"批准 {n['approved']}、拒絕 {n['rejected']}、上報 {n['escalate']}"
+
+    rows = [f"- {_mask(role)}：{counts(n)}" for role, n in sorted(roles.items())]
+    return (f"## 核准紀錄\n共 {len(es)} 次：{counts(total)}\n"
             + _auto_summary(es) + "\n" + "\n".join(rows) + "\n")
 
 
