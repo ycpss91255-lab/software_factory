@@ -178,6 +178,16 @@ class OfflineLead(unittest.TestCase):
         self.assertRegex(self.sent[0].lstrip("\n"),
                          r"^結論：[^\n]+\n\n<!-- outbox:[0-9a-f]+ -->\n\n## 決定\n")
 
+    def test_handoff_lint_treats_marker_like_other_comments(self):
+        from body_lint import check_comment
+
+        for comment in ("note", "outbox:" + "a" * 32, "outbox:" + "a" * 64):
+            with self.subTest(comment=comment):
+                body = self.handoff_body(
+                    f"## 決定\n- 採用 https://example.org/issues/788\n\n<!-- {comment} -->")
+                self.assertEqual(check_comment(body, "handoff"),
+                                 ["決定只接受清單，請使用「- 項目」並縮排續行"])
+
     def pending(self):
         return [p for p in (self.box / "outbox").rglob("*") if p.is_file()]
 
