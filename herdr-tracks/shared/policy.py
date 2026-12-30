@@ -251,7 +251,8 @@ def _scan_seps(cmd):
         if q != "'" and (cmd.startswith("$(", i) or ch == "`"):
             subst = True
         if ch == "\\" and q != "'" and i + 1 < len(cmd):
-            buf.append(ch + cmd[i + 1])
+            if cmd[i + 1] != "\n":
+                buf.append(ch + cmd[i + 1])
             i += 2
             continue
         if q:
@@ -981,7 +982,25 @@ def _pytest_suite(args):
     return not targets or any(not re.fullmatch(r"(?!-)[^*?\[]+\.py(?:::.+)?", t) for t in targets)
 
 
+_SUITE_TOKEN = re.compile(
+    r"""(?P<redirect>&>>?|\d*(?:<<<|<<-?|<>|<&|>>|>&|>\||[<>]))"""
+    r"""|(?:[^ \t\n<>&'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+""", re.S)
+
+
+def _suite_words(body):
+    tokens = iter(_SUITE_TOKEN.finditer(body))
+    words = []
+    for token in tokens:
+        if token["redirect"]:
+            next(tokens, None)
+        elif token[0] != "HEREDOC":
+            words.append(token[0])
+    return _canon_tokens(" ".join(words))
+
+
 def _local_suite(words, body, pytest_addopts):
+    if "<" in body or ">" in body or "HEREDOC" in body:
+        words = _suite_words(body)
     if not words:
         return False
     program, args = os.path.basename(words[0]), words[1:]
@@ -1004,13 +1023,6 @@ def _local_suite(words, body, pytest_addopts):
         return False
     if _shell_expansion(body, allow_redirects=True):
         return True
-    tokens = iter(args)
-    args = []
-    for token in tokens:
-        if token in _REDIRECT_OPS:
-            next(tokens, None)
-        elif not re.match(r"^(?:\d*|&)>", token):
-            args.append(token)
     if program == "pytest":
         return pytest_addopts or _pytest_suite(args)
     return _unittest_suite(args)
