@@ -23,7 +23,7 @@ from go_runner import configured_go_command, go_red_markers, validate_go_test_ar
 from path_rules import configured_paths, is_test_path  # noqa: E402
 from pr_gates import PRIVACY  # noqa: E402
 from red_message import (  # noqa: E402
-    bats_failure_names, legacy_python_names, python_failure_names, replay_commands, summary_failure_details,
+    bats_failure_names, has_legacy_python_name, python_failure_names, replay_commands, summary_failure_details,
 )
 import tool_paths  # noqa: E402
 
@@ -490,11 +490,9 @@ def run_at(clone, tmp, sha, commands, runner, go_runner=None):
 
 def red_reason(message, output):
     kind, names = summary_failure_details(message)
-    if kind == "python" and not names:
-        names = legacy_python_names(message)
-        if names == []:
-            return False, "不符（失敗輸出摘要有測試名稱但缺少失敗結果行）"
     if not names:
+        if kind == "python" and has_legacy_python_name(message):
+            return False, "不符（失敗輸出摘要有測試名稱但缺少失敗結果行）"
         if kind == "go":
             return False, "不符（失敗輸出摘要沒有列出 Go 測試失敗或編譯缺符號）"
         return True, "未比對（失敗輸出摘要沒有列出測試名稱）"

@@ -113,12 +113,9 @@ def bats_failure_names(text):
     return list(dict.fromkeys(names))
 
 
-def legacy_python_names(message):
+def has_legacy_python_name(message):
     summary = BATS_FAILURE.sub("", section(message, SUMMARY))
-    if not LEGACY_NAME.search(summary):
-        return None
-    return list(dict.fromkeys(match[0] for line in summary.splitlines()
-                              if (match := LEGACY_NAME.match(line.lstrip()))))
+    return LEGACY_NAME.search(summary) is not None
 
 
 def python_failure_names(summary):
