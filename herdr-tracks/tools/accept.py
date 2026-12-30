@@ -21,6 +21,7 @@ import commit_lint  # noqa: E402
 from file_runner import check_execution, configured_command, file_command  # noqa: E402
 from go_runner import configured_go_command, go_red_markers, validate_go_test_args  # noqa: E402
 from path_rules import configured_paths, is_test_path  # noqa: E402
+from replay_config import checked_config, dispatched_config  # noqa: E402
 from pr_gates import CODE_RX, PRIVACY  # noqa: E402
 from red_message import (  # noqa: E402
     bats_failure_names, has_legacy_python_name, python_failure_names, replay_commands, summary_failure_details,
@@ -688,8 +689,9 @@ def main(argv=None, *, run=run_command):
         if args.head is not None and not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", args.head):
             parser.error("--head 須是完整的提交 SHA")
         try:
-            if args.config is not None:
-                os.environ["HERDR_TRACKS_CONFIG"] = args.config
+            config = checked_config(dispatched_config(args.box, args.worktree), args.config)
+            if config is not None:
+                os.environ["HERDR_TRACKS_CONFIG"] = config
             return replay(args)
         except (ValueError, OSError) as exc:
             print(f"紅綠重跑不通過：{exc}")
