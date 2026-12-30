@@ -21,7 +21,8 @@ INITIAL = "i7-codex-test-writer"
 
 class SyncWriterTest(unittest.TestCase):
     def dispatch(self, *, request=SYNC, available=True, extra="", kind="premise", replace=("", ""), earlier=None,
-                 new_file=False, generator=None, branch_change=None, other_conflict=False, executable=False):
+                 new_file=False, generator=None, branch_change=None, other_conflict=False, executable=False,
+                 premise_mode=None):
         io = self.io = CapIO()
         if request:
             io.comment(7, decisions.coordinator_comment("return", "#976", request, "2026-12-30"))
@@ -40,6 +41,8 @@ class SyncWriterTest(unittest.TestCase):
                     path.write_text('VERSION = "v2"\n', encoding="utf-8")
                     git("commit", "-qam", f"test(demo): {earlier} — 前一筆（#7）\n\n原因：同步基底。")
                 path.write_text(updated.replace(*replace) + extra, encoding="utf-8")
+                if premise_mode is not None:
+                    path.chmod(premise_mode)
                 if new_file:
                     git("add", "tests/test_demo.py")
                 git("commit", "-qam", f"test(demo): {kind} — 同步測試文件（#7）\n\n原因：同步基底。")
@@ -105,6 +108,29 @@ class SyncWriterTest(unittest.TestCase):
                 ["git", "-C", self.worktree, "ls-tree", ref, "--", "tests/test_demo.py"], text=True)
             self.assertEqual(entry.split()[0], "100755")
         self.assertEqual(dispatched, [FIRST, BUILDER])
+
+    def test_sync_that_changes_file_mode_keeps_confirmation(self):
+        for executable, premise_mode, expected in ((False, 0o755, ["100644", "100755"]),
+                                                   (True, 0o644, ["100755", "100644"])):
+            with self.subTest(expected=expected):
+                dispatched = self.dispatch(executable=executable, premise_mode=premise_mode)
+                modes = [subprocess.check_output(
+                    ["git", "-C", self.worktree, "ls-tree", ref, "--", "tests/test_demo.py"], text=True).split()[0]
+                    for ref in ("HEAD^", "HEAD")]
+                self.assertEqual(modes, expected)
+                self.assertEqual(dispatched, [FIRST, SECOND, BUILDER])
+
+    def test_regeneration_cannot_remove_branch_assertion(self):
+        assertion, own = "    assert 1 == 1\n", "    assert VERSION\n"
+        change = (assertion, assertion + own)
+        keeps = ("from pathlib import Path\n"
+                 "p = Path('tests/test_demo.py')\n"
+                 "p.write_text(p.read_text().replace('v1', 'v3'))\n")
+        drops = keeps + "p.write_text(p.read_text().replace('    assert VERSION\\n', ''))\n"
+        self.assertEqual(self.dispatch(branch_change=change, replace=("v2", "v3"), generator=drops),
+                         [FIRST, SECOND, BUILDER])
+        self.assertEqual(self.dispatch(branch_change=change, replace=("v2", "v3"), generator=keeps, extra=own),
+                         [FIRST, BUILDER])
 
     def test_only_verified_sync_skips_confirmation(self):
         both = [FIRST, SECOND, BUILDER]
