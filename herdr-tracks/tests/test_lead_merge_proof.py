@@ -738,6 +738,39 @@ class LeadMergeProofTest(unittest.TestCase):
         self.assertEqual(path.read_text(), "a = 9\n")
         self.assertIn("src/partial.py", self.h.git("status", "--porcelain", "--untracked-files=all"))
 
+    def test_dirty_writer_timeout_resumes_original_task(self):
+        self.merged = self.remote = self.h.merge("a = 5\n")
+        self.before_push = self.snapshot(12)
+        path = self.h.repo / "tests" / "partial.py"
+        reds, kept = [], []
+
+        def work(argv):
+            self.drive(argv)
+            if "builder" in val(argv, "--name"):
+                raise lead_run.Waiting("收到續派任務")
+            if not reds:
+                self.h.put("a = 8\n", "tests/test_restored.py")
+                reds.append(self.h.commit("tw-acct", "test(x): red — 補回測試（#7）"))
+                path.write_text("a = 9\n")
+                return 5, json.dumps({"agent_status": "running"})
+            kept.append(path.read_text())
+            path.unlink()
+            return 0, json.dumps(ok(dict(WROTE, red_commits=reds))[1])
+
+        self.dispatch = work
+        with self.assertRaises(lead_run.Waiting):
+            self.push_runner().verify(7)
+        writer = self.writers()[0]
+        try:
+            result = self.actual_status_runner().verify(7)
+        except lead_run.Waiting:
+            result = None
+        self.assertEqual(names(self.drive), [writer, writer, "i7-codex-builder"], result)
+        first, second = self.drive.tasks[writer]
+        self.assertEqual(first, second)
+        self.assertEqual(kept, ["a = 9\n"])
+        self.assertIn(reds[0], self.drive.tasks["i7-codex-builder"][-1])
+
     def test_completed_return_resumes_pending_push_then_reviews(self):
         self.remote = self.h.git("rev-parse", "HEAD")
         self.records = [{"author": "lead-acct", "body": "coordinator 決定（2026-12-30）\n\n決定：修正後再驗收\n"
