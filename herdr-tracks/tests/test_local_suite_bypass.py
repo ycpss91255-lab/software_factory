@@ -67,6 +67,9 @@ class LocalSuiteBypassTest(unittest.TestCase):
             self.check_rejected(command, f"{command} herdr-tracks/tests")
             self.check_approved(f"{command} herdr-tracks/tests/test_a.py")
 
+    def test_pytest_arguments_file_is_rejected(self):
+        self.check_rejected("python3 -I -m pytest @herdr-tracks/tests/args.py")
+
     def test_shell_expansion(self):
         for runner in ("unittest", "pytest"):
             for pattern in ("test_*.py", "test_?.py", "test_[ab].py", "test_{a,b}.py"):
