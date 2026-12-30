@@ -309,6 +309,17 @@ class LeadCommandStartFailureTest(ApprovalCase):
         self.assertIn(("review-standards", "claude"), calls)
         self.assertNotIn(("review-spec", "claude"), calls)
 
+    def test_cli_reuses_switched_acceptance_result_after_a_later_failure(self):
+        self.start_failure("tester", acceptance="claude")
+        self.failing.add("review-final")
+        rc, out, calls = self.rerun(acceptance="agy")
+        self.assertEqual(rc, 2, out)
+        self.assertEqual([role for role, _ in calls[-2:]], ["tester", "review-final"])
+        self.assertIn(("tester", "agy"), calls)
+        rc, out, calls = self.rerun()
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn(("tester", "claude"), calls)
+
     def test_cli_switches_failed_reviewer_with_init_record(self):
         tmp = self.scenario({})
         ws = Path(tmp, "p_ws")
