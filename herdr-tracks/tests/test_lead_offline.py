@@ -134,6 +134,17 @@ class OfflineLead(unittest.TestCase):
         self.assertRegex(self.sent[0], r"(?m)^<!-- outbox:[0-9a-f]{64} -->$")
         self.assertEqual(check_comment(self.sent[0], "handoff"), [])
 
+    def test_outbox_preserves_lint_with_unsourced_marker(self):
+        from body_lint import check_comment
+
+        self.online = True
+        body = self.handoff_body("## 決定\n- 採用 https://example.org/issues/788")
+        self.assertEqual(check_comment(body, "handoff"), [])
+        self.client.comment(788, body)
+        self.assertEqual(len(self.sent), 1)
+        self.assertRegex(self.sent[0], r"(?m)^<!-- outbox:[0-9a-f]{32} -->$")
+        self.assertEqual(check_comment(self.sent[0], "handoff"), [])
+
     def pending(self):
         return [p for p in (self.box / "outbox").rglob("*") if p.is_file()]
 
