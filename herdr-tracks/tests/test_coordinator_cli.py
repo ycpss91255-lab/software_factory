@@ -240,26 +240,33 @@ class DispatchFailureTest(Env):
         self.assertEqual(res["reason"], "agent_not_ready")
         self.assertTrue(res["hint"])
 
+    def fail_after_creation(self, h, tab=None):
+        def launcher(*args, **kwargs):
+            if tab:
+                h.tabs.append(tab)
+            h.agents.append({"name": "i7-claude-lead", "tab_id": tab["tab_id"] if tab else "tx", "pane_id": "p7"})
+            self.failing()()
+        return launcher
+
     def test_failure_closes_own_tab_and_panes_only(self):
         h = FakeHerdr(
-            agents=[{"name": "i7-claude-lead", "tab_id": "t7", "pane_id": "p7"},
-                    {"name": "i8-claude-lead", "tab_id": "t8", "pane_id": "p8"}],
-            tabs=[{"tab_id": "t7", "label": "󰄛 i7"}, {"tab_id": "t8", "label": "i8"}, {"tab_id": "t9", "label": "mine"}])
-        rc, out = cli(self.argv(), launcher=self.failing(), run=h, now=1)
+            agents=[{"name": "i8-claude-lead", "tab_id": "t8", "pane_id": "p8"}],
+            tabs=[{"tab_id": "t8", "label": "i8"}, {"tab_id": "t9", "label": "mine"}])
+        launch = self.fail_after_creation(h, {"tab_id": "t7", "label": "󰄛 i7"})
+        rc, out = cli(self.argv(), launcher=launch, run=h, now=1)
         self.assertEqual(rc, 5)
         self.assertEqual(h.closed(), [["tab", "close", "t7"]])
         self.assertEqual(json.loads(out.splitlines()[0])["closed"], ["tab t7"])
 
     def test_orphan_pane_of_own_agent_is_closed(self):
-        h = FakeHerdr(agents=[{"name": "i7-claude-lead", "tab_id": "tx", "pane_id": "p7"}], tabs=[])
-        cli(self.argv(), launcher=self.failing(), run=h, now=1)
+        h = FakeHerdr()
+        cli(self.argv(), launcher=self.fail_after_creation(h), run=h, now=1)
         self.assertEqual(h.closed(), [["pane", "close", "p7"]])
 
     def test_tab_with_foreign_agent_is_kept(self):
-        h = FakeHerdr(agents=[{"name": "i7-claude-lead", "tab_id": "t7", "pane_id": "p7"},
-                              {"name": "user-shell", "tab_id": "t7", "pane_id": "p9"}],
-                      tabs=[{"tab_id": "t7", "label": "i7"}])
-        cli(self.argv(), launcher=self.failing(), run=h, now=1)
+        h = FakeHerdr(agents=[{"name": "user-shell", "tab_id": "tx", "pane_id": "p9"}],
+                      tabs=[{"tab_id": "tx", "label": "i7"}])
+        cli(self.argv(), launcher=self.fail_after_creation(h), run=h, now=1)
         self.assertEqual(h.closed(), [["pane", "close", "p7"]])
 
     def test_unknown_failure_has_generic_reason(self):
