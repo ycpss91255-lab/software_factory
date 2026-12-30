@@ -1,0 +1,70 @@
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+from _snapshot_gh import snapshot_reply
+from test_review_handoff_gate import GOOD, HEAD, ReviewsGh
+import lead_run
+import pr_gates
+
+
+OLD = "2020-01-01T00:00:00Z"
+SINCE = "2020-01-02T00:00:00Z"
+NEW = "2020-01-03T00:00:00Z"
+SETTING = {"version": 2, "shas": [HEAD], "since": SINCE}
+
+
+class Github(ReviewsGh):
+    def __init__(self, rows):
+        super().__init__()
+        self.rows = rows
+
+    def gh(self, *args):
+        if args[:2] in (("pr", "view"), ("api", "graphql")):
+            return snapshot_reply(args, dict(self.rows, commits=[{"oid": HEAD}], files=[]))
+        return super().gh(*args)
+
+
+class HandoffSince(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(tmp.name)
+        self.path = Path(".herdr-tracks/settings/commit_lint_since.json")
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text(json.dumps(SETTING))
+
+    def gate(self, when=OLD, source="comments", **fields):
+        block = dict(GOOD, decisions=["落後 main，合併前要併入"])
+        block.update(fields)
+        row = {"author": {"login": "rev"}, "body": "審查\n```json\n" + json.dumps(block) + "\n```"}
+        if when is not None:
+            row["submittedAt" if source == "reviews" else "createdAt"] = when
+        snap = lead_run.fetch_snapshot(Github({source: [row]}), "o/r", 12)
+        return pr_gates.gate_handoff(snap, dict(pr_gates.DEFAULTS, require_handoff=True))
+
+    def test_old_handoff_skips_evidence_only(self):
+        for source in ("comments", "reviews"):
+            with self.subTest(source=source):
+                result = self.gate(source=source)
+                self.assertEqual(result["status"], "pass", result["detail"])
+
+    def test_from_cutoff_evidence_is_required(self):
+        for source in ("comments", "reviews"):
+            for when in (SINCE, NEW):
+                with self.subTest(source=source, when=when):
+                    result = self.gate(when, source)
+                    self.assertEqual(result["status"], "fail")
+                    self.assertIn("decisions[0]", result["detail"])
+                    self.assertEqual(self.gate(when, source, decisions=[])["status"], "pass")
+
+    def test_old_handoff_still_checks_schema(self):
+        for key, value in (("issue", "7"), ("head_sha", "oops"), ("role", "unknown"), ("status", "unknown")):
+            with self.subTest(key=key):
+                result = self.gate(**{key: value})
+                self.assertEqual(result["status"], "fail")
+                self.assertIn(key, result["detail"])
+                self.assertNotIn("decisions[0]", result["detail"])
