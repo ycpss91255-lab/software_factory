@@ -1211,7 +1211,9 @@ def run():
             emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": scr}, 3)
 
     if a.kind == "codex":
-        check_screen(screen(a.name))
+        scr = screen(a.name)
+        check_screen(scr)
+        fail_if_turn_not_started(scr)
     if state.get("hash") != h or state.get("phase") == "quota" or (started is True and data is None):
         if state.get("hash") and agent_status(a.name) == "blocked":
             issue = issue_from_tab(a.tab)
