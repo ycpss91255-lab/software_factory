@@ -71,6 +71,21 @@ class SingleDispatchTest(Env):
         self.assertIn("Blocked by", output)
         self.assertIn("781", output)
 
+    def test_reason_confirms_closed_dependency_without_merge(self):
+        import json
+
+        prior = {**issue(781, state="CLOSED"), "closedByPullRequestsReferences": {"nodes": []}}
+        self.gh = FakeGh({2: issue(2, body="Blocked by #781"), 781: prior})
+        reason = "已核對由另一個 issue 接手並合併"
+        try:
+            rc, output = self.dispatch_one("--reason", reason)
+        except SystemExit as exc:
+            self.fail(f"dispatch --reason 被拒絕，退出碼 {exc.code}")
+        self.assertEqual(rc, 0, output)
+        self.assertEqual(self.launched, [2])
+        with open(self.state, encoding="utf-8") as stream:
+            self.assertIn(reason, json.dumps(json.load(stream), ensure_ascii=False))
+
     def test_reason_allows_dispatch_and_is_recorded(self):
         import json
 
