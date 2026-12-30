@@ -84,6 +84,26 @@ class GitChangesTest(unittest.TestCase):
             ), {("deny", 2)}, roles)
             self.check_commands((f"{prefix}tests/test_demo.py{quote}",), {("allow", 0)}, roles)
 
+    def test_add_attached_redirections(self):
+        roles = ("lead", "supervisor", "builder", "test_writer")
+        self.check_commands((
+            "git add .>/dev/null",
+            "git add .>>/dev/null",
+            "git add .&>/dev/null",
+            "git add .</dev/null",
+            "git add .>&2",
+            "git add --all>/dev/null",
+            "git add tests/..>/dev/null",
+            "git add .>/dev/null README.md",
+            "cd tests && git add ..>/dev/null",
+            "sh -c 'git add .>/dev/null'",
+        ), {("deny", 2)}, roles)
+        self.check_commands((
+            "git add tests/test_demo.py>/dev/null",
+            "git add README.md>/dev/null 2>&1",
+            "cd tests && git add test_demo.py>/dev/null",
+        ), {("allow", 0)}, roles)
+
     def test_add_dot_denied(self):
         self.check_commands((
             "git add .",
