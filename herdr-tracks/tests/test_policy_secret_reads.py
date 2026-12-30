@@ -307,6 +307,19 @@ class SecretReads(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertDenied(command)
 
+    def test_git_diff_directory_operands_with_extra_arguments(self):
+        (self.home / ".ssh").mkdir()
+        (self.home / ".ssh/notes").touch()
+        (self.box / "tree").mkdir()
+        (self.box / "tree/notes").touch()
+        for template in ("git diff . {} notes", "git diff -l 5 . {}",
+                         "git diff --ws-error-highlight all . {}"):
+            with self.subTest(template=template, target="tree"):
+                result = self.check_command(f"cd {self.box} && " + template.format("tree"))
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+            with self.subTest(template=template, target="../.."):
+                self.assertDenied(f"cd {self.box} && " + template.format("../.."))
+
     def test_git_blame_contents(self):
         (self.wt / "linked").symlink_to(self.home / ".ssh/config")
         for target in ("notes", "../../../.box/report"):
