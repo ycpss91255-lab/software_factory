@@ -40,6 +40,17 @@ class WorkspacePolicyTest(WsCase):
     def test_system_cat_by_absolute_path_can_read_workspace_state(self):
         self.assertIsNone(self.denial("Bash", command="/usr/bin/cat .herdr-tracks/app/use/lead_run.py"))
 
+    def test_worker_commands_outside_protected_paths_are_allowed(self):
+        cwd = self.root / "worktree/923/ws-policy-hook"
+        cwd.mkdir(parents=True)
+        for command in (
+            "git add src/example.py",
+            "git commit -m '更新範例'",
+            f"GH_TOKEN=$(gh auth token --user example) gh pr comment 1 --body-file {self.root}/.box/comment.md",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(self.denial("Bash", cwd=cwd, command=command))
+
     def test_claude_protects_workspace_state(self):
         target = ".herdr-tracks/identity/i762-builder.json"
         (self.root / target).parent.mkdir(exist_ok=True)
