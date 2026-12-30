@@ -1,5 +1,13 @@
 # skill 裝在 repo（#388）
 
+## 委託升級（#1083）
+
+使用者可在終端機以 `python3 -I <clone>/herdr-tracks/init/init.py --ws <ws> --grant-upgrade` 建立委託，改用 `--revoke-upgrade` 即可撤回。委託只涵蓋程式、skill、hook 註冊與說明檔，不含重新信任。coordinator 使用 `--delegated-upgrade` 從設定的整合分支升級。程式先備份並印出還原指令，使用者可在終端機執行該指令並確認還原。
+
+安裝程式以 `guided.is_agent()` 檢查 `HERDR_TRACKS_AGENT`，拒絕標記為下層角色的執行者。lead 與 coordinator 的環境都沒有這個標記，安裝程式無法區分兩者。政策只允許 coordinator 執行委託升級，成功紀錄 `<ws>/.herdr-tracks/upgrades.jsonl` 中的 `actor=coordinator` 表示委託角色，無法單憑這個欄位確認執行者身分。
+
+## 安裝位置
+
 > #622 起，init 的 `ws-harness` 項目把兩個 skill 裝在 `<ws>/.agents/skills`（`<ws>/.claude/skills` 連結到它），不再放進目標 repo，也不對目標 repo 開 PR；目標 repo 的位置由 init 題目 `target-repo` 記錄。細節見 `init-settings.md`「ws 層 harness 與目標 repo（#622）」。
 
 兩個 skill 的實際檔案由 init 複製到 `<ws>/.agents/skills/`（跨 agent 共用位置，#382 owner 決定），**不安裝到全域 `~/.claude/skills/`**。`<ws>/.claude/skills` 是指向 `.agents/skills` 的相對連結，讓從 `<ws>` 啟動的 Claude Code 讀得到；worker 由 herdr_drive 以 `--add-dir <ws>` 載入（#623）。
