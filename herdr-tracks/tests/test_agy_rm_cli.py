@@ -238,6 +238,17 @@ class AgyRelativeRmTest(unittest.TestCase):
         output = self.invoke("taskset -c 0 rm file", cwd=str(self.repo))
         self.assertEqual(self.assertDenied(output), self.unsupported_reason)
 
+    def test_process_attribute_runners_require_rewrite(self):
+        for command in (
+            "setarch x86_64 rm file",
+            "unshare -r rm file",
+            "prlimit --nofile=64 rm file",
+            "chrt -o 0 rm file",
+        ):
+            with self.subTest(command=command):
+                output = self.invoke(command, cwd=str(self.repo))
+                self.assertEqual(self.assertDenied(output), self.unsupported_reason)
+
     def test_git_rm_submodule_foreach_paths_are_ignored(self):
         output = self.invoke("git rm -- submodule foreach", cwd=str(self.repo))
         self.assertEqual(output, "")
