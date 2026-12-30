@@ -160,3 +160,23 @@ class Prelaunch(unittest.TestCase):
         with self.subTest(workspace="running"):
             rc, out, effects = self.lead_effects()
             self.assertEqual(effects, ["agent"], out)
+
+    def test_every_dispatched_option_is_kept_on_rerun(self):
+        other = self.team.ws / "other.toml"
+        other.write_bytes((self.team.ws / "c.toml").read_bytes())
+        self.dispatch()
+        rc, out, effects = self.lead_effects("--decision", "依原驗收條件繼續")
+        self.assertIn("agent", effects, out)
+        rc, out = self.call("dispatch", *self.team.args)
+        self.assertEqual(rc, 0, out)
+        for change in (["--slug", "again"], ["--branch-type", "feat"], ["--base", "other"], ["--no-behavior"],
+                       ["--cwd", str(self.team.src)], ["--config", str(other)]):
+            with self.subTest(change=change, entry="dispatch"):
+                self.team.effects.clear()
+                rc, out = self.call("dispatch", *self.team.args, *change)
+                self.assertEqual(self.team.effects, [], out)
+                self.assertNotEqual(rc, 0, out)
+            with self.subTest(change=change, entry="lead_run"):
+                rc, out, effects = self.lead_effects(*change)
+                self.assertEqual(effects, [], out)
+                self.assertNotIn(rc, (0, 130), out)
