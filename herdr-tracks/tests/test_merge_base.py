@@ -268,6 +268,28 @@ class BuilderTestEditRestoreTest(ConflictRepo):
         self.advance_base(path, "def test_base():\n    assert 4 == 4\n")
         self.check_restored(path, "def test_base():\n    assert True\n")
 
+    def test_unstaged_edits_after_staging_a_test_change_still_restore_the_pre_merge_state(self):
+        red = "tests/test_x.py"
+        for path, content in ((red, "x = 98\n"), ("a.txt", "a1\nagain\na3\n")):
+            with self.subTest(unstaged=path):
+                self.put(self.wt, "b.txt", "local\n")
+                rc, res, text = self.main()
+                self.assertEqual((rc, res.get("files")), (3, ["a.txt"]), text)
+                self.put(self.wt, "a.txt", "a1\nours+theirs\na3\n")
+                self.put(self.wt, red, "x = 99\n")
+                self.git(self.wt, "add", "a.txt", red)
+                self.put(self.wt, path, content)
+                rc, res, text = self.main()
+                merging = self.merging()
+                state = self.git(self.wt, "status", "--porcelain")
+                self.git(self.wt, "reset", "-q", "--hard", "HEAD")
+                self.assertEqual((rc, res.get("status")), (2, "refused"), text)
+                self.assertIn(red, res["reason"])
+                self.assertRegex(res["reason"], "tester|test_writer|寫測試")
+                self.assertEqual(self.head(), self.before)
+                self.assertFalse(merging, text)
+                self.assertEqual(state, "M b.txt")
+
 
 class RedTestUnionTest(Repo):
     path = "tests/test_shared.py"
