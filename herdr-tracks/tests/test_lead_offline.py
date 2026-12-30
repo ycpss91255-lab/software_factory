@@ -81,6 +81,28 @@ class OfflineLead(unittest.TestCase):
                 self.assertEqual(check_comment(sent, "handoff"), [])
 
 
+    def test_outbox_rejects_invalid_comment_before_gh_write(self):
+        self.online = True
+
+        def forge(cmd, env=None, stdin=None):
+            if cmd[1:3] == ["pr", "view"]:
+                return 0, json.dumps({"headRefOid": "a" * 40})
+            if cmd[1:3] == ["pr", "review"]:
+                self.sent.append(stdin)
+                return 0, ""
+            return self.gh(cmd, env, stdin)
+
+        for pr, head in ((None, None), (12, "a" * 40)):
+            with self.subTest(pr=pr):
+                self.sent.clear()
+                client = lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box))
+                body = self.handoff_body("## 決定\n<!-- note -->")
+                with contextlib.redirect_stderr(io.StringIO()) as errors:
+                    client.worker_record(788, pr, body, head, source="invalid")
+                self.assertEqual(self.sent, [])
+                self.assertIn("決定只接受清單", errors.getvalue())
+
+
     def pending(self):
         return [p for p in (self.box / "outbox").rglob("*") if p.is_file()]
 
