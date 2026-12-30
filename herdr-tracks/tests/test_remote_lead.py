@@ -10,11 +10,15 @@ from unittest.mock import patch
 
 import _paths
 from _snapshot_gh import snapshot_reply
-from init_helpers import complete_marker
+from init_helpers import complete_marker, fake_gh_login
 from sandbox_helpers import DOCKERFILE, FakeDocker
 import lead_run
 import test_remote_suite as remote
 from test_two_stage_review import LeadIO, called, two_stage
+
+
+def setUpModule():
+    fake_gh_login()
 
 
 class RemoteLead(unittest.TestCase):
@@ -31,8 +35,6 @@ class RemoteLead(unittest.TestCase):
         run = subprocess.run
 
         def probe(argv, *args, **kwargs):
-            if argv[:3] == ["gh", "auth", "token"]:
-                return subprocess.CompletedProcess(argv, 0, "fixture", "")
             if argv[0] == "docker":
                 return subprocess.CompletedProcess(argv, *docker(argv[1:]))
             return run(argv, *args, **kwargs)
@@ -52,7 +54,9 @@ class RemoteLead(unittest.TestCase):
         forge.posted = log.comments
         forge.add_label = log.add_label
         forge.record_decision = log.record_decision
-        forge.first_dispatch_error = lambda ws, n: None
+        client = lead_run.lead_io.LeadIO("o/r", "led", box=s.box)
+        client.branch = "feat/7-demo"
+        forge.first_dispatch_error = client.first_dispatch_error
         forge.pr_state = lambda n: dict(number=12, state="OPEN", headRefOid=head)
         forge.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_sha=head, head_ref=forge.branch)
         forge.verify = lambda n: forge._verifier(n)
