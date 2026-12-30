@@ -80,6 +80,13 @@ class StatusLineTest(WsCase):
                 self.assertFalse(self.local.exists())
                 self.assertEqual(self.personal.read_bytes(), before)
 
+    def test_absent_personal_settings_need_no_write(self):
+        self.personal.unlink()
+        self.assertEqual(self.status()["state"], "done")
+        self.assertEqual(init.exit_code(self.apply()), 0)
+        self.assertFalse(self.local.exists())
+        self.assertFalse(self.personal.exists())
+
     def test_invalid_json_stops_without_overwriting(self):
         personal = self.personal.read_bytes()
         self.local.parent.mkdir()
