@@ -1,0 +1,61 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+
+from test_accept_replay import DISCOVER, TEST_CALC, ReplayRepo, red_message
+from test_lead_run import make
+
+
+class ReplayEntryTest(unittest.TestCase):
+    def setUp(self):
+        repo = ReplayRepo(self)
+        root = Path(repo.root)
+        self.local = root / "local"
+        self.log = root / "runs"
+        self.config = root / "settings.toml"
+        runner = root / "runner.py"
+        runner.write_text(
+            "import sys\nfrom pathlib import Path\n"
+            "red = 'return 0' in Path('calc.py').read_text()\n"
+            f"with Path({str(self.log)!r}).open('a') as log:\n"
+            "    print(sys.argv[1], 'red' if red else 'green', file=log)\n"
+            "if red: print('FAIL: test_add (test_calc.CalcTest.test_add)')\n"
+            "sys.exit(int(red))\n"
+        )
+        self.settings = "[test]\ncommand = " + json.dumps([sys.executable, "-I", str(runner)])
+        repo.git("update-ref", "refs/remotes/origin/base", "base")
+        repo.write("tests/test_calc.py",
+                   f"from pathlib import Path\nPath({str(self.local)!r}).touch()\n"
+                   + TEST_CALC.format(a=1, b=2, want=3), repo.wt)
+        repo.green(repo.commit(red_message(DISCOVER), repo.wt))
+        self.repo = repo
+
+    def command(self):
+        lead, _, _ = make(self.repo.root, config=str(self.config), base="base")
+        lead.wt_path = self.repo.wt
+        lead.branch = "topic"
+        return lead._replay().splitlines()[0].split("：", 1)[1]
+
+    def execute(self, command):
+        env = os.environ.copy()
+        env.pop("HERDR_TRACKS_CONFIG", None)
+        return subprocess.run(command, shell=True, cwd=self.repo.wt, env=env,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+
+    def test_replay_selects_runner_from_config(self):
+        self.config.write_text("")
+        local = self.execute(self.command())
+        self.assertEqual(local.returncode, 0, local.stdout)
+        self.assertTrue(self.local.exists(), local.stdout)
+        self.assertFalse(self.log.exists())
+        self.local.unlink()
+
+        self.config.write_text(self.settings)
+        result = self.execute(self.command())
+        self.assertFalse(self.local.exists(), result.stdout)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertTrue(self.log.exists(), result.stdout)
+        self.assertEqual(self.log.read_text().splitlines(), ["tests/test_calc.py red", "tests/test_calc.py green"])
