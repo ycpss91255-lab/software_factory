@@ -70,6 +70,11 @@ class SyncWriterTest(unittest.TestCase):
         self.assertEqual(self.dispatch(request="併入 origin/main 並同步測試文件，另請新增邊界案例。"), both)
         self.assertEqual(self.dispatch(), [FIRST, BUILDER])
 
+    def test_merge_synonym_skips_only_for_sync_alone(self):
+        request = "只合併 origin/main 並同步測試文件"
+        self.assertEqual(self.dispatch(request=request + "，另請新增邊界案例。"), [FIRST, SECOND, BUILDER])
+        self.assertEqual(self.dispatch(request=request + "。"), [FIRST, BUILDER])
+
     def test_changed_or_removed_assertion_keeps_confirmation(self):
         both = [FIRST, SECOND, BUILDER]
         self.assertEqual(self.dispatch(replace=("assert 1 == 1", "assert 2 == 2")), both)
