@@ -365,6 +365,7 @@ class PermissionTest(unittest.TestCase):
     def test_ruleset_bypass_unresolved_team_identifies_actor_type(self):
         rows = self._local(rulesets=[{"id": 1, "bypass_actors": [{"actor_type": "Team", "actor_id": 9}]}])
         row = [r for r in rows if r[1] == "ruleset bypass 名單"][0]
+        self.assertIs(row[0], False)
         self.assertIn("Team", row[2])
 
     def test_ruleset_bypass_agent_in_team(self):
@@ -429,7 +430,7 @@ class PermissionTest(unittest.TestCase):
 
     def test_ruleset_bypass_without_agents_passes(self):
         actors = [{"actor_type": "Team", "actor_id": 9}, {"actor_type": "User", "actor_id": 101},
-                  {"actor_type": "User", "actor_id": 200}]
+                  {"actor_type": "User", "actor_id": 200}, {"actor_type": "OrganizationAdmin", "actor_id": 1}]
         report = self._bypass_report(True, rulesets=[{"id": 1, "bypass_actors": actors}],
                                      teams={9: ("ops", ["a1", "outsider"])})
         self.assertNotRegex(report, "未確認|無法判定")
@@ -441,9 +442,11 @@ class PermissionTest(unittest.TestCase):
             ([{"id": 1}], ("rulesets/1",)),
             ([{"id": 1}], ()),
             ([{"id": 1, "bypass_actors": [team]}], ("teams/",)),
+            ([{"id": 1, "bypass_actors": [{"actor_type": "User", "actor_id": 102}]}], ("api user",)),
+            ([{"id": 1, "bypass_actors": [{"actor_type": "OrganizationAdmin", "actor_id": 1}]}], ("orgs/o/",)),
         ):
             with self.subTest(rulesets=rulesets, fail=fail):
-                report = self._bypass_report(False, rulesets=rulesets, fail=fail)
+                report = self._bypass_report(False, rulesets=rulesets, fail=fail, teams={9: ("dev", ["a2"])})
                 self.assertIn("未確認", report)
                 self.assertRegex(report, r"gh api|Settings|/rulesets|設定頁")
 
