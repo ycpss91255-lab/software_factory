@@ -580,14 +580,13 @@ class LeadIO:
             return
         for path in sorted(self._outbox().glob("*.json")):
             try:
-                row = json.loads(path.read_text(encoding="utf-8"))
+                row = self._read_item(path)
             except FileNotFoundError:
                 continue
             except ValueError as exc:
                 print(f"outbox/{path.name} 損毀：{exc}", file=sys.stderr)
                 continue
-            if (isinstance(row, dict) and row.get("action") == "issue" and row.get("target") == issue
-                    and isinstance(row.get("body"), str)):
+            if row["action"] == "issue" and row["target"] == issue and isinstance(row["body"], str):
                 yield {"author": row.get("author") or self.gh_user, "body": row["body"]}
 
     def _recorded_bodies(self, issue):
