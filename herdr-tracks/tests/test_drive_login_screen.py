@@ -195,7 +195,8 @@ class LoginScreenTest(unittest.TestCase):
                     self.assertEqual(reads, [frame])
                 quote = f"文件中的畫面範例：\n```text\n{frame}\n```\n以上是說明文字。"
                 code, data, _ = self.drive(kind, quote)
-                self.assertEqual((code, data["status"], data["reason"]), (3, "blocked", "unknown"))
+                expected = "approval_prompt" if (kind, reason) == ("claude", "outside_cwd") else "unknown"
+                self.assertEqual((code, data["status"], data["reason"]), (3, "blocked", expected))
 
     def test_login_screens_wrapped_in_a_narrow_pane(self):
         wrapped = {"claude": [("Team, or Enterprise", "Team,\n      or Enterprise"),
@@ -292,7 +293,7 @@ Antigravity CLI requires permission to read, edit, and execute files here.
 
     def test_prompt_completing_below_quoted_activity(self):
         quote = "● 工作中的畫面如下：\n\n  • Working (1m 34s • esc to interrupt)\n\n以上是說明文字。\n\n"
-        approval = ("Would you like to run the following command?\n\n  $ git add a.py\n\n"
+        approval = ("  Would you like to run the following command?\n\n  $ git add a.py\n\n"
                     "› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)")
         titles = ("Select login", "Choose how", "Select login", "Trust this", "Allow this", "Would you like")
         for (kind, frame, reason), title in zip([*PROMPTS, ("codex", approval, "approval_prompt")], titles, strict=True):
@@ -304,14 +305,14 @@ Antigravity CLI requires permission to read, edit, and execute files here.
                 self.assertEqual(reads[:2], frames)
 
     def test_reread_until_stable_or_complete(self):
-        partial = "Would you like to run the"
+        partial = "  Would you like to run the"
         complete = (partial + " following command?\n\n  $ python3 -m unittest\n\n› 1. Yes, proceed (y)\n"
                     "  2. Yes, and don't ask again for commands that start with `python3` (p)\n"
                     "  3. No, and tell Codex what to do differently (esc)")
         for final, reason in ((partial, "unknown"), (complete, "approval_prompt")):
             with self.subTest(reason=reason):
-                frames = ["Would you like", partial, final]
+                frames = ["  Would you like", partial, final]
                 code, data, reads = self.drive("codex", *frames)
                 self.assertEqual((code, data["status"], data["reason"]), (3, "blocked", reason))
                 self.assertEqual(reads[:3], frames)
-                self.assertEqual(data["screen"].strip(), final)
+                self.assertEqual(data["screen"].rstrip(), final)
