@@ -2340,7 +2340,8 @@ class Runner:
         detail = re.sub(r"\b[\w+.-]+://\S+?(?=':?(?:\s|$)|\s|$)", "<URL>", herdr_drive.redact(out)).strip()
         detail = re.sub(r"\bauthorization[ \t]*:[^\r\n]*", "Authorization: <REDACTED>", detail, flags=re.I)
         detail = _SECRET_KV.sub(r"\1\2<REDACTED>", detail)
-        diagnostic = re.sub(r"\S+[ \t]+->[ \t]+\S+|refs/\S+|couldn't find remote ref .*", "", detail, flags=re.I)
+        diagnostic = re.sub(r"^From[ \t]+.*$|\S+[ \t]+->[ \t]+\S+|refs/\S+|couldn't find remote ref .*",
+                            "", detail, flags=re.I | re.M)
         auth = re.search(r"returned error: 40[13]\b|authentication failed|permission denied|"
                          r"could not read (?:username|password)|access denied", diagnostic, re.I)
         target = f"PR head {head} 與目標分支 {self.base}" if head else f"目標分支 {self.base}"
