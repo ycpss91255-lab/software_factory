@@ -21,6 +21,15 @@ def run_hook(command, tool="Bash", raw=None, agent=False):
 
 
 class NoEditGuardTest(unittest.TestCase):
+    def test_api_header_before_endpoint_cannot_hide_label_removal(self):
+        path = "repos/o/r/issues/5/labels"
+        for flag in ("-H", "--header"):
+            for request in (f"-X DELETE {path}/needs-coordinator", f"-X PUT {path} -f 'labels[]=bug'"):
+                with self.subTest(flag=flag, request=request):
+                    rc, err = run_hook(f"gh api {flag} 'Accept: application/vnd.github+json' {request}")
+                    self.assertEqual(rc, 2)
+                    self.assertIn("coordinator.py decide", err)
+
     def test_api_escalation_removal_directs_to_decide(self):
         path = "repos/o/r/issues/5/labels"
         for cmd in (f"gh api -X DELETE {path}/needs-coordinator",
