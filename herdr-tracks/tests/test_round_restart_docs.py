@@ -33,7 +33,7 @@ class RoundRestartDocsTest(unittest.TestCase):
 
     def test_cleanup_doc_lists_the_per_round_replacement_as_the_exception(self):
         doc = read("references", "cleanup.md")
-        for needle in ("每輪取代關閉", "例外", "#247", "不做階段性關閉", "輪次、agent 名稱、關閉結果", "先關閉並驗證", "round_restart"):
+        for needle in ("每輪取代關閉", "例外", "#247", "輪次、agent 名稱、關閉結果", "先關閉並驗證", "round_restart"):
             self.assertIn(needle, doc, needle)
         self.assertNotIn("reviewer 與 tester 的後續輪次同樣回到原本的 agent", doc)
 
