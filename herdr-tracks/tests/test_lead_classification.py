@@ -6,7 +6,7 @@ from test_lead_restart import ScriptedCase, ScriptedScreens
 
 
 class ClassifiedScreens(ScriptedScreens):
-    def __init__(self, stops, *, change=None, decisions=(), launch=1):
+    def __init__(self, stops, *, change=None, decisions=None, launch=1):
         super().__init__([reason for kind, reason in stops], [launch] * len(stops))
         self.kinds = [kind for kind, reason in stops]
         self.change = change
@@ -36,7 +36,7 @@ class ClassifiedScreens(ScriptedScreens):
         issue = json.loads(raw)
         if self.change and "stop" in self.events:
             issue["body"] = issue["body"].replace(*self.change)
-        if "lead" in self.events:
+        if "lead" in self.events and self.decisions is not None:
             issue["comments"] = [dict(author=dict(login="lead-acct"), body=body) for body in self.decisions]
         return json.dumps(issue)
 

@@ -6,6 +6,7 @@ import _paths
 import lead_run
 import test_lead_local_decisions as local
 import test_lead_local_premise as premise
+from test_lead_restart import lead_decision
 from test_lead_run import GOOD_BUILD, ok
 from test_red_by_tester_chain import WROTE, chain_drive
 from test_review_handoff_gate import BAD, GOOD
@@ -29,6 +30,8 @@ class LeadOutcomeTest(unittest.TestCase):
             self.prompts.append(argv[2])
             self.assertLess(len(self.prompts), 5)
             self.handled()
+            kind = "seam" if "needs_decision: seam" in argv[2] else "none"
+            self.active.io.comment(7, lead_decision(kind, len(self.prompts)))
             return subprocess.CompletedProcess(argv, 0, "", "")
 
         for patcher in (patch("subprocess.run", launch), patch.object(lead_run.Runner, "autonomous", True)):
@@ -37,6 +40,7 @@ class LeadOutcomeTest(unittest.TestCase):
 
     def case(self, *builds):
         case = local.LocalDecisionTest()
+        self.active = case
         case.setUp()
         case.drive = chain_drive([ok(item) for item in builds])
         return case
@@ -84,6 +88,7 @@ class LeadOutcomeTest(unittest.TestCase):
             with self.subTest(restored=restored):
                 self.prompts.clear()
                 case = premise.LocalPremiseTest()
+                self.active = case
                 self.addCleanup(case.doCleanups)
                 self.handled = lambda: restored and case.git("reset", "-q", "--hard", "HEAD^")
                 result, reason = case.by_builder(weaken=True)

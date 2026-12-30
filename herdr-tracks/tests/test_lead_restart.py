@@ -10,7 +10,30 @@ FORMAT = "交接格式退回，需要判斷由哪位審查者補交"
 BEHIND = "分支落後 base，需要判斷如何同步"
 
 
-class ScriptedScreens(Screens):
+def lead_decision(kind, number=1):
+    return (f"結論：補件後續派。\nneeds_decision: {kind}\n依據：https://example.test/7\n\n"
+            f"[decision:lead-{number:016x}]")
+
+
+class DecisionScreens(Screens):
+    def __init__(self, responses):
+        super().__init__(responses)
+        self.recorded = []
+
+    def record(self, kind):
+        body = lead_decision(kind, len(self.recorded) + 1)
+        self.recorded.append(dict(author=dict(login="lead-acct"), body=body))
+
+    def gh(self, args, env):
+        raw = super().gh(args, env)
+        if args[:2] != ["issue", "view"]:
+            return raw
+        issue = json.loads(raw)
+        issue["comments"].extend(self.recorded)
+        return json.dumps(issue)
+
+
+class ScriptedScreens(DecisionScreens):
     def __init__(self, script, launches=()):
         super().__init__({})
         self.script = list(script)
@@ -41,6 +64,8 @@ class ScriptedScreens(Screens):
         outcome = self.launches.pop(0) if self.launches else 0
         if not isinstance(outcome, int):
             raise outcome
+        if outcome == 0:
+            self.record("seam" if "needs_decision: seam" in argv[2] else "none")
         return subprocess.CompletedProcess(argv, outcome, "", "")
 
 
