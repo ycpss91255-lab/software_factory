@@ -6,6 +6,8 @@ import subprocess
 import sys
 import unittest
 
+import _paths
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 GIT_DIRS = ("git", "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
@@ -151,6 +153,60 @@ class ResultTests(unittest.TestCase):
         self.assertEqual(status, 0, output)
         self.assertEqual(output.splitlines()[-1], "驗收通過")
         self.assertCountEqual(scanned, ["--format=%ae", "--format=%B"])
+
+    def test_refresh_base_before_checks(self):
+        for target in (["--branch", "topic", "--base", "origin/agent"], ["--pr", "7"],
+                       ["--pr", "7", "--base", "refs/remotes/origin/agent"]):
+            for missing in (False, True):
+                with self.subTest(target=target, missing=missing):
+                    root = Path(_paths.tmpdir())
+                    remote = root / "remote"
+                    local = root / "local"
+
+                    def git(repo, *args):
+                        return subprocess.check_output(["git", "-C", repo, *args], text=True).strip()
+
+                    remote.mkdir()
+                    git(remote, "init", "-q", "-b", "agent")
+                    git(remote, "config", "user.name", "Test")
+                    git(remote, "config", "user.email", "test@example.invalid")
+                    git(remote, "commit", "-q", "--allow-empty", "-m", "old")
+                    git(root, "clone", "-q", str(remote), str(local))
+                    git(remote, "commit", "-q", "--allow-empty", "-m", "new")
+                    latest = git(remote, "rev-parse", "HEAD")
+                    if missing:
+                        remote.rename(root / "offline")
+                    oid = "a" * 40
+                    checkout = {
+                        GIT_DIRS: LINKED_DIRS,
+                        ("git", "status", "--porcelain"): "",
+                        ("git", "rev-parse", "--verify", "refs/heads/topic^{commit}"): oid,
+                        PR_VIEW: json.dumps({"headRefOid": oid, "baseRefName": "main" if "--base" in target else "agent"}),
+                        PR_FETCH: "",
+                        FETCH_HEAD: oid,
+                        ("git", "switch", "--detach", oid): "",
+                        ("git", "rev-parse", "--verify", "HEAD"): oid,
+                    }
+                    checks = []
+
+                    def run(cmd):
+                        command = tuple(cmd)
+                        if command in checkout:
+                            return subprocess.CompletedProcess(cmd, 0, checkout[command])
+                        if command[0] == "git" and command[1] not in ("log", "ls-files"):
+                            return subprocess.run(cmd, cwd=local, text=True, stdout=subprocess.PIPE,
+                                                  stderr=subprocess.STDOUT)
+                        checks.append(git(local, "rev-parse", "origin/agent"))
+                        output = "1+example@users.noreply.github.com" if "--format=%ae" in cmd else ""
+                        return subprocess.CompletedProcess(cmd, 0, output)
+
+                    status, output = accept(target, run)
+                    if missing:
+                        self.assertEqual(checks, [])
+                        self.assertNotEqual(status, 0, output)
+                    else:
+                        self.assertEqual(set(checks), {latest})
+                        self.assertEqual(status, 0, output)
 
     def test_pr_base_branch_sets_both_commit_ranges(self):
         self.assert_successful_scan(["--pr", "7"], {
