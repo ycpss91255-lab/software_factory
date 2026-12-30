@@ -1,0 +1,68 @@
+import json
+import os
+from pathlib import Path
+import pty
+import shutil
+import subprocess
+import sys
+
+from init_helpers import WsCase, snapshot, trust_codex_hooks
+
+
+class DelegatedUpgrade(WsCase):
+    def setUp(self):
+        super().setUp()
+        self.root = Path(self.ws)
+        self.source = Path(self.tmp) / "source"
+        self.app = self.source / "herdr-tracks"
+        for part in ("herdr-tracks", "skills", "worktree-tools"):
+            shutil.copytree(Path(__file__).resolve().parents[2] / part, self.source / part,
+                            ignore=shutil.ignore_patterns("__pycache__", "tests", ".git"))
+        self.config = self.root / "sf.toml"
+        self.config.write_text('[workspace]\ndefault_branch = "agent"\n')
+        self.git("init", "-b", "agent")
+        self.release("1.0.0")
+        self.cli("--only", "ws-harness", "--apply", "--yes", agent=False)
+        trust_codex_hooks(self.home, self.ws)
+        self.release("1.1.0")
+
+    def git(self, *args):
+        subprocess.run(["git", *args], cwd=self.source, capture_output=True, check=True,
+                       env=dict(os.environ, GIT_AUTHOR_NAME="fixture", GIT_COMMITTER_NAME="fixture",
+                                GIT_AUTHOR_EMAIL="fixture@example.invalid",
+                                GIT_COMMITTER_EMAIL="fixture@example.invalid"))
+
+    def release(self, version):
+        (self.app / "VERSION").write_text(version + "\n")
+        self.git("add", ".")
+        self.git("commit", "-m", version)
+
+    def cli(self, *args, agent=True, terminal=False, success=True):
+        cmd = [sys.executable, "-I", self.app / "init/init.py", "--ws", self.ws,
+               "--config", self.config, "--home", self.home, *args]
+        env = dict(os.environ, HERDR_TRACKS_AGENT="1" if agent else "0",
+                   CODEX_HOME=str(Path(self.home) / ".codex"))
+        if terminal:
+            master, slave = pty.openpty()
+            try:
+                os.write(master, b"yes\n")
+                result = subprocess.run(cmd, cwd=self.source, env=env, stdin=slave,
+                                        stdout=slave, stderr=slave, timeout=15)
+                output = os.read(master, 8192).decode()
+            finally:
+                os.close(master)
+                os.close(slave)
+        else:
+            result = subprocess.run(cmd, cwd=self.source, env=env, input="yes\n",
+                                    capture_output=True, text=True, timeout=15)
+            output = result.stdout + result.stderr
+        self.assertEqual(result.returncode == 0, success, output)
+        self.assertNotIn("unrecognized arguments", output)
+        self.assertNotIn("Traceback", output)
+        return output
+
+    def test_missing_delegation_refuses_without_writes(self):
+        before = snapshot(self.tmp)
+        output = self.cli("--delegated-upgrade", success=False)
+        self.assertRegex(output, r"(?i)委託|delegation")
+        self.assertEqual(snapshot(self.tmp), before)
