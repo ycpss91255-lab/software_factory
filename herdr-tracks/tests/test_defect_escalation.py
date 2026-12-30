@@ -56,6 +56,27 @@ class DefectEscalationTest(unittest.TestCase):
 
 
 class RelayDefectTest(unittest.TestCase):
+    def test_relay_requires_decision_kind_or_defect_assessment(self):
+        question = release_request()["question"]
+        lookup = {"keywords": ["映像"], "sources": {"references": 3, "issues": 5}, "hits": []}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "lookup.json")
+            path.write_text(json.dumps(lookup), encoding="utf-8")
+            argv = ["relay", "--line", report.format_notify(esc()), "--question", question,
+                    "--lookup-file", str(path)]
+            accepted = io.StringIO()
+            with redirect_stdout(accepted):
+                self.assertEqual(coordinator.main([*argv, "--is-defect", "false"]), 0)
+            self.assertIn(question, accepted.getvalue())
+            rejected = io.StringIO()
+            with redirect_stdout(rejected), redirect_stderr(rejected):
+                code = coordinator.main(argv)
+            self.assertEqual(code, 1)
+            message = rejected.getvalue()
+            self.assertNotIn(accepted.getvalue().strip(), message)
+            for token in ("--decision-kind", "side_effect", "preference", "scope_change", "seam_change"):
+                self.assertIn(token, message)
+
     def relay(self, *options):
         lookup = {"keywords": ["映像"], "sources": {"references": 3, "issues": 5}, "hits": []}
         with tempfile.TemporaryDirectory() as directory:
