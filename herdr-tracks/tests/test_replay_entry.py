@@ -85,6 +85,15 @@ class ReplayEntryTest(unittest.TestCase):
             entry.unlink()
         self.assert_refused(self.execute(command))
 
+    def test_replay_refuses_identical_copy_of_config_with_reason(self):
+        self.config.write_text(self.settings)
+        duplicate = self.config.with_name("duplicate.toml")
+        duplicate.write_text(self.settings)
+        command = self.command()
+        original = f"--config {self.config}"
+        self.assertIn(original, command)
+        self.assert_refused(self.execute(command.replace(original, f"--config {duplicate}", 1)))
+
     def test_replay_refuses_missing_config_before_testing(self):
         self.config.write_text(self.settings)
         command = self.command()
