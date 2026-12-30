@@ -4,6 +4,7 @@ import unittest
 import _paths  # noqa: F401
 import lead
 import lead_run
+from test_lead import FakeIO as LeadFakeIO
 from test_lead_run import finding, make, ok
 from test_lead_run_sync_limit import BehindIO
 from test_round_restart_runner import Setup
@@ -29,7 +30,7 @@ class LeadStartFailureTest(unittest.TestCase):
 
     def assert_local(self, result):
         self.assertNotEqual(lead_run.exit_code(result["status"]), 0)
-        self.assertNotIn("needs-coordinator", self.io.held)
+        self.assertEqual(self.io.held, set())
         self.assertNotIn("決策請求", "".join(self.io.issue_comments(7)))
         self.assertNotIn("session_message", result)
 
@@ -45,20 +46,24 @@ class LeadStartFailureTest(unittest.TestCase):
     def resume(self, resolved):
         self.assertIsNone(lead_run.apply_decision(self.io, 7, "依原驗收條件繼續"))
         first = self.run_team()
-        self.assertNotEqual(lead_run.exit_code(first["status"]), 0)
+        self.assert_local(first)
         before = names(self.drive)
         self.assertTrue(any("builder" in name for name in before))
         self.assertIn("tester", before[-1])
-        task = self.drive.tasks[before[-1]][-1]
+        failed = before[-1]
+        task = self.drive.tasks[failed][-1]
+        finished = {name: set(tasks) for name, tasks in self.drive.tasks.items() if name != failed}
         self.drive.on("tester", ok(finding("tester")))
         result = self.run_team(resolved)
         calls = self.drive.calls[len(before):]
-        self.assertTrue(calls, result)
         self.assertEqual(lead_run.exit_code(result["status"]), 0, result)
-        for call in calls:
-            self.assertIn("tester", val(call, "--name"))
+        for name, tasks in finished.items():
+            self.assertEqual(set(self.drive.tasks[name]), tasks, name)
+        restarted = [call for call in calls if val(call, "--name") not in finished]
+        self.assertEqual(len(restarted), 1, names(self.drive))
+        self.assertEqual(self.io.held, set())
         self.assertNotIn("決策請求", "".join(self.io.issue_comments(7)))
-        return calls[0], task
+        return restarted[0], task
 
     def test_same_decision_retries_only_failed_role(self):
         call, task = self.resume(CHAIN)
@@ -91,9 +96,15 @@ class LeadStartFailureTest(unittest.TestCase):
         team.r.verify(7)
         team.r.fix(7, "x")
         team.fh.fail.add("pane close")
-        stopped = team.r.verify(7)
-        self.assertIn("舊 agent 關不掉", stopped["blocker"])
-        self.assertNotEqual(stopped.get("reason"), "coordinator_decision")
-        self.assertRegex(json.dumps(stopped, ensure_ascii=False), "spec|standards|tester")
+        io = LeadFakeIO([])
+        io.verify = team.r.verify
+        stopped = lead.run_issue(7, io)
+        self.assertNotEqual(lead_run.exit_code(stopped["status"]), 0)
+        self.assertEqual([entry for entry in io.log if entry[0] == "label"], [])
+        self.assertNotIn("決策請求", "".join(io.comments))
+        detail = json.dumps(stopped, ensure_ascii=False)
+        self.assertIn("舊 agent 關不掉", detail)
+        self.assertRegex(detail, "spec|standards|tester")
+        self.assertRegex(detail, "重跑|重試|重新啟動|retry")
         team.fh.fail.clear()
-        self.assertEqual(team.r.verify(7)["review"], "pass")
+        self.assertEqual(lead.run_issue(7, io)["status"], "done")
