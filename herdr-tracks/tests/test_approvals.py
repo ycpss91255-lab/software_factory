@@ -404,6 +404,21 @@ class HandleTest(unittest.TestCase):
         self.assertEqual(res["action"], "escalate")
         self.assertEqual([e["action"] for e in self.entries()], ["escalate"])
 
+    def test_claude_command_containing_menu_text_escalates(self):
+        rule, dash = "─" * 80, "╌" * 80
+        options = " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n"
+        for name, content in (
+                ("options", " │  ❯ 1. Yes\n │    2. No\n"),
+                ("question", " │  Do you want to proceed?\n"),
+                ("group", options)):
+            with self.subTest(content=name):
+                before = len(self.entries()) if os.path.exists(self.audit) else 0
+                screen = f"{rule}\n Bash command\n List files\n{dash}\n ls\n{content}{dash}\n\n{options}"
+                res, h = self.run_handle(screen, kind="claude")
+                self.assertEqual(h.keys(), [])
+                self.assertEqual(res["action"], "escalate")
+                self.assertEqual([e["action"] for e in self.entries()[before:]], ["escalate"])
+
     def test_claude_command_rejects_policy_violation(self):
         screen = """ Bash command
  Push changes
