@@ -82,6 +82,20 @@ class CodexIdleTest(unittest.TestCase):
             with self.subTest(screen=name):
                 self.assert_blocked_without_input(screen, "unknown")
 
+    def test_draft_with_unrecognized_status_still_gets_no_input(self):
+        warning = "                 ⚠ 2 warnings · f2 to view"
+        draft = "• DONE\n\n› 未送出的內容\n"
+        screens = {"wrapped_with_warning": draft + STATUS.rstrip("\n") + warning,
+                   "context_first_with_warning": draft + self.CONTEXT_FIRST.rstrip("\n") + warning,
+                   "wrapped_without_hint": draft + STATUS.split("  ← for agents")[0],
+                   "context_first_without_hint": draft + self.CONTEXT_FIRST.split("  ← for agents")[0],
+                   "partial_with_hint": draft + "\n  weekly 48% left\n  ← for agents · ? for shortcuts\n",
+                   "partial_without_hint": draft + "\n  weekly 48% left\n",
+                   "starts_with_placeholder": "• DONE\n\n› Ask Codex to do anything 請修正\n"}
+        for name, screen in screens.items():
+            with self.subTest(screen=name):
+                self.assert_blocked_without_input(screen, "unknown")
+
     def test_single_line_draft_still_dispatches_once(self):
         self.assert_dispatch_once("• DONE\n\n› 未送出的內容\n" + self.CONTEXT_FIRST)
 
