@@ -8,6 +8,7 @@ import coordinator
 import resources
 from init_helpers import fake_gh_login
 from test_coordinator_cli import Env, cli
+from test_expand import FakeGh, issue
 from test_lead import FakeHerdr
 from test_resources import probe_out
 
@@ -121,7 +122,31 @@ class SwapDispatchTest(Env):
         self.assertEqual([row.get("issue") for row in json.loads(detail)], [81], detail)
 
     def dispatch_sample(self, available=15220, psi=0.0, free=77, total=8192, memory=32054, **kwargs):
-        probe = host_probe(available, psi, free, total, memory)
+        rc, output, calls = self.dispatch_target(["--issue", "7", "--slug", "demo"],
+                                                 host_probe(available, psi, free, total, memory), **kwargs)
+        if rc:
+            self.assertFalse(any(call[:2] in (("tab", "create"), ("pane", "run")) for call in calls))
+        else:
+            self.assertTrue(any(call[:2] == ("pane", "run") and "lead_run.py" in call[-1] for call in calls))
+        return rc, output
+
+    def dispatch_queue(self, available=15220, psi=0.0, free=77, **kwargs):
+        rc, output, calls = self.dispatch_target(["--issues", "7:demo"], host_probe(available, psi, free),
+                                                 gh=FakeGh({7: issue(7)}), **kwargs)
+        launched = any(call[:2] == ("pane", "run") and "lead_run.py" in call[-1] for call in calls)
+        return rc, output, launched
+
+    def team_run(self, *statuses):
+        table = coordinator.StatusTable()
+        table.dispatched(81, 1, config=self.cfg, box=self.tmp + "/p_ws/.box")
+        table.blocked(81, 2)
+        table.save(self.state)
+        agents = [dict(name=f"i81-claude-{role}", agent_status=status, tab_id="w1:t81", pane_id=f"w1:t81:{role}")
+                  for role, status in zip(("lead", "builder"), statuses)]
+        tabs = [dict(tab_id="w1:t81", label="i81")]
+        return lambda argv: (0, json.dumps({"result": {"agents": agents, "tabs": tabs}}))
+
+    def dispatch_target(self, target, probe, **kwargs):
         herdr = FakeHerdr()
         run = subprocess.run
 
@@ -135,13 +160,28 @@ class SwapDispatchTest(Env):
 
         with patch.dict(vars(resources)), patch("subprocess.run", side_effect=command):
             importlib.reload(resources)
-            rc, output = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo",
+            rc, output = cli(["dispatch", "--config", self.cfg, *target,
                               "--ws", self.tmp + "/p_ws", "--cwd", self.tmp, "--state", self.state], **kwargs)
-        if rc:
-            self.assertFalse(any(call[:2] in (("tab", "create"), ("pane", "run")) for call in herdr.calls))
-        else:
-            self.assertTrue(any(call[:2] == ("pane", "run") and "lead_run.py" in call[-1] for call in herdr.calls))
-        return rc, output
+        return rc, output, herdr.calls
+
+    def test_queue_dispatch_warns_but_launches_with_spare_memory(self):
+        rc, output, launched = self.dispatch_queue()
+        self.assertEqual(rc, 0, output)
+        self.assertTrue(launched, output)
+        self.assertRegex(output, r"(?i)warn|警告|警示")
+        self.assertIn("77", output)
+
+    def test_queue_dispatch_blocked_by_memory_suggests_pause(self):
+        _, output, launched = self.dispatch_queue(available=1024, run=self.team_run("idle"))
+        self.assertFalse(launched, output)
+        self.assertIn("coordinator.py pause", output)
+        self.assertIn("--issue 81", output)
+
+    def test_dispatch_still_blocks_when_only_pressure_is_unreadable(self):
+        rc, output = self.dispatch_sample(psi=None)
+        self.assertNotEqual(rc, 0, output)
+        self.assertIn("blocked", output)
+        self.assertRegex(output, r"(?i)swap|交換空間")
 
     def test_dispatch_warns_but_launches_with_spare_memory(self):
         rc, output = self.dispatch_sample()
