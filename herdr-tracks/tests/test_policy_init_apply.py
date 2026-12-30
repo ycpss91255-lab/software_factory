@@ -134,6 +134,15 @@ class UpgradePolicyTest(unittest.TestCase):
                     self.assert_decision(role, f"sh -c '{self.entry}{redirect} {self.workspace} {flag}{value}'", "deny")
                     self.assert_decision(role, f"sh -c '{self.entry} {self.workspace} {flag}{redirect}{value}'", "deny")
 
+    def test_every_expanded_script_path_is_denied_even_in_subshell(self):
+        for path in ("*/i*.py", "[i]nit/[i]nit.py", "{init,x}/{init,x}.py", "$D/$F.py", "ini?/ini?.py"):
+            entry = f"python3 -I herdr-tracks/shared/../{path}"
+            for role in policy.ROLES:
+                for option in ("--delegated-upgrade", "--grant-upgrade", "--revoke-upgrade", "--restore-upgrade backup"):
+                    cmd = f"{entry} {self.workspace} {option}"
+                    self.assert_decision(role, cmd, "deny")
+                    self.assert_decision(role, f"sh -c '{cmd}'", "deny")
+
     def test_mentioning_upgrade_options_without_running_init_is_allowed(self):
         for option in ("--delegated-upgrade", "--grant-upgrade"):
             for role in policy.ROLES:
