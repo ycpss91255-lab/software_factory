@@ -1103,9 +1103,10 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
             why = _rm_protected(p, ctx)
             if why:
                 return "deny", why
-    denied = _read_guard(pol, body, ctx, ctx.get("go_cwd", cwd))
-    if denied:
-        return denied
+    for directory in ctx.get("read_dirs", (cwd,)):
+        denied = _read_guard(pol, body, ctx, directory)
+        if denied:
+            return denied
     htoks = _canon_tokens(body)
     output = _git_output(pol, role, htoks, ctx, body, outer_error)
     if output:
@@ -1175,6 +1176,14 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
             go_cwd = ctx.get("go_cwd", cwd)
             target = re.fullmatch(r"""cd\s+(['"]?)([\w./-]+)\1""", seg)
             chained = v == "allow" and seps[i:i+1] == ["&&"] and all(s == "&&" for s in seps[:i])
+            previous = ctx.get("read_dirs", (cwd,))
+            if target and target[2] != "-" and all(previous):
+                moved = {_real(os.path.join(base, target[2])) for base in previous}
+                if not chained:
+                    moved.update(previous)
+                ctx = dict(ctx, read_dirs=moved if len(moved) <= 64 else (None,))
+            else:
+                ctx = dict(ctx, read_dirs=(None,))
             if chained and go_cwd and target and target[2] != "-":
                 ctx = dict(ctx, go_cwd=os.path.normpath(os.path.join(go_cwd, target[2])))
             else:
