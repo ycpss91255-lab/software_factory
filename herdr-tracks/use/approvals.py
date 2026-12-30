@@ -136,11 +136,11 @@ def classify_prompt(pol, role, prompt, ctx, cwd=None):
             if result[0] == "approve":
                 return "escalate", "政策允許，但 Claude Bash 沒有可用的單次批准鍵", "major", "unverifiable"
             return result
-        if result[0] == "reject" and "\n" in cmd:
+        if "\n" in cmd and (result[0] == "reject" or prompt.get("unchanged_wrap")):
             joined = classify_command(pol, role, cmd.replace("\n", " "), ctx, cwd)
             if joined[0] == "escalate":
                 return joined
-            if joined[0] == "approve" and (prompt.get("unverified") or prompt.get("unchanged_wrap")):
+            if result[0] != joined[0] and (prompt.get("unverified") or prompt.get("unchanged_wrap")):
                 return "escalate", "無法核對畫面折行", "major", "ambiguous"
         if prompt.get("unverified") and result[0] == "approve":
             return "escalate", "無法核對畫面折行", "major", "ambiguous"
