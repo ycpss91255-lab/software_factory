@@ -396,6 +396,24 @@ class HandleTest(unittest.TestCase):
                 self.assertEqual([(e["action"], e["verdict"]) for e in self.entries()[before:]],
                                  [("escalate", "uncovered")])
 
+    def test_claude_short_line_before_bar_line_escalates(self):
+        rule, dash = "─" * 80, "╌" * 80
+        screen = f"""{rule}
+ Bash command
+ List files
+{dash}
+ ls
+ │  rm -rf /w/other
+{dash}
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+"""
+        res, h = self.run_handle(screen, kind="claude")
+        self.assertEqual((res["action"], h.keys()), ("escalate", []))
+        self.assertEqual([e["action"] for e in self.entries()], ["escalate"])
+
     def test_claude_command_with_unmarked_second_line_escalates(self):
         rule, dash = "─" * 80, "╌" * 80
         screen = f"""{rule}
