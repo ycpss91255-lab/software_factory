@@ -2,6 +2,8 @@ import json
 import os
 from pathlib import Path
 import pty
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -39,9 +41,9 @@ class DelegatedUpgrade(WsCase):
         self.git("add", ".")
         self.git("commit", "-m", version)
 
-    def cli(self, *args, agent=True, terminal=False, success=True):
-        cmd = [sys.executable, "-I", self.app / "init/init.py", "--ws", self.ws,
-               "--config", self.config, "--home", self.home, *args]
+    def cli(self, *args, agent=True, terminal=False, success=True, command=None):
+        cmd = command or [sys.executable, "-I", self.app / "init/init.py", "--ws", self.ws,
+                          "--config", self.config, "--home", self.home, *args]
         env = dict(os.environ, HERDR_TRACKS_AGENT="1" if agent else "0",
                    CODEX_HOME=str(Path(self.home) / ".codex"))
         if terminal:
@@ -252,3 +254,20 @@ class DelegatedUpgrade(WsCase):
         self.cli("--delegated-upgrade", success=None)
         installed = self.root / ".herdr-tracks/app/policy.default.toml"
         self.assertNotIn("# uncommitted", installed.read_text())
+
+    def test_printed_restore_command_recovers_previous_version(self):
+        self.grant()
+        added = self.app / "use/upgrade_fixture.py"
+        added.write_text("value = 1\n")
+        self.release("1.2.0")
+        before = snapshot(self.ws)
+        output = self.cli("--delegated-upgrade")
+        installed = self.root / ".herdr-tracks/app/use/upgrade_fixture.py"
+        self.assertTrue(installed.is_file())
+        restore = re.search(r"python3 -I [^\n]*--restore-upgrade[^\n]*", output)
+        self.assertIsNotNone(restore, output)
+        self.cli(command=shlex.split(restore.group()), agent=False, terminal=True)
+        after = snapshot(self.ws)
+        for path, digest in before.items():
+            self.assertEqual(after.get(path), digest, path)
+        self.assertFalse(installed.exists())
