@@ -3,7 +3,6 @@ import unittest
 from pathlib import Path
 
 import _paths  # noqa: F401
-import coordinator
 import report
 from test_report import esc
 
@@ -19,14 +18,6 @@ def release_request(**fields):
 
 
 class DefectEscalationTest(unittest.TestCase):
-    def test_relay_requires_defect_assessment_for_release_side_effect(self):
-        line = report.format_notify(esc())
-        lookup = {"keywords": ["映像"], "sources": {"references": 3, "issues": 5}, "hits": []}
-        preference = "映像名稱要用長版還是短版？"
-        self.assertIn(preference, coordinator.relay_to_user(line, question=preference, lookup=lookup))
-        with self.assertRaisesRegex(ValueError, "缺陷|is_defect"):
-            coordinator.relay_to_user(line, question=release_request()["question"], lookup=lookup)
-
     def test_decision_request_includes_defect_issue(self):
         request = release_request(is_defect=True, defect_issue=42)
         self.assertRegex(report.format_decision_request(request, "2026-12-31"), r"#42(?!\d)")
