@@ -170,6 +170,10 @@ def _bypass_list(gh, path):
 
 def _bypass_users(gh, org, kind, actor_id, teams):
     if kind == "OrganizationAdmin":
+        rc, out, _ = gh(["api", f"user/memberships/orgs/{org}"])
+        membership = _json(out) if rc == 0 else None
+        if not isinstance(membership, dict) or membership.get("state") != "active":
+            return None
         return _bypass_list(gh, f"orgs/{org}/members?role=admin")
     if type(actor_id) is not int or actor_id <= 0:
         return None
