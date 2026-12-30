@@ -180,3 +180,13 @@ class FinalOnlyRedoTest(unittest.TestCase):
         self.exits.clear()
         self.run_lead()
         self.assert_only(names(self.drive)[before:], "tester", "review-final")
+
+    def test_restart_after_remote_retry_keeps_approved_reviews(self):
+        self.stop_without_slot("tester")
+        self.exits[self.io.head] = (full_suite.REMOTE_RETRY, NO_RESULT)
+        before = len(self.drive.calls)
+        with self.assertRaisesRegex(lead_run.Waiting, "running"):
+            self.resume_slot("approve")
+        self.exits.clear()
+        self.run_lead()
+        self.assert_only(names(self.drive)[before:], "tester", "review-final")
