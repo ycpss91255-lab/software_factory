@@ -46,6 +46,11 @@ class LocalSuiteBypassTest(unittest.TestCase):
                 self.check_rejected(f"cd herdr-tracks/tests && {command}", f"bash -c '{command}'")
         self.check_approved("python3 -m unittest test_a.py")
 
+    def test_pytest_addopts(self):
+        self.check_rejected(
+            "PYTEST_ADDOPTS=herdr-tracks/tests python3 -I -m pytest herdr-tracks/tests/test_a.py",
+        )
+
     def test_unittest_option_value_is_not_a_target(self):
         self.check_rejected(
             "python3 -I -m unittest -qk test",
