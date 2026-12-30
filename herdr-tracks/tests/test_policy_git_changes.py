@@ -113,6 +113,22 @@ class GitChangesTest(unittest.TestCase):
         ), {("deny", 2)}, roles)
         self.check_commands(("git add tests/test_demo.py<>/dev/null",), {("allow", 0)}, roles)
 
+    def test_add_attached_here_input(self):
+        roles = ("lead", "supervisor", "builder", "test_writer")
+        self.check_commands((
+            "git add .<<<x",
+            "git add --all<<<x",
+            "cd tests && git add ..<<<x",
+            "sh -c 'git add .<<<x'",
+            "git add .<<ls\nls",
+            "git add --all<<-ls\nls",
+            "git add . <<<x",
+        ), {("deny", 2)}, roles)
+        self.check_commands((
+            "git add tests/test_demo.py<<<x",
+            "git add tests/test_demo.py<<ls\nls",
+        ), {("allow", 0), ("uncovered", 3)}, roles)
+
     def test_add_attached_redirections(self):
         roles = ("lead", "supervisor", "builder", "test_writer")
         self.check_commands((
