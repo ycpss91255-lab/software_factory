@@ -17,3 +17,15 @@ class PremiseMethodResolution(unittest.TestCase):
 
         files = {"support.py": SHARED, "test_calc.py": CALC}
         self.assertEqual(run_with_red(self, files, change), (2, 2, True))
+
+    def test_new_method_shadowing_shared_dependency_in_another_file_stops_builder(self):
+        files = {
+            "test_calc.py": SOURCE + "\n\n" + LOCAL,
+            "test_other.py": ("from test_calc import Local\n" + SHARED +
+                              "\n\nclass OtherTest(Local, Shared):\n    pass\n"),
+        }
+
+        def change(source):
+            return source + "\n    def one(self):\n        return 2\n" + NEW_RED
+
+        self.assertEqual(run_with_red(self, files, change), (2, 2, True))
