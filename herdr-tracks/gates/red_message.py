@@ -122,19 +122,8 @@ def legacy_python_names(message):
 
 
 def python_failure_names(summary):
-    names = []
-    continuation = False
-    for line in summary.splitlines():
-        line = line.strip()
-        if re.match(r"E[ \t]+\S", line):
-            continuation = True
-        elif line.startswith("AssertionError:"):
-            continuation = not names or line.endswith(":")
-        elif names and line.startswith("==="):
-            continuation = False
-        elif match := PYTHON_FAILURE.match(line.partition(" - ")[0]):
-            if not continuation or not line.startswith(("FAIL:", "ERROR:")):
-                names.append(match[1])
+    names = (match[1] for line in summary.splitlines()
+             if (match := PYTHON_FAILURE.match(line.lstrip())))
     return list(dict.fromkeys(names))
 
 
