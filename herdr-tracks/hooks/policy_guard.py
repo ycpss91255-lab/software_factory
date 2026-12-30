@@ -11,6 +11,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
 import policy  # noqa: E402
 import single_issue  # noqa: E402
+from policy import MAX_SHELL_DEPTH, SHELL_PREFIXES, _unwrap
 from policy import HERDR_MANUAL, manual_herdr, mentions_manual_machine
 from policy import SPACE_CONSENT, _canon_tokens, _mask_data, _split, creates_space, mentions_space_creation, shell_command
 
@@ -22,21 +23,6 @@ PUSH_VALUE_OPTIONS = {"--repo", "--receive-pack", "--exec", "--push-option", "-o
 PUSH_FORCE_OPTIONS = {"--force", "--force-with-lease", "--force-if-includes"}
 PUSH_BATCH_OPTIONS = {"--all", "--branches", "--mirror"}
 SHELL_REDIRECTION = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|([<>])""")
-WRAPPER_OPTIONS = {
-    "command": set(),
-    "exec": {"-a"},
-    "nice": {"-n", "--adjustment"},
-    "nohup": set(),
-    "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
-    "time": {"-f", "--format", "-o", "--output"},
-    "timeout": {"-k", "-s", "--kill-after", "--signal"},
-    "sudo": {"-u", "--user", "-g", "--group", "-C", "--close-from", "-D", "--chdir",
-             "-h", "--host", "-p", "--prompt", "-R", "--chroot", "-T", "--command-timeout"},
-    "xargs": {"-a", "--arg-file", "-d", "--delimiter", "-E", "-I", "-L", "--max-lines",
-              "-n", "--max-args", "-P", "--max-procs", "-s", "--max-chars", "--replace"},
-}
-MAX_SHELL_DEPTH = 12
-SHELL_PREFIXES = {"then", "do", "else", "elif", "if", "while", "until", "!"}
 API_VALUE_OPTIONS = {
     "-H", "--header", "-q", "--jq", "-t", "--template",
     "--cache", "--hostname", "-p", "--preview",
@@ -127,23 +113,6 @@ def _check_api(args):
     return "allow", ""
 
 
-def _unwrap(words):
-    while words and os.path.basename(words[0]) in WRAPPER_OPTIONS:
-        wrapper = os.path.basename(words[0])
-        i = 1
-        while i < len(words) and words[i].startswith("-") and words[i] != "-":
-            flag = words[i]
-            i += 1
-            if flag == "--":
-                break
-            if wrapper == "command" and flag in {"-v", "-V"}:
-                return []
-            if flag in WRAPPER_OPTIONS[wrapper]:
-                i += 1
-        if wrapper == "timeout":
-            i += 1
-        words = _canon_tokens(shlex.join(words[i:]))
-    return words
 
 
 EXPANSION = "__substitution__"
@@ -411,7 +380,7 @@ def pr_denial(command, cwd=None, depth=0):
 def _decide(command, depth, *, space_only=False):
     if mentions_manual_machine(command):
         return "deny", HERDR_MANUAL
-    if "herdr" in command.lower() and any(manual_herdr(_canon_tokens(part)) for part in _split(command)):
+    if "herdr" in command.lower() and any(manual_herdr(_canon_tokens(part, keep_env=True)) for part in _split(command)):
         return "deny", HERDR_MANUAL
     if mentions_space_creation(command):
         return "deny", SPACE_CONSENT

@@ -340,13 +340,13 @@ def strip_pipefail(cmd):
 _GH_GLOBAL = re.compile(r"^(?:-R|--repo)$|^(?:-R|--repo)=")
 
 
-def _canon_tokens(seg):
+def _canon_tokens(seg, *, keep_env=False):
     try:
         toks = shlex.split(seg)
     except ValueError:
         return None
     i = 0
-    while i < len(toks) and (toks[i] == "env" or re.match(r"^[A-Za-z_]\w*=", toks[i])):
+    while i < len(toks) and ((not keep_env and toks[i] == "env") or re.match(r"^[A-Za-z_]\w*=", toks[i])):
         i += 1
     toks = toks[i:]
     if toks and os.path.basename(toks[0]) == "gh":
@@ -479,14 +479,56 @@ def _herdr_arguments(args):
         yield token
 
 
+WRAPPER_OPTIONS = {
+    "env": {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"},
+    "command": set(),
+    "exec": {"-a"},
+    "nice": {"-n", "--adjustment"},
+    "nohup": set(),
+    "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
+    "time": {"-f", "--format", "-o", "--output"},
+    "timeout": {"-k", "-s", "--kill-after", "--signal"},
+    "sudo": {"-u", "--user", "-g", "--group", "-C", "--close-from", "-D", "--chdir",
+             "-h", "--host", "-p", "--prompt", "-R", "--chroot", "-T", "--command-timeout"},
+    "xargs": {"-a", "--arg-file", "-d", "--delimiter", "-E", "-I", "-L", "--max-lines",
+              "-n", "--max-args", "-P", "--max-procs", "-s", "--max-chars", "--replace"},
+}
+MAX_SHELL_DEPTH = 12
+SHELL_PREFIXES = {"then", "do", "else", "elif", "if", "while", "until", "!"}
+
+
+def _unwrap(words):
+    while words and os.path.basename(words[0]) in WRAPPER_OPTIONS:
+        wrapper = os.path.basename(words[0])
+        i = 1
+        while i < len(words) and words[i].startswith("-") and words[i] != "-":
+            flag = words[i]
+            i += 1
+            if flag == "--":
+                break
+            if wrapper == "command" and flag in {"-v", "-V"}:
+                return []
+            if flag in WRAPPER_OPTIONS[wrapper]:
+                i += 1
+        if wrapper == "timeout":
+            i += 1
+        words = _canon_tokens(shlex.join(words[i:]), keep_env=True)
+    return words
+
+
 def manual_herdr(words, depth=0):
+    if not words:
+        return False
+    while words and words[0] in SHELL_PREFIXES:
+        words = words[1:]
+    words = _unwrap(words)
     inner = shell_command(words)
     if inner and depth < 12:
-        return any(manual_herdr(_canon_tokens(seg), depth + 1) for seg in _split(inner))
+        return any(manual_herdr(_canon_tokens(seg, keep_env=True), depth + 1) for seg in _split(inner))
     if not words:
         return False
     tokens = _herdr_arguments(words)
-    if not any(os.path.basename(token).lower() in ("herdr", "herdr.exe") for token in tokens):
+    if os.path.basename(next(tokens, "")).lower() not in ("herdr", "herdr.exe"):
         return False
     command = []
     for token in tokens:
@@ -503,7 +545,7 @@ def manual_herdr(words, depth=0):
     if command == ["pane", "run"]:
         if depth >= 12:
             return True
-        return any(manual_herdr(_canon_tokens(segment), depth + 1)
+        return any(manual_herdr(_canon_tokens(segment, keep_env=True), depth + 1)
                    for arg in words[1:] if "herdr" in arg.lower() for segment in _split(arg))
     return not command or not command[0] or command in (["machine", "add"], ["machine", "reconnect"])
 
@@ -1073,7 +1115,7 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
         return "deny", "只允許 git remote -v 列出遠端"
     if creates_space(htoks):
         return "deny", SPACE_CONSENT
-    if manual_herdr(htoks):
+    if manual_herdr(_canon_tokens(body, keep_env=True)):
         return "deny", HERDR_MANUAL
     interactive = _interactive_git(htoks)
     if interactive:
