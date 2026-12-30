@@ -194,6 +194,13 @@ class UpgradePolicyTest(unittest.TestCase):
                     self.assert_decision(role, f"sh -c '{self.entry} {self.workspace} {redirect} {option}'", "deny")
             self.assert_decision(role, f"{self.entry} {self.workspace} > /etc/init.log", "deny")
 
+    def test_home_relative_paths_accept_equals_and_redirect_only_when_read_only(self):
+        for role in policy.ROLES:
+            for args in ("--config=~/demo_ws/sf.toml", "--home=~/demo", "--config ~/demo_ws/sf.toml 2>&1", "--home ~/demo 2>/dev/null"):
+                self.assert_decision(role, f"{self.entry} {self.workspace} {args}", "allow")
+                for option in ("--delegated-upgrade", "--grant-upgrade", "--revoke-upgrade", "--restore-upgrade backup"):
+                    self.assert_decision(role, f"{self.entry} {self.workspace} {args} {option}", "deny")
+
     def test_read_only_init_with_home_relative_workspace_stays_allowed(self):
         for role in policy.ROLES:
             for option in ("", " --json"):
