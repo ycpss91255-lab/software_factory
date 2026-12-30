@@ -1174,6 +1174,32 @@ def ensure_agent(a):
         raise StartBlocked(c["reason"], c["hint"], text)
 
 
+def worktree_progress(root):
+    if MACHINE:
+        return None
+
+    def git(*args):
+        return subprocess.run(["git", "-C", root, *args], capture_output=True, timeout=10)
+
+    try:
+        head = git("rev-parse", "--verify", "HEAD")
+        changes = git("status", "--porcelain", "-z", "--no-renames", "-uall")
+        if changes.returncode:
+            return None
+        digest = hashlib.sha256(head.stdout)
+        for entry in changes.stdout.split(b"\0"):
+            if entry:
+                digest.update(entry)
+                try:
+                    stamp = os.lstat(os.path.join(root, os.fsdecode(entry[3:]))).st_mtime_ns
+                except FileNotFoundError:
+                    continue
+                digest.update(str(stamp).encode())
+        return digest.hexdigest()
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def main():
     try:
         run()
@@ -1266,7 +1292,7 @@ def run():
                   "error": f"{a.name} 無法開始回合（codex：{reason}）；codex 以啟動當下的權限設定比對，"
                            f"重送任務不會成功，需重新啟動此 agent（#604）", "screen": redact(scr)}, 4)
 
-    def check_result(*, submitting_retry=False):
+    def check_result(*, retry_updates=None):
         if MACHINE:
             if scp_get(os.path.basename(result_path), result_path):
                 comment = result_path.removesuffix(".result.json") + ".comment.md"
@@ -1293,8 +1319,8 @@ def run():
                             data["fixes"] = [summary or "最後把關未通過"]
                         data["return_reasons"] = ["defect"] * len(data["fixes"])
                     else:
-                        if submitting_retry:
-                            state["rewrite_lengths"] = True
+                        if retry_updates is not None:
+                            retry_updates["rewrite_lengths"] = True
                         if not validate(data, schema):
                             return None, "$: fixes 至少需要 1 個非空白項目"
         errs = validate(data, schema)
@@ -1385,6 +1411,13 @@ def run():
             scr = redact(screen(a.name))
             emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd, a.kind), "screen": scr}, 3)
 
+    def observe_status(status):
+        if status == "working" and "fallback_since" in state:
+            state.pop("fallback_since")
+            state.pop("progress", None)
+            write_json_atomic(state_path, state)
+        return status
+
     if a.kind == "codex":
         scr = screen(a.name)
         check_screen(scr)
@@ -1424,16 +1457,20 @@ def run():
                 return
         emit({"status": "blocked", **block, "screen": redact(scr)}, 3)
 
-    deadline = time.time() + min(a.timeout_s, a.poll_s)
-    if resumed and agent_status(a.name) == "blocked":
+    last_activity = time.time()
+    deadline = last_activity + min(a.timeout_s, a.poll_s)
+    if resumed and observe_status(agent_status(a.name)) == "blocked":
         check_block()
     while time.time() < deadline:
         time.sleep(2)
+        was_working = a.kind == "agy" and observe_status(agent_status(a.name)) == "working"
         left_ms = max(5000, int((deadline - time.time()) * 1000))
         st = herdr("agent", "wait", a.name, "--timeout", str(left_ms), check=False)
         if "timeout" in json.dumps(st.get("error", "")):
             break
-        status = (st.get("result") or {}).get("agent", {}).get("agent_status") or agent_status(a.name)
+        status = observe_status((st.get("result") or {}).get("agent", {}).get("agent_status") or agent_status(a.name))
+        if was_working or status == "working":
+            last_activity = time.time()
         if status == "blocked":
             check_block()
             continue
@@ -1441,7 +1478,8 @@ def run():
             scr = screen(a.name) if a.kind == "agy" else None
             if scr and parse_prompt(scr, a.kind):
                 emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd, a.kind), "screen": redact(scr)}, 3)
-            data, err = check_result(submitting_retry=True)
+            retry_updates = {}
+            data, err = check_result(retry_updates=retry_updates)
             if data is not None:
                 state["phase"] = "done"
                 write_json_atomic(state_path, state)
@@ -1449,6 +1487,21 @@ def run():
             if scr is None:
                 scr = screen(a.name)
             check_screen(scr)
+            explanation = herdr("agent", "explain", a.name, "--json", check=False) if a.kind == "agy" else {}
+            if explanation.get("fallback_reason") == "default_known_agent_idle_fallback":
+                progress = worktree_progress(a.worktree or a.cwd)
+                now = time.time()
+                if "fallback_since" not in state:
+                    state.update(fallback_since=last_activity, progress=progress)
+                    write_json_atomic(state_path, state)
+                elif progress is not None and progress != state["progress"]:
+                    state.update(fallback_since=now, progress=progress)
+                    write_json_atomic(state_path, state)
+                if now - state["fallback_since"] >= a.timeout_s:
+                    emit({"status": "failed", "error": "無法判斷狀態，等待結果逾時", "screen": redact(scr)}, 4)
+                continue
+            state.pop("fallback_since", None)
+            state.pop("progress", None)
             fail_if_turn_not_started(scr)
             if state["fixes"] >= a.max_fixes:
                 emit({"status": "failed", "error": f"結果檔仍不合格：{err}", "screen": screen(a.name)}, 4)
@@ -1457,12 +1510,14 @@ def run():
             if MACHINE:
                 rb = a.remote_box.replace("/", "\\")
                 ssh_run(f'if exist "{rb}\\{os.path.basename(result_path)}" del /f /q "{rb}\\{os.path.basename(result_path)}"')
+            state.update(retry_updates)
             state["fixes"] += 1
             write_json_atomic(state_path, state)
             submit(f"（上一次結果不合格：{err}。請修正後重寫結果檔。）")
+            last_activity = time.time()
         if status is None:
             emit({"status": "failed", "error": "agent 已不存在"}, 4)
-    emit({"status": "running", "agent_status": agent_status(a.name)}, 5)
+    emit({"status": "running", "agent_status": observe_status(agent_status(a.name))}, 5)
 
 
 if __name__ == "__main__":
