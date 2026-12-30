@@ -53,7 +53,7 @@ elif "--paginate" in sys.argv:
             tool.write_text(f"#!{sys.executable}\nimport sys\n{source}\n")
             tool.chmod(0o755)
 
-    def start(self, command, total=10, single=120):
+    def start(self, command, total=10, single=120, launcher=()):
         config = self.root / "config.toml"
         config.write_text(
             f'[forge]\nfull_suite_command = "{command}"\n'
@@ -63,7 +63,7 @@ elif "--paginate" in sys.argv:
         env = dict(os.environ, GH_TOKEN="fixture", PATH=str(self.root) + os.pathsep + os.environ["PATH"])
         with self.output.open("w") as stream:
             self.proc = subprocess.Popen(
-                [sys.executable, "-I", ROOT / "herdr-tracks/use/full_suite.py",
+                [*launcher, sys.executable, "-I", ROOT / "herdr-tracks/use/full_suite.py",
                  "--pr", "1", "--head", HEAD, "--worktree", self.root, "--config", config],
                 stdout=stream, stderr=subprocess.STDOUT, env=env, start_new_session=True,
             )
@@ -230,7 +230,7 @@ print("tests=1")
             self.assertRegex(output, rf"{name}.*{seconds}|{seconds}.*{name}")
         self.assertNotRegex(output, rf"test_fast.*{seconds}|{seconds}.*test_fast")
 
-    def start_nested(self, total):
+    def start_nested(self, total, launcher=()):
         (self.root / "outer.py").write_text("""
 import subprocess, sys
 print("outer-marker", flush=True)
@@ -245,7 +245,7 @@ Path("ready.tmp").write_text(f"{os.getppid()} {os.getpid()}")
 os.replace("ready.tmp", "ready")
 time.sleep(9)
 """)
-        self.start("python3 -I outer.py", total=total)
+        self.start("python3 -I outer.py", total=total, launcher=launcher)
         ready = self.root / "ready"
         self.wait_for(ready.exists, 4)
         self.pids = [int(pid) for pid in ready.read_text().split()]
@@ -256,6 +256,22 @@ time.sleep(9)
         self.wait_for(lambda: self.proc.poll() is not None, 4)
         self.assertNotEqual(self.proc.returncode, 0)
         self.assertEqual([pid for pid in self.pids if running(pid)], [])
+
+    def test_killed_agent_stops_nested_command(self):
+        agent = [sys.executable, "-I", "-c", "import subprocess, sys; subprocess.run(sys.argv[1:])"]
+        for shell in ([], ["sh", "-c", '"$@"; exit $?', "sh"]):
+            with self.subTest(shell=bool(shell)):
+                (self.root / "ready").unlink(missing_ok=True)
+                self.start_nested(total=30, launcher=[*agent, *shell])
+                stat = Path(f"/proc/{self.pids[0]}/stat").read_text()
+                self.pids.append(int(stat.rsplit(") ", 1)[1].split()[1]))
+                try:
+                    self.proc.kill()
+                    self.proc.wait(timeout=2)
+                    self.wait_for(lambda: not any(map(running, self.pids)), 4)
+                finally:
+                    self.stop()
+                    self.pids = []
 
     def test_plain_command_total_timeout_stops_nested_and_keeps_log(self):
         self.start_nested(total=2)
