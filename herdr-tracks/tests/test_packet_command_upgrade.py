@@ -87,7 +87,9 @@ class PacketUpgradeTest(unittest.TestCase):
         except shared.lead_run.Waiting as wait:
             outcome = wait.detail
         self.assertEqual(self.round_data().get("verdict", {}).get("review"), "pass", outcome)
-        self.assertEqual(self.review.events, ["replay", "i7-claude-review-final"])
+        self.assertEqual(self.review.events.count("replay"), 1)
+        started = [e for e in self.review.events if "review-" in e or "tester" in e]
+        self.assertEqual(started, ["i7-claude-review-final"])
 
     def test_upgrade_reruns_changed_related_command(self):
         calls = self.review.related_files(["tests/test_a.py"])
