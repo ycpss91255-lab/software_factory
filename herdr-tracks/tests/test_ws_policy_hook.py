@@ -145,6 +145,17 @@ class WorkspacePolicyTest(WsCase):
         with self.subTest(target=".box"):
             self.assertIsNone(self.denial("Bash", command="cp -r stage/notes .box"))
 
+    def test_copying_directory_contents_onto_workspace_is_denied(self):
+        (self.root / "stage/.herdr-tracks/identity").mkdir(parents=True)
+        (self.root / "notes").mkdir()
+        (self.root / ".box").mkdir(exist_ok=True)
+        for command in ("cp -r stage/. .", "cp -rT stage ."):
+            with self.subTest(command=command):
+                self.assert_protected(command)
+        for command in ("cp -r notes/. .box", "cp -rT notes .box"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.denial("Bash", command=command))
+
     def test_link_created_in_same_command_is_followed(self):
         (self.root / ".herdr-tracks/identity").mkdir(exist_ok=True)
         (self.root / ".box").mkdir(exist_ok=True)
