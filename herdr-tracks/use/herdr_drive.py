@@ -10,7 +10,9 @@ import subprocess
 import sys
 import time
 import tomllib
+from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
@@ -147,7 +149,46 @@ def is_hook_review(text):
     return HOOK_REVIEW.search("\n".join(line for line in lines if line)) is not None
 
 
+CODEX_INPUT = re.compile(r"(?m)^[ \t]*›[ \t]*(?:$|[^\n]+\n+\s*(?:Context .*used|.*\? for shortcuts))")
+QUOTA = re.compile(r"(?im)^[ \t]*(?:[⚠■●]️?\s*)?You've (?:reached your Google AI \w+ quota limit|"
+                   r"hit your (?:weekly|usage|session) limit)\b")
+RESET = re.compile(r"(?i)(?:resets|try again at)\s+((?:[a-z]{3} \d{1,2}, )?\d{1,2}(?::\d\d)?\s*[ap]m)"
+                   r"(?:\s*\(([^)]+)\))?")
+
+
+def reset_timestamp(label, zone):
+    try:
+        now = datetime.now(ZoneInfo(zone) if zone else None)
+        dated = "," in label
+        fmt = ("%Y %b %d, " if dated else "") + ("%I:%M%p" if ":" in label else "%I%p")
+        value = re.sub(r"\s+([ap]m)$", r"\1", label.lower())
+        for year in (now.year, now.year + 1):
+            parsed = datetime.strptime(f"{year} {value}" if dated else value, fmt)
+            if not dated:
+                parsed = datetime.combine(now.date(), parsed.time())
+                if parsed <= now.replace(tzinfo=None):
+                    parsed += timedelta(days=1)
+            reset = parsed.replace(tzinfo=now.tzinfo)
+            if reset > now:
+                return int(reset.timestamp())
+    except (ValueError, ZoneInfoNotFoundError):
+        return None
+
+
+def quota_block(text):
+    match = QUOTA.search(text or "")
+    if not match or input_box(text[match.end():]) is not None or CODEX_INPUT.search(text, match.end()):
+        return None
+    reset = RESET.search(text, match.end())
+    stamp = reset_timestamp(*reset.groups()) if reset else None
+    label = reset[0] if stamp is not None else "未知"
+    return {"reason": "quota", "reset_at": stamp, "hint": f"額度用完，恢復時間 {label}"}
+
+
 def classify_block(text, ws=None):
+    quota = quota_block(text)
+    if quota:
+        return quota
     if is_hook_review(text):
         import ws_harness
         command = ws_harness.codex_trust_command(ws or "<ws>")
@@ -345,8 +386,12 @@ def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_
         call(["agent", "send-keys", target, value])
 
     key = CLEAR_INPUT_KEY.get(kind)
-    if kind == "agy" and parse_prompt(read()):
-        return {"waiting": "approval_prompt"}
+    if not key:
+        scr = read() or ""
+        if kind == "agy" and parse_prompt(scr):
+            return {"waiting": "approval_prompt"}
+        if quota_block(scr) or (input_box(scr) is None and not CODEX_INPUT.search(scr)):
+            return {"waiting": classify_block(scr)["reason"]}
     if key:
         sleep = sleep or time.sleep
         n = 0
@@ -355,8 +400,8 @@ def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_
             if parse_prompt(strip_input_box(scr)):
                 return {"waiting": "approval_prompt"}
             box = input_box(scr)
-            if box is None and TRUST_SCREEN.search(scr):
-                return {"waiting": "trust_folder"}
+            if quota_block(scr) or (box is None and not CODEX_INPUT.search(scr)):
+                return {"waiting": classify_block(scr)["reason"]}
             if not box:
                 break
             if n >= CLEAR_MAX:
@@ -1016,6 +1061,12 @@ def run():
     state = json.load(open(state_path)) if os.path.exists(state_path) else {}
 
     def emit(obj, code):
+        if obj.get("reason") == "quota":
+            obj["kind"] = a.kind
+            if state.get("hash") == h and state.get("phase") == "submitted":
+                state["phase"] = "quota"
+                with open(state_path, "w") as stream:
+                    json.dump(state, stream)
         print(json.dumps(obj, ensure_ascii=False))
         sys.exit(code)
 
@@ -1067,6 +1118,8 @@ def run():
     try:
         started = ensure_agent(a)
     except StartBlocked as b:
+        if b.reason == "quota":
+            emit({"status": "blocked", **classify_block(b.screen), "screen": b.screen}, 3)
         emit({"status": "blocked", "reason": b.reason, "hint": b.hint, "screen": b.screen}, 3)
     except ShellNotReady as e:
         emit({"status": "failed", "error": str(e)}, 4)
@@ -1076,7 +1129,10 @@ def run():
     schema_ref = f"{rbase}/{os.path.basename(a.schema_file)}" if MACHINE else a.schema_file
     result_ref = f"{rbase}/{os.path.basename(result_path)}" if MACHINE else result_path
 
-    def check_hook_review(scr, unsent=lambda: None):
+    def check_screen(scr, unsent=lambda: None):
+        quota = quota_block(scr)
+        if quota:
+            emit({"status": "blocked", **quota, "screen": redact(scr)}, 3)
         if a.kind == "codex" and is_hook_review(scr):
             unsent()
             emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": redact(scr)}, 3)
@@ -1095,7 +1151,7 @@ def run():
                     time.sleep(RETRY_INTERVAL_S)
                 activity = agent_status(a.name)
                 scr = screen(a.name)
-                check_hook_review(scr, unsent)
+                check_screen(scr, unsent)
                 pending = activity in ("idle", "done", "blocked") and matches_draft(scr, msg)
                 if activity == "blocked" or parse_prompt(strip_input_box(scr)):
                     if pending:
@@ -1129,8 +1185,8 @@ def run():
             emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": scr}, 3)
 
     if a.kind == "codex":
-        check_hook_review(screen(a.name))
-    if state.get("hash") != h or (started is True and data is None):
+        check_screen(screen(a.name))
+    if state.get("hash") != h or state.get("phase") == "quota" or (started is True and data is None):
         if state.get("hash") and agent_status(a.name) == "blocked":
             issue = issue_from_tab(a.tab)
             reject_superseded_prompt(a.name, _opt(a, "audit_role"),
@@ -1138,7 +1194,8 @@ def run():
         if os.path.exists(result_path):
             os.remove(result_path)
         prior = state if os.path.exists(state_path) else None
-        state = {"hash": h, "phase": "submitted", "fixes": 0}
+        fixes = state["fixes"] if state.get("hash") == h and state.get("phase") == "quota" else 0
+        state = {"hash": h, "phase": "submitted", "fixes": fixes}
         json.dump(state, open(state_path, "w"))
         submit(unsent=lambda: restore_state(state_path, prior))
     elif agent_status(a.name) == "blocked":
@@ -1167,7 +1224,7 @@ def run():
                 emit({"status": "ok", "result": data, "cached": False}, 0)
             if scr is None:
                 scr = screen(a.name)
-            check_hook_review(scr)
+            check_screen(scr)
             fail_if_turn_not_started(scr)
             if state["fixes"] >= a.max_fixes:
                 emit({"status": "failed", "error": f"結果檔仍不合格：{err}", "screen": screen(a.name)}, 4)
