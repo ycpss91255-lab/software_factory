@@ -42,3 +42,38 @@ class AgyRmCliTest(unittest.TestCase):
                     self.assertEqual(response["decision"], "deny")
                     self.assertIn(str(repo), response["reason"])
                     self.assertIn("git rm", response["reason"])
+
+
+class AgyRelativeRmTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.repo = self.root / "sub"
+        subprocess.run(["git", "init", "-q", self.repo], check=True)
+        (self.repo / "file").touch()
+        (self.root / "file").touch()
+
+    def invoke(self, command, **data):
+        entry = Path(__file__).resolve().parents[1] / "hooks" / "gh_explicit_account.py"
+        data["toolCall"] = {"name": "run_command", "args": {"CommandLine": command}}
+        result = subprocess.run(
+            [sys.executable, "-I", entry, "--agy"], cwd=self.root,
+            input=json.dumps(data), text=True, capture_output=True, timeout=10,
+            env={},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def assertDenied(self, output):
+        self.assertTrue(output.strip(), "相對路徑 rm 未收到拒絕決定")
+        response = json.loads(output)
+        self.assertEqual(response["decision"], "deny")
+        self.assertTrue(response["reason"].strip())
+        return response["reason"]
+
+    def test_relative_target_uses_top_level_cwd_without_agent_flag(self):
+        self.assertEqual(self.invoke("rm file", cwd=str(self.root)), "")
+        reason = self.assertDenied(self.invoke("rm file", cwd=str(self.repo)))
+        self.assertIn(str(self.repo), reason)
+        self.assertIn("git rm", reason)
