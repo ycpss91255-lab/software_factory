@@ -2586,13 +2586,16 @@ class Runner:
         detail = _SECRET_KV.sub(r"\1\2<REDACTED>", detail)
         diagnostic = re.sub(r"^From[ \t]+.*$|\S+[ \t]+->[ \t]+\S+|refs/\S+|couldn't find remote ref .*",
                             "", detail, flags=re.I | re.M)
-        auth = re.search(r"returned error: 40[13]\b|authentication failed|permission denied|"
+        codes = re.findall(r"\b(?:HTTP|returned error:)\s+(\d{3})\b", diagnostic, re.I)
+        auth = any(code in ("401", "403") for code in codes) or re.search(
+                         r"authentication failed|permission denied|"
                          r"could not read (?:username|password)|access denied", diagnostic, re.I)
         target = f"PR head {head} 與目標分支 {self.base}" if head else f"目標分支 {self.base}"
         message = f"無法從 origin 取得 {target}：{detail}"
-        permanent = auth or re.search(r"repository .*not found|returned error: 4\d\d\b", diagnostic, re.I)
-        temporary = rc == 124 or re.search(
-            r"returned error: 5\d\d\b|failed to connect|could not connect|\bconnection\b|\bEOF\b|no route to host|"
+        permanent = auth or re.search(r"repository .*not found", diagnostic, re.I) or any(
+            code.startswith("4") and not lead_io.temporary_http_status(code) for code in codes)
+        temporary = rc == 124 or any(map(lead_io.temporary_http_status, codes)) or re.search(
+            r"failed to connect|could not connect|\bconnection\b|\bEOF\b|no route to host|"
             r"remote end hung up unexpectedly|end of response with \d+ bytes? missing|"
             r"(?<![\w/.-])timed? ?out(?![\w/.-])|could not resolve host|network is unreachable|empty reply from server",
             diagnostic, re.I)
