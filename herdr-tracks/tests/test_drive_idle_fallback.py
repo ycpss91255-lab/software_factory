@@ -120,6 +120,15 @@ class IdleFallbackTest(unittest.TestCase):
         self.assertEqual((len(prompts), fixes), (1, 0))
         self.assertEqual((code, output["status"]), (5, "running"))
 
+    def test_fallback_with_progress_outlasts_timeout(self):
+        for name, progress in (("commit", self.commit), ("file", self.edit)):
+            with self.subTest(progress=name):
+                code, output, prompts, fixes = self.drive(
+                    FALLBACK, [(4, progress), (12, self.write_result)], calls=10)
+                self.assertEqual((len(prompts), fixes), (1, 0))
+                self.assertEqual(code, 0)
+                self.assertEqual(output["result"], {"ok": True})
+
     def test_fallback_without_progress_stops_across_poll_slices(self):
         code, output, prompts, fixes = self.drive(FALLBACK, poll_s=4, calls=10)
         self.assertNotIn(code, (0, 5))
