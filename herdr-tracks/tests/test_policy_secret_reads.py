@@ -47,6 +47,20 @@ class SecretReads(unittest.TestCase):
             with self.subTest(target=target):
                 self.assertDenied(f"diff -l -I 'a$' notes {target}")
 
+    def test_git_dangerous_options_ignore_value(self):
+        for command in ("git diff --ext-diff HEAD", "git diff --ext-d HEAD",
+                        "git diff --no-ind notes notes", "git diff -O notes HEAD",
+                        "git diff --outpu=notes HEAD", "git blame --cont=notes notes",
+                        "git grep --no-index x notes", "git grep -nfnotes -- notes",
+                        "git grep -O x", "git grep --open-files-in-pager x"):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+        for command in ("git diff -wG'FOO$' HEAD", "git grep -ne'fOO$' -- notes",
+                        "git diff --no-ext-diff HEAD", "git diff --output-indicator-new=+ HEAD"):
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+
     def test_git_diff_option_values(self):
         (self.home / ".ssh").mkdir()
         (self.home / ".ssh/config").touch()
