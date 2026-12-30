@@ -183,6 +183,18 @@ class AgyRelativeRmTest(unittest.TestCase):
                 reason = self.assertDenied(self.invoke(command, cwd=str(cwd)))
                 self.assertEqual(reason, self.unsupported_reason)
 
+    def test_other_command_runners_require_rewrite(self):
+        for command in (
+            "flock lock rm file",
+            "ionice -c3 rm file",
+            "chroot / rm file",
+            "coproc rm file",
+            "git submodule foreach rm file",
+        ):
+            with self.subTest(command=command):
+                reason = self.assertDenied(self.invoke(command, cwd=str(self.repo)))
+                self.assertEqual(reason, self.unsupported_reason)
+
     def test_other_directory_changes_require_rewrite(self):
         for command in (
             "pushd sub && rm file",
