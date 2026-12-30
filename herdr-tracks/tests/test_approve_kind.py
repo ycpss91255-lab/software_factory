@@ -13,7 +13,7 @@ import approvals  # noqa: E402
 import lead_run  # noqa: E402
 import test_lead_run  # noqa: E402
 
-SCREEN = "Would you like to run the following command?\n\n  $ python3 -m unittest\n\n› 1. Yes, proceed (y)\n"
+SCREEN = "  Would you like to run the following command?\n\n  $ python3 -m unittest\n\n› 1. Yes, proceed (y)\n"
 
 
 def approvals_accepts_kind(kind):

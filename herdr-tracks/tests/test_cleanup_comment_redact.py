@@ -7,7 +7,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import _paths  # noqa: F401
 import cleanup  # noqa: E402
 import lead_io  # noqa: E402
-from test_lead_resume import OPEN, ResumeIOForRunner  # noqa: E402
+from test_lead_resume import OPEN, ResumeIOForRunner, _block, _comment  # noqa: E402
 from test_lead_run import make  # noqa: E402
 
 HOME_POSIX = "/ho" + "me/someone/.claude.json.tmp"
@@ -16,8 +16,8 @@ TOKEN = "gh" + "p_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
 
 
 class RecordingIO(ResumeIOForRunner):
-    def __init__(self, pr=None):
-        super().__init__(pr)
+    def __init__(self, pr=None, comments=()):
+        super().__init__(pr, comments)
         self.bodies = []
 
     def comment(self, issue, body):
@@ -31,7 +31,7 @@ class CleanupCommentRedactTest(unittest.TestCase):
         self.addCleanup(self.d.cleanup)
 
     def run_cleanup(self, text, rc=1):
-        io = RecordingIO(dict(OPEN, state="MERGED"))
+        io = RecordingIO(dict(OPEN, state="MERGED"), [_comment(_block("builder", "build"))])
         r, _, _ = make(self.d.name, io=io)
 
         def sh(argv, timeout=None):

@@ -400,7 +400,8 @@ class BoardTest(Base):
         q = expand.load_queue(self.state)
         expand.enqueue(q, [(8, "a"), (9, "b")], {})
         expand.save_queue(self.state, q)
-        sample = {"hosts": [{"name": "local", "local": True, "reachable": True, "reason": None, "recommended_parallel": 1}]}
+        sample = {"hosts": [{"name": "local", "local": True, "reachable": True, "reason": None, "recommended_parallel": 1,
+                             "swap_total_mb": 0, "swap_free_mb": 0}]}
         self.assertEqual(d.expand_summary(self.state, sample, 1), "排隊 2、名額 1、可展開 1")
         self.assertEqual(d.expand_summary(self.state, None, 1), "排隊 2、名額 n/a")
 
