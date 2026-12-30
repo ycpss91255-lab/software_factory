@@ -358,6 +358,38 @@ time.sleep(9)
                 self.assertIn(form, stream)
         self.assertIn(warning, output.partition("\n")[2])
 
+    def test_warning_appears_only_when_command_is_not_recognized(self):
+        shutil.copy2(ROOT / "test-all", self.root)
+        quick = "import unittest\nclass Quick(unittest.TestCase):\n    def test_ok(self): pass\n"
+        (self.root / "test_quick.py").write_text(quick)
+        for suite in ("herdr-tracks", "worktree-tools"):
+            folder = self.root / suite / "tests"
+            folder.mkdir(parents=True)
+            (folder / "test_quick.py").write_text(quick)
+        warning = "單一測試上限沒有啟用"
+        unittest_command = "python3 -I -m unittest discover"
+        for command in (
+            "python3 -I test-all --jobs 1",
+            unittest_command,
+            f"env {unittest_command}",
+            f"env -- {unittest_command}",
+            f"env PROBE931=kept {unittest_command}",
+        ):
+            with self.subTest(command=command):
+                self.start(command)
+                code = self.proc.wait(timeout=8)
+                output = self.output.read_text()
+                self.assertEqual(code, 0, output)
+                self.assertNotIn(warning, output)
+                self.assertNotIn(warning, self.log.read_text())
+        self.start(f"sh -c '{unittest_command}'")
+        code = self.proc.wait(timeout=8)
+        output = self.output.read_text()
+        self.assertEqual(code, 0, output)
+        self.assertIn("full-suite success", output)
+        for stream in (output, self.log.read_text()):
+            self.assertIn(warning, stream.partition("\n")[0])
+
     def test_single_timeout_with_env_prefix(self):
         (self.root / "test_sample.py").write_text(PROBE)
         for prefix in ("", "env "):
