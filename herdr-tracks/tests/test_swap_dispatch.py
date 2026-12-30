@@ -12,6 +12,31 @@ def setUpModule():
 
 
 class SwapDispatchTest(Env):
+    def dispatch_sample(self, available=15220, psi=0.0, free=77, **kwargs):
+        host = dict(sample(8192, free), mem_total_mb=32054, mem_available_mb=available,
+                    mem_available_pct=round(available * 100 / 32054, 1), psi_mem_some_avg10=psi)
+        with patch("resources.local_sample", return_value=host), \
+                patch("lead.launch", return_value="i7-claude-lead"):
+            rc, output = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo",
+                              "--ws", self.tmp + "/p_ws", "--cwd", self.tmp, "--state", self.state], **kwargs)
+        return rc, output
+
+    def test_dispatch_warns_but_launches_with_spare_memory(self):
+        rc, output = self.dispatch_sample()
+        self.assertEqual(rc, 0, output)
+        self.assertIn("i7-claude-lead", output)
+        self.assertRegex(output, r"(?i)warn|警告|警示")
+        self.assertRegex(output, r"(?i)swap|交換空間")
+
+    def test_dispatch_still_blocks_low_memory_pressure_or_unknown_swap(self):
+        for values in (dict(available=1024), dict(psi=25.0), dict(free=None)):
+            with self.subTest(values=values):
+                rc, output = self.dispatch_sample(**values)
+                self.assertNotEqual(rc, 0, output)
+                self.assertIn("blocked", output)
+                self.assertRegex(output, r"(?i)swap|交換空間")
+
+
     def test_dispatch_blocks_low_swap_before_launch(self):
         with open(self.cfg, "a", encoding="utf-8") as config:
             config.write("[resources]\nswap_free_low_mb=937\n")
