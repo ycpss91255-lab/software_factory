@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -72,3 +73,18 @@ class SecretReads(unittest.TestCase):
         (self.home / ".ssh").mkdir()
         self.assertEqual(self.check_command("grep -r x .").stdout.strip(), "allow")
         self.assertDenied("grep -r x ~")
+
+    def test_hook_secret_read(self):
+        env = dict(self.env, HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ROLE="builder",
+                   HERDR_TRACKS_WS=str(self.ws), HERDR_TRACKS_WORKTREE=str(self.wt),
+                   HERDR_TRACKS_BOX=str(self.box))
+        for command, expected in (("cat notes", 0), ("cat ~/.ssh/config", 2),
+                                  ("cat ~/.claude/.credentials.json", 2)):
+            with self.subTest(command=command):
+                event = {"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                         "tool_input": {"command": command}, "cwd": str(self.wt)}
+                result = subprocess.run(
+                    [sys.executable, "-I", ROOT / "hooks/policy_guard.py"],
+                    env=env, cwd=self.wt, input=json.dumps(event), text=True, capture_output=True,
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
