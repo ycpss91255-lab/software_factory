@@ -400,6 +400,16 @@ class LeadCommandStartFailureTest(ApprovalCase):
         self.assertIn(("tester", "agy"), calls)
         self.assertNotIn(("tester", "claude"), calls)
 
+    def test_cli_same_command_continues_after_the_switched_role_finished(self):
+        self.start_failure("tester", acceptance="claude")
+        self.failing.add("review-final")
+        rc, out, calls = self.rerun(acceptance="agy")
+        self.assertEqual((rc, calls[-1]), (2, ("review-final", "claude")), out)
+        rc, out, calls = self.rerun(acceptance="agy")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(calls[-1], ("review-final", "claude"))
+        self.assertNotIn(("tester", "claude"), calls)
+
     def test_cli_switches_failed_final_reviewer_with_init_record(self):
         self.start_failure("review-final", final_review="claude")
         rc, out, calls = self.rerun(final_review="agy")
