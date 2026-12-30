@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -5,12 +6,17 @@ import subprocess
 import sys
 
 from init_helpers import WsCase, init
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gates"))
+import commit_lint
+import test_handoff_since
 
 
 NAME = "commit-lint-since"
 
 
 class CommitLintSinceTest(WsCase):
+    handoff_gate = test_handoff_since.HandoffSince.gate
+
     def setUp(self):
         super().setUp()
         init.reset_registry()
@@ -55,6 +61,12 @@ class CommitLintSinceTest(WsCase):
     def read(self):
         return json.loads(self.path.read_text(encoding="utf-8"))
 
+    def snapshot_heads(self):
+        data = self.read()
+        if data["version"] >= 2:
+            self.assertIsInstance(data.pop("since"), str)
+        return data
+
     def test_snapshot_requires_consent_and_contains_only_sorted_unique_remote_heads(self):
         refused = self.cli("--apply", "--yes", agent="1")
         self.assertEqual(refused.returncode, 2)
@@ -66,7 +78,7 @@ class CommitLintSinceTest(WsCase):
         self.assertIn(NAME, plan.stdout)
         result = self.cli("--apply", "--yes")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        data = self.read()
+        data = self.snapshot_heads()
         self.assertIs(type(data["version"]), int)
         self.assertEqual(data, {"version": data["version"], "shas": sorted([self.first, self.second])})
 
@@ -74,14 +86,14 @@ class CommitLintSinceTest(WsCase):
     def test_refresh_only_after_version_upgrade(self):
         self.assertEqual(self.apply()["state"], "done")
         original = self.path.read_bytes()
-        data = self.read()
+        data = self.snapshot_heads()
         latest = self.commit(self.remote, "later")
         self.assertEqual(self.apply()["state"], "done")
         self.assertEqual(self.path.read_bytes(), original)
         old = dict(data, version=data["version"] - 1)
         self.path.write_text(json.dumps(old), encoding="utf-8")
         self.assertEqual(self.apply()["state"], "done")
-        self.assertEqual(self.read(), dict(data, shas=sorted([self.first, self.second, latest])))
+        self.assertEqual(self.snapshot_heads(), dict(data, shas=sorted([self.first, self.second, latest])))
 
 
     def test_invalid_snapshot_conflicts_without_overwrite(self):
@@ -109,7 +121,7 @@ class CommitLintSinceTest(WsCase):
 
     def test_snapshot_records_the_rule_version_accepted_by_the_gate(self):
         self.assertEqual(self.apply()["state"], "done")
-        self.assertEqual(self.read()["version"], 1)
+        self.assertEqual(self.read()["version"], commit_lint.COMMIT_LINT_SINCE_VERSION)
 
     def test_outdated_snapshot_is_kept_until_the_remote_can_be_read(self):
         outdated = json.dumps({"version": 0, "shas": [self.first]})
@@ -123,3 +135,14 @@ class CommitLintSinceTest(WsCase):
         self.assertEqual(row["state"], "missing")
         self.assertIn(absent, row["detail"])
         self.assertEqual(self.path.read_text(encoding="utf-8"), outdated)
+
+    def test_handoff_written_before_the_recorded_upgrade_passes_the_gate(self):
+        written = (datetime.now(timezone.utc) - timedelta(seconds=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.path.write_text(json.dumps({"version": 1, "shas": [self.first]}), encoding="utf-8")
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(self.ws)
+        self.assertEqual(self.handoff_gate(written)["status"], "fail")
+        self.assertEqual(self.apply()["state"], "done")
+        result = self.handoff_gate(written)
+        self.assertEqual(result["status"], "pass", result["detail"])
+        self.assertEqual(self.handoff_gate("2999-01-01T00:00:00Z")["status"], "fail")
