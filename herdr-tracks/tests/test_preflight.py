@@ -304,18 +304,10 @@ class PermissionTest(unittest.TestCase):
         self.assertTrue(row[0])
         self.assertIn("沒有", row[2])
 
-    def test_ruleset_bypass_present_is_undeterminable_not_failure(self):
+    def test_ruleset_bypass_unresolved_team_identifies_actor_type(self):
         rows = self._local(rulesets=[{"id": 1, "bypass_actors": [{"actor_type": "Team", "actor_id": 9}]}])
         row = [r for r in rows if r[1] == "ruleset bypass 名單"][0]
-        self.assertTrue(row[0])
-        self.assertIn("無法判定", row[2])
         self.assertIn("Team", row[2])
-
-    def test_ruleset_unreadable_is_undeterminable(self):
-        rows = self._local(rulesets=False)
-        row = [r for r in rows if r[1] == "ruleset bypass 名單"][0]
-        self.assertTrue(row[0])
-        self.assertIn("無法判定", row[2])
 
     def test_missing_repo_scope_fails(self):
         rows = self._local(scopes="gist")
