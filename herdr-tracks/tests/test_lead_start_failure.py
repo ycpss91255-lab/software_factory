@@ -328,6 +328,13 @@ class LeadCommandStartFailureTest(ApprovalCase):
         self.assertNotIn(("review-final", "claude"), calls)
         self.assertLessEqual(set(calls) - {("review-final", "agy")}, set(self.calls[:-len(calls)]))
 
+    def test_cli_suggests_only_vendors_that_keep_final_review_independent(self):
+        for role, usable, conflicting in (("builder", "agy", "claude"), ("review-final", "agy", "codex")):
+            with self.subTest(role=role):
+                detail = self.start_failure(role)["detail"]
+                self.assertIn(usable, detail)
+                self.assertNotIn(conflicting, detail)
+
     def test_cli_switches_failed_reviewer_with_init_record(self):
         tmp = self.scenario({})
         ws = Path(tmp, "p_ws")
