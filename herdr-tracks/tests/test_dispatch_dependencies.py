@@ -55,6 +55,26 @@ class SingleDispatchTest(Env):
         self.gh = FakeGh({2: issue(2, body="Blocked by #781"), 781: prior})
         self.assertRegex(self.blocked_output(), r"確認|(?i:confirm)")
 
+    def test_merged_dependency_allows_dispatch_without_reason(self):
+        pulls = {"nodes": [
+            {"number": 782, "state": "CLOSED", "merged": False, "mergedAt": None},
+            {"number": 784, "state": "MERGED", "merged": True, "mergedAt": "2026-12-30T00:00:00Z"}]}
+        target = issue(2, body="Blocked by #781", blocked_by=[(781, "CLOSED")])
+        target["blockedBy"]["nodes"][0]["closedByPullRequestsReferences"] = pulls
+        self.gh = FakeGh({2: target, 781: {**issue(781, state="CLOSED"), "closedByPullRequestsReferences": pulls}})
+        rc, output = self.dispatch_one()
+        self.assertEqual(rc, 0, output)
+        self.assertEqual(self.launched, [2])
+
+    def test_blank_reason_does_not_allow_dispatch(self):
+        self.gh = FakeGh({2: issue(2, body="Blocked by #781"), 781: issue(781)})
+        try:
+            rc, output = self.dispatch_one("--reason", "  ")
+        except SystemExit as exc:
+            rc, output = exc.code, ""
+        self.assertNotEqual(rc, 0, output)
+        self.assertEqual(self.launched, [], output)
+
     def test_unreadable_dependency_prevents_launch(self):
         self.gh = FakeGh({2: issue(2, body="Blocked by #781")}, fail=[781])
         self.blocked_output()
