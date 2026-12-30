@@ -280,7 +280,7 @@ class MainEndToEndTest(unittest.TestCase):
                 mock.patch.object(lead_run.Runner, "bind", lambda self, io_: None), \
                 mock.patch.object(lead_run.lead, "run_issue_safe", fake_run), \
                 redirect_stdout(out), redirect_stderr(io.StringIO()):
-            complete_marker(tmp + "/p_ws")
+            complete_marker(tmp + "/p_ws", lint_since=None)
             rc = lead_run.main(["--config", p, "--issue", "7", "--slug", "demo", "--ws", tmp + "/p_ws", "--cwd", tmp,
                                 "--no-behavior"], run=lambda *a, **k: (0, "main", ""))
         return rc, out.getvalue().splitlines(), fio

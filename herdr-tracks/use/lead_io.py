@@ -1,3 +1,4 @@
+import contextlib
 import fcntl
 import hashlib
 from pathlib import Path
@@ -556,6 +557,8 @@ class LeadIO:
     def _record(self, action, n, body, head=None, issue=None, author=None, key=None):
         item = dict(action=action, target=n, issue=issue or n, body=body, head=head,
                     author=author, key=key or uuid.uuid4().hex)
+        if issue is not None:
+            item["worker"] = True
         if not self.box:
             return self._deliver(item, False)
         if action == "issue" and getattr(self, "decision_authors", None):
@@ -677,12 +680,21 @@ class LeadIO:
             if any(marker in c for c in existing):
                 return ""
         if self.box:
-            if body.startswith("結論："):
-                prose, fence, block = body.rpartition("```json")
-                body = (prose + marker + "\n\n" + fence + block if fence
-                        else body.rstrip() + "\n\n" + marker + "\n")
-            else:
+            first = re.search(r"\S[^\r\n]*", body)
+            if not first or not first.group().startswith("結論："):
                 body = marker + "\n" + body
+            elif re.search(r"^[ \t]*```json[ \t]*\r?$", body, re.M):
+                end = first.end()
+                body = body[:end] + "\n\n" + marker + "\n\n" + body[end:].lstrip("\r\n")
+            else:
+                body = body.rstrip() + "\n\n" + marker + "\n"
+        if row.get("worker") or row.get("author") or kind == "review":
+            workspace = Path(self.box).resolve().parent if self.box else Path.cwd()
+            repo = Path(target.path(workspace))
+            with contextlib.chdir(repo) if (repo / ".git").exists() else contextlib.nullcontext():
+                errors = body_lint.check_comment(body, "review" if kind == "review" else "handoff")
+            if errors:
+                raise ValueError("；".join(errors))
         if kind == "review":
             if self._pr_view(n).get("headRefOid") != row["head"]:
                 raise StaleVerificationError(f"PR #{n} 審查對象已變更")

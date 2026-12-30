@@ -15,7 +15,6 @@ __doc__ = """issue lead 的命令列入口（#164）：把 lead.run_issue 需要
         7 沙箱預檢擋下（#280；stdout JSON 的 report 為上報行）。
 """
 import argparse
-import errno
 import functools
 import hashlib
 import json
@@ -67,6 +66,7 @@ import pr_gates  # noqa: E402
 import full_suite  # noqa: E402
 import roles  # noqa: E402
 import round_restart  # noqa: E402
+import final_queue  # noqa: E402
 import sandbox  # noqa: E402
 import seams  # noqa: E402
 import use_check  # noqa: E402
@@ -657,6 +657,22 @@ def _default_sh(argv, timeout=300, *, cwd=None):
 
 
 _ANY_PR = object()
+
+
+def supplemented_issue(body, records, trusted):
+    extra = [str(r.get("body") or "") for r in records if isinstance(r, dict) and r.get("author") in trusted]
+    supplements = [c for c in extra if (handoff.parse(c) or {}).get("phase") != "report"]
+    return body_lint.with_supplements(body, supplements) if supplements else body
+
+
+def issue_problems(body, fix, research, bug, lint):
+    problems = [] if research else [f"Test seams：{error}" for error in seams.parse_seams(body)[1]]
+    if lint:
+        labels = ["research"] if research else []
+        if bug:
+            labels.append("bug")
+        problems.extend(body_lint.check_issue_submission(body, "bug" if fix else "feature", labels))
+    return problems
 
 
 class Runner:
@@ -1256,10 +1272,7 @@ class Runner:
         except Exception:  # noqa: BLE001
             records = []
         body = self.io.issue_body(issue)
-        trusted = self.trusted_authors()
-        extra = [str(r.get("body") or "") for r in records if isinstance(r, dict) and r.get("author") in trusted]
-        supplements = [c for c in extra if (handoff.parse(c) or {}).get("phase") != "report"]
-        return body_lint.with_supplements(body, supplements) if supplements else body
+        return supplemented_issue(body, records, self.trusted_authors())
 
     def _seam_text(self):
         sm, errs = seams.parse_seams(self.issue_text(self.n))
@@ -2422,17 +2435,12 @@ class Runner:
         return self._step(name, kind, self.acct["researcher"], "research", task, RESEARCH_SCHEMA)
 
     def _complete_sections(self, issue, text, research):
-        kind = "bug" if self.branch.startswith("fix/") else "feature"
-        labels = ["research"] if research else []
+        lint = self.lint_applies()
         has_label = getattr(self.io, "has_label", None)
-        if self.lint_applies() and has_label and has_label(issue, "bug"):
-            labels.append("bug")
+        bug = lint and has_label and has_label(issue, "bug")
 
         def errors(body):
-            problems = [] if research else [f"Test seams：{error}" for error in seams.parse_seams(body)[1]]
-            if self.lint_applies():
-                problems = problems + body_lint.check_issue_submission(body, kind, labels)
-            return problems
+            return issue_problems(body, self.branch.startswith("fix/"), research, bug, lint)
 
         problems = errors(text)
         if not problems:
@@ -2524,7 +2532,11 @@ class Runner:
                     self._enter_final((result.get("binding") or {}).get("head_sha"))
                 return result
             except lead_io.StaleBaseError as stale:
-                self.io.update_branch(stale, self.ctx["head"])
+                synced = self.io.update_branch(stale, self.ctx["head"])
+                if "final_lock" in self.ctx:
+                    arrival = round_restart.read_state(self.box, self.n)["final_arrival"]
+                    round_restart.update_state(self.box, self.n, final_arrival=dict(arrival, head=synced),
+                                               active_final=dict(key=arrival["key"], pr=arrival["pr"], head=synced))
 
     def _clear_head_waits(self, new_head):
         old_head = self.ctx.get("seen_head") or self.ctx.get("head")
@@ -3100,6 +3112,7 @@ class Runner:
         lock = self.ctx.pop("final_lock", None)
         if lock:
             lock.close()
+            round_restart.update_state(self.box, self.n, remove=("active_final",))
 
     @staticmethod
     def _serve_final(lock, pr):
@@ -3116,42 +3129,23 @@ class Runner:
                 except OSError:
                     continue
 
-    def _acquire_final(self):
+    def _acquire_final(self, head=None):
         if "final_lock" in self.ctx:
             return
         key = hashlib.sha256(f"{self.repo.lower()}:{self.base}".encode()).hexdigest()
-        address = b"\0herdr-final-" + key.encode()
         lock = socket.socket(socket.AF_UNIX)
-        self.ctx["final_lock"] = lock
-        waiting = None
         try:
-            while True:
-                try:
-                    lock.bind(address)
-                    break
-                except OSError as exc:
-                    if exc.errno != errno.EADDRINUSE:
-                        raise
-                with socket.socket(socket.AF_UNIX) as client:
-                    client.settimeout(1)
-                    try:
-                        client.connect(address)
-                        owner = client.recv(32)
-                    except OSError:
-                        owner = b""
-                if owner.isdigit() and owner != waiting:
-                    waiting = owner
-                    round_restart.update_state(self.box, self.n, waiting_for_pr=int(owner), waiting_pid=os.getpid())
-                time.sleep(0.2)
-            lock.listen()
+            final_queue.acquire(lock, key, self.box, self.n, self.ctx["pr"], head)
             lock.settimeout(0.2)
             threading.Thread(target=self._serve_final, args=(lock, self.ctx["pr"]), daemon=True).start()
-        finally:
-            round_restart.update_state(self.box, self.n, waiting_for_pr=None, waiting_pid=None)
+        except BaseException:
+            lock.close()
+            raise
+        self.ctx["final_lock"] = lock
 
     def _enter_final(self, head):
         if head and hasattr(self.io, "require_current_base"):
-            self._acquire_final()
+            self._acquire_final(head)
             self.io.require_current_base(self.ctx["pr"], self.base, head, retry_transient=True)
 
     def _final_review(self, step, rnd, results, o, head):
@@ -3851,6 +3845,8 @@ class Runner:
         vr = self.ctx.pop("verdict_round", None)
         gk = self.ctx.pop("gate_key", None)
         state = round_restart.read_state(self.box, self.n)
+        if "final_arrival" in state or "final_ticket" in state:
+            state = round_restart.update_state(self.box, self.n, remove=("final_arrival", "final_ticket"))
         rec = round_restart.round_record(state, vr) if vr else {}
         if gk:
             counted = state.get("handoff_failures") if isinstance(state.get("handoff_failures"), list) else []

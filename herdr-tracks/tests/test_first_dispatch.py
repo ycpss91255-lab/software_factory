@@ -33,7 +33,7 @@ class FirstDispatch(unittest.TestCase):
     def setUp(self):
         self.ws = Path(_paths.tmpdir())
         self.home = _paths.tmpdir()
-        complete_marker(str(self.ws), home=self.home)
+        complete_marker(str(self.ws), home=self.home, lint_since=7)
         config = self.ws / "c.toml"
         config.write_text(CFG + '\n[coordinator]\nname="coord-main"\n', encoding="utf-8")
         self.args = ["--config", str(config), "--issue", "7", "--slug", "demo",
