@@ -51,6 +51,13 @@ class RepeatedQuotaScreens(ScriptedScreens):
         return super().drive(argv)
 
 
+class LateQuotaScreens(RepeatedQuotaScreens):
+    def drive(self, argv):
+        if argv[argv.index("--name") + 1].endswith("-builder"):
+            self.waited += 5
+        return super().drive(argv)
+
+
 class LeadQuotaBuilderTest(ScriptedCase):
     def test_stale_reset_screen_escalates_then_same_box_resumes_builder(self):
         self.screen = RepeatedQuotaScreens()
@@ -73,6 +80,40 @@ class LeadQuotaBuilderTest(ScriptedCase):
             self.assertIn(rc, (2, 3), result)
             self.assertIn("needs-coordinator", self.screen.labels)
             self.assertEqual([a[0] for a in self.screen.attempts], [0, 120])
+            self.assertEqual(self.screen.agent.sent, [])
+            self.assertEqual(self.screen.keys, [])
+            self.screen.issue_labels.clear()
+            self.screen.agent.screen = box_screen()
+            self.screen.agent.on_prompt = finish
+            rc, result = self.cli(tmp)
+            self.assertEqual(rc, 0, result)
+            self.assertEqual(len(self.screen.attempts), 3)
+            self.assertEqual(self.screen.attempts[2][1:], self.screen.attempts[0][1:])
+            self.assertEqual(self.screen.agent.sent, ["prompt"])
+            self.assertTrue(self.screen.built)
+
+    def test_screen_read_seconds_after_reset_does_not_block_rerun(self):
+        self.screen = LateQuotaScreens()
+        tmp = _paths.tmpdir()
+        start = datetime(2026, 1, 15, 3, 20).timestamp()
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls.fromtimestamp(time.time(), tz)
+
+        def finish(message):
+            Path(sent_result_path(message)).write_text("{}")
+            return "{}"
+
+        config = harness.BASE_CFG.replace('coding="codex"', 'coding="agy"')
+        with patch.object(harness, "BASE_CFG", config), patch("herdr_drive.datetime", Clock), \
+                patch("time.time", lambda: start + self.screen.waited):
+            rc, result = self.cli(tmp)
+            self.assertIn(rc, (2, 3), result)
+            self.assertIn("needs-coordinator", self.screen.labels)
+            self.assertEqual(len(self.screen.attempts), 2)
+            self.assertGreater(self.screen.waited, 120)
             self.assertEqual(self.screen.agent.sent, [])
             self.assertEqual(self.screen.keys, [])
             self.screen.issue_labels.clear()
