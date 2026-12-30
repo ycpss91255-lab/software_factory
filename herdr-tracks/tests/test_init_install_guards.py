@@ -18,3 +18,15 @@ class InstallGuards(WsCase):
                 item.apply = lambda ctx: path.write_bytes(b"changed")
                 self.apply(item)
                 self.assertEqual(path.read_bytes(), b"{}")
+
+    def test_direct_workspace_write_fails(self):
+        item = FakeItem("direct").item()
+
+        def write(ctx):
+            path = Path(ctx.ws, ".herdr-tracks", "direct.txt")
+            path.parent.mkdir(exist_ok=True)
+            with path.open("w", encoding="utf-8") as stream:
+                stream.write("direct")
+
+        item.apply = write
+        self.assertTrue(self.apply(item)["failed"])
