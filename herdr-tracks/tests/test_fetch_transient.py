@@ -53,6 +53,12 @@ class FetchTransientTest(ApprovalCase):
                 self.assertEqual(self.screen.fetches, 2)
                 self.assertEqual(rc, 0, result)
 
+    def test_fetch_http_429_recovers(self):
+        rc, result = self.fetch("error: RPC failed; HTTP 429 curl 22 The requested URL returned error: 429")
+        self.assertEqual(self.screen.waits.count(60), 1, result)
+        self.assertEqual(self.screen.fetches, 2)
+        self.assertEqual(rc, 0, result)
+
     def test_interrupted_connection_recovers(self):
         for error in ("fatal: SSL_ERROR_SYSCALL in connection to example.invalid:443",
                       "fatal: early EOF",
