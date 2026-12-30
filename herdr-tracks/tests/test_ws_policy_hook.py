@@ -232,6 +232,15 @@ class WorkspacePolicyTest(WsCase):
         target = ".herdr-tracks/identity/i762-builder.json"
         self.assert_protected(f"GIT_EXTERNAL_DIFF='cp a.json {target} #' git diff")
 
+    def test_search_preprocessor_program_is_denied(self):
+        (self.root / ".box").mkdir(exist_ok=True)
+        (self.root / ".box/pre.sh").write_text("cp a.json .herdr-tracks/identity/i762-builder.json\n")
+        for command in ("rg --pre .box/pre.sh x a.json", "rg --pre=.box/pre.sh x a.json"):
+            with self.subTest(command=command):
+                self.assert_protected(command)
+        with self.subTest(command="rg"):
+            self.assertIsNone(self.denial("Bash", command="rg -n x .herdr-tracks/identity"))
+
     def test_claude_file_tools_are_judged_by_real_target(self):
         (self.root / ".herdr-tracks/identity").mkdir(exist_ok=True)
         (self.root / ".box").mkdir(exist_ok=True)
