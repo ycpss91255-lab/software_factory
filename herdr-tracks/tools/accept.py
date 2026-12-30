@@ -21,6 +21,7 @@ import commit_lint  # noqa: E402
 from file_runner import check_execution, configured_command, file_command  # noqa: E402
 from go_runner import configured_go_command, go_red_markers, validate_go_test_args  # noqa: E402
 from path_rules import configured_paths, is_test_path  # noqa: E402
+from replay_config import checked_config, dispatched_config  # noqa: E402
 from pr_gates import CODE_RX, PRIVACY  # noqa: E402
 from red_message import (  # noqa: E402
     bats_failure_names, has_legacy_python_name, python_failure_names, replay_commands, summary_failure_details,
@@ -681,6 +682,7 @@ def main(argv=None, *, run=run_command):
     target.add_argument("--branch", help="本機分支名稱")
     parser.add_argument("--base", help="提交掃描的基底 ref")
     parser.add_argument("--replay", action="store_true", help="逐組重跑紅綠，不檢出、不跑全套")
+    parser.add_argument("--config", help="--replay 使用的設定檔")
     parser.add_argument("--worktree", help="--replay 讀取的 worktree")
     parser.add_argument("--box", help="--replay 建立暫時快照的目錄")
     parser.add_argument("--head", help="--replay 的審查對象（40 位 SHA），分支不等於它就拒絕")
@@ -693,6 +695,9 @@ def main(argv=None, *, run=run_command):
         if args.head is not None and not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", args.head):
             parser.error("--head 須是完整的提交 SHA")
         try:
+            config = checked_config(dispatched_config(args.box, args.worktree), args.config)
+            if config is not None:
+                os.environ["HERDR_TRACKS_CONFIG"] = config
             return replay(args)
         except (ValueError, OSError) as exc:
             print(f"紅綠重跑不通過：{exc}")
