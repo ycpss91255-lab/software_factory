@@ -64,6 +64,12 @@ class FetchTransientTest(ApprovalCase):
                 self.assertEqual(self.screen.fetches, 2)
                 self.assertEqual(rc, 0, result)
 
+    def test_empty_server_reply_recovers(self):
+        rc, result = self.fetch("fatal: unable to access 'https://example.invalid/r/': Empty reply from server")
+        self.assertEqual(self.screen.waits.count(60), 1, result)
+        self.assertEqual(self.screen.fetches, 2)
+        self.assertEqual(rc, 0, result)
+
     def test_server_error_exhausts_budget(self):
         rc, result = self.fetch("fatal: The requested URL returned error: 502", 62)
         self.assertEqual(self.screen.waits, [60] * 61)
