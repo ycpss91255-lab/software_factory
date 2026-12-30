@@ -95,17 +95,33 @@ def screen(name, lines=80):
     return text
 
 
-TRUST_SCREEN = re.compile(r"trust this folder|do you trust|quick safety check|untrusted contents|trusted workspace|"
-                          r"adding\s+a\s+new\s+directory", re.I)
+TRUST_SCREEN = re.compile(
+    r"^Quick safety check: Is this a project you created or one you trust\?\n"
+    r"1\. Yes, I trust this folder(?:\n2\. No, exit)?\Z"
+    r"|^Trust this (?:folder|repository and your home folder)\?\n(?s:.*?)"
+    r"^No, exit\nYes, I trust this (?:folder|repository and my home folder)\nenter to confirm · esc to cancel\Z"
+    r"|^Adding a new\s+directory:\n(?s:.*?)^No, start without it\nYes, add it\nenter to confirm · esc to exit\Z",
+    re.M)
+LOGIN_SCREEN = re.compile(
+    r"^Select login method:\n1\. Claude account with subscription.*\n"
+    r"2\. Anthropic Console account.*\n3\. 3rd-party platform.*\Z"
+    r"|^Select login method:\n1\. Continue with Google\n2\. Use enterprise SSO\n↑/↓ Navigate · enter Select\Z"
+    r"|^Choose how you want to use Codex\.\n1\. Sign in with ChatGPT\nUsage included with .*\n"
+    r"2\. Sign in with Device Code\nSign in from another device .*\n"
+    r"3\. Sign in another way\nUse an API key .*\nPress enter to continue\Z", re.M)
+OUTSIDE_SCREEN = re.compile(
+    r"^Allow this read outside the working directories\?\n1\. Yes, allow reading from this directory \(always\)\n"
+    r"(?:2\. No, and don't ask again\n3\. No, ask again next time\n)?"
+    r"4\. Yes, but ask again next time(?:\n─{20,})?\Z", re.M)
 BLOCK_RULES = [
     ("trust_folder",
      TRUST_SCREEN,
      "資料夾尚未被該 CLI 信任：下層 pane 需要人介入屬規則或工具缺陷，以 needs-coordinator 上報，由 coordinator 修正信任設定（trust.py、[trust] auto_worktrees）；不請使用者在下層 pane 確認，driver 不會代按（#380）"),
     ("outside_cwd",
-     re.compile(r"outside (of )?(the |your )?(working|current) director|outside the cwd|read.{0,40}outside", re.I),
+     OUTSIDE_SCREEN,
      "agent 想讀取工作目錄之外的檔案：把檔案放到 agent 的 cwd 底下（例如 --remote-box）；仍需要就以 needs-coordinator 上報，不請使用者在下層 pane 批准（#380）"),
     ("login_required",
-     re.compile(r"sign in|log ?in|authenticate|not logged in|oauth|api key", re.I),
+     LOGIN_SCREEN,
      "該 CLI 尚未登入或授權：以 needs-coordinator 上報，由 coordinator 安排在該機器完成登入後重跑；不請使用者操作下層 pane（#380）"),
 ]
 INPUT_HINT = "agent 輸入框有清不掉的文字（#356），沒有交派：以相同參數重跑；仍清不掉就以 needs-coordinator 上報，不請使用者操作下層 pane（#380）"
@@ -154,14 +170,14 @@ def classify_block(text, ws=None):
         return {"reason": "codex_hook_review",
                 "hint": f"needs-coordinator：請使用者在終端機執行 {command}，選 Trust all and continue 後重跑派工"}
     text = strip_input_box(text)
+    lines = (" ".join(line.split()) for line in text.splitlines())
+    frame = "\n".join(re.sub(r"^[❯›>] ", "", line) for line in lines if line)
+    for reason, rx, hint in BLOCK_RULES:
+        if rx.search(frame):
+            return {"reason": reason, "hint": hint}
     p = parse_prompt(text)
     if p and p["type"] in ("command", "edit", "terminal_input"):
         return {"reason": "approval_prompt", "hint": APPROVAL_HINT}
-    if p and p["type"] == "read_outside":
-        return {"reason": "outside_cwd", "hint": dict((r, h) for r, _, h in BLOCK_RULES)["outside_cwd"]}
-    for reason, rx, hint in BLOCK_RULES:
-        if text and rx.search(text):
-            return {"reason": reason, "hint": hint}
     return {"reason": "unknown",
             "hint": "無法歸類：請讀 screen 欄位或 herdr pane read 判斷被什麼擋住；處理後以相同參數重跑"}
 
@@ -308,10 +324,10 @@ RETRY_POLLS = 10
 RETRY_INTERVAL_S = 0.5
 
 
-def _input_spans(lines):
+def _input_spans(lines, prompt=_INPUT):
     spans, i = [], 0
     while i < len(lines):
-        if (_RULE.match(lines[i]) or _NAMED_TOP.match(lines[i])) and i + 1 < len(lines) and _INPUT.match(lines[i + 1]):
+        if (_RULE.match(lines[i]) or _NAMED_TOP.match(lines[i])) and i + 1 < len(lines) and prompt.match(lines[i + 1]):
             end = next((k for k in range(i + 2, min(len(lines), i + 2 + INPUT_MAX_LINES)) if _RULE.match(lines[k])), None)
             if end is not None:
                 spans.append((i, end))
@@ -319,6 +335,15 @@ def _input_spans(lines):
                 continue
         i += 1
     return spans
+
+
+def working_screen(text):
+    lines = text.rstrip().splitlines()
+    spans = _input_spans(lines, re.compile(r"^\s*[❯›>]"))
+    if spans and spans[-1][1] >= len(lines) - 3:
+        lines = lines[:spans[-1][0]]
+    last = next((line.strip() for line in reversed(lines) if line.strip()), "")
+    return re.fullmatch(r"• Working \([^)]*esc to interrupt\)|[✽✻✶✢✳✺*] \w+… \([^)]*\)", last)
 
 
 def input_box(text):
@@ -350,11 +375,12 @@ def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_
         n = 0
         while True:
             scr = read() or ""
-            if parse_prompt(strip_input_box(scr)):
+            reason = classify_block(scr)["reason"]
+            if reason in ("login_required", "trust_folder", "codex_hook_review"):
+                return {"waiting": reason}
+            if reason in ("approval_prompt", "outside_cwd"):
                 return {"waiting": "approval_prompt"}
             box = input_box(scr)
-            if box is None and TRUST_SCREEN.search(scr):
-                return {"waiting": "trust_folder"}
             if not box:
                 break
             if n >= CLEAR_MAX:
@@ -1128,7 +1154,8 @@ def run():
 
     if a.kind == "codex":
         check_hook_review(screen(a.name))
-    if state.get("hash") != h or (started is True and data is None):
+    resumed = state.get("hash") == h and not (started is True and data is None)
+    if not resumed:
         if state.get("hash") and agent_status(a.name) == "blocked":
             issue = issue_from_tab(a.tab)
             reject_superseded_prompt(a.name, _opt(a, "audit_role"),
@@ -1139,11 +1166,29 @@ def run():
         state = {"hash": h, "phase": "submitted", "fixes": 0}
         json.dump(state, open(state_path, "w"))
         submit(unsent=lambda: restore_state(state_path, prior))
-    elif agent_status(a.name) == "blocked":
-        scr = redact(screen(a.name))
-        emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": scr}, 3)
+
+    def check_block():
+        previous = None
+        while True:
+            scr = screen(a.name)
+            block = classify_block(scr, a.ws or a.cwd)
+            if block["reason"] != "unknown":
+                break
+            if working_screen(scr):
+                return
+            if previous == scr:
+                break
+            previous = scr
+            if time.time() >= deadline:
+                return
+            time.sleep(RETRY_INTERVAL_S)
+            if agent_status(a.name) != "blocked":
+                return
+        emit({"status": "blocked", **block, "screen": redact(scr)}, 3)
 
     deadline = time.time() + min(a.timeout_s, a.poll_s)
+    if resumed and agent_status(a.name) == "blocked":
+        check_block()
     while time.time() < deadline:
         time.sleep(2)
         left_ms = max(5000, int((deadline - time.time()) * 1000))
@@ -1152,8 +1197,8 @@ def run():
             break
         status = (st.get("result") or {}).get("agent", {}).get("agent_status") or agent_status(a.name)
         if status == "blocked":
-            scr = redact(screen(a.name))
-            emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": scr}, 3)
+            check_block()
+            continue
         if status in ("idle", "done"):
             data, err = check_result(submitting_retry=True)
             if data is not None:
