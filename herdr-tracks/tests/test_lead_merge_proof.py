@@ -464,6 +464,21 @@ class LeadMergeProofTest(unittest.TestCase):
         self.assertEqual(names(self.drive)[1], "i7-codex-builder")
         self.assertEqual(names(self.drive).count("i7-codex-builder"), 1)
 
+    def test_resume_hands_restored_red_to_builder(self):
+        self.interrupt_push(restore=True)
+
+        def receive(argv):
+            self.drive(argv)
+            raise lead_run.Waiting("收到續派任務")
+
+        self.dispatch = receive
+        try:
+            result = self.push_runner().verify(7)
+        except lead_run.Waiting:
+            result = None
+        self.assertEqual(names(self.drive)[1:], ["i7-codex-builder"], result)
+        self.assertIn(self.pending, self.drive.tasks["i7-codex-builder"][-1])
+
     def test_confirmation_is_pushed_to_the_pr_before_review(self):
         self.check_push()
 
