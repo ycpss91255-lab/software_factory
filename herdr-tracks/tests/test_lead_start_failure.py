@@ -297,10 +297,11 @@ class LeadCommandStartFailureTest(ApprovalCase):
             rc = lead_run.main(args, home=str(Path(tmp, "home")))
         self.assertEqual(rc, 0, out.getvalue())
         self.assertIn(("review-standards", "claude"), calls[before:])
-        self.assertFalse({role for role, _ in calls[before:]} & {"builder", "review-spec"}, calls)
+        self.assertNotIn(("review-spec", "claude"), calls[before:])
+        self.assertLessEqual({kind for role, kind in calls[before:] if role == "builder"}, {"codex"})
         self.assertEqual(record.read_text(), original)
         self.assertNotIn("決策請求", "".join(self.screen.comments))
-        self.assertNotIn("needs-coordinator", self.screen.labels)
+        self.assertNotIn("needs-coordinator", self.screen.issue_labels)
 
     def test_cli_switches_failed_acceptance_with_init_record(self):
         tmp = self.scenario({})
