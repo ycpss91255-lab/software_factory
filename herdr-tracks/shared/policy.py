@@ -17,6 +17,7 @@ ctx：{"worktree", "box", "ws", "skill", "config_dir"}，缺的鍵對應的路�
         結束碼 0＝allow、2＝deny、3＝uncovered；理由寫到 stderr。
 """
 import argparse
+import getopt
 import glob
 import os
 import re
@@ -896,6 +897,37 @@ def _go_test_decision(role, names, body, cwd, worktree):
 _READERS = frozenset("ls cat head tail wc grep rg diff sort uniq stat file tree sed date".split())
 
 
+def _search_targets(cmd, args):
+    short = "abcFHiIlnNoPqsUvwxyzA:B:C:e:f:m:"
+    long = ("after-context= before-context= context= max-count= regexp= file= "
+            "ignore-case fixed-strings line-number word-regexp line-regexp invert-match "
+            "files-with-matches only-matching count quiet with-filename no-filename").split()
+    if cmd == "grep":
+        short += "EGhLrRZd:D:"
+        long += ("extended-regexp basic-regexp perl-regexp recursive dereference-recursive "
+                 "directories= include= exclude= exclude-dir= exclude-from= files-without-match").split()
+    else:
+        short += "LSug:t:T:d:r:M:"
+        long += ("hidden files no-ignore no-heading heading smart-case follow pcre2 "
+                 "glob= iglob= type= type-not= max-depth= ignore-file= replace= color=").split()
+    options, paths = getopt.gnu_getopt(args, short, long)
+    recursive = cmd == "rg"
+    pattern = True
+    inputs = []
+    for option, value in options:
+        if option in ("-f", "--file", "--exclude-from", "--ignore-file"):
+            inputs.append(value)
+        if option in ("-e", "--regexp", "-f", "--file", "--files"):
+            pattern = False
+        if option in ("--recursive", "--dereference-recursive", "-R") or (cmd == "grep" and option == "-r"):
+            recursive = True
+        if option in ("-d", "--directories") and value == "recurse":
+            recursive = True
+    if pattern:
+        paths = paths[1:]
+    return inputs, paths or (["."] if recursive else []), recursive
+
+
 def _read_guard(pol, body, ctx, cwd):
     prefix = re.match(r"^(\w+)\b", body)
     if "<" not in body and (not prefix or prefix[1] not in _READERS):
@@ -917,8 +949,14 @@ def _read_guard(pol, body, ctx, cwd):
     cmd = args.pop(0) if args else ""
     recursive = cmd in ("rg", "tree")
     paths = []
-    if cmd in _READERS:
-        pattern = cmd in ("grep", "rg", "sed")
+    if cmd in ("grep", "rg"):
+        try:
+            files, paths, recursive = _search_targets(cmd, args)
+        except getopt.GetoptError:
+            return "deny", "無法解析搜尋選項與讀取目標"
+        inputs.extend(files)
+    elif cmd in _READERS:
+        pattern = cmd == "sed"
         options = True
         operands = iter(args)
         for arg in operands:
@@ -926,21 +964,11 @@ def _read_guard(pol, body, ctx, cwd):
                 options = False
                 continue
             if options and arg.startswith("-") and arg != "-":
-                if cmd in ("grep", "rg") and re.fullmatch(r"-[ABCm]\d*|--(?:after-context|before-context|context|max-count)", arg):
-                    if not arg[-1].isdigit() and not next(operands, "").isdigit():
-                        return "deny", "無法判定搜尋選項的數值"
-                    continue
-                if cmd in ("grep", "rg", "sed") and arg in ("-e", "--regexp", "--expression", "-f", "--file"):
+                if cmd == "sed" and arg in ("-e", "--expression", "-f", "--file"):
                     pattern = False
                     value = next(operands, "")
                     if arg in ("-f", "--file"):
                         inputs.append(value)
-                    continue
-                if cmd == "rg" and arg in ("-g", "--glob", "-t", "--type", "-T", "--type-not"):
-                    next(operands, None)
-                    continue
-                if cmd == "grep" and arg in ("-d", "--directories"):
-                    recursive |= next(operands, "") == "recurse"
                     continue
                 if arg in ("--recursive", "--dereference-recursive", "--directories=recurse", "-drecurse") or re.match(r"^-[^-]*[rR]", arg):
                     recursive = True
