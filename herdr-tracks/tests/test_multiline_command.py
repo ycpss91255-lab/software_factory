@@ -69,6 +69,24 @@ class MultilineCommandTest(unittest.TestCase):
     def test_claude_second_command(self):
         self.check_command("git status", "sudo ls", kind="claude")
 
+    def test_two_read_only_commands_with_confirmed_break(self):
+        raw = "git status\ngit status"
+        with self.subTest(source="prompt"), tempfile.TemporaryDirectory() as cwd:
+            prompt = CODEX.format(raw.replace("\n", "\n  "))
+            screen = WidthHerdr(prompt, prompt)
+            result = approvals.handle(policy.load(), "builder", "codex", AGENT, dict(CTX, worktree=cwd),
+                                      cwd, screen, os.path.join(cwd, "audit"))
+            keys = [call[-1] for call in screen.keys()]
+            self.assertEqual((result["action"], keys), ("approved", ["y"]))
+        with self.subTest(source="hook"), tempfile.TemporaryDirectory() as cwd:
+            env = {"HERDR_TRACKS_AGENT": "1", "HERDR_TRACKS_ROLE": "builder", "HERDR_TRACKS_WORKTREE": cwd}
+            event = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": cwd,
+                     "tool_input": {"command": raw}}
+            with patch.dict(os.environ, env), patch.object(sys, "stdin", io.StringIO(json.dumps(event))):
+                with patch.object(sys, "stdout", io.StringIO()) as out, patch.object(sys, "stderr", io.StringIO()) as err:
+                    self.assertEqual(policy_guard.main(), 0, err.getvalue())
+            self.assertEqual(json.loads(out.getvalue())["hookSpecificOutput"]["permissionDecision"], "allow")
+
     def test_two_read_only_commands_with_unverifiable_break(self):
         prompt = CODEX.format("git status\n  git status")
         screen = WidthHerdr(prompt, prompt, zoomed=True)
