@@ -85,6 +85,27 @@ class WriterConflictTest(Repo):
         self.git(self.wt, "merge", "--no-ff", "--no-commit", "origin/agent")
         self.assert_not_committed()
 
+    def test_untouched_clean_replacement_is_still_handed_to_the_writer_on_rerun(self):
+        self.common += "    assert 4 == 4\n"
+        self.start(RED_MSG, self.common.replace("1 == 1", "5 == 5"))
+        self.assert_builder_stopped(self.path, self.before)
+        self.assert_builder_stopped(self.path, self.before)
+
+    def test_untouched_clean_replacement_and_text_conflict_are_still_handed_over_on_rerun(self):
+        other = "tests/test_other.py"
+        common = "def test_other():\n    assert 6 == 6\n    assert 7 == 7\n"
+        self.put(self.src, other, common)
+        self.start(RED_MSG, self.common + self.theirs)
+        self.put(self.wt, other, common + "\ndef test_other_feature():\n    assert 8 == 8\n")
+        self.commit(self.wt, RED_MSG)
+        self.advance_base(other, common.replace("6 == 6", "9 == 9"))
+        self.before = self.head()
+        for attempt in ("first", "rerun"):
+            with self.subTest(attempt=attempt):
+                self.assertEqual(self.expect(3, "red_conflict")["files"], [other, self.path])
+                self.assertTrue(self.merging())
+                self.assertEqual(self.head(), self.before)
+
     def test_clean_replacement_and_text_conflict_are_confirmed_together(self):
         other = "tests/test_other.py"
         common = "def test_other():\n    assert 6 == 6\n    assert 7 == 7\n"
