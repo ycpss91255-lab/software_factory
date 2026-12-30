@@ -97,6 +97,15 @@ class WatchSuiteTest(unittest.TestCase):
         self.assertNotIn("疑似卡住", waiting)
         self.assertIn("等待完整測試", waiting)
 
+    def test_suite_over_timeout_notifies_with_default_limits(self):
+        self.argv = [arg for arg in self.argv
+                     if arg not in ("--stuck-after", "review=420", "lead=420")]
+        proc = self.start_suite()
+        self.watch(0)
+        self.assertNotIn("疑似卡住", self.watch(1790))
+        self.assertIn("#7 疑似卡住", self.watch(1805))
+        self.assertIsNone(proc.poll())
+
     def test_other_pr_cannot_hide_stall(self):
         proc = self.start_suite(pr="14")
         self.watch(0)
