@@ -6,6 +6,7 @@ import lead
 import lead_run
 from test_lead_run import finding, make, ok
 from test_lead_run_sync_limit import BehindIO
+from test_round_restart_runner import Setup
 from test_red_by_tester_chain import CHAIN, chain_drive, names, val
 
 CAUSE = "交派後 agent 沒有開始動作"
@@ -84,3 +85,15 @@ class LeadStartFailureTest(unittest.TestCase):
         body = next((b for b in self.io.issue_comments(7) if "決策請求" in b and reason in b), "")
         self.assertIn(reason, body)
         self.assertRegex(body, rf"(?<!\d){attempts}\s*次")
+
+    def test_round_restart_returns_to_lead_and_can_resume(self):
+        team = Setup()
+        team.r.verify(7)
+        team.r.fix(7, "x")
+        team.fh.fail.add("pane close")
+        stopped = team.r.verify(7)
+        self.assertIn("舊 agent 關不掉", stopped["blocker"])
+        self.assertNotEqual(stopped.get("reason"), "coordinator_decision")
+        self.assertRegex(json.dumps(stopped, ensure_ascii=False), "spec|standards|tester")
+        team.fh.fail.clear()
+        self.assertEqual(team.r.verify(7)["review"], "pass")
