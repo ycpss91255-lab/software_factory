@@ -58,3 +58,13 @@ class StatusLineTest(WsCase):
         self.assertEqual(self.status()["state"], "done")
         self.assertEqual(init.exit_code(self.apply()), 0)
         self.assertEqual(self.local.stat().st_mtime_ns, before)
+
+    def test_no_interval_needs_no_workspace_settings(self):
+        for settings in ({}, {"statusLine": self.command}):
+            with self.subTest(settings=settings):
+                before = json.dumps(settings).encode()
+                self.personal.write_bytes(before)
+                self.assertEqual(self.status()["state"], "done")
+                self.assertEqual(init.exit_code(self.apply()), 0)
+                self.assertFalse(self.local.exists())
+                self.assertEqual(self.personal.read_bytes(), before)
