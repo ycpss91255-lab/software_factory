@@ -12,8 +12,6 @@ __doc__ = """核准提示處理（#205）：agent 在 herdr pane 內遇到核准
   - 提示辨識在 approval_prompt.parse_prompt，herdr_drive.classify_block（lead_run 的 blocked 歸類）共用同一個函式
   - 讀取工作目錄外的提示：以 policy.decide_path(read) 判定，同上
   - 信任資料夾提示：永遠不代按，上報給使用者（信任記錄見 #168、#180）
-  - 只會送出三種按鍵：y（codex 單次批准）、4（claude 單次批准，「Yes, but ask again next time」）、esc（拒絕）。
-    永遠允許（codex 的 p、claude 的 1、2）與 Enter 一律不送；其他 tools 的原始碼不得自己送 send-keys
   - 每次判定都追加一行稽核紀錄（JSON Lines，<box>/approvals-<issue>.jsonl）：時間、角色、類型、動作、判定、
     分類（policy／auto／contract／major）與規則 id、指令摘要（經 redact、去除家目錄、截斷）、依據；
     `audit_section()` 把紀錄整理成留言的「## 核准紀錄」段落與自動判定摘要（只寫角色，不寫 agent 名稱，#24）
@@ -44,7 +42,7 @@ from command_approval import classify_command, test_writer_may_edit, test_writer
 import uncovered  # noqa: E402
 
 ALLOWED_KEYS = {"y": "codex 單次批准", "4": "claude 單次批准（Yes, but ask again next time）", "esc": "拒絕"}
-ALLOWED_KEYS["1"] = "agy 單次批准"
+ALLOWED_KEYS["1"] = "agy 或 hook 指令單次批准"
 APPROVE_KEY = {"codex": "y", "claude": "4", "agy": "1"}
 REJECT_KEY = "esc"
 TARGET_MAX = 120
@@ -272,6 +270,16 @@ def _grow_and_read(herdr, pane, kind, grow="up", back="down", unreadable=_collap
                 pass
 
 
+def _notify_hook_rejection(herdr, pane, agent, reason):
+    for _ in range(10):
+        time.sleep(0.1)
+        screen = _read_screen(herdr, pane)
+        if screen.strip() and not parse_prompt(screen) and "Do you want to proceed?" not in screen:
+            herdr_drive.prompt_agent(lambda argv: herdr(*argv), lambda: _read_screen(herdr, pane),
+                                     agent, f"指令已拒絕。{reason}。請改用政策允許的做法繼續。")
+            return
+
+
 def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None, *, expected_screen=None, resolve=False,
            before_send=None):
     pane = _pane_of(herdr, agent, ctx.get("box"), ctx.get("issue"), ctx.get("ws"))
@@ -295,14 +303,14 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None, *, exp
     verdict, why, cls, rule = classify_prompt(pol, role, prompt, rctx, cwd)
     if bool(prompt.get("agy")) != (kind == "agy"):
         verdict, why, cls, rule = "escalate", "提示與 agent 種類不符", "major", "unverifiable"
-    elif kind == "agy" and verdict != "escalate" and _read_screen(herdr, pane) != screen:
+    elif (kind == "agy" or prompt.get("hook_reason")) and verdict != "escalate" and _read_screen(herdr, pane) != screen:
         verdict, why, cls, rule = "escalate", "提示已改變", "major", "unverifiable"
     if expected_screen is not None and ((not resolve and verdict != "approve") or _read_screen(herdr, pane) != screen):
         return {"action": "none", "reason": "未獲准或提示已改變"}
     action = {"approve": "approved", "reject": "rejected", "escalate": "escalate"}[verdict]
     key = None
     if verdict == "approve":
-        key = APPROVE_KEY.get(kind)
+        key = "1" if prompt.get("hook_reason") else APPROVE_KEY.get(kind)
         if prompt["type"] == "edit" and kind != "codex":
             key = None
         if key is None:
@@ -310,6 +318,8 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None, *, exp
             cls, rule = "major", "unverifiable"
     elif verdict == "reject":
         key = REJECT_KEY
+        if prompt.get("hook_reason"):
+            why = f"{prompt['hook_reason']}。{why}"
     if key is not None:
         if before_send is not None:
             before_send(action)
@@ -323,6 +333,8 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None, *, exp
     entry = {"ts": now or _now(), "role": role, "type": audit_type, "action": action, "verdict": verdict_name,
              "class": cls, "rule": rule, "target": _mask(target), "basis": _mask(why)}
     _log(audit_file, entry)
+    if action == "rejected" and prompt.get("hook_reason"):
+        _notify_hook_rejection(herdr, pane, agent, _mask(why, truncate=False))
     result = {"action": action, "type": prompt["type"], "target": entry["target"], "basis": entry["basis"]}
     if prompt.get("agy") and action == "escalate":
         result.update(pane=pane, reason=_mask(prompt["reason"], truncate=False), target=_mask(target, truncate=False))
