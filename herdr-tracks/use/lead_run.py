@@ -3250,6 +3250,8 @@ class Runner:
                 replay = next((c["command"] for c in data["checks"] if c["kind"] == "replay"), None)
                 if replay:
                     saved = data.setdefault("completed_replays", {})
+                    if record["stages"].get("full_suite") == "success":
+                        saved.setdefault(round_restart.FINAL, replay)
                     for axis, agent in record.get("agents", {}).items():
                         if agent.get("pane"):
                             saved.setdefault(axis, replay)
@@ -3261,7 +3263,8 @@ class Runner:
                 and data.get("body") == snap["body"] and data.get("decisions") == self.ctx["review_decisions"]
                 and data.get("issue") == self.issue_text(self.n)):
             self.ctx["completed_replays"] = data.get("completed_replays", {})
-            if record["stages"].get("code_review") == "pass":
+            if (record["stages"].get("code_review") == "pass"
+                    and round_restart.FINAL not in self.ctx["completed_replays"]):
                 self.ctx["resumed_review"] = self._first_stage(record)
         if not failure and snap.get("diff") and not data["checks"][0]["output"].strip():
             raise DriveFailed("缺少 PR 差異")
@@ -3576,7 +3579,7 @@ class Runner:
                 "分支落後填 behind_base，完整測試失敗填 full_suite，任何其他問題或不明原因填 defect。"
                 "程式問題另列，summary 一句話總結；" + self._post_review(pr)
                 + "交接留言內文引用上面的識別（不寫進 JSON 區塊），不要寫 agent 或模型名稱。\n"
-                + suite + "需要親自確認紅綠時，" + self._replay())
+                + suite + "需要親自確認紅綠時，" + self._replay(self.ctx.get("completed_replays", {}).get(round_restart.FINAL)))
         if self.ctx.get("head"):
             task += (f"審查對象：PR head {self.ctx['head']}（patch-id {self.ctx.get('patch_id') or '未知'}）；只審這個 head，"
                      "PR head 已不是它就停止並回報。\n")
