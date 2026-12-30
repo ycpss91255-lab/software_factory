@@ -1,0 +1,69 @@
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class SecretReads(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve()
+        self.ws = self.home / "ws"
+        self.wt = self.ws / "worktree/1043/demo"
+        self.box = self.ws / ".box"
+        self.wt.mkdir(parents=True)
+        self.box.mkdir()
+        self.env = {"HOME": str(self.home), "PATH": os.environ["PATH"]}
+        (self.wt / "notes").touch()
+        (self.box / "report").touch()
+
+    def check_command(self, command, role="builder", extra=()):
+        return subprocess.run(
+            [sys.executable, "-I", ROOT / "shared/policy.py", "check-command", command,
+             "--role", role, "--cwd", self.wt, "--ws", self.ws, "--worktree", self.wt,
+             "--box", self.box, *extra],
+            env=self.env, cwd=self.wt, text=True, capture_output=True,
+        )
+
+    def assertDenied(self, command, role="builder", extra=()):
+        result = self.check_command(command, role, extra)
+        self.assertEqual(result.stdout.strip(), "deny", result.stderr)
+        self.assertEqual(result.returncode, 2)
+        self.assertTrue(result.stderr.strip())
+
+    def test_protected_reads_across_roles(self):
+        for role in ("builder", "lead", "tester", "test_writer", "reviewer", "coordinator",
+                     "researcher", "supervisor", "admin"):
+            with self.subTest(role=role):
+                self.assertEqual(self.check_command("cat notes", role).stdout.strip(), "allow")
+            for command in ("cat ~/.ssh/config", "cat ~/.claude/.credentials.json"):
+                with self.subTest(role=role, command=command):
+                    self.assertDenied(command, role)
+
+    def test_read_operands(self):
+        secret = self.home / ".ssh/config"
+        secret.parent.mkdir()
+        secret.touch()
+        (self.wt / "alias").symlink_to(secret)
+        self.assertEqual(self.check_command(f"cat notes {self.box}/report").stdout.strip(), "allow")
+        for command in ('cat "$HOME/.ssh/config"', f"cat {os.path.relpath(secret, self.wt)}",
+                        "cat notes alias", "head -n 1 ~/.aws/credentials",
+                        "sed -n '1p' ~/.config/gh/hosts.yml", f"cat {secret}"):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+        unknown = self.check_command('cat "$UNKNOWN/file"')
+        self.assertIn(unknown.stdout.strip(), ("deny", "uncovered"))
+
+    def test_policy_defined_secret(self):
+        custom = self.wt / "custom.toml"
+        defaults = (ROOT / "policy.default.toml").read_text()
+        custom.write_text(defaults.replace('~/.ssh', '~/.private'))
+        extra = ("--policy", custom)
+        self.assertEqual(self.check_command("cat notes", extra=extra).stdout.strip(), "allow")
+        self.assertDenied("cat ~/.private/data", extra=extra)
