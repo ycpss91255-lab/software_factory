@@ -364,6 +364,9 @@ class RepoMapTest(unittest.TestCase):
     def test_single_claim_cleanup(self):
         self.assert_no_claim("實作後[^，。；]*自動")
 
+    def test_single_claim_create_issue(self):
+        self.assert_no_claim("^(?!.*admin).*(?:查無紀錄|沒有相關 issue)[^，。；]*(?:新開|另開)")
+
     def test_requires_receiver_docs(self):
         docs = doc_paths(ROOT)
         for name in ("coordinator.md", "lead.md"):
