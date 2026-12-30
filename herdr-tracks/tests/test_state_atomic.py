@@ -90,6 +90,14 @@ class StateAtomicTest(unittest.TestCase):
         self.interrupt(box, lambda *args, **kwargs: {}, KeyboardInterrupt)
         self.assertEqual(json.loads(state.read_bytes()), submitted)
 
+    def test_interrupted_fix_count_keeps_submitted_state(self):
+        box = Path(_paths.tmpdir())
+        state = box / "i840-claude-tester.state.json"
+        submitted = {"hash": TASK_HASH, "phase": "submitted", "fixes": 0}
+        state.write_text(json.dumps(submitted))
+        self.interrupt(box, lambda *args, **kwargs: {}, KeyboardInterrupt)
+        self.assertEqual(json.loads(state.read_bytes()), submitted)
+
 
 class OutboxAtomicTest(unittest.TestCase):
     def setUp(self):
