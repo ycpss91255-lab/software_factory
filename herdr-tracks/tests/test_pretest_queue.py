@@ -127,3 +127,21 @@ class PretestQueueTest(unittest.TestCase):
         self.base = replacement
         self.suite()
         self.assertEqual(self.calls.read_text(), "xx")
+
+    def test_only_successful_retry_can_supply_prediction(self):
+        self.suite(code=1)
+        status = self.root / (self.source + ".json")
+        pending = json.loads(status.read_text())[1]
+        self.assertEqual(pending["state"], "pending")
+        self.suite()
+        self.assertEqual(self.calls.read_text(), "xx")
+        self.data.write_text("other")
+        interrupted = self.commit("interrupted")
+        (self.root / (interrupted + ".json")).write_text(
+            json.dumps([dict(pending, sha=interrupted)]))
+        self.suite()
+        self.assertEqual(self.calls.read_text(), "xxx")
+        self.commit("actual after retry")
+        report = self.suite()
+        self.assertEqual(self.calls.read_text(), "xxx")
+        self.assertIn(interrupted, report)
