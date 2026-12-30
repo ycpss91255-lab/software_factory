@@ -124,12 +124,13 @@ def python_failure_names(summary):
     continuation = False
     for line in summary.splitlines():
         line = line.strip()
-        if line.startswith("AssertionError:"):
-            continuation = not names or line.endswith(":")
+        if re.match(r"(?:E[ \t]+)?AssertionError:", line):
+            continuation = line.startswith("E") or not names or line.endswith(":")
         elif line.startswith("==="):
             continuation = False
-        elif not continuation and (match := PYTHON_FAILURE.match(line)):
-            names.append(match[1])
+        elif match := PYTHON_FAILURE.match(line):
+            if not continuation or not line.startswith(("FAIL:", "ERROR:")):
+                names.append(match[1])
     return list(dict.fromkeys(names))
 
 
