@@ -159,6 +159,14 @@ final_reviewer = "final"
         self.assertEqual([rows[n]['status'] for n in (1, 2, 3)], ['passed', 'conflict', 'passed'])
         self.assertCountEqual(self.contents, [['item1'], ['item1', 'item3']])
 
+    def test_duplicate(self):
+        self.prepare()
+        rows = self.predict('1,2,1,3')
+        self.assertEqual(self.code, 0)
+        self.assertTrue(all(row['status'] == 'passed' for row in rows.values()))
+        self.assertCountEqual(self.contents, [['item1'], ['item1', 'item2'],
+                                              ['item1', 'item2', 'item3']])
+
     def test_invalidate_head(self):
         self.prepare()
         (self.root / 'change').touch()
