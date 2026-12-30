@@ -877,10 +877,13 @@ class Runner:
     def _drive_with_quota(self, argv, kind):
         path = Path(self.box) / f"quota-{kind}.json"
         deadline = time.time() + lead_io.RATE_LIMIT_TIMEOUT
-        previous_screen = None
         while True:
-            if path.exists():
-                reset = json.loads(path.read_text(encoding="utf-8"))["reset_at"]
+            try:
+                record = json.loads(path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                record = None
+            if record is not None:
+                reset = record["reset_at"]
                 if reset is not None and reset > deadline:
                     raise WorkerNeedsHuman(f"{kind} 額度用完，恢復時間 {reset}，請確認後再接續")
                 delay = reset - time.time() if reset is not None else 0
@@ -893,16 +896,23 @@ class Runner:
                         self.set_quota_until(None)
                     continue
             rc, data = self.parse_drive(*self.drive(argv))
-            if rc != 3 or data.get("reason") != "quota":
+            quota = rc == 3 and data.get("reason") == "quota"
+            if not quota and not (record and rc in (0, 5)):
                 return rc, data
-            screen = data.get("screen")
-            if screen and screen == previous_screen:
-                raise WorkerNeedsHuman(f"{kind} 額度仍未恢復，畫面恢復時間 {reset}")
-            previous_screen = screen
-            reset = data.get("reset_at")
-            with tempfile.NamedTemporaryFile("w", dir=self.box, delete=False) as stream:
-                json.dump(dict(kind=kind, reset_at=reset), stream)
-            os.replace(stream.name, path)
+            with path.with_suffix(".lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                if not quota:
+                    if path.exists() and json.loads(path.read_text(encoding="utf-8")) == record:
+                        path.unlink()
+                    return rc, data
+                screen = data.get("screen")
+                digest = hashlib.sha256(screen.encode()).hexdigest() if screen else None
+                if digest and record and digest == record.get("screen_hash") and reset is not None:
+                    raise WorkerNeedsHuman(f"{kind} 額度仍未恢復，畫面恢復時間 {reset}")
+                reset = data.get("reset_at")
+                with tempfile.NamedTemporaryFile("w", dir=self.box, delete=False) as stream:
+                    json.dump(dict(kind=kind, reset_at=reset, screen_hash=digest), stream)
+                os.replace(stream.name, path)
             if reset is None:
                 raise WorkerNeedsHuman(f"{kind} 額度用完，恢復時間 未知，請確認後再接續")
             if reset <= time.time():
