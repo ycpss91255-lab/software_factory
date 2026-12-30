@@ -45,3 +45,13 @@ class StateAtomicTest(unittest.TestCase):
                 self.assertEqual(json.loads(state.read_bytes())["phase"], "submitted")
                 self.assertTrue(any(p != state and p.is_file() and os.path.samestat(original, p.stat())
                                     and p.read_bytes() == data for p in box.rglob("*")))
+
+    def test_interrupted_sync_keeps_previous_state(self):
+        box = Path(_paths.tmpdir())
+        state = box / "i840-claude-tester.state.json"
+        previous = {"hash": "old", "phase": "submitted", "fixes": 1}
+        state.write_text(json.dumps(previous))
+        with mock.patch.object(os, "fsync", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.dispatch(box)
+        self.assertEqual(json.loads(state.read_bytes()), previous)
