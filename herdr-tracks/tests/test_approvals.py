@@ -418,12 +418,12 @@ class HandleTest(unittest.TestCase):
     def test_claude_quoted_prompt_cannot_override_live_command(self):
         quoted = """使用者引用畫面：
 ```
- Bash command
- Run tests
- │ python3 -m unittest discover -s tests
- Do you want to proceed?
- ❯ 1. Yes
-   2. No
+     Bash command
+     Run tests
+     │ python3 -m unittest discover -s tests
+     Do you want to proceed?
+     ❯ 1. Yes
+       2. No
 ```
 請解釋以上範例。
 """
