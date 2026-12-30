@@ -177,6 +177,20 @@ def looked(keywords=("紅綠分開",), hits=None):
 class RelayLookupTest(unittest.TestCase):
     Q = "紅綠分開 commit 是否可以合併成一個？"
 
+    def test_only_internal_coordinator_notice_can_omit_classification(self):
+        self.assertEqual(coordinator.relay_to_user(f"needs-coordinator #7 {URL}"),
+                         f"issue #7 需要 coordinator 依 contract 決定，請見 {URL}")
+        for label in ("needs-coordinator", "needs-info", "ready-for-human"):
+            with self.subTest(label=label):
+                line = f"{label} #7 {URL}"
+                msg = coordinator.relay_to_user(line, self.Q, looked(), decision_kind="preference")
+                self.assertIn(self.Q, msg)
+                self.assertIn("已查：", msg)
+                with self.assertRaises(ValueError) as rejected:
+                    coordinator.relay_to_user(line, self.Q, looked())
+                for token in ("--decision-kind", "preference", "--is-defect"):
+                    self.assertIn(token, str(rejected.exception))
+
     def test_relay_carries_the_lookup_result(self):
         msg = coordinator.relay_to_user(f"needs-decision #7 {URL}", question=self.Q, decision_kind="preference",
                                         lookup=looked())
