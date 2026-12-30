@@ -136,6 +136,17 @@ class UpgradePolicyTest(unittest.TestCase):
                 for shell in shells:
                     self.assert_decision(role, f"{shell} -c {shlex.quote(cmd)}", "deny")
 
+    def sh_dollar_quote_command(self, command):
+        script = rf"echo $'a\'; {command} #' \'"
+        return f"sh -c {shlex.quote(script)}"
+
+    def test_sh_dollar_quote_preserves_upgrade_denial(self):
+        for entry in (self.entry, self.entry.replace("init.py", "ini?.py")):
+            for option in ("--delegated-upgrade", "--grant-upgrade", "--revoke-upgrade", "--restore-upgrade backup"):
+                cmd = self.sh_dollar_quote_command(f"{entry} {self.workspace} {option}")
+                for role in policy.ROLES:
+                    self.assert_decision(role, cmd, "deny")
+
     def sh_quoted_parameter_command(self, command):
         script = f"""echo "${{x:-'}}"; {command}; echo "'}}" """
         return f"sh -c {shlex.quote(script)}"
