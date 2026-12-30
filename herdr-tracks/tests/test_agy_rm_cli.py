@@ -176,6 +176,17 @@ class AgyRelativeRmTest(unittest.TestCase):
                 reason = self.assertDenied(self.invoke(command, cwd=str(cwd)))
                 self.assertEqual(reason, self.unsupported_reason)
 
+    def test_other_directory_changes_require_rewrite(self):
+        for command in (
+            "pushd sub && rm file",
+            "echo ok && cd sub && rm file",
+            "cd sub && cd .. && rm file",
+            "cd - && rm file",
+        ):
+            with self.subTest(command=command):
+                reason = self.assertDenied(self.invoke(command, cwd=str(self.root)))
+                self.assertEqual(reason, self.unsupported_reason)
+
     def test_rm_as_data_is_ignored(self):
         for command in ("grep rm file", "git rm file", "echo 'rm'", "echo form"):
             with self.subTest(command=command):
