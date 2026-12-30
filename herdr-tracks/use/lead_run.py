@@ -3964,6 +3964,7 @@ class Runner:
             round_restart.update_state(self.box, self.n, quota_until=until)
 
     def bind(self, io):
+        io.privacy_config = self.config
         io.set_quota_until = self.set_quota_until
         io.account_roles = {user: role for role, user in self.acct.items()}
         io.branch, io.ignore_prs = self.branch, set(self.ignore_prs)

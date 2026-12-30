@@ -96,7 +96,7 @@ def _replay_errors(text):
         except ValueError as e:
             errs.append(f"accept.py --replay 無法重跑這個紅燈：{e}")
     if _section_text(text, red_message.SUMMARY) and not red_message.summary_names(text):
-        errs.append("失敗輸出摘要沒有列出失敗的測試名稱（例如 FAIL: test_add），accept.py --replay 無法比對紅燈原因")
+        errs.append("失敗輸出摘要缺少含測試名稱的結果行，Python 請貼上 FAIL: test_add、ERROR: test_add 或 pytest 的 FAILED／ERROR 行")
     return errs
 
 
