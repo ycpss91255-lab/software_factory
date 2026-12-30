@@ -6,6 +6,13 @@
 
 | 呼叫位置 | 處理者 | 理由 |
 |---|---|---|
+| `self._local_stop:pane_capacity` | lead | 回收閒置且有完成結果的位置並重試一次後仍不足，需安排位置 |
+| `self._local_stop:red_handoff` | lead | 紅燈衝突交接失敗，需確認暫存內容後重試 |
+| `self._local_stop:premise` | lead | 測試前提檢查失敗，修復後必須再驗證斷言與重播 |
+| `self._local_stop:tests_wrong` | lead | builder 要求新增測試介面，保留原介面與驗收標準 |
+| `self._local_stop:review` | lead | 審查要求新增測試介面，需確認未縮小範圍 |
+| `self._local_stop:seam_change` | lead | 缺少 Test seams 段落，需補上介面後重新檢查 |
+| `self._local_stop:handoff` | lead | 同一版本補件後交接仍不合格，需確認補件再驗收 |
 | `_local_stop:self._judgment` | lead | 單題判斷先看分類與原驗收條件 |
 | `_step:self._judgment` | lead | 停滯依固定代碼與分類分流 |
 | `_drive_step:Waiting` | coordinator | 連續核准達上限 |
