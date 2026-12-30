@@ -318,3 +318,11 @@ time.sleep(9)
         )
         self.start_stuck_suite("python3 -I test-all --jobs 1", "herdr-tracks/tests", total=30, single=1)
         self.assert_stuck_report()
+
+    def test_single_timeout_applies_with_combined_interpreter_flags(self):
+        self.start_stuck_suite("python3 -IB -m unittest discover -s tests", "tests", total=30, single=1)
+        self.assert_stuck_report()
+
+    def test_single_timeout_applies_with_interpreter_option_value(self):
+        self.start_stuck_suite("python3 -I -X utf8 -m unittest discover -s tests", "tests", total=30, single=1)
+        self.assert_stuck_report()
