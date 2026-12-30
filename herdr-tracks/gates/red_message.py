@@ -118,9 +118,9 @@ def has_legacy_python_name(message):
     return LEGACY_NAME.search(summary) is not None
 
 
-def python_failure_names(summary):
-    names = (match[1] for line in summary.splitlines()
-             if (match := PYTHON_FAILURE.match(line.lstrip())))
+def python_failure_names(text, *, allow_indent=False):
+    names = (match[1] for line in text.splitlines()
+             if (match := PYTHON_FAILURE.match(line.lstrip() if allow_indent else line)))
     return list(dict.fromkeys(names))
 
 
@@ -148,7 +148,7 @@ def summary_failure_details(message):
         return kind, bats_failure_names(summary)
     if kind == "go":
         return kind, go_red_markers(summary)
-    return kind, python_failure_names(summary)
+    return kind, python_failure_names(summary, allow_indent=True)
 
 
 def summary_failures(message):
