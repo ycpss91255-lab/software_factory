@@ -125,7 +125,7 @@ def python_failure_names(summary):
     continuation = False
     for line in summary.splitlines():
         line = line.strip()
-        if re.match(r"E(?:\s|$)", line):
+        if re.match(r"E[ \t]+\S", line):
             continuation = True
         elif line.startswith("AssertionError:"):
             continuation = not names or line.endswith(":")
