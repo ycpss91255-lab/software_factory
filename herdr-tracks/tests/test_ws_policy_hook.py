@@ -41,6 +41,9 @@ class WorkspacePolicyTest(WsCase):
     def test_system_cat_by_absolute_path_can_read_workspace_state(self):
         self.assertIsNone(self.denial("Bash", command="/usr/bin/cat .herdr-tracks/app/use/lead_run.py"))
 
+    def test_git_log_without_pager_is_allowed(self):
+        self.assertIsNone(self.denial("Bash", command="git --no-pager log -1"))
+
     def test_worker_commands_outside_protected_paths_are_allowed(self):
         cwd = self.root / "worktree/923/ws-policy-hook"
         cwd.mkdir(parents=True)
