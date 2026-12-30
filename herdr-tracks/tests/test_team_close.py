@@ -144,16 +144,20 @@ class CloseDecisionAuditTest(HookCase):
                 self.assert_stopped(io, "marker-82", reported=False)
 
     def test_outbox_decision_passes_audit(self):
-        body = comment_for(dec()).rstrip() + "\n\n<!-- outbox:1234567890abcdef -->\n"
-        audit = decisions.audit([block(dec())], [body])
-        self.assertTrue(audit["complete"], audit)
+        for length in (32, 64):
+            with self.subTest(length=length):
+                body = comment_for(dec()).rstrip() + f"\n\n<!-- outbox:{'1a' * (length // 2)} -->\n"
+                audit = decisions.audit([block(dec())], [body])
+                self.assertTrue(audit["complete"], audit)
 
     def test_outbox_decision_allows_normal_close(self):
-        body = comment_for(dec()).rstrip() + "\n\n<!-- outbox:1234567890abcdef -->\n"
-        io = DecisionAuditIO(handoff.render("交接", block(dec())), body)
-        result = lead.close_team(7, io, "merged", 12, "abc1234", False)
-        self.assertEqual(result["status"], "done")
-        self.assertEqual(io.log, ["close_agents", "cleanup", "comment"])
+        for length in (32, 64):
+            with self.subTest(length=length):
+                body = comment_for(dec()).rstrip() + f"\n\n<!-- outbox:{'1a' * (length // 2)} -->\n"
+                io = DecisionAuditIO(handoff.render("交接", block(dec())), body)
+                result = lead.close_team(7, io, "merged", 12, "abc1234", False)
+                self.assertEqual(result["status"], "done")
+                self.assertEqual(io.log, ["close_agents", "cleanup", "comment"])
 
     def test_lead_record_matches_supervisor_decision(self):
         io = lead_io.LeadIO("org/repo", "lead")
