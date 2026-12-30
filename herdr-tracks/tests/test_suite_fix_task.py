@@ -60,6 +60,13 @@ class SuiteFixTaskTest(unittest.TestCase):
             with self.subTest(filename=filename):
                 self.assertIn(filename, task)
 
+    def test_fix_lists_files_failing_in_class_or_module_setup(self):
+        task = self.fix_task("ERROR: setUpClass (test_database.Database)\n"
+                             "ERROR: setUpModule (test_server)\n")
+        for filename in ("test_database.py", "test_server.py"):
+            with self.subTest(filename=filename):
+                self.assertIn(filename, task)
+
     def test_fix_lists_timed_out_and_unimportable_test_files(self):
         task = self.fix_task(
             "TIMEOUT: herdr-tracks/tests/test_slow.py (test_slow.Slow.test_wait) (timed out after 60s)\n"
