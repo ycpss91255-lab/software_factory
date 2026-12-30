@@ -31,6 +31,8 @@ elif "repos/o/r/statuses/" + sha in args and "POST" in args:
     rows.insert(0, dict(fields, creator={"login": "fin"}, sha=sha))
     log.write_text(json.dumps(rows))
 elif any(arg.split("?")[0] == "repos/o/r/commits/" + sha + "/statuses" for arg in args):
+    if log.with_suffix(".unavailable").exists():
+        sys.exit(1)
     change = log.with_suffix(".refs")
     if change.exists():
         log.with_name("refs").write_text(change.read_text())
@@ -95,6 +97,13 @@ class PretestQueueTest(unittest.TestCase):
         report = self.suite()
         self.assertEqual(self.calls.read_text(), "x")
         self.assertIn(self.source, report)
+
+    def test_unavailable_source_status_requires_fresh_run(self):
+        self.suite()
+        (self.root / (self.source + ".unavailable")).touch()
+        self.assertNotEqual(self.commit("actual"), self.source)
+        self.suite()
+        self.assertEqual(self.calls.read_text(), "xx")
 
     def test_other_publisher_requires_fresh_run(self):
         self.suite()
