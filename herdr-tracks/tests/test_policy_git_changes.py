@@ -113,3 +113,10 @@ class GitChangesTest(unittest.TestCase):
         self.check_commands((
             "git add -- CLAUDE.md README.md",
         ), {("allow", 0)}, roles)
+
+    def test_add_worktree_after_relative_cd_denied(self):
+        roles = ("lead", "supervisor", "builder", "test_writer")
+        self.check_commands(("cd tests && git add ..",), {("deny", 2)}, roles)
+        self.check_commands((
+            "cd tests && git add test_demo.py",
+        ), {("allow", 0)}, roles)
