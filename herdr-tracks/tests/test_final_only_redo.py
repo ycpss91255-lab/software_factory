@@ -123,3 +123,10 @@ class FinalOnlyRedoTest(unittest.TestCase):
                 self.stop_without_slot(role)
                 self.io.head = "9" * 40
                 self.assertTrue([name for name in self.resume_slot("approve") if "review-spec" in name])
+
+    def test_final_redo_does_not_use_up_the_return_limit(self):
+        self.stop_at_final((NOT_RUN, "full_suite"), status={})
+        self.drive.on("review-final", returned(("缺少空值檢查", "defect")))
+        roles = self.redo(limit=2)
+        self.assertIn("review-final", roles[0], roles)
+        self.assertIn(BUILDER, roles)
