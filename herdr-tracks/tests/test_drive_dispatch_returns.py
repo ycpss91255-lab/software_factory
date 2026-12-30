@@ -9,6 +9,7 @@ from unittest import mock
 
 import _paths  # noqa: F401
 import herdr_drive as hd  # noqa: E402
+from test_drive_login_screen import COMPOSER  # noqa: E402
 
 
 class DispatchReturnsTest(unittest.TestCase):
@@ -23,6 +24,8 @@ class DispatchReturnsTest(unittest.TestCase):
         spent = []
 
         def fake_herdr(*a, **k):
+            if a[:2] == ("agent", "read"):
+                return {"raw": COMPOSER["claude"]}
             if a[:2] == ("agent", "prompt"):
                 states = [a[i + 1] for i, x in enumerate(a) if x == "--until"] or ["idle", "done", "blocked"]
                 spent.append(1 if "working" in states else self.TURN_S)

@@ -8,6 +8,7 @@ from unittest import mock
 
 import _paths  # noqa: F401
 import herdr_drive as hd  # noqa: E402
+from test_drive_login_screen import COMPOSER  # noqa: E402
 
 TRUST = "Quick safety check: Is this a project you created or one you trust?\n  1. Yes, I trust this folder\n  2. No, exit"
 LOGIN = (" Select login method:\n\n ❯ 1. Claude account with subscription · Individual, Team, or Enterprise\n"
@@ -118,6 +119,8 @@ class RunningBlockedTest(unittest.TestCase):
         wait = {"result": {"agent": {"agent_status": "blocked"}}}
 
         def fake_herdr(*a, **k):
+            if a[:2] == ("agent", "read"):
+                return {"raw": COMPOSER["claude"]}
             return wait if a[:2] == ("agent", "wait") else {}
 
         out = io.StringIO()

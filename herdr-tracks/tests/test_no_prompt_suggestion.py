@@ -64,6 +64,8 @@ class LaunchPathsTest(unittest.TestCase):
 
         def h(*argv, **kw):
             calls.append(argv)
+            if argv[:2] == ("agent", "read"):
+                return {"raw": COMPOSER["claude"]}
             j = " ".join(argv)
             if "tab list" in j:
                 return {"result": {"tabs": []}}

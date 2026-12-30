@@ -101,8 +101,8 @@ def conversation(kind, frame, activity=""):
 class LoginScreenTest(unittest.TestCase):
     def drive(self, kind, *frames, finish=False, resume=False, initial_screen=None):
         box = Path(_paths.tmpdir())
-        if kind == "agy" and initial_screen is None:
-            initial_screen = AGY_IDLE
+        if initial_screen is None:
+            initial_screen = AGY_IDLE if kind == "agy" else COMPOSER[kind]
         task = box / "task.md"
         schema = box / "schema.json"
         task.write_text("task")
