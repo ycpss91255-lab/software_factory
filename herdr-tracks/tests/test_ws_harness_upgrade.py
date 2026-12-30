@@ -41,6 +41,14 @@ class HarnessUpgradeTest(WsCase):
     def new_agents(self):
         return self.read(ws_harness.AGENTS_TEMPLATE)
 
+    def test_changed_agents_requires_version_bump(self):
+        self.item.version -= 1
+        plan = self.go(dry_run=False, consent=True)
+        self.assertEqual((init.exit_code(plan), self.read(self.agents) == OLD), (1, True))
+        self.item.version += 1
+        self.assertEqual(init.exit_code(self.go(dry_run=False, consent=True)), 0)
+        self.assertEqual(self.read(self.agents), self.new_agents())
+
     def test_unmodified_old_file_is_listed_as_an_update_and_written_after_consent(self):
         plan = self.go()
         self.assertEqual(row(plan)["state"], "missing")
