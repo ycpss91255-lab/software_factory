@@ -11,6 +11,7 @@ import coordinator
 import lead_run
 import round_restart
 from init_helpers import complete_marker, fake_gh_login
+from test_expand import FakeGh, issue
 from test_lead_pr_branch import pr
 from test_lead_resume import _block, _comment
 from test_lead_run import GOOD_ISSUE
@@ -59,6 +60,8 @@ class FirstDispatch(unittest.TestCase):
             out = "fake"
         elif cmd[:3] == ["gh", "api", "user"]:
             out = "lead-acct"
+        elif cmd[:3] == ["gh", "api", "graphql"] and "number=7" in cmd:
+            out = FakeGh({7: issue(7, body=ISSUE)})(*cmd[1:])
         elif cmd[:3] == ["gh", "issue", "view"]:
             out = json.dumps(dict(body=ISSUE,labels=[], comments=self.comments))
         elif cmd[:3] == ["gh", "pr", "list"]:

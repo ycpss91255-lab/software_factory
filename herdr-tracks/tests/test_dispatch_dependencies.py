@@ -19,6 +19,8 @@ class BatchDispatchDependencyTest(Env):
             f"*' number={n} '*) printf '%s\\n' '{json.dumps({'data': {'repository': {'issue': data}}})}'; exit 0 ;;\n"
             for n, data in issues.items())
         script = ('#!/bin/sh\ncase "$1 $2" in\n'
+                  '"issue view") echo \'{"body":"","comments":[],"labels":[]}\' ; exit 0 ;;\n'
+                  '"pr list") echo "[]"; exit 0 ;;\n'
                   '"auth token") printf \'fake-%s\\n\' "$4"; exit 0 ;;\n'
                   '"api user") printf \'%s\\n\' "${GH_TOKEN#fake-}"; exit 0 ;;\nesac\n'
                   'case " $* " in\n' + replies + 'esac\nexit 1\n')
