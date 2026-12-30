@@ -106,6 +106,15 @@ class WatchSuiteTest(unittest.TestCase):
         self.assertIn("#7 疑似卡住", self.watch(1805))
         self.assertIsNone(proc.poll())
 
+    def test_waiting_ends_when_suite_exits(self):
+        proc = self.start_suite()
+        self.watch(0)
+        self.assertIn("等待完整測試", self.watch(562))
+        proc.terminate()
+        proc.wait(timeout=5)
+        self.assertNotIn("等待完整測試", self.watch(572))
+        self.assertIn("#7 疑似卡住", self.watch(1000))
+
     def test_other_pr_cannot_hide_stall(self):
         proc = self.start_suite(pr="14")
         self.watch(0)
