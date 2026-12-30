@@ -239,6 +239,9 @@ class AgyRelativeRmTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(self.invoke(command, cwd=str(self.repo)), "")
 
+    def test_git_rm_with_variable_prefix_is_ignored(self):
+        self.assertEqual(self.invoke("LC_ALL=C git rm file", cwd=str(self.repo)), "")
+
     def test_complex_commands_without_rm_are_ignored(self):
         for command in (
             "if true; then echo ok; fi",
