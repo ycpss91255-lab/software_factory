@@ -29,3 +29,12 @@ class GitChangesTest(unittest.TestCase):
             "git config --remove-section alias",
         ), {("deny", 2)})
         self.check_commands(("git config --get core.editor",), {("allow", 0), ("uncovered", 3)})
+
+    def test_add_all_denied(self):
+        self.check_commands((
+            "git add -A",
+            "git add --all",
+            "git -C . add -fA",
+            "git add -A -- tests/test_demo.py",
+        ), {("deny", 2)})
+        self.check_commands(("git add -- tests/test_demo.py",), {("allow", 0)})
