@@ -176,6 +176,7 @@ def shell_commands(command):
 
 def agy_denial(command, cwd):
     base = Path(cwd) if isinstance(cwd, str) else None
+    success, failure = {base}, set()
     previous = ""
     for segment, separator in shell_commands(command):
         try:
@@ -184,17 +185,35 @@ def agy_denial(command, cwd):
             continue
         if not words:
             continue
-        if words[0] == "cd" and previous != "|" and separator not in ("|", "&", "||"):
-            if base is not None and len(words) == 2:
-                base /= words[1]
-            else:
-                base = None
-        previous = separator
+        if previous == "&&":
+            active, success = success, set()
+        elif previous == "||":
+            active, failure = failure, set()
+        else:
+            active = success | failure
+            success, failure = set(), set()
         paths = rm_paths(words)
         if paths:
-            reason = agy_rm_denial(base, paths)
-            if reason:
-                return reason
+            for directory in active:
+                reason = agy_rm_denial(directory, paths)
+                if reason:
+                    return reason
+        if previous == "|" or separator in ("|", "&"):
+            success.update(active)
+            failure.update(active)
+        elif words[0] == "cd":
+            failure.update(active)
+            for directory in active:
+                if directory is not None and len(words) == 2:
+                    success.add(directory / words[1])
+                else:
+                    success.add(None)
+        elif words[0] != "exit":
+            if words[0] != "false":
+                success.update(active)
+            if words[0] not in ("true", ":"):
+                failure.update(active)
+        previous = separator
 
 
 def agy_rm_denial(base, paths):
