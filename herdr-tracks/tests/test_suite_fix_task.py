@@ -4,19 +4,25 @@ import _paths
 import test_shared_review_data
 
 
+FAILURES = ("FAIL: test_parse (test_parser.Parser.test_parse)\n"
+            "ERROR: test_open (test_socket.Socket.test_open)\n")
+
+
 class SuiteFixTaskTest(unittest.TestCase):
-    def fix_task(self):
+    def review(self):
         review = test_shared_review_data.SharedReviewTest()
         review.setUp()
         self.addCleanup(review.doCleanups)
+        return review
+
+    def fix_task(self, failures=FAILURES):
+        review = self.review()
         review.status = "failure"
 
         def command(argv, **kw):
             result = review.command(argv, **kw)
             if any(str(arg).endswith("full_suite.py") for arg in argv):
-                return 1, ("FAIL: test_parse (test_parser.Parser.test_parse)\n"
-                           "ERROR: test_open (test_socket.Socket.test_open)\n"
-                           + "log line\n" * 500 + "FAILED (failures=1, errors=1)")
+                return 1, failures + "log line\n" * 500 + "FAILED (failures=1, errors=1)"
             return result
 
         review.s.r.sh = command
@@ -28,7 +34,18 @@ class SuiteFixTaskTest(unittest.TestCase):
         return task
 
     def test_fix_assigns_suite_to_final_check(self):
-        task = self.fix_task()
+        self.check_assignment(self.fix_task())
+
+    def test_final_reviewer_request_to_rerun_suite_keeps_assignment(self):
+        review = self.review()
+        feedback = "最後把關退回：\n1. 分支落後 agent，合併並推送後再對新 head 重跑完整測試。"
+        review.s.r.verify(7)
+        review.s.r.fix(7, feedback)
+        task = review.s.drive.tasks["i7-codex-builder"][-1]
+        self.assertIn(feedback, task)
+        self.check_assignment(task.replace(feedback, ""))
+
+    def check_assignment(self, task):
         for requirement in (
             r"完整測試.{0,30}最後把關|最後把關.{0,30}完整測試",
             r"只(?:需|能)?(?:跑|執行)相關測試",
