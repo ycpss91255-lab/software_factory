@@ -261,6 +261,11 @@ class RepoMapTest(unittest.TestCase):
             "config.md", "language|產出語言",
         )
 
+    def test_classified_container_roles(self):
+        self.assert_classified(
+            "config.md", "(?:lead|coordinator).{0,20}容器|容器.{0,20}(?:lead|coordinator)",
+        )
+
     def test_requires_receiver_docs(self):
         docs = doc_paths(ROOT)
         for name in ("coordinator.md", "lead.md"):
