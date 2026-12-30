@@ -58,6 +58,20 @@ def retry_worker(ws, n, channel):
     channel.send((code, result, forge.events))
 
 
+def synced_worker(ws, n, channel):
+    forge = gate.Forge(n, n + 5, 0)
+    forge.advance()
+    forge.suited = forge.head
+
+    def observe(event):
+        channel.send(event)
+        if event != "spec":
+            channel.recv()
+
+    code, result = gate.execute(ws, forge, observe)
+    channel.send((code, result, forge.events))
+
+
 class FinalFIFO(unittest.TestCase):
     setUp = gate.QueueTest.setUp
     start = gate.QueueTest.start
@@ -203,6 +217,27 @@ class FinalFIFO(unittest.TestCase):
         self.assertEqual(self.receive(successor), "final")
         restarted = self.enqueue(53)
         self.check_order(successor, {53: restarted, 55: later})
+
+    def test_synced_head_restart_keeps_position(self):
+        original, active = self.start(65, "sync")
+        self.assertEqual(self.receive(active), "sync")
+        _, successor = self.enqueue(66)
+        later = self.enqueue(67)
+        active.send("continue")
+        self.assertEqual(self.receive(active), "spec")
+        self.assertEqual(self.receive(active), "final")
+        self.stop(original)
+        self.assertEqual(self.receive(successor), "final")
+        channel, child = self.context.Pipe()
+        restarted = self.context.Process(target=synced_worker, args=(self.ws, 65, child))
+        restarted.start()
+        child.close()
+        self.addCleanup(channel.close)
+        self.addCleanup(restarted.join, 5)
+        self.addCleanup(restarted.kill)
+        self.assertEqual(self.receive(channel), "spec")
+        self.assertFalse(channel.poll(0.35), "#65 提前派工")
+        self.check_order(successor, {65: (restarted, channel), 67: later})
 
     def test_same_head_keeps_position_after_temporary_merge_error(self):
         channel, child = self.context.Pipe()
