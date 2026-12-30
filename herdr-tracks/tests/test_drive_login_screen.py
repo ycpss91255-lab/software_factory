@@ -175,6 +175,11 @@ class LoginScreenTest(unittest.TestCase):
                     self.assertEqual((code, data["status"], data["reason"], self.inputs),
                                      (3, "blocked", "trust_folder", []))
 
+    def test_partly_drawn_project_trust_before_dispatch(self):
+        frame = "Quick safety check: Is this a project you created or one you trust?"
+        code, data, _ = self.drive("claude", frame, initial_screen=frame)
+        self.assertEqual((code, data["status"], self.inputs), (3, "blocked", []))
+
     def test_working_until_result(self):
         for field in ("login", "name"):
             with self.subTest(field=field):
