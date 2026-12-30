@@ -862,10 +862,9 @@ class Runner:
         while True:
             if path.exists():
                 reset = json.loads(path.read_text(encoding="utf-8"))["reset_at"]
-                if reset is None or reset > deadline:
-                    when = "未知" if reset is None else str(reset)
-                    raise WorkerNeedsHuman(f"{kind} 額度用完，恢復時間 {when}，請確認後再接續")
-                delay = reset - time.time()
+                if reset is not None and reset > deadline:
+                    raise WorkerNeedsHuman(f"{kind} 額度用完，恢復時間 {reset}，請確認後再接續")
+                delay = reset - time.time() if reset is not None else 0
                 if delay > 0:
                     print(f"{kind} 額度用完，等待至 {reset}", file=sys.stderr, flush=True)
                     self.set_quota_until(reset)
@@ -881,7 +880,9 @@ class Runner:
             with tempfile.NamedTemporaryFile("w", dir=self.box, delete=False) as stream:
                 json.dump(dict(kind=kind, reset_at=reset), stream)
             os.replace(stream.name, path)
-            if reset is not None and reset <= time.time():
+            if reset is None:
+                raise WorkerNeedsHuman(f"{kind} 額度用完，恢復時間 未知，請確認後再接續")
+            if reset <= time.time():
                 raise WorkerNeedsHuman(f"{kind} 額度仍未恢復，畫面恢復時間 {reset}")
 
     def _drive_step(self, name, kind, gh_user, role, task, schema, poll_s, instance):
