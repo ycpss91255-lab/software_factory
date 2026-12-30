@@ -166,6 +166,39 @@ class HandleTest(unittest.TestCase):
         self.assertEqual(res["target"], command)
         self.assertEqual(h.keys(), [("p9", "y")])
 
+    def test_claude_hook_notifies_once_after_delayed_dismissal(self):
+        folder = ".box/tmp/demo"
+        h = FakeHerdr(claude_hook_screen(f"rm -rf {folder}", folder, f"{folder}/plugins"))
+        stale_reads = 3
+        sent = []
+
+        def herdr(*args):
+            nonlocal stale_reads
+            if args[:2] == ("pane", "read") and h.keys():
+                if stale_reads:
+                    stale_reads -= 1
+                else:
+                    h.screen = "已取消指令\n"
+            if args[:2] == ("agent", "prompt"):
+                self.assertEqual(h.screen, "已取消指令\n")
+                self.assertIn(args[2], ("i7-codex-builder", "p9"))
+                sent.append(args[3])
+            return h(*args)
+
+        def handle():
+            return approvals.handle(self.pol, "test_writer", "claude", "i7-codex-builder",
+                                    CTX, CWD, herdr, self.audit)
+
+        result = handle()
+        if not sent:
+            h.screen = "已取消指令\n"
+            handle()
+        self.assertEqual(h.keys(), [("p9", "esc")])
+        self.assertEqual(len(sent), 1, result)
+        reason = f"rm 目標 {folder} 涉及 Git 工作樹 {folder}/plugins"
+        self.assertIn(reason, sent[0])
+        self.assertRegex(sent[0].replace(reason, ""), r"改用|改以|改成|保留|略過|跳過|替代|不要刪|避免刪|留待|不要自行刪|留給")
+
     def test_claude_hook_rejects_with_reason_and_alternative(self):
         for folder in (".box/tmp/demo", "/w/demo_ws/.box/tmp/test-repo"):
             with self.subTest(folder=folder):
