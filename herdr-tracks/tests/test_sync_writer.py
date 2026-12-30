@@ -1,0 +1,64 @@
+import subprocess
+import unittest
+from pathlib import Path
+
+import _paths  # noqa: F401
+import decisions
+from test_cap_decision import CapIO
+from test_lead_run import GOOD_BUILD, make, ok
+from test_red_by_tester_chain import CHAIN, WROTE, chain_drive, names, val
+
+
+SYNC = "只併入 origin/main 並同步測試文件。"
+FIRST = "i7-codex-test-writer-r3"
+SECOND = "i7-claude-test-writer-r4"
+BUILDER = "i7-codex-builder"
+
+
+class SyncWriterTest(unittest.TestCase):
+    def dispatch(self, *, request=SYNC, available=True, extra="", kind="premise"):
+        io = CapIO()
+        io.comment(7, decisions.coordinator_comment("return", "#976", request, "2026-12-30"))
+        drive = chain_drive([ok(dict(GOOD_BUILD, status="blocked_real", blockers=["stop"]))])
+        drive.on("test-writer", ok(dict(WROTE, summary="僅同步測試文件", red_commits=[])))
+
+        def git(*args):
+            return subprocess.run(["git", "-C", runner.wt_path, *args], check=True,
+                                  capture_output=True, text=True).stdout.strip()
+
+        def dispatch_writer(argv):
+            if val(argv, "--name") == FIRST:
+                path.write_text(updated + extra, encoding="utf-8")
+                git("commit", "-qam", f"test(demo): {kind} — 同步測試文件（#7）\n\n原因：同步基底。")
+            return drive(argv)
+
+        runner, _, _ = make(_paths.tmpdir(), drive=dispatch_writer, io=io, resolved=CHAIN, base="main")
+        runner.bind(io)
+        path = Path(runner.wt_path) / "tests/test_demo.py"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        git("init", "-q")
+        git("config", "user.name", "tw")
+        git("config", "user.email", "tw@example.invalid")
+        body = "def test_demo():\n    assert 1 == 1\n"
+        updated = 'VERSION = "v2"\n' + body
+        path.write_text('VERSION = "v1"\n' + body, encoding="utf-8")
+        git("add", "tests/test_demo.py")
+        git("commit", "-qm", "initial")
+        io.head = git("rev-parse", "HEAD")
+        if available:
+            git("checkout", "-qb", "upstream")
+            path.write_text(updated, encoding="utf-8")
+            git("commit", "-qam", "update")
+            git("update-ref", "refs/remotes/origin/main", git("rev-parse", "HEAD"))
+            git("checkout", "-q", "--detach", io.head)
+        runner.resume_state(7)
+        runner.verify(7)
+        return names(drive)
+
+    def test_only_verified_sync_skips_confirmation(self):
+        both = [FIRST, SECOND, BUILDER]
+        self.assertEqual(self.dispatch(extra="    assert VERSION == 'v2'\n"), both)
+        self.assertEqual(self.dispatch(available=False), both)
+        self.assertEqual(self.dispatch(kind="red"), both)
+        self.assertEqual(self.dispatch(request="併入 origin/main 並同步測試文件，另請新增邊界案例。"), both)
+        self.assertEqual(self.dispatch(), [FIRST, BUILDER])
