@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 import unittest
@@ -56,3 +57,43 @@ class PacketUpgradeTest(unittest.TestCase):
         self.assertEqual(self.review.events.count("replay"), 1)
         self.assertFalse(any("review-" in e for e in self.review.events))
         self.assertEqual(self.replay()["exit_code"], 1)
+
+    def assert_stopped(self):
+        try:
+            result = self.review.s.r.verify(7)
+        except shared.lead_run.Waiting as wait:
+            self.assertEqual(wait.reason, "blocked")
+            self.assertTrue(wait.detail)
+        else:
+            self.assertTrue(result.get("blocker"), result)
+        self.assertNotIn("verdict", self.round_data())
+        self.assertEqual(self.review.events, [])
+
+    def test_truncated_packet_still_stops(self):
+        self.packet.write_bytes(self.packet.read_bytes()[:12])
+        self.assert_stopped()
+
+    def assert_invalid_packet(self, head=shared.G, **changes):
+        packet = json.loads(self.packet.read_text())
+        packet["head"] = head
+        replay, = [c for c in packet["checks"] if c["kind"] == "replay"]
+        replay.update(changes)
+        self.packet.write_text(json.dumps(packet))
+        state = json.loads(self.state.read_text())
+        stages = state["rounds"]["1"]["stages"]
+        key = "suite_digest" if "suite_digest" in stages else "review_digest"
+        stages[key] = hashlib.sha256(self.packet.read_bytes()).hexdigest()
+        self.state.write_text(json.dumps(state))
+        self.assert_stopped()
+
+    def test_other_packet_head_still_stops(self):
+        self.assert_invalid_packet(head="d" * 40)
+
+    def test_other_check_kind_still_stops(self):
+        self.assert_invalid_packet(kind="related")
+
+    def test_invalid_exit_code_still_stops(self):
+        self.assert_invalid_packet(exit_code="0")
+
+    def test_invalid_output_still_stops(self):
+        self.assert_invalid_packet(output=None)
