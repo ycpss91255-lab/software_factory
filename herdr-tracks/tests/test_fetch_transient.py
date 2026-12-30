@@ -81,6 +81,16 @@ class FetchTransientTest(ApprovalCase):
         self.assertIn(reason, "\n".join(self.screen.comments))
         self.assertIn("ready-for-human", result["report"])
 
+    def test_account_failure_needs_human_without_retry(self):
+        for reason in ("Authentication failed for", "could not read Username for"):
+            with self.subTest(reason=reason):
+                rc, result = self.fetch(f"fatal: {reason} 'https://example.invalid/r/'")
+                self.assertEqual(self.screen.fetches, 1)
+                self.assertEqual(self.screen.waits, [])
+                self.assertNotEqual(rc, 0)
+                self.assertIn(reason, "\n".join(self.screen.comments))
+                self.assertIn("ready-for-human", result["report"])
+
 
 class SyncFailure(SyncLogin):
     updates = 0
