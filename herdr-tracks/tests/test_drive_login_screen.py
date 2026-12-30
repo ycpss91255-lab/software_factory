@@ -240,6 +240,13 @@ class LoginScreenTest(unittest.TestCase):
         self.assertGreater(paused[1], paused[0])
         self.assertGreater(paused[2], paused[1])
 
+    def test_changing_screen_before_dispatch_reports_the_prompt_once_drawn(self):
+        for frame, reason in ((LOGIN["claude"], "login_required"), (TRUST, "trust_folder")):
+            with self.subTest(reason=reason):
+                screens = iter(["Loading A", "Loading B"])
+                code, data, _ = self.drive("claude", initial_screen=lambda: next(screens, frame))
+                self.assertEqual((code, data["status"], data["reason"], self.inputs), (3, "blocked", reason, []))
+
     def test_codex_working_above_unruled_composer_until_result(self):
         tip = "\n  └ Tip: Press ^o to copy the latest agent response as Markdown."
         for elapsed, used, left, extra, path in (
