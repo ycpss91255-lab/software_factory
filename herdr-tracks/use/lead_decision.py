@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import unittest
 
 
 def snapshot(root):
@@ -126,10 +127,26 @@ def local_imports(method, scope=()):
             yield from local_imports(node, scope)
 
 
-def fixed_structure(source, methods, classes, imports, bound, keep_bodies=False):
+def plain_definition(node):
+    if node.decorator_list or getattr(node, "type_params", ()):
+        return False
+    for value in (*node.args.defaults, *node.args.kw_defaults):
+        if value is not None:
+            ast.literal_eval(value)
+    annotations = [arg.annotation for arg in ast.walk(node.args) if isinstance(arg, ast.arg)]
+    return all(isinstance(value, (ast.Name, ast.Constant)) or value is None
+               for value in [*annotations, node.returns])
+
+
+def fixed_structure(source, methods, classes, imports, bound, keep_bodies=False, additions=False):
     tree = ast.parse(source)
     retained = []
     for node in tree.body:
+        if (additions and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and node.name not in bound and node.name not in ("setUpModule", "tearDownModule", "load_tests")
+                and not node.name.startswith("__") and plain_definition(node)):
+            bound.add(node.name)
+            continue
         if isinstance(node, (ast.Import, ast.ImportFrom)) and not imports[ast.dump(node)]:
             check_import(node, bound)
             continue
@@ -139,7 +156,18 @@ def fixed_structure(source, methods, classes, imports, bound, keep_bodies=False)
             if node.name not in classes and node.name in bound:
                 raise ValueError
             members = []
+            reserved_names = bound | set(dir(unittest.IsolatedAsyncioTestCase)) if additions else set()
             for member in node.body:
+                if additions and isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    if (node.name not in classes or
+                            (member.name not in reserved_names and not member.name.startswith("__"))):
+                        if not plain_definition(member):
+                            raise ValueError
+                        reserved_names.add(member.name)
+                        if not member.name.startswith("test"):
+                            continue
+                    elif member.name.startswith("test") and (node.name, member.name) not in methods:
+                        raise ValueError
                 if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)) and member.name.startswith("test"):
                     key = node.name, member.name
                     previous = methods.get(key, Counter()).copy()
@@ -157,6 +185,10 @@ def fixed_structure(source, methods, classes, imports, bound, keep_bodies=False)
             node.body = members
             if node.name not in classes and not members and not node.decorator_list:
                 if len(node.bases) != 1 or node.keywords:
+                    raise ValueError
+                if additions and (getattr(node, "type_params", ()) or any(
+                    not isinstance(item, (ast.Name, ast.Attribute, ast.Load)) for item in ast.walk(node.bases[0])
+                )):
                     raise ValueError
                 continue
         retained.append(node)
@@ -182,7 +214,9 @@ def allowed_edits(before, after, paths, tests, keep_bodies=False):
                      if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)))
         bound.update(node.asname or node.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.alias))
         prior = fixed_structure(source, methods, classes, imports.copy(), set(), keep_bodies)
-        if prior != fixed_structure(after[path], methods, classes, imports, bound, keep_bodies):
+        if keep_bodies:
+            bound.update(node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute))
+        if prior != fixed_structure(after[path], methods, classes, imports, bound, keep_bodies, additions=keep_bodies):
             return False
     return True
 
