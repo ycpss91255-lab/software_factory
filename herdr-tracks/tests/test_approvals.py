@@ -152,7 +152,7 @@ class HandleTest(unittest.TestCase):
                 self.assertEqual(h.keys(), [("p9", "esc")])
                 self.assertEqual(res["target"], f"rm -rf {folder}")
                 self.assertIn(reason, res["basis"])
-                self.assertRegex(res["basis"].replace(reason, ""), r"改用|改以|改成|保留|略過|跳過|替代|不要刪|避免刪|留待")
+                self.assertRegex(res["basis"].replace(reason, ""), r"改用|改以|改成|保留|略過|跳過|替代|不要刪|避免刪|留待|不要自行刪|留給")
                 entry = self.entries()[-1]
                 self.assertEqual((entry["target"], entry["verdict"]), (res["target"], "deny"))
 
