@@ -11,9 +11,12 @@ die() { local code=$1; shift; echo "worktree-prune: $*" >&2; exit "$code"; }
 [ $# -ge 1 ] || die 1 "用法：worktree-prune.sh <name_ws> [--dry-run] [--branch <分支> [--closed-unmerged] | --issue <編號>]"
 WS=$1; shift
 DRY=0; ONLY=""; CLOSED=0; ISSUE=""; ISSUE_SET=0
+EXCLUDED=(); ALLOW_EMPTY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
+    --exclude-branch) shift; [ $# -gt 0 ] || die 1 "--exclude-branch 需要分支名"; EXCLUDED+=("$1") ;;
+    --allow-empty) ALLOW_EMPTY=1 ;;
     --branch) shift; [ $# -gt 0 ] || die 1 "--branch 需要分支名"; ONLY=$1 ;;
     --issue) shift; [ $# -gt 0 ] || die 1 "--issue 需要編號"; ISSUE=$1; ISSUE_SET=1 ;;
     --closed-unmerged) CLOSED=1 ;;
@@ -107,6 +110,9 @@ while IFS=$'\t' read -r path branch; do
   case "$path" in "$LROOT"*) desc="$desc，舊結構" ;; esac
   if [ "$ISSUE_SET" = 1 ]; then
     if [ "$DETACHED" = 0 ]; then in_issue "$path" "$branch" || continue; fi
+    for excluded in "${EXCLUDED[@]}"; do
+      [ "$branch" != "$excluded" ] || continue 2
+    done
     found=1
     if [ "$DETACHED" = 0 ] && ! is_merged "$branch"; then
       echo "警告：$path（$desc）尚未併入 $BASE，不刪除" >&2; kept=$((kept+1)); continue
@@ -175,6 +181,6 @@ while IFS=$'\t' read -r path branch; do
 done < <(list_wts)
 
 [ -z "$ONLY" ] || [ "$found" = 1 ] || die 1 "找不到分支 '$ONLY' 的 worktree"
-[ "$ISSUE_SET" = 0 ] || [ "$found" = 1 ] || die 1 "找不到 issue '$ISSUE' 的 worktree"
+[ "$ISSUE_SET" = 0 ] || [ "$found" = 1 ] || [ "$ALLOW_EMPTY" = 1 ] || die 1 "找不到 issue '$ISSUE' 的 worktree"
 [ "$DRY" = 1 ] || tmo git -C "$SRC" worktree prune
 echo "完成：刪除 $removed 個，保留 $kept 個"
