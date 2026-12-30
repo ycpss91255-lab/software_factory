@@ -102,6 +102,16 @@ class SecretReads(unittest.TestCase):
                 result = self.check_command(f"{prefix} HEAD")
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
+    def test_git_diff_long_option_required_values(self):
+        for option in ("--anchored", "--line-prefix", "--src-prefix", "--word-diff-regex"):
+            with self.subTest(option=option):
+                self.assertDenied(f"git diff {option} -O -O notes HEAD")
+                result = self.check_command(f"git diff {option} -O HEAD")
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        for option in ("--stat", "--word-diff", "--color-words"):
+            with self.subTest(option=option):
+                self.assertDenied(f"git diff {option} -O notes HEAD")
+
     def test_git_quoted_tilde_search_text(self):
         (self.home / ".ssh").mkdir()
         (self.home / ".claude").mkdir()
