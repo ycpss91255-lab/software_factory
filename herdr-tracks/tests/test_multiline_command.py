@@ -101,6 +101,13 @@ class MultilineCommandTest(unittest.TestCase):
                 result, keys = self.claude_command(narrow, raw, "reject")
                 self.assertEqual((result["action"], keys), ("rejected", ["esc"]))
 
+    def test_claude_multiline_without_denial_escalates_without_keys(self):
+        for raw, expected in (("git status\ngit status", "approve"), ("sudo ls", "escalate"),
+                              ("git status\nsudo ls", "escalate")):
+            with self.subTest(raw=raw), patch.object(approvals, "_sleep", lambda seconds: None):
+                result, keys = self.claude_command(raw, raw, expected)
+                self.assertEqual((result["action"], keys), ("escalate", []))
+
     def test_two_read_only_commands_with_confirmed_break(self):
         raw = "git status\ngit status"
         with self.subTest(source="prompt"), tempfile.TemporaryDirectory() as cwd:
