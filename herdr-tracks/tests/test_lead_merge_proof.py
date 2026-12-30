@@ -564,6 +564,57 @@ class LeadMergeProofTest(unittest.TestCase):
         self.assertEqual(names(self.drive), self.writers())
         self.assertEqual(reasons, ["coordinator_decision"] * 2)
 
+    def add_unknown_commit_before_result(self, restore, below):
+        self.merged = self.remote = self.h.merge("a = 5\n")
+        self.before_push = self.snapshot(12)
+        confirm = self.dispatch
+
+        def unknown():
+            self.h.put("a = 9\n", "src/unknown.py")
+            self.h.commit("other-acct", "fix(x): 來源不明的修改（#7）")
+
+        def write(argv):
+            if not restore:
+                return confirm(argv)
+            self.drive(argv)
+            self.h.put("a = 8\n", "tests/test_restored.py")
+            red = self.h.commit("tw-acct", "test(x): red — 補回測試（#7）")
+            return 0, json.dumps(ok(dict(WROTE, red_commits=[red]))[1])
+
+        def dispatch(argv):
+            if "builder" in val(argv, "--name"):
+                self.drive(argv)
+                raise lead_run.Waiting("收到續派任務")
+            if below:
+                unknown()
+            reply = write(argv)
+            if not below:
+                unknown()
+            self.assertEqual(self.h.git("rev-parse", "HEAD~2"), self.remote)
+            return reply
+
+        self.dispatch = dispatch
+        self.cache_results()
+
+    def verify_twice(self):
+        reasons = []
+        for _ in range(2):
+            try:
+                reasons.append(self.push_runner().verify(7).get("reason"))
+            except lead_run.Waiting:
+                reasons.append("waiting")
+        self.assertTrue(self.writers())
+        self.assertEqual(names(self.drive), self.writers())
+        return reasons
+
+    def test_unknown_commit_under_confirmation_is_reported(self):
+        self.add_unknown_commit_before_result(restore=False, below=True)
+        self.assertEqual(self.verify_twice(), ["coordinator_decision"] * 2)
+
+    def test_unknown_commit_under_restored_red_is_reported(self):
+        self.add_unknown_commit_before_result(restore=True, below=True)
+        self.assertEqual(self.verify_twice(), ["coordinator_decision"] * 2)
+
     def test_unknown_commit_over_confirmation_after_timeout_is_reported(self):
         self.check_unknown_commit_after_timeout()
 
