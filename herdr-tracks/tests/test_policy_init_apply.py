@@ -143,6 +143,17 @@ class UpgradePolicyTest(unittest.TestCase):
                     self.assert_decision(role, cmd, "deny")
                     self.assert_decision(role, f"sh -c '{cmd}'", "deny")
 
+    def test_upgrade_flags_with_line_continuations_are_denied_even_in_subshell(self):
+        continuation = "\\\n"
+        for flag in ("--delegated-upgrade", "--grant-upgrade", "--revoke-upgrade", "--restore-upgrade"):
+            value = " backup" if flag == "--restore-upgrade" else ""
+            split_flag = flag[:4] + continuation + flag[4:]
+            for argument in (continuation + flag, split_flag, f'"{split_flag}"'):
+                cmd = f"{self.entry} {self.workspace} {argument}{value}"
+                for role in policy.ROLES:
+                    self.assert_decision(role, cmd, "deny")
+                    self.assert_decision(role, f"sh -c '{cmd}'", "deny")
+
     def test_read_only_init_with_home_relative_workspace_stays_allowed(self):
         for role in policy.ROLES:
             for option in ("", " --json"):
