@@ -1008,13 +1008,43 @@ def _compound_deny(pol, role, segs):
     return None
 
 
-def _upgrade_denial(role, cmd, ctx):
-    if "--" not in cmd:
+def _init_invocations(seg, depth=0):
+    try:
+        words = shlex.split(seg)
+    except ValueError:
+        return
+    while words and re.match(r"^[A-Za-z_]\w*=", words[0]):
+        words.pop(0)
+    if not words or depth > 12:
+        return
+    inner = shell_command(words)
+    if inner:
+        for seg in _split(inner):
+            yield from _init_invocations(seg, depth + 1)
+        return
+    program = os.path.basename(words[0])
+    if program in {"env", "nohup", "time", "nice", "sudo", "exec", "command", "setsid", "timeout", "xargs", "stdbuf"}:
+        for i, word in enumerate(words[1:], 1):
+            if re.fullmatch(r"python[\d.]*|(?:ba|da|z)?sh|init\.py", os.path.basename(word)):
+                yield from _init_invocations(shlex.join(words[i:]), depth + 1)
+                break
+        return
+    if re.fullmatch(r"python[\d.]*", program):
+        words = words[1:]
+        while words and words[0].startswith("-"):
+            if words[0] in ("-c", "-m"):
+                return
+            words = words[2 if words[0] in ("-X", "-W") else 1:]
+    if words and (os.path.basename(words[0]) == "init.py" or "init" in words[0].split("/")[:-1]):
+        yield words
+
+
+def _upgrade_denial(role, cmd, ctx, words):
+    if any(char in word for word in words for char in "$?*[{~`"):
+        return "init 的入口與參數必須使用固定文字，不得使用 shell 展開"
+    if os.path.basename(words[0]) != "init.py":
         return None
-    canon = _canon(cmd)
-    if not re.search(r"(?:^|[\s/])init\.py\b", canon):
-        return None
-    flags = re.findall(r"--[a-z-]+", canon)
+    flags = [word.partition("=")[0] for word in words[1:] if word.startswith("--") and word != "--"]
     if any(option.startswith(flag) for flag in flags
            for option in ("--grant-upgrade", "--revoke-upgrade", "--restore-upgrade")):
         return "建立、撤回委託與還原升級只限使用者在終端機執行"
@@ -1040,9 +1070,6 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
     worst = ("allow", "")
     rank = {"allow": 0, "uncovered": 1, "deny": 2}
     masked = _mask_data(cmd)
-    denial = _upgrade_denial(role, masked, ctx)
-    if denial:
-        return "deny", denial
     parts, seps, balanced = _scan_seps(masked)
     segs = [s.strip() for s in parts if s.strip()]
     if not balanced:
@@ -1056,6 +1083,10 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
         seg = part.strip(" \t")
         if not seg:
             continue
+        for words in _init_invocations(seg):
+            denial = _upgrade_denial(role, cmd, ctx, words)
+            if denial:
+                return "deny", denial
         v, why = _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error)
         if re.match(r"^cd\s", _assignments(seg)[1]):
             go_cwd = ctx.get("go_cwd", cwd)
