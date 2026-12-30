@@ -37,6 +37,9 @@ class WorkspacePolicyTest(WsCase):
                 return reply.get("permissionDecisionReason", "")
         return None
 
+    def test_system_cat_by_absolute_path_can_read_workspace_state(self):
+        self.assertIsNone(self.denial("Bash", command="/usr/bin/cat .herdr-tracks/app/use/lead_run.py"))
+
     def test_claude_protects_workspace_state(self):
         target = ".herdr-tracks/identity/i762-builder.json"
         (self.root / target).parent.mkdir(exist_ok=True)
