@@ -389,13 +389,15 @@ def _input_spans(lines, prompt=_INPUT):
 
 def codex_composer_start(lines):
     prompt = re.compile(r"^\s*›(?!\s*\d+\.)")
+    idle = re.compile(r"\s*›(?:\s+Ask Codex to do anything)?\s*")
     spans = _input_spans(lines, prompt)
+    if spans and spans[-1][1] >= len(lines) - 3:
+        return spans[-1][0]
     separator = False
-    list_item = re.compile(r"^  [-*+]\s+")
     for i in reversed(range(len(lines))):
-        if spans and i == spans[-1][1]:
+        if spans and i == spans[-1][1] and idle.fullmatch(lines[spans[-1][0] + 1]):
             return spans[-1][0]
-        if prompt.match(lines[i]):
+        if idle.fullmatch(lines[i]):
             if i == len(lines) - 1 or not lines[i + 1].strip():
                 return i
             return None
@@ -403,8 +405,12 @@ def codex_composer_start(lines):
             separator = True
         elif separator or not lines[i].startswith("  "):
             break
-        elif list_item.match(lines[i]) and i and list_item.match(lines[i - 1]):
-            break
+    if not lines or not re.search(r"\? for shortcuts(?:\s+\d+% context left)?$", lines[-1]):
+        return None
+    for i in range(len(lines) - 3, max(-1, len(lines) - INPUT_MAX_LINES), -1):
+        if prompt.match(lines[i]) and not idle.fullmatch(lines[i]) and not lines[i + 1].strip():
+            if " · " in lines[i + 2] or not any(line.strip() for line in lines[i + 2:-1]):
+                return i
     return None
 
 
