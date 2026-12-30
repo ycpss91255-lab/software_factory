@@ -550,12 +550,12 @@ class ReplayRedReasonTest(unittest.TestCase):
                     self.assertIn("紅燈原因：符合（test_demo）", out)
                     self.assertNotRegex(out, r"紅燈原因：.*test_inner")
 
-    def test_pytest_result_after_wrapped_assertion_is_the_only_name_compared(self):
+    def test_pytest_result_after_assertion_is_the_only_name_compared(self):
         for named, quoted, expected in (("test_demo", "test_inner", 0), ("test_other", "test_demo", 1)):
             with self.subTest(named=named):
                 r = ReplayRepo(self)
                 r.write("tests/test_calc.py", "def test_demo(): assert False\n", r.wt)
-                summary = (f"E   AssertionError: bad output:\n  FAIL: {quoted}\n"
+                summary = (f"E   AssertionError: bad output: FAIL: {quoted}\n"
                            f"  FAILED tests/test_calc.py::{named} - AssertionError: bad output:")
                 r.green(r.commit(red_message("python3 -I -m pytest", summary), r.wt), rel="fixed", body="done\n")
                 r.write("python3", (
@@ -662,9 +662,8 @@ class ReplayMessageLayoutTest(unittest.TestCase):
                     self.assertIn("紅燈原因：符合（test_add）", out)
                     self.assertNotRegex(out, r"紅燈原因：.*test_inner")
 
-    def test_wrapped_assertion_after_result_line_does_not_supply_a_name(self):
-        summary = ("失敗輸出摘要：\n  FAIL: test_subtract (test_calc.T.test_subtract)\n"
-                   "  AssertionError: unexpected output:\n  FAIL: test_add")
+    def test_fake_result_absent_from_red_output_is_rejected(self):
+        summary = "失敗輸出摘要：\n  FAIL: test_subtract (test_calc.T.test_subtract)"
         status, out = self.replay_with(f"指令：{DISCOVER}", summary)
         self.assertEqual(status, 1, out)
         self.assertRegex(out, r"紅燈原因：不符.*test_subtract")

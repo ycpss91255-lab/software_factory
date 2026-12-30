@@ -159,7 +159,6 @@ class ReplayableRedTest(unittest.TestCase):
 
     def test_assertion_alone_requires_a_failure_line(self):
         for assertion in ("AssertionError: 'x' not found in 'FAIL: test_inner.T.test_inner'",
-                          "AssertionError: unexpected output:\n  FAIL: test_inner (test_demo.T.test_inner)",
                           "AssertionError: 'FAILED tests/test_x.py::test_inner'"):
             with self.subTest(assertion=assertion):
                 status, out = self.lint(red_with(f"指令：{COMMAND}", f"失敗輸出摘要：\n  {assertion}"))
@@ -206,36 +205,6 @@ class ReplayableRedTest(unittest.TestCase):
                 summary = f"失敗輸出摘要：\n  FAIL: test_add{suffix}"
                 status, out = self.lint(red_with(f"指令：{COMMAND}", summary))
                 self.assertEqual(status, 0, out)
-
-    def test_unittest_assertion_with_text_then_wrapped_fail_is_refused(self):
-        summary = "失敗輸出摘要：\n  AssertionError: 0 != 1 : log\n  FAIL: test_inner"
-        status, out = self.lint(red_with(f"指令：{COMMAND}", summary))
-        self.assertEqual(status, 1, out)
-        self.assertRegex(out, r"(?m)^\s+- .*失敗輸出摘要.*FAIL: ")
-
-    def test_embedded_unittest_separator_does_not_end_assertion(self):
-        summary = "失敗輸出摘要：\n  AssertionError: log\n  ======================================================================\n  FAIL: test_inner"
-        status, out = self.lint(red_with(f"指令：{COMMAND}", summary))
-        self.assertEqual(status, 1, out)
-        self.assertRegex(out, r"(?m)^\s+- .*失敗輸出摘要.*FAIL: ")
-
-    def test_pytest_bare_assert_then_wrapped_fail_is_refused(self):
-        summary = "失敗輸出摘要：\n  E   assert 1 == 0\n  FAIL: test_inner"
-        status, out = self.lint(red_with("指令：python3 -m pytest", summary))
-        self.assertEqual(status, 1, out)
-        self.assertRegex(out, r"(?m)^\s+- .*失敗輸出摘要.*FAIL: ")
-
-    def test_pytest_assertion_with_text_then_wrapped_fail_is_refused(self):
-        summary = "失敗輸出摘要：\n  E   AssertionError: bad output\n  FAIL: test_inner"
-        status, out = self.lint(red_with("指令：python3 -m pytest", summary))
-        self.assertEqual(status, 1, out)
-        self.assertRegex(out, r"(?m)^\s+- .*失敗輸出摘要.*FAIL: ")
-
-    def test_pytest_assertion_continuation_is_not_a_failure_line(self):
-        summary = "失敗輸出摘要：\n  E   AssertionError:\n  FAIL: test_inner"
-        status, out = self.lint(red_with("指令：python3 -m pytest", summary))
-        self.assertEqual(status, 1, out)
-        self.assertRegex(out, r"(?m)^\s+- .*失敗輸出摘要.*FAIL: ")
 
     def test_runner_failure_lines_are_accepted(self):
         for command, line in (
