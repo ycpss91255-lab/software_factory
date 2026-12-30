@@ -188,6 +188,25 @@ class SecretReads(unittest.TestCase):
                 with self.subTest(prefix=prefix, name=name):
                     self.assertDenied(f"{prefix} {name}")
 
+    def test_directory_diff_follows_direct_links(self):
+        secret = self.home / ".ssh"
+        secret.mkdir()
+        (secret / "config").touch()
+        (self.wt / "plain").mkdir()
+        (self.wt / "plain/notes").touch()
+        for name, target in (("clean", self.wt / "notes"), ("linked", secret / "config")):
+            (self.wt / name).mkdir()
+            (self.wt / name / "notes").symlink_to(target)
+        for command in ("diff plain {}", "diff {} plain", "diff notes {}", "diff -u plain {}"):
+            with self.subTest(command=command):
+                result = self.check_command(command.format("clean"))
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+                self.assertDenied(command.format("linked"))
+        for command in ("diff --no-dereference plain linked", "ls -R linked"):
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+
     def test_less_common_reader_flags(self):
         for prefix in (
             "rg --no-pre --no-crlf --no-auto-hybrid-regex --pcre2-unicode --unicode TDD",
