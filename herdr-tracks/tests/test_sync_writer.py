@@ -22,8 +22,8 @@ INITIAL = "i7-codex-test-writer"
 class SyncWriterTest(unittest.TestCase):
     def dispatch(self, *, request=SYNC, available=True, extra="", kind="premise", replace=("", ""), earlier=None,
                  new_file=False, generator=None, branch_change=None, other_conflict=False, executable=False,
-                 premise_mode=None, binary=False):
-        io = self.io = CapIO()
+                 premise_mode=None, binary=False, io=None):
+        io = self.io = io or CapIO()
         if request:
             io.comment(7, decisions.coordinator_comment("return", "#976", request, "2026-12-30"))
         else:
@@ -272,6 +272,27 @@ class SyncWriterTest(unittest.TestCase):
     def skip_basis(self):
         return [record["body"] for record in self.io.records[1:]
                 if "premise" in record["body"] and "origin/main" in record["body"]]
+
+    def test_queued_sync_basis_skips_confirmation(self):
+        class QueuedIO(CapIO):
+            def __init__(self):
+                super().__init__()
+                self.pending = []
+
+            def comment(self, issue, body):
+                if "premise" in body and "origin/main" in body:
+                    self.pending.append((issue, {"author": self.gh_user, "body": body}))
+                    return ""
+                return super().comment(issue, body)
+
+            def _pending_comments(self, issue):
+                return [record for target, record in self.pending if target == issue]
+
+        io = QueuedIO()
+        dispatched = self.dispatch(io=io)
+        self.assertEqual([target for target, _ in io.pending], [7])
+        self.assertEqual(self.skip_basis(), [])
+        self.assertEqual(dispatched, [FIRST, BUILDER])
 
     def test_skipped_confirmation_records_its_basis_on_the_issue(self):
         self.dispatch(extra="    assert VERSION == 'v2'\n")
