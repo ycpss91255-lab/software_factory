@@ -282,6 +282,14 @@ class SecretReads(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertDenied(command)
 
+    def test_grep_directory_action_forms(self):
+        (self.home / ".ssh").mkdir()
+        (self.wt / "tree").mkdir()
+        for option in ("-d recurse", "-drecurse", "--directories=recurse", "-d rec", "-Hdrec", "--directories=rec"):
+            with self.subTest(option=option):
+                self.assertEqual(self.check_command(f"grep {option} x tree").stdout.strip(), "allow")
+                self.assertDenied(f"grep {option} x ~")
+
     def test_policy_list_is_the_only_source(self):
         custom = self.wt / "custom.toml"
         defaults = (ROOT / "policy.default.toml").read_text()
