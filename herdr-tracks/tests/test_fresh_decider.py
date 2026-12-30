@@ -57,3 +57,11 @@ class FreshWatch(unittest.TestCase):
         self.assertTrue(any("decider" in " ".join(call) for call in runner.calls))
         self.assertIn(self.url, first)
         self.assertEqual(self.poll(101), "")
+
+    def test_paused_then_queued_team_stays_silent(self):
+        queue = Path(self.ws, "state.queue.json")
+        for entry in (dict(status="running", pause=dict(reason="等待", basis="#7")),
+                      dict(status="queued")):
+            queue.write_text(json.dumps({"issues": {"7": entry}, "options": {}}))
+            self.assertEqual(self.poll(200), "")
+            self.assertEqual(self.starts(), [])
