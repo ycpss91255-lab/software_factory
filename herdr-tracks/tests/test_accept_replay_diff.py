@@ -79,6 +79,21 @@ class BodyDiffPairTest(unittest.TestCase):
                 self.assertEqual(repo.state(), before)
                 self.assertEqual(os.listdir(repo.box), [])
 
+    def test_replay_applies_git_diff_output_whose_blank_context_lost_its_space(self):
+        body = ("def zero():\n    return 0\n\n\n"
+                "def add(a, b):\n    total = a\n\n    total += b\n\n    return total\n")
+        patch = ("diff --git a/calc.py b/calc.py\nindex 1111111..2222222 100644\n--- a/calc.py\n+++ b/calc.py\n"
+                 "@@ -5,6 +5,6 @@ def zero():\n def add(a, b):\n     total = a\n \n"
+                 "-    total += b\n+    total -= b\n \n     return total\n")
+        repo = ReplayRepo(self)
+        red, _ = self.pair(repo, "calc", patch, body=body)
+        self.assertIn("total = a\n\n-", repo.git("log", "-1", "--format=%B", red))
+        before = repo.state()
+        status, output = repo.replay()
+        self.assertEqual(status, 0, output)
+        self.assertEqual(repo.state(), before)
+        self.assertEqual(os.listdir(repo.box), [])
+
     def test_replay_rejects_only_the_pair_whose_diff_mixes_in_a_forbidden_change(self):
         body = "def add(a, b):\n    return a + b\n"
         hunk = "@@ -2 +2 @@\n-    return a + b\n+    return a - b\n"
