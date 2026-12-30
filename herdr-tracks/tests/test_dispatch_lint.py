@@ -28,7 +28,18 @@ class DispatchLintTest(Env):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"key": "issue_lint_since", "value": str(number)}))
 
-    def dispatch(self, body, *extra, target=("--issue", "7", "--slug", "demo"), labels=(), comments=()):
+    def topic_record(self, body, comments=(), single=True):
+        path = Path(self.tmp, ".box", "i7-single-topic.json")
+        path.parent.mkdir(exist_ok=True)
+        record = {"single": single, "body": body,
+                  "comments": [{"author": {"login": login}, "body": text} for login, text in comments]}
+        path.write_text(json.dumps(record), encoding="utf-8")
+
+    def dispatch(self, body, *extra, target=("--issue", "7", "--slug", "demo"), labels=(), comments=(),
+                 record_current=True):
+        if record_current:
+            self.topic_record(body, comments)
+
         def gh(*args):
             if "graphql" in args:
                 return FakeGh({7: relation_issue(7, body=body)})(*args)
