@@ -136,6 +136,16 @@ class SecretReads(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertDenied(command)
 
+    def test_git_grep_pattern_and_file_options(self):
+        secret = "../../../../.ssh/config"
+        for command in ("git grep -ne'self):$' -- notes", "git grep -e '-f$' -- notes"):
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        for command in (f"git grep -n -ex -f{secret} -- notes", f"git grep -e x -f {secret} -- notes"):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+
     def test_git_file_options(self):
         secret = "../../../../.ssh/config"
         for command in ("git blame notes", "git blame -L '/a$/,+2' --contents=notes -- notes",
