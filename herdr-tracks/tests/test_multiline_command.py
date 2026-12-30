@@ -22,11 +22,19 @@ CODEX = """  Would you like to run the following command?
 › 1. Yes, proceed (y)
   2. No, and tell Codex what to do differently (esc)
 """
+CLAUDE = """Bash command
+
+   {}
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+"""
 
 
 class MultilineCommandTest(unittest.TestCase):
-    def check_command(self, first, second, *, wrapped=False, fixed=False):
-        template, indent = CODEX, "  "
+    def check_command(self, first, second, *, wrapped=False, fixed=False, kind="codex"):
+        template, indent = (CODEX, "  ") if kind == "codex" else (CLAUDE, "   ")
         raw = first + (" " if wrapped else "\n") + second
         narrow = template.format(first + "\n" + indent + second)
         screen = WidthHerdr(narrow, template.format(raw) if wrapped else narrow, zoomed=fixed)
@@ -34,7 +42,7 @@ class MultilineCommandTest(unittest.TestCase):
                                                                          "HERDR_TRACKS_WORKTREE": cwd}):
             verdict, reason = policy_guard.command_policy(raw, cwd, None)
             self.assertEqual(verdict == "approve", wrapped, reason)
-            result = approvals.handle(policy.load(), "builder", "codex", AGENT, dict(CTX, worktree=cwd),
+            result = approvals.handle(policy.load(), "builder", kind, AGENT, dict(CTX, worktree=cwd),
                                       cwd, screen, os.path.join(cwd, "audit"))
         keys = [call[-1] for call in screen.keys()]
         if wrapped:
@@ -55,3 +63,6 @@ class MultilineCommandTest(unittest.TestCase):
         for wrapped in (False, True):
             with self.subTest(wrapped=wrapped):
                 self.check_command(first, "sudo ls", wrapped=wrapped)
+
+    def test_claude_second_command(self):
+        self.check_command("git status", "sudo ls", kind="claude")
