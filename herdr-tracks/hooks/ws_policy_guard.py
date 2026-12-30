@@ -37,7 +37,52 @@ def installed(args, cwd):
     return bool(source and script in (Path(source) / "init" / name for name in ("init.py", "guided.py")))
 
 
-def shell_allowed(command, cwd, writable, pol, ctx):
+def transfer_allowed(prog, args, sources, destinations, cwd, writable):
+    symbolic = prog == "ln" and any(a == "--symbolic" or (
+        a.startswith("-") and not a.startswith("--") and "s" in a) for a in args)
+    for dest in destinations:
+        paths = uncovered._resolve(dest, str(cwd))
+        if not paths or len(paths) != 1:
+            return False
+        out = Path(paths[0])
+        link_base = out if out.is_dir() else out.parent
+        for source in sources:
+            if out.is_dir() and not writable(Path(source).name, out):
+                return False
+            if prog == "ln" and not writable(source, link_base if symbolic else cwd):
+                return False
+    return True
+
+
+def output_allowed(prog, args, cwd, writable):
+    if prog == "git":
+        while args[:1] == ["-C"]:
+            if len(args) < 3:
+                return False
+            paths = uncovered._resolve(args[1], str(cwd))
+            if not paths or len(paths) != 1:
+                return False
+            cwd = Path(paths[0])
+            args = args[2:]
+        if args and args[0].startswith("-") and args[0] not in ("--version", "--help"):
+            return False
+        if args[:1] in (["clone"], ["mv"], ["worktree"], ["init"]):
+            if not all(writable(arg, cwd) for arg in args[1:] if not arg.startswith("-")):
+                return False
+    for i, arg in enumerate(args):
+        if arg in ("-o", "--output", "--output-directory", "--dest", "--dir"):
+            if i + 1 == len(args) or not writable(args[i + 1], cwd):
+                return False
+        elif arg.startswith(("--output=", "--output-directory=", "--dest=", "--dir=")):
+            if not writable(arg.partition("=")[2], cwd):
+                return False
+        elif arg.startswith("-o") and not writable(arg[2:], cwd):
+            return False
+    return True
+
+
+def shell_allowed(command, cwd, writable):
+    command = command.replace("\\\n", "")
     segments, separators, balanced = policy._scan_seps(policy._TOKEN_SUBST.sub("<tok>", command))
     if not balanced or not command.strip():
         return False
@@ -45,10 +90,22 @@ def shell_allowed(command, cwd, writable, pol, ctx):
         if not segment.strip():
             continue
         _, body = policy._assignments(segment.strip())
-        words = uncovered._tokens(body)
+        words = uncovered._tokens(body, comments=False)
         if not words:
             return False
         prog, *args = words
+        if "/" in prog:
+            binary = Path(prog)
+            if binary.parent not in (Path("/bin"), Path("/usr/bin")):
+                return False
+            prog = binary.name
+        if prog in ("cp", "mv", "ln"):
+            for i, arg in enumerate(args):
+                option, sep, value = arg.partition("=")
+                if arg.startswith("-") and not arg.startswith("--") and "t" in arg and arg != "-t":
+                    return False
+                if option.startswith("--t") and "--target-directory".startswith(option):
+                    args[i] = "--target-directory" + sep + value
         redirects = uncovered._find_redirects(body, words) if prog == "find" else set()
         if redirects is None:
             return False
@@ -66,14 +123,15 @@ def shell_allowed(command, cwd, writable, pol, ctx):
             if not worker_tests(args, cwd) and not installed(args, cwd):
                 return False
         elif prog in ("git", "gh", "herdr"):
-            if policy.decide_command(pol, "coordinator", segment.strip(), ctx, str(cwd))[0] != "allow":
+            if not output_allowed(prog, args, cwd, writable):
                 return False
         elif prog not in uncovered.READ_ONLY | uncovered.LOCAL_WRITE:
             return False
-        elif prog in ("cp", "mv", "ln"):
-            if any(a.startswith("-") and not a.startswith("--") and "t" in a and a != "-t" for a in args):
+        elif prog == "xxd":
+            if len(reads) > 1 and not writable(reads[-1], cwd):
                 return False
-            if prog == "ln" and not all(writable(path, cwd) for path in reads):
+        elif prog in ("cp", "ln"):
+            if not transfer_allowed(prog, args, reads, writes, cwd, writable):
                 return False
     return True
 
@@ -92,7 +150,7 @@ def allowed(event):
 
     tool, data = event["tool_name"], event["tool_input"]
     if tool in ("Bash", "Monitor"):
-        return shell_allowed(data["command"], cwd, writable, pol, ctx)
+        return shell_allowed(data["command"], cwd, writable)
     path = data.get("notebook_path" if tool == "NotebookEdit" else "file_path")
     return bool(path) and writable(path, cwd) and not uncovered._in(str((cwd / path).resolve()), roots)
 

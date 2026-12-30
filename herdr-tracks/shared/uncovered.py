@@ -147,9 +147,11 @@ def _contract(rule, detail):
     return _res("deny", rule, f"違反 contract {rule}（{dict(CONTRACT)[rule]}）：{detail}")
 
 
-def _tokens(seg):
+def _tokens(seg, *, comments=True):
     try:
         lx = shlex.shlex(seg, posix=True, punctuation_chars=True)
+        if not comments:
+            lx.commenters = ""
         lx.whitespace_split = True
         return list(lx)
     except ValueError:
