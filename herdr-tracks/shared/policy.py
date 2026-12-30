@@ -1017,10 +1017,10 @@ def _read_guard(pol, body, ctx, cwd):
                 return "deny", "無法判定讀取目標的工作目錄"
             path = os.path.join(cwd, path)
         if glob.has_magic(path):
-            prefix = os.path.dirname(re.split(r"[*?\[]", path, 1)[0])
+            prefix = os.path.dirname(re.split(r"[*?\[]", path, maxsplit=1)[0])
             if decide_path(pol, prefix, "read", ctx)[0] != "allow":
                 return "deny", "萬用字元的搜尋目錄不在可讀範圍"
-            matches = glob.glob(path)
+            matches = glob.glob(path.replace("[^", "[!"))
             if not matches:
                 return "deny", "萬用字元未匹配可確認的讀取目標"
         else:
