@@ -672,8 +672,8 @@ def _config_write(args):
 
 
 _SHELL_QUOTED = r"""(?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.)"""
-_GIT_REDIRECT = re.compile(
-    rf"""({_SHELL_QUOTED})|(?:&>>?|>>?|<)[&|]?[ \t]*(?:{_SHELL_QUOTED}|[^\s<>&'"\\])+""",
+_GIT_TOKEN = re.compile(
+    rf"""(?P<operator>[<>&|]+)|(?:{_SHELL_QUOTED}|[^\s<>&|'"\\])+""",
     re.S,
 )
 
@@ -687,8 +687,22 @@ def _git_arguments(body):
 
     if "\\\n" in body:
         body = re.sub(_SHELL_QUOTED, join_lines, body, flags=re.S)
-    body = _GIT_REDIRECT.sub(lambda m: m[1] or " ", body)
-    return _canon_tokens(body)
+    words = []
+    redirect = False
+    expands = False
+    for token in _GIT_TOKEN.finditer(body):
+        if token["operator"]:
+            redirect = True
+        elif redirect:
+            redirect = False
+        else:
+            raw = token[0]
+            words.append(raw)
+            if "{" in raw:
+                unquoted = re.sub(_SHELL_QUOTED, "", raw, flags=re.S)
+                if re.search(r"\{.*(?:,|\.\.).*\}", unquoted):
+                    expands = True
+    return _canon_tokens(" ".join(words)), expands
 
 
 def _broad_add(args, cwd, worktree):
@@ -700,7 +714,7 @@ def _broad_add(args, cwd, worktree):
             if re.match(r"^-[^-]*A", arg) or any(flag.startswith(arg) for flag in ("--all", "--no-ignore-removal")):
                 return True
         else:
-            if arg.startswith((":", "~")) or any(c in arg for c in "*?[$`{}"):
+            if arg.startswith((":", "~")) or any(c in arg for c in "*?[$`"):
                 return True
             if os.path.normpath(arg) == ".":
                 return True
@@ -715,8 +729,9 @@ def _broad_add(args, cwd, worktree):
     return False
 
 
-def _git_restriction(toks, cwd, worktree):
-    if not toks or os.path.basename(toks[0]) != "git":
+def _git_restriction(body, cwd, worktree):
+    toks, expands = _git_arguments(body)
+    if not toks:
         return None
     args = iter(toks[1:])
     for subcommand in args:
@@ -732,7 +747,7 @@ def _git_restriction(toks, cwd, worktree):
         return "禁止寫入 git config"
     if subcommand == "add":
         paths = list(args)
-        if _broad_add(paths, cwd, worktree):
+        if expands or _broad_add(paths, cwd, worktree):
             return "請明列 git add 的檔案路徑，不得整批暫存"
         args = iter(paths)
     if subcommand not in ("add", "commit"):
@@ -1094,10 +1109,10 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
         return "deny", "只允許 git remote -v 列出遠端"
     if creates_space(htoks):
         return "deny", SPACE_CONSENT
-    git_args = _git_arguments(body) if htoks and os.path.basename(htoks[0]) == "git" else htoks
-    restriction = _git_restriction(git_args, ctx.get("go_cwd", cwd), ctx.get("worktree"))
-    if restriction:
-        return "deny", restriction
+    if htoks and os.path.basename(htoks[0]) == "git":
+        restriction = _git_restriction(body, ctx.get("go_cwd", cwd), ctx.get("worktree"))
+        if restriction:
+            return "deny", restriction
     if htoks is None and re.match(r"^herdr\b", body):
         return "deny", "herdr 指令無法解析，視為禁止"
     if htoks is None:
