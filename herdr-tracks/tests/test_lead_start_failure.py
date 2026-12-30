@@ -18,7 +18,7 @@ from test_lead_run import GOOD_BUILD, SNAP, finding, make, ok
 from test_lead_run_sync_limit import BehindIO
 from test_review_handoff_gate import GOOD
 from test_round_restart_runner import Setup
-from test_red_by_tester_chain import CHAIN, chain_drive, names, val
+from test_red_by_tester_chain import CHAIN, WROTE, chain_drive, names, val
 from test_stale_verdict import SPEC_FAIL
 
 CAUSE = "交派後 agent 沒有開始動作"
@@ -27,6 +27,26 @@ GONE = (4, {"status": "failed", "error": "agent 已不存在"})
 
 
 class LeadStartFailureTest(unittest.TestCase):
+    def test_single_writer_quota_allows_independent_replacement_on_same_task(self):
+        self.drive = chain_drive()
+        failure = (4, {"status": "failed", "error": "額度已用完"})
+        self.drive.on("test-writer", failure, ok(WROTE))
+        decision = "依原驗收條件補測啟動失敗"
+        self.assertIsNone(lead_run.apply_decision(self.io, 7, decision))
+        chain = dict(CHAIN["chain"], test_writers=["claude"])
+        first = self.run_team(dict(CHAIN, chain=chain))
+        self.assert_local(first)
+        self.assertIn("agy", first["detail"])
+        self.assertNotIn("codex", first["detail"])
+        result = self.run_team(dict(CHAIN, chain=dict(chain, test_writers=["agy"])))
+        self.assertEqual(lead_run.exit_code(result["status"]), 0, result)
+        writers = [c for c in self.drive.calls if "test-writer" in val(c, "--name")]
+        self.assertEqual([val(c, "--kind") for c in writers], ["claude", "agy"])
+        for call in writers:
+            self.assertIn(decision, self.drive.tasks[val(call, "--name")][0])
+        self.assertEqual(self.io.held, set())
+        self.assertNotIn("決策請求", "".join(self.io.issue_comments(7)))
+
     def test_both_vendors_exhausted_report_combined_attempts_and_reasons(self):
         roles = dict(CHAIN["roles"], research="codex")
         reasons = ["額度已用完（每日）", "額度已用完（每週）"]
