@@ -48,13 +48,20 @@ def app_dir(ws):
     return os.path.join(ws, APP_REL)
 
 
-def hook_cmd(ws, script):
-    return "python3 -I " + shlex.quote(os.path.join(app_dir(ws), "hooks", script))
+def hook_cmd(ws, script, *, codex=False):
+    command = "python3 -I " + shlex.quote(os.path.join(app_dir(ws), "hooks", script))
+    if codex and script == "gh_explicit_account.py":
+        command += " --codex"
+    return command
 
 
-def _bash_entries(ws, timeout=False):
-    hooks = [dict({"type": "command", "command": hook_cmd(ws, h)}, **({"timeout": HOOK_TIMEOUT_S} if timeout else {}))
-             for h in BASH_HOOKS]
+def _bash_entries(ws, codex=False):
+    hooks = []
+    for script in BASH_HOOKS:
+        hook = {"type": "command", "command": hook_cmd(ws, script, codex=codex)}
+        if codex:
+            hook["timeout"] = HOOK_TIMEOUT_S
+        hooks.append(hook)
     return [{"matcher": "Bash", "hooks": hooks}]
 
 
@@ -68,8 +75,8 @@ def claude_settings(ws):
 
 
 def codex_hooks(ws):
-    entries = _bash_entries(ws, timeout=True)
-    entries[0]["hooks"].append({"type": "command", "command": hook_cmd(ws, "policy_guard.py"),
+    entries = _bash_entries(ws, codex=True)
+    entries[0]["hooks"].append({"type": "command", "command": hook_cmd(ws, "policy_guard.py", codex=True),
                                 "timeout": HOOK_TIMEOUT_S})
     return {"hooks": {"PreToolUse": entries}}
 
@@ -248,10 +255,11 @@ def drift(ws):
     return out + extra_app_files(ws, ents)
 
 
-def codex_hook_hashes(ws):
+def codex_hook_hashes(ws, events=None):
     path = os.path.join(os.path.realpath(ws), CODEX_HOOKS)
-    with open(path, encoding="utf-8") as f:
-        events = json.load(f)["hooks"]
+    if events is None:
+        with open(path, encoding="utf-8") as f:
+            events = json.load(f)["hooks"]
     for name, groups in events.items():
         event = re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
         for i, group in enumerate(groups):
@@ -261,11 +269,32 @@ def codex_hook_hashes(ws):
                 yield f"{path}:{event}:{i}:{j}", "sha256:" + hashlib.sha256(raw.encode()).hexdigest()
 
 
-def codex_hook_trusted(home, ws):
+def product_hook_hashes(ws, installing):
+    events = codex_hooks(ws)["hooks"]
+    if not installing:
+        commands = set()
+        for script in (*BASH_HOOKS, "policy_guard.py"):
+            rel = os.path.join(APP_REL, "hooks", script)
+            source = _read(os.path.join(APP_SRC, "hooks", script))
+            if state_of(ws, rel, "file", source) == "ok":
+                commands.add(hook_cmd(ws, script, codex=True))
+        for group in events["PreToolUse"]:
+            group["hooks"] = [h for h in group["hooks"] if h["command"] in commands]
+    return dict(codex_hook_hashes(ws, events))
+
+
+def codex_hook_state(home):
     p = os.path.join(home, ".codex", "config.toml")
     try:
         with open(p, "rb") as f:
-            state = ((tomllib.load(f).get("hooks") or {}).get("state")) or {}
+            return tomllib.load(f).get("hooks", {}).get("state", {})
+    except FileNotFoundError:
+        return {}
+
+
+def codex_hook_trusted(home, ws):
+    try:
+        state = codex_hook_state(home)
         hashes = dict(codex_hook_hashes(ws))
         return bool(hashes) and all(state.get(k, {}).get("trusted_hash") == v for k, v in hashes.items())
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
