@@ -287,6 +287,10 @@ def collect(cfg, run=_run, per_job_cores=None, per_job_mem_mb=None, ssh_timeout=
         local_cost = {"cores": r.get("per_agent_cores", per_job["cores"]),
                       "mem_mb": r.get("per_agent_mem_mb", per_job["mem_mb"])}
     samples = [_safe_probe(h, local_cost if h["name"] == LOCAL_NAME else per_job, run, timeout) for h in hosts]
+    for host in samples:
+        decision = swap_decision(host, cfg)
+        host["swap_block"] = decision.get("swap_block")
+        host["swap_warning"] = decision.get("swap_warning")
     lead = cfg.get("forge", {}).get("accounts", {}).get("lead")
     if lead:
         quota = _api_quota(lead)
@@ -327,16 +331,30 @@ def pids_low(h):
     return h.get("pids_remaining") is not None and h["pids_remaining"] < PIDS_PER_TEAM
 
 
-def swap_reason(h, cfg):
+def swap_decision(h, cfg):
     low = (cfg.get("resources") or {}).get("swap_free_low_mb", 512)
     if not _is_num(low) or not math.isfinite(low) or low < 0:
         raise ConfigError("swap_free_low_mb 必須是非負有限數字")
     total, free = h.get("swap_total_mb"), h.get("swap_free_mb")
     if not _is_num(total) or not _is_num(free) or not 0 <= free <= total:
-        return "swap_unknown"
-    if total and free < low:
-        return f"swap_free={free}MB<{low}MB"
-    return None
+        return {"swap_block": "swap_unknown"}
+    if not total or free >= low:
+        return {}
+    reason = f"swap_free={free}MB<{low}MB"
+    th = monitor_thresholds(cfg)
+    pct = h.get("mem_available_pct")
+    available, memory = h.get("mem_available_mb"), h.get("mem_total_mb")
+    if pct is None and _is_num(available) and _is_num(memory) and memory > 0:
+        pct = available * 100 / memory
+    psi = h.get("psi_mem_some_avg10", 0)
+    if (_is_num(pct) and th["mem_available_low"] < pct <= 100
+            and _is_num(psi) and 0 <= psi < th["psi_mem_high"]):
+        return {"swap_warning": reason}
+    return {"swap_block": reason}
+
+
+def swap_reason(h, cfg):
+    return swap_decision(h, cfg).get("swap_block")
 
 
 def overload_reasons(h, th):
