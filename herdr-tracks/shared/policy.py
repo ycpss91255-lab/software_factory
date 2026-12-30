@@ -893,6 +893,40 @@ def _go_test_decision(role, names, body, cwd, worktree):
     return "allow", ""
 
 
+def _local_suite(words):
+    if not words:
+        return False
+    program, args = os.path.basename(words[0]), words[1:]
+    if program == "test-all":
+        return True
+    if program in {"bash", "sh", "dash", "zsh"} or re.fullmatch(r"python[\d.]*", program):
+        for i, arg in enumerate(args):
+            if arg == "-c":
+                return False
+            if arg == "-m":
+                if i + 1 >= len(args) or args[i + 1] not in {"unittest", "pytest"}:
+                    return False
+                program, args = args[i + 1], args[i + 2:]
+                break
+            if not arg.startswith("-"):
+                return os.path.basename(arg) == "test-all"
+        else:
+            return False
+    if program == "pytest":
+        return not any(re.fullmatch(r"[^*?\[]+\.py(?:::.+)?", a) for a in args)
+    if program != "unittest":
+        return False
+    if "discover" not in args:
+        return not any(re.fullmatch(r"[\w./-]+", a) and not a.startswith("-") for a in args)
+    pattern = None
+    for i, arg in enumerate(args):
+        if arg in {"-p", "--pattern"}:
+            pattern = args[i + 1] if i + 1 < len(args) else None
+        elif arg.startswith(("-p", "--pattern=")):
+            pattern = arg.removeprefix("--pattern=").removeprefix("-p").lstrip("=")
+    return not pattern or any(c in pattern for c in "*?[")
+
+
 def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
     if re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", seg):
         outer_error = "git 指令含控制字元，請移除後再執行"
@@ -906,6 +940,9 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
             continue
         if _deny_hit(r, plain, canon, ctx, cwd) or (names and _deny_hit(r, normalized, body, ctx, cwd)):
             return "deny", r["reason"]
+    htoks = _canon_tokens(body)
+    if role in {"builder", "test_writer"} and _local_suite(htoks):
+        return "deny", "完整測試由最後把關執行，請只跑相關的單一測試檔，discover 用 -p 指定檔名。"
     redirected = _redirect(pol, seg, ctx, cwd)
     if redirected:
         return redirected
@@ -964,7 +1001,6 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
             why = _rm_protected(p, ctx)
             if why:
                 return "deny", why
-    htoks = _canon_tokens(body)
     output = _git_output(pol, role, htoks, ctx, body, outer_error)
     if output:
         return output
