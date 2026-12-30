@@ -52,6 +52,24 @@ class SecretReads(unittest.TestCase):
                     result = self.check_command(command, role)
                     self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
+    def test_reader_line_continuation_positions(self):
+        (self.wt / "linked").symlink_to(self.home / ".ssh/config")
+        join = "\\\n"
+        for template, safe, forbidden in (
+            ("cat" + join + " {}", "notes", "~/.ssh/config"),
+            ("cat notes " + join + join + "{}", "notes", "~/.ssh/config"),
+            ("cat <" + join + "{}", "notes", "~/.ssh/config"),
+            ("cat < {}", f"no{join}tes", f"~/.s{join}sh/config"),
+            ("cat notes | head {}", f"no{join}tes", f"~/.s{join}sh/config"),
+            ("cat {}", f"../../../.b{join}ox/report", f"../../../../.s{join}sh/config"),
+            ("cat {}", f"no{join}tes", f"lin{join}ked"),
+        ):
+            with self.subTest(template=template, target=safe):
+                result = self.check_command(template.format(safe))
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+            with self.subTest(template=template, target=forbidden):
+                self.assertDenied(template.format(forbidden))
+
     def test_diff_paginate_ignore_pattern(self):
         for target in ("notes", "../../../.box/report"):
             with self.subTest(target=target):
