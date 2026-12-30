@@ -317,7 +317,7 @@ def run_collector(script, root, suite_rel, control_dir, timeout):
     ]
     proc = None
     try:
-        with open(log_path, "wb") as stream:
+        with (nullcontext() if EVENTS else open(log_path, "wb")) as stream:
             proc = subprocess.Popen(
                 cmd,
                 cwd=root,
@@ -433,7 +433,7 @@ def run_all(root, jobs, timeout):
                     cmd.extend(["--worker-task", str(task_path)])
                 else:
                     cmd.extend(["--worker-file", unit.file_rel])
-                with open(log_path, "wb") as stream:
+                with (nullcontext() if EVENTS else open(log_path, "wb")) as stream:
                     proc = subprocess.Popen(
                         cmd,
                         cwd=root,
