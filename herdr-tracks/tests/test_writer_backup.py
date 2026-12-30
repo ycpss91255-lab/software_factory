@@ -54,3 +54,10 @@ class WriterBackupTest(StashFixture):
                           if p.is_file() and content in p.read_bytes()]
                 self.assertTrue(copies, name)
                 self.assertTrue(any(p.parts[0] in task for p in copies), copies)
+
+    def test_product_conflict_hold_names_the_file(self):
+        self.rewrite = self.conflicting_rewrite
+        result = self.verify_round()
+        self.assertEqual(self.seen, [], result)
+        self.assertIn("還原失敗", result.get("blocker", ""))
+        self.assertIn("impl.py", result["blocker"])
