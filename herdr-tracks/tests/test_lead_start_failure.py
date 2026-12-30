@@ -70,3 +70,17 @@ class LeadStartFailureTest(unittest.TestCase):
         resolved = dict(CHAIN, chain=dict(CHAIN["chain"], acceptance=alternate))
         call, _ = self.resume(resolved)
         self.assertEqual(val(call, "--kind"), alternate)
+
+    def test_exhausted_only_vendor_reports_attempt_count_and_reason(self):
+        reason = "額度已用完"
+        self.drive.on("tester", (4, {"status": "failed", "error": reason}))
+        roles = dict.fromkeys(CHAIN["roles"], "claude")
+        chain = dict.fromkeys(CHAIN["chain"], "claude")
+        chain["test_writers"] = ["claude"]
+        result = self.run_team(dict(CHAIN, roles=roles, chain=chain))
+        attempts = sum("tester" in name for name in names(self.drive))
+        self.assertGreater(attempts, 0, result)
+        self.assertIn("needs-coordinator", self.io.held)
+        body = next((b for b in self.io.issue_comments(7) if "決策請求" in b and reason in b), "")
+        self.assertIn(reason, body)
+        self.assertRegex(body, rf"(?<!\d){attempts}\s*次")
