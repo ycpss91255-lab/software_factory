@@ -300,6 +300,12 @@ class AgyRelativeRmTest(unittest.TestCase):
                 output = self.invoke(command, cwd=str(self.repo))
                 self.assertEqual(self.assertDenied(output), self.unsupported_reason)
 
+    def test_rm_in_parameter_default_requires_rewrite(self):
+        for command in ("${RM:-rm} AGENTS.md", "${RM-rm} -f file"):
+            with self.subTest(command=command):
+                output = self.invoke(command, cwd=str(self.repo))
+                self.assertEqual(self.assertDenied(output), self.unsupported_reason)
+
     def test_quotes_cannot_hide_rm(self):
         for command in (
             'bash -c "rm file"',
