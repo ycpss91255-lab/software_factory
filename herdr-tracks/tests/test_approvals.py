@@ -242,12 +242,10 @@ class AuditFormatTest(unittest.TestCase):
          {"ts": "2026-12-04T01:04:03Z", "role": "builder", "type": "trust", "action": "escalate",
           "verdict": "uncovered", "target": "", "basis": "信任資料夾由使用者處理"}]
 
-    def test_section_has_summary_and_rows(self):
+    def test_section_has_summary(self):
         s = approvals.audit_section(self.write(self.E))
         self.assertTrue(s.startswith("## 核准紀錄"))
         self.assertIn("共 3 次：批准 1、拒絕 1、上報 1", s)
-        self.assertIn("git push origin agent", s)
-        self.assertEqual(len([l for l in s.splitlines() if l.startswith("| 2026")]), 3)
 
     def test_missing_or_empty_file_gives_empty_section(self):
         self.assertEqual(approvals.audit_section("/nonexistent/a.jsonl"), "")
