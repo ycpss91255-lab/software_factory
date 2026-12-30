@@ -17,7 +17,38 @@ class CodedScreens(ScriptedScreens):
         return rc, json.dumps(data)
 
 
+class DecisionScreens(CodedScreens):
+    def __init__(self, decision, cause):
+        super().__init__([("denied_stuck", cause)])
+        self.decision = decision
+        self.lead_prompts = []
+
+    def gh(self, args, env):
+        out = super().gh(args, env)
+        if args[:2] == ["issue", "view"]:
+            body = f"決定：{self.decision}\n類型：approve\n\n[decision:coordinator-0123456789]"
+            comment = dict(author=dict(login="lead-acct"), body=body)
+            return json.dumps(dict(json.loads(out), comments=[comment]))
+        return out
+
+    def run(self, argv, **kw):
+        if argv[:2] == ["claude", "-p"]:
+            self.lead_prompts.append(argv[2])
+        return super().run(argv, **kw)
+
+
 class LeadDistinctCauseTest(ScriptedCase):
+    def test_denied_builder_passes_existing_decision_and_cause_to_lead(self):
+        decision = "維持原分支並繼續實作"
+        cause = "推送工作分支再次被拒絕"
+        self.screen = DecisionScreens(decision, cause)
+        rc, result = self.cli(_paths.tmpdir())
+        self.assertEqual(self.screen.events, ["stop", "lead"], result)
+        prompt, = self.screen.lead_prompts
+        self.assertIn(decision, prompt)
+        self.assertIn(cause, prompt)
+        self.assertEqual(rc, 0, result)
+
     def test_each_distinct_cause_gets_its_own_lead(self):
         tmp = _paths.tmpdir()
         self.screen = CodedScreens([("format", FORMAT), ("branch_behind", "前次交接完成，" + BEHIND)])
