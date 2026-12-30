@@ -109,6 +109,21 @@ class PretestQueueTest(unittest.TestCase):
         self.suite()
         self.assertEqual(self.calls.read_text(), "xxx")
 
+    def test_separately_built_merge_is_matched_by_content(self):
+        predicted_base = self.base
+        self.suite()
+        self.advance_base("base")
+        self.assertNotEqual(self.base, predicted_base)
+        self.git("reset", "-q", "--soft", "HEAD^")
+        self.assertNotEqual(self.commit("actual merge"), self.source)
+        report = self.suite()
+        self.assertEqual(self.calls.read_text(), "x")
+        self.assertIn(self.source, report)
+        self.advance_base("other base")
+        self.commit("merge on other base")
+        self.suite()
+        self.assertEqual(self.calls.read_text(), "xx")
+
     def test_previous_pr_changes_during_prediction(self):
         self.advance_base("previous PR v1")
         first = self.base
