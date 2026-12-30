@@ -69,3 +69,16 @@ class CommitLintSinceTest(WsCase):
         data = self.read()
         self.assertIs(type(data["version"]), int)
         self.assertEqual(data, {"version": data["version"], "shas": sorted([self.first, self.second])})
+
+
+    def test_refresh_only_after_version_upgrade(self):
+        self.assertEqual(self.apply()["state"], "done")
+        original = self.path.read_bytes()
+        data = self.read()
+        latest = self.commit(self.remote, "later")
+        self.assertEqual(self.apply()["state"], "done")
+        self.assertEqual(self.path.read_bytes(), original)
+        old = dict(data, version=data["version"] - 1)
+        self.path.write_text(json.dumps(old), encoding="utf-8")
+        self.assertEqual(self.apply()["state"], "done")
+        self.assertEqual(self.read(), dict(data, shas=sorted([self.first, self.second, latest])))
