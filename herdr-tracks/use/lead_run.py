@@ -1540,8 +1540,8 @@ class Runner:
             parts += ["--config", config]
         return parts
 
-    def _replay(self):
-        parts = self._replay_command()
+    def _replay(self, parts=None):
+        parts = parts or self._replay_command()
         cmd = " ".join(shlex.quote(x) if re.search(r"[^\w@%+=:,./-]", x) else x for x in parts)
         return (f"重跑紅綠一律用固定入口（#572）：{cmd}\n"
                 "它在 box 下的拋棄式快照逐組重跑（紅須非 0、綠須為 0）、跑完刪除，不動任何 worktree；逐組印出紅綠 SHA、指令、"
@@ -1550,6 +1550,7 @@ class Runner:
 
     def review_task(self, axis, pr):
         acct = self.account_of(axis)
+        replay = self._replay(self.ctx.get("completed_replays", {}).get(axis))
         common = (f"{self._rules(self.reviewer_name(axis, self.ctx['round']))}\n\n你是 PR #{pr}（issue #{self.n}，repo {self.repo}）的 "
                   f"{'tester' if axis == 'tester' else 'reviewer'}，帳號 {acct}（不是 builder 的帳號）。不要改任何檔案、不要操作 builder。"
                   f"第 {self.ctx['round']} 輪審查。你是本輪新啟動的 agent（識別 {round_restart.identity(axis, self.ctx['round'])}），"
@@ -1572,14 +1573,14 @@ class Runner:
                     "改到行為的 PR 在此項附 rerun：red 與 green 各填 command（固定入口印出的指令）、exit_code（印出的紅、綠退出碼，紅非 0、綠為 0）、"
                     "output（印出的輸出末行），缺則不算通過）、"
                     "single_event（PR 只處理這個 issue，沒夾帶無關修改或個資）。axis 填 spec。" + self._post_review(pr)
-                    + "\n" + self._replay())
+                    + "\n" + replay)
         elif axis == "standards":
             duty = ("面向「Standards」：是否符合 repo 規範與慣例，以及測試與程式碼品質。逐項在 checks 回答："
                     "seam_only、no_internal_mock、independent_expected、red_reason_match、slice_pairs；"
                     "另檢查 commit 訊息是否含必填證據（指令、輸出、Red:／Green: SHA）、commit 單一職責與個資，結論以留言記錄。"
                     f"若含（REFACTOR）commit，以 python3 -I {_tool('use/refactor_check.py')} --repo . origin/{self.base}..HEAD 驗證它沒有修改測試檔。"
                     f"依審查資料中的格式檢查結果（必要時才用 python3 -I {_tool('gates/no_comment_lint.py')} --range origin/{self.base}..HEAD --repo .）確認新增或修改的程式行沒有功能說明註解或 docstring，並檢查允許的標記沒有夾帶說明（#415）。"
-                    "axis 填 standards。" + self._post_review(pr) + "\n" + self._replay())
+                    "axis 填 standards。" + self._post_review(pr) + "\n" + replay)
             if self.writes_red():
                 duty += ("新鏈路（#426）：紅燈 commit 由寫測試的 tester 集中在前、綠燈在後，不要求逐一交錯；"
                          "slice_pairs 檢查每個紅燈 commit 至少被一個綠燈 commit 的 Red: 行引用；一個綠燈 commit 可帶多行 Red:（一行一個），"
@@ -1589,7 +1590,7 @@ class Runner:
                     "在 box 下的拋棄式快照依序檢出重跑，確認紅 commit 的測試確實失敗、綠 commit 後同一指令通過；"
                     "快照取代原本的拋棄式 worktree，不要自己另開 worktree。"
                     "結果、指令與輸出（個資用佔位）寫入留言檔，不編輯任何既有留言或描述。"
-                    "另試至少三個 builder 沒涵蓋的邊界或反例；只讀不改。axis 填 tester，checks 填空陣列。\n" + self._replay())
+                    "另試至少三個 builder 沒涵蓋的邊界或反例；只讀不改。axis 填 tester，checks 填空陣列。\n" + replay)
         tester = axis == "tester"
         common += self._suite_task(axis, pr)
         return self._with_handoff(common + duty, "test" if tester else "review", "tester" if tester else "reviewer", pr,
@@ -3198,6 +3199,7 @@ class Runner:
         head = self.ctx["head"]
         self.ctx.pop("packet", None)
         self.ctx.pop("resumed_review", None)
+        self.ctx.pop("completed_replays", None)
         if not head:
             return ""
         if not re.fullmatch("[a-f0-9]{40}", head):
@@ -3243,16 +3245,24 @@ class Runner:
         changed = digest and self._commands_changed(data["checks"], commands, completed)
         if changed:
             self.ctx["packet_prefix"] = f"packet_{generation + 1}_"
-            if record["stages"].get("code_review") == "pass":
+            if completed:
                 data.setdefault("reviewed_diff", hashlib.sha256(data["checks"][0]["output"].encode()).hexdigest())
+                replay = next((c["command"] for c in data["checks"] if c["kind"] == "replay"), None)
+                if replay:
+                    saved = data.setdefault("completed_replays", {})
+                    for axis, agent in record.get("agents", {}).items():
+                        if agent.get("pane"):
+                            saved.setdefault(axis, replay)
             data["checks"] = []
             data.pop("failure", None)
         failure = self._review_checks(data, commands)
-        if (not failure and data.get("reviewed_diff") and record["stages"].get("code_review") == "pass"
+        if (not failure and data.get("reviewed_diff")
                 and data["reviewed_diff"] == hashlib.sha256(data["checks"][0]["output"].encode()).hexdigest()
                 and data.get("body") == snap["body"] and data.get("decisions") == self.ctx["review_decisions"]
                 and data.get("issue") == self.issue_text(self.n)):
-            self.ctx["resumed_review"] = self._first_stage(record)
+            self.ctx["completed_replays"] = data.get("completed_replays", {})
+            if record["stages"].get("code_review") == "pass":
+                self.ctx["resumed_review"] = self._first_stage(record)
         if not failure and snap.get("diff") and not data["checks"][0]["output"].strip():
             raise DriveFailed("缺少 PR 差異")
         self._check_review_head(head)
