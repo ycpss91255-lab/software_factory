@@ -6,7 +6,7 @@ from test_team_layout import Base, FakeHerdr, tl  # noqa: E402
 
 
 class ReviewOverflowTest(Base):
-    def test_finished_writer_is_closed_only_when_final_reviewer_needs_its_room(self):
+    def test_finished_writer_makes_room_for_final_reviewer(self):
         self.fh = FakeHerdr(width=154, height=48)
         slots = self.team(())
         writer = self.ens("tester", instance=2)["pane_id"]
@@ -15,7 +15,7 @@ class ReviewOverflowTest(Base):
             slots[role] = self.ens(role)["pane_id"]
         tl.mark_finished("i7", self.box, ["tester#2"], run=self.fh)
         slots["tester"] = self.ens("tester")["pane_id"]
-        self.assertIn(writer, self.fh.rects(self.tid())[0])
+        self.assertIn(slots["tester"], self.fh.rects(self.tid())[0])
 
         slots["reviewer-final"] = self.ens("reviewer-final")["pane_id"]
 

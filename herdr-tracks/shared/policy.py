@@ -544,7 +544,7 @@ _WALK_CAP = 5000
 
 def _rm_protected(path, ctx):
     real = _real(path)
-    hint = "；移除 worktree 請用 git worktree remove"
+    hint = "；禁止直接執行 git worktree remove，請由流程透過 cleanup.py 清理"
     if ctx.get("worktree") and real == _real(ctx["worktree"]):
         return f"rm 不得指向 worktree 根{hint}"
     if os.path.basename(real) == ".git":
@@ -750,6 +750,23 @@ def _git_output(pol, role, toks, ctx, body, outer_error):
         verb, verb_raw = next(words, ("", ""))
     if not re.fullmatch(r"[a-z-]+", verb_raw):
         return "deny", "請直接寫出 Git 子命令，不使用引號、展開或重新導向"
+    if verb in ("worktree", "branch"):
+        hint = "工作樹與分支請由流程透過 cleanup.py 清理"
+        for arg, raw in words:
+            if outer_error or _git_expansion_error(raw):
+                return "deny", hint
+            if verb == "worktree":
+                if re.match(r"^(?:remove|prune)(?:[<>]|$)", arg):
+                    return "deny", hint
+                break
+            if arg == "--":
+                break
+            if arg == "--sort":
+                next(words, None)
+                continue
+            if re.match(r"^-[a-zA-Z]*[dD]", arg) or (arg.startswith("--d") and "--delete".startswith(arg)):
+                return "deny", hint
+        return None
     if verb == "stash":
         action, action_raw = next(words, (None, None))
         if action is None:
@@ -1035,6 +1052,8 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
         outer_error = "git 指令含控制字元，請移除後再執行"
     plain = _TOKEN_SUBST.sub("<tok>", seg)
     names, body = _assignments(plain)
+    if {"HERDR_TRACKS_ROLE", "HERDR_TRACKS_ISSUE", "HERDR_TRACKS_AGENT"}.intersection(names):
+        ctx = dict(ctx, cleanup_identity_changed=True)
     has_token = env_has_token or "GH_TOKEN" in names
     canon = _canon(plain)
     normalized = "".join(f"{name}= " for name in names) + body
@@ -1123,6 +1142,12 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
             why = _rm_protected(p, ctx)
             if why:
                 return "deny", why
+    if htoks and ctx.get("cleanup_identity_changed"):
+        script = htoks[0]
+        if re.fullmatch(r"python[\d.]*", os.path.basename(script)):
+            script = next((arg for arg in htoks[1:] if not arg.startswith("-")), "")
+        if os.path.basename(script) == "cleanup.py":
+            return "deny", "執行 cleanup.py 不得以環境變數前綴改寫角色、代理標記或負責的 issue"
     output = _git_output(pol, role, htoks, ctx, body, outer_error)
     if output:
         return output

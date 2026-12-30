@@ -6,7 +6,8 @@ from unittest.mock import patch
 
 import _paths
 import test_approve_in_process as harness
-from test_quota_drive import QuotaDrive, box_screen, sent_result_path
+from test_drive_login_screen import AGY_IDLE
+from test_quota_drive import CODEX_IDLE, QuotaDrive, sent_result_path
 from test_quota_screen import AGY
 from test_lead_quota import QuotaScreens
 from test_lead_restart import ScriptedCase, ScriptedScreens
@@ -125,7 +126,7 @@ class LeadQuotaBuilderTest(ScriptedCase):
                 self.assertEqual(self.screen.agent.sent, [])
                 self.screen.issue_labels.clear()
                 self.screen.labels.clear()
-            self.screen.agent.screen = box_screen()
+            self.screen.agent.screen = CODEX_IDLE
             self.screen.agent.on_prompt = finish
             rc, result = self.cli(tmp)
         self.assertEqual(rc, 0, result)
@@ -158,7 +159,7 @@ class LeadQuotaBuilderTest(ScriptedCase):
             self.assertEqual(self.screen.agent.sent, [])
             self.assertEqual(self.screen.keys, [])
             self.screen.issue_labels.clear()
-            self.screen.agent.screen = box_screen()
+            self.screen.agent.screen = AGY_IDLE
             self.screen.agent.on_prompt = finish
             rc, result = self.cli(tmp)
             self.assertEqual(rc, 0, result)
@@ -199,7 +200,7 @@ class LeadQuotaBuilderTest(ScriptedCase):
             self.assertEqual(self.screen.agent.sent, [])
             self.assertEqual(self.screen.keys, [])
             self.screen.issue_labels.clear()
-            self.screen.agent.screen = box_screen()
+            self.screen.agent.screen = AGY_IDLE
             self.screen.agent.on_prompt = finish
             rc, result = self.cli(tmp)
             self.assertEqual(rc, 0, result)
@@ -232,7 +233,7 @@ class LeadQuotaBuilderTest(ScriptedCase):
             self.assertEqual(self.screen.agent.sent, [])
             self.assertEqual(self.screen.keys, [])
             self.screen.issue_labels.clear()
-            self.screen.agent.screen = box_screen()
+            self.screen.agent.screen = AGY_IDLE
             self.screen.agent.on_prompt = finish
             rc, result = self.cli(tmp)
             self.assertEqual(rc, 0, result)

@@ -12,7 +12,10 @@ import _paths  # noqa: F401
 import approvals  # noqa: E402
 import herdr_drive  # noqa: E402
 import policy  # noqa: E402
+from idle_screens import COMPOSER  # noqa: E402
 from test_send_input_prompt import SEND_INPUT  # noqa: E402
+
+CANCELLED_SCREEN = "已取消指令\n" + COMPOSER["claude"]
 
 CTX = {"worktree": "/w/demo_ws/.worktree/feat-1-x", "box": "/w/demo_ws/.box", "ws": "/w/demo_ws",
        "skill": "/s/skill", "config_dir": "/c"}
@@ -172,33 +175,34 @@ class HandleTest(unittest.TestCase):
                 self.assertEqual(result["target"], command)
 
     def test_hook_rejected_with_reason(self):
-        folder = "/w/demo_ws/src/vendor"
-        home = "/w/demo_ws/src/i926-home"
-        trust = "/w/demo_ws/src/third_party/i926-r2-trust-codex-home"
-        for width, command, root, tree in (
-            (60, f"rm -rf {folder}", folder, f"{folder}/probe"),
-            (80, f"│ rm -rf {home}\n │  {trust}", home, f"{home}/.codex/.tmp/plugins"),
-        ):
-            with self.subTest(width=width):
-                reason = f"rm 目標 {root} 涉及 Git 工作樹"
-                h = FakeHerdr(self.hook_screen(command, f"{reason}\n │ {tree}", width=width))
+        for cancelled in (CANCELLED_SCREEN, HOOK_CANCELLED_SCREEN):
+            folder = "/w/demo_ws/src/vendor"
+            home = "/w/demo_ws/src/i926-home"
+            trust = "/w/demo_ws/src/third_party/i926-r2-trust-codex-home"
+            for width, command, root, tree in (
+                (60, f"rm -rf {folder}", folder, f"{folder}/probe"),
+                (80, f"│ rm -rf {home}\n │  {trust}", home, f"{home}/.codex/.tmp/plugins"),
+            ):
+                with self.subTest(width=width):
+                    reason = f"rm 目標 {root} 涉及 Git 工作樹"
+                    h = FakeHerdr(self.hook_screen(command, f"{reason}\n │ {tree}", width=width))
 
-                def herdr(*args):
-                    result = h(*args)
-                    if args == ("pane", "send-keys", "p9", "esc"):
-                        h.screen = HOOK_CANCELLED_SCREEN
-                    return result
+                    def herdr(*args):
+                        result = h(*args)
+                        if args == ("pane", "send-keys", "p9", "esc"):
+                            h.screen = cancelled
+                        return result
 
-                result = approvals.handle(self.pol, "test_writer", "claude", "i7-codex-builder",
-                                          CTX, CWD, herdr, self.audit)
-                self.assertEqual(result["action"], "rejected")
-                self.assertEqual(h.keys(), [("p9", "esc")])
-                self.assertEqual(result["target"], command.removeprefix("│ ").replace("\n │  ", " "))
-                self.assertIn(f"{reason} {tree}", result["basis"])
-                after = h.calls[h.calls.index(("pane", "send-keys", "p9", "esc")) + 1:]
-                sent = [c[3] for c in after if c[:2] == ("agent", "prompt") and c[2] in ("i7-codex-builder", "p9")]
-                self.assertEqual(len(sent), 1)
-                self.assertIn(f"{reason} {tree}", sent[0])
+                    result = approvals.handle(self.pol, "test_writer", "claude", "i7-codex-builder",
+                                              CTX, CWD, herdr, self.audit)
+                    self.assertEqual(result["action"], "rejected")
+                    self.assertEqual(h.keys(), [("p9", "esc")])
+                    self.assertEqual(result["target"], command.removeprefix("│ ").replace("\n │  ", " "))
+                    self.assertIn(f"{reason} {tree}", result["basis"])
+                    after = h.calls[h.calls.index(("pane", "send-keys", "p9", "esc")) + 1:]
+                    sent = [c[3] for c in after if c[:2] == ("agent", "prompt") and c[2] in ("i7-codex-builder", "p9")]
+                    self.assertEqual(len(sent), 1)
+                    self.assertIn(f"{reason} {tree}", sent[0])
 
     def test_hook_ambiguous_escalates_without_keys(self):
         command = "python3 -m unittest discover -s tests"
@@ -271,29 +275,33 @@ class HandleTest(unittest.TestCase):
                         self.assertEqual(logged[0]["target"], target)
 
     def test_hook_reason_waits_for_the_prompt_to_close(self):
-        for stale_reads, notices in ((3, 1), (None, 0)):
-            with self.subTest(stale_reads=stale_reads):
-                h = FakeHerdr(self.hook_screen("rm -rf /w/demo_ws/src/vendor", "確認刪除範圍"))
-                left, sent = stale_reads, []
+        for cancelled in (CANCELLED_SCREEN, HOOK_CANCELLED_SCREEN):
+            for stale_reads, notices in ((3, 1), (None, 0)):
+                with self.subTest(stale_reads=stale_reads):
+                    h = FakeHerdr(self.hook_screen("rm -rf /w/demo_ws/src/vendor", "確認刪除範圍"))
+                    left, sent = stale_reads, []
 
-                def herdr(*args):
-                    nonlocal left
-                    if args[:2] == ("pane", "read") and h.keys() and left is not None:
-                        if left == 0:
-                            h.screen = HOOK_CANCELLED_SCREEN
-                        else:
-                            left -= 1
-                    if args[:2] == ("agent", "prompt"):
-                        sent.append((h.screen, args[3]))
-                    return h(*args)
+                    def herdr(*args):
+                        nonlocal left
+                        if args[:2] == ("pane", "read") and h.keys() and left is not None:
+                            if left == 0:
+                                h.screen = cancelled
+                            else:
+                                left -= 1
+                        if args[:2] == ("agent", "prompt"):
+                            sent.append((h.screen, args[3]))
+                        return h(*args)
 
-                result = approvals.handle(self.pol, "builder", "claude", "i7-codex-builder",
-                                          CTX, CWD, herdr, self.audit)
-                self.assertEqual(result["action"], "rejected")
-                self.assertEqual(h.keys(), [("p9", "esc")])
-                self.assertEqual([screen for screen, _ in sent], [HOOK_CANCELLED_SCREEN] * notices)
-                for _, text in sent:
-                    self.assertIn("確認刪除範圍", text)
+                    result = approvals.handle(self.pol, "builder", "claude", "i7-codex-builder",
+                                              CTX, CWD, herdr, self.audit)
+                    self.assertEqual(result["action"], "rejected")
+                    self.assertEqual(h.keys(), [("p9", "esc")])
+                    if cancelled == CANCELLED_SCREEN:
+                        self.assertEqual([screen for screen, _ in sent], [CANCELLED_SCREEN] * notices)
+                    else:
+                        self.assertEqual([screen for screen, _ in sent], [HOOK_CANCELLED_SCREEN] * notices)
+                    for _, text in sent:
+                        self.assertIn("確認刪除範圍", text)
 
     def test_hook_unclear_layout_escalates_without_keys(self):
         command = "python3 -m unittest discover -s tests"
@@ -350,23 +358,24 @@ class HandleTest(unittest.TestCase):
                 self.assertEqual(result["action"], "escalate")
 
     def test_hook_rejection_below_indented_quote_sends_reason(self):
-        quoted = self.hook_screen("python3 -m unittest discover -s tests", "確認測試範圍")
-        quoted = "引用畫面：\n" + "".join(f"    {line}\n" for line in quoted.splitlines()) + "\n"
-        h = FakeHerdr(quoted + self.hook_screen("rm -rf /w/demo_ws/src/vendor", "確認刪除範圍"))
+        for cancelled in (CANCELLED_SCREEN, HOOK_CANCELLED_SCREEN):
+            quoted = self.hook_screen("python3 -m unittest discover -s tests", "確認測試範圍")
+            quoted = "引用畫面：\n" + "".join(f"    {line}\n" for line in quoted.splitlines()) + "\n"
+            h = FakeHerdr(quoted + self.hook_screen("rm -rf /w/demo_ws/src/vendor", "確認刪除範圍"))
 
-        def herdr(*args):
-            result = h(*args)
-            if args == ("pane", "send-keys", "p9", "esc"):
-                h.screen = quoted + HOOK_CANCELLED_SCREEN
-            return result
+            def herdr(*args):
+                result = h(*args)
+                if args == ("pane", "send-keys", "p9", "esc"):
+                    h.screen = quoted + cancelled
+                return result
 
-        result = approvals.handle(self.pol, "builder", "claude", "i7-codex-builder",
-                                  CTX, CWD, herdr, self.audit)
-        self.assertEqual(result["action"], "rejected")
-        self.assertEqual(h.keys(), [("p9", "esc")])
-        sent = [c[3] for c in h.calls if c[:2] == ("agent", "prompt")]
-        self.assertEqual(len(sent), 1)
-        self.assertIn("確認刪除範圍", sent[0])
+            result = approvals.handle(self.pol, "builder", "claude", "i7-codex-builder",
+                                      CTX, CWD, herdr, self.audit)
+            self.assertEqual(result["action"], "rejected")
+            self.assertEqual(h.keys(), [("p9", "esc")])
+            sent = [c[3] for c in h.calls if c[:2] == ("agent", "prompt")]
+            self.assertEqual(len(sent), 1)
+            self.assertIn("確認刪除範圍", sent[0])
 
     def test_allowed_codex_command_sends_y_and_logs(self):
         res, h = self.run_handle(CODEX_SCREEN.format(cmd="python3 -m unittest discover -s tests -p test_a.py"))
