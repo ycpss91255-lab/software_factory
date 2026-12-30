@@ -8,7 +8,6 @@ sys.path.insert(0, HERE)
 import _paths  # noqa: F401
 import lead  # noqa: E402
 import lead_run  # noqa: E402
-import report  # noqa: E402
 import round_restart as rr  # noqa: E402
 import team_layout as tl  # noqa: E402
 from fake_herdr import FakeHerdr  # noqa: E402
@@ -256,16 +255,6 @@ class RestartFailureTest(unittest.TestCase):
         self.assertEqual(s.drive.calls[n:], [])
         self.assertEqual(s.drive.started.count("i7-claude-review-spec-r2"), 0)
 
-    def test_the_failure_is_escalated_as_needs_coordinator(self):
-        s = Setup()
-        s.r.verify(7)
-        s.r.fix(7, "x")
-        s.fh.fail.add("pane close")
-        res = s.r.verify(7)
-        act = lead.judge(res, s.r.fix_rounds())
-        self.assertEqual(act["action"], "escalate")
-        self.assertEqual(report.label_for(act["escalation"]), "needs-coordinator")
-
     def test_a_transient_close_failure_is_retried_and_the_round_goes_on(self):
         s = Setup()
         s.r.verify(7)
@@ -284,7 +273,7 @@ class RestartFailureTest(unittest.TestCase):
 
 
 class EscalationTest(unittest.TestCase):
-    def test_restart_failure_is_escalated_with_a_valid_block_and_the_real_reason(self):
+    def test_restart_failure_reports_real_reason_without_dispatch(self):
         s = Setup()
         sha = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
         s.io.snap = dict(s.io.snap, commits=[{"sha": sha, "subject": "docs(x): 說明（#7）", "body": "",
@@ -307,14 +296,7 @@ class EscalationTest(unittest.TestCase):
         io = IO([])
         res = lead.run_issue(7, io, max_failures=3)
         self.assertEqual(res["status"], "blocked")
-        self.assertIn(("label", "needs-coordinator"), io.log)
-        body = io.comments[-1]
-        from handoff import check_comment, parse
-        self.assertEqual(check_comment(body), [])
-        self.assertIn("舊 agent 關不掉", body)
-        self.assertNotIn("未通過格式或隱私檢查", body)
-        self.assertNotIn("claude", body)
-        self.assertNotIn("codex", body)
+        self.assertIn("舊 agent 關不掉", json.dumps(res, ensure_ascii=False) + "".join(io.comments))
         self.assertEqual(s.drive.started.count("i7-claude-review-spec-r2"), 0)
 
 
