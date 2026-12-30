@@ -137,6 +137,30 @@ class Stream(unittest.TestCase):
             self.assertIn(marker, self.log.read_text())
         self.assertTrue(streamed)
 
+    def test_passing_suite_finishes_and_stops_leftover_process(self):
+        shutil.copy2(ROOT / "test-all", self.root)
+        quick = "import unittest\nclass Quick(unittest.TestCase):\n    def test_ok(self): pass\n"
+        leftover = """
+import subprocess, sys, unittest
+from pathlib import Path
+
+class Leftover(unittest.TestCase):
+    def test_ok(self):
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(14)"])
+        Path("worker").write_text(str(child.pid))
+"""
+        for suite, source in [("herdr-tracks", leftover), ("worktree-tools", quick)]:
+            folder = self.root / suite / "tests"
+            folder.mkdir(parents=True)
+            (folder / "test_probe.py").write_text(source)
+        self.start("python3 -I test-all --jobs 1", total=6)
+        self.wait_for(lambda: self.proc.poll() is not None, 10)
+        self.pids = [int((self.root / "worker").read_text())]
+        output = self.output.read_text()
+        self.assertEqual(self.proc.returncode, 0, output)
+        self.assertIn("full-suite success", output)
+        self.assertFalse(running(self.pids[0]), output)
+
     def test_suite_timeout_stops_uncooperative_worker(self):
         shutil.copy2(ROOT / "test-all", self.root)
         quick = "import unittest\nclass Quick(unittest.TestCase):\n    def test_ok(self): pass\n"
