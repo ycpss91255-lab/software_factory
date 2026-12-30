@@ -90,6 +90,12 @@ class AgyRelativeRmTest(unittest.TestCase):
         self.assertIn(str(self.repo), reason)
         self.assertIn("git rm", reason)
 
+    def test_cd_through_symlink_parent_stays_in_worktree(self):
+        destination = self.root / "out" / "deep"
+        destination.mkdir(parents=True)
+        (self.repo / "link").symlink_to(destination, target_is_directory=True)
+        self.assertDenied(self.invoke("cd link/.. && rm file", cwd=str(self.repo)))
+
     def test_rm_before_and_uses_cwd(self):
         command = "rm file && echo ok"
         with self.subTest(target="outside"):
