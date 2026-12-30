@@ -35,6 +35,22 @@ class PromptScopeTest(unittest.TestCase):
         screen = CODEX_SCREEN.format(cmd="git add docs/a.md")
         self.assertEqual(handle(quote * 2 + screen), ("approved", [("p9", "y")]))
 
+    def test_unprefixed_trust_line_follows_policy(self):
+        trust = "Quick safety check: Is this a project you created or one you trust?\n"
+        allowed = CODEX_SCREEN.format(cmd="git add docs/a.md")
+        denied = CODEX_SCREEN.format(cmd="git push origin agent")
+        for name, screen, expected in (
+            ("no quote", allowed, ("approved", [("p9", "y")])),
+            ("allowed", trust + "\n" + allowed, ("approved", [("p9", "y")])),
+            ("denied", trust + "\n" + denied, ("rejected", [("p9", "esc")])),
+            ("unwrapped command", CODEX_SCREEN.format(cmd="git grep 'label Yes, I trust this folder'"),
+             ("approved", [("p9", "y")])),
+            ("wrapped command", CODEX_SCREEN.format(cmd="git grep 'label\n    Yes, I trust this folder'"),
+             ("approved", [("p9", "y")])),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(handle(screen), expected)
+
     def test_numbered_command_text_cannot_replace_prompt(self):
         command = (
             "cat <<'2. End'\n"
