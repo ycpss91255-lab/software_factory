@@ -460,6 +460,14 @@ class AgyRelativeRmTest(unittest.TestCase):
                 output = self.invoke(command, cwd=str(self.repo))
                 self.assertEqual(self.assertDenied(output), self.unsupported_reason)
 
+    def test_rm_option_does_not_count_as_rm_or_hide_it(self):
+        for command in ("docker run --rm=true image | cat", "docker run image --rm"):
+            with self.subTest(command=command):
+                self.assertEqual(self.invoke(command, cwd=str(self.repo)), "")
+        with self.subTest(command="docker run --rm image rm file"):
+            output = self.invoke("docker run --rm image rm file", cwd=str(self.repo))
+            self.assertEqual(self.assertDenied(output), self.unsupported_reason)
+
     def test_complex_commands_without_rm_are_ignored(self):
         for command in (
             "if true; then echo ok; fi",
