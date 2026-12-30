@@ -8,6 +8,7 @@ from test_team_layout import Base, tl  # noqa: E402
 import coordinator  # noqa: E402
 from init_helpers import complete_marker, fake_gh_login  # noqa: E402
 from test_expand import CFG  # noqa: E402
+from test_ws_code_names import configure_code  # noqa: E402
 
 
 def setUpModule():
@@ -110,6 +111,27 @@ class IdleTeam(Base):
         self.fh.agents[1]["agent_status"] = "idle"
         self.cli("sweep", "--close", "--box", self.box)
         self.released()
+
+    def test_coded_workspace_waits_for_work_and_closes_only_its_own_team(self):
+        self.slots = self.team(("builder",))
+        table = self.table()
+        table["workspace"] = "w1"
+        tl.save_table(self.box, 7, table)
+        configure_code(self.ws, "sf")
+        for role, pane in self.slots.items():
+            self.fh.add_agent(f"sf-i7-{role}", pane)
+            self.fh.agents[-1]["agent_status"] = "idle"
+        self.fh.agents[-1]["agent_status"] = "working"
+        other = self.fh.add_tab("i7")[1]
+        self.fh.add_agent("base-i7-builder", other)
+        self.pause()
+        self.assertEqual(self.table()["slots"], self.slots)
+        self.assertEqual(len(self.fh.agents), 3)
+        self.fh.agents[1]["agent_status"] = "idle"
+        self.cli("sweep", "--close", "--box", self.box)
+        self.preserved()
+        self.assertEqual([agent["name"] for agent in self.fh.agents], ["base-i7-builder"])
+        self.assertEqual(self.fh._leaves(next(iter(self.fh.tabs.values()))["root"]), [other])
 
     def test_sweep_closes_team_restored_while_paused(self):
         self.pause()
