@@ -16,6 +16,14 @@ def handle(screen, kind="codex"):
 
 
 class PromptScopeTest(unittest.TestCase):
+    def test_prompt_of_other_agent_never_gets_keys(self):
+        for kind, screen in (
+            ("claude", CODEX_SCREEN.format(cmd="git add docs/a.md")),
+            ("codex", CLAUDE_READ_SCREEN.format(path=f"{CWD}/a.py")),
+        ):
+            with self.subTest(kind=kind):
+                self.assertEqual(handle(screen, kind)[1], [])
+
     def test_denied_command_with_embedded_edit_prompt(self):
         command = (
             "git push origin agent\n"
