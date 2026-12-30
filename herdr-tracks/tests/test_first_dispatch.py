@@ -9,6 +9,7 @@ from unittest.mock import patch
 import _paths  # noqa: F401
 import coordinator
 import lead_run
+import round_restart
 from init_helpers import complete_marker, fake_gh_login
 from test_lead_pr_branch import pr
 from test_lead_resume import _block, _comment
@@ -108,6 +109,22 @@ class FirstDispatch(unittest.TestCase):
         self.handoff("tester", "test", None)
         self.assertEqual(self.reaches("launch", dispatch=True), 0)
         self.reaches("agent")
+
+    def test_dispatch_resumes_only_the_pr_recorded_in_local_state(self):
+        self.existing_branch()
+        self.prs = [pr(12, "OPEN", self.branch)]
+        box = str(self.ws / ".box")
+        for key in ("rounds", "pending_sync"):
+            for number in (9, 12):
+                with self.subTest(key=key, number=number):
+                    record = dict(pr=number, head=self.prs[0]["headRefOid"])
+                    state = {"rounds": {"2": record}} if key == "rounds" else {"pending_sync": record}
+                    round_restart.update_state(box, 7, remove=("rounds", "pending_sync"), **state)
+                    self.effects.clear()
+                    if number == 12:
+                        self.assertEqual(self.reaches("launch", dispatch=True), 0)
+                    else:
+                        self.rejected("#12", dispatch=True)
 
     def test_own_closed_pr_still_closes_the_team(self):
         self.existing_branch()
