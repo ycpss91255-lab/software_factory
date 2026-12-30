@@ -96,8 +96,13 @@ def screen(name, lines=80):
 
 
 TRUST_SCREEN = re.compile(
-    r"^Quick safety check: Is this a project you created or one you trust\?\n"
-    r"1\. Yes, I trust this folder(?:\n2\. No, exit)?\Z"
+    r"^Quick safety check: [Ii]s this a project you created or one you trust\?\n"
+    r"(?:1\. Yes, I trust this folder(?:\n2\. No, exit)?|No, exit\nYes, I trust this folder)\Z"
+    r"|^Folder access\n.+\nTrust this folder\? (?s:.*?)^Your trust decision will be saved\.\n"
+    r"1\. Trust and continue\n2\. Back to Agent Command Center\nenter continue · esc back · \^c quit\Z"
+    r"|^Accessing workspace:\n.+\nDo you trust the contents of this project\?\n"
+    r"Antigravity CLI requires permission to read, edit, and execute files here\.\n"
+    r"Yes, I trust this folder\nNo, exit\n↑/↓ Navigate · enter Confirm(?:\n.+ · .+)?\Z"
     r"|^Trust this (?:folder|repository and your home folder)\?\n(?s:.*?)"
     r"^No, exit\nYes, I trust this (?:folder|repository and my home folder)\nenter to confirm · esc to cancel\Z"
     r"|^Adding a new\s+directory:\n(?s:.*?)^No, start without it\nYes, add it\nenter to confirm · esc to exit\Z",
