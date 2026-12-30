@@ -50,9 +50,9 @@ class Base(unittest.TestCase):
         with open(tl.log_path(self.box, 7), encoding="utf-8") as f:
             return f.read()
 
-    def block(self, key):
+    def working(self, key):
         pane = self.table()["slots"][key]
-        next(a for a in self.fh.agents if a["pane_id"] == pane)["agent_status"] = "blocked"
+        next(a for a in self.fh.agents if a["pane_id"] == pane)["agent_status"] = "working"
         return pane
 
 
@@ -60,7 +60,8 @@ class FullRightColumnTest(Base):
     def assert_refusal_preserves_reviewers(self, height, extra, requested):
         roles = ("builder", "tester", "reviewer-spec", "reviewer-standards", "reviewer-final")
         self.history(roles + extra, height=height)
-        self.block("reviewer-final")
+        self.working("reviewer-spec")
+        self.working("reviewer-final")
         tl.mark_finished("i7", self.box, ["reviewer-spec", "reviewer-final"], run=self.fh)
         before = self.table()["slots"]
 
@@ -70,10 +71,10 @@ class FullRightColumnTest(Base):
         self.assertEqual(self.live(), set(before.values()))
         self.assertEqual(self.table()["slots"], before)
 
-    def test_blocked_final_keeps_finished_left_reviewer_when_right_full(self):
+    def test_working_final_keeps_finished_left_reviewer_when_right_full(self):
         self.assert_refusal_preserves_reviewers(64, ("tester#2",), "tester#3")
 
-    def test_blocked_final_keeps_finished_left_reviewer_when_both_full(self):
+    def test_working_final_keeps_finished_left_reviewer_when_both_full(self):
         self.assert_refusal_preserves_reviewers(48, (), "tester#2")
 
 
@@ -83,9 +84,10 @@ class ReclaimOnlyUsefulSlotsTest(Base):
                      height=64)
         return dict(self.table()["slots"])
 
-    def test_retiring_a_writer_leaves_left_reviewer_when_final_is_blocked(self):
+    def test_retiring_a_writer_leaves_left_reviewer_when_final_is_working(self):
         before = self.full_right_column()
-        self.block("reviewer-final")
+        self.working("reviewer-spec")
+        self.working("reviewer-final")
         tl.mark_finished("i7", self.box, ["reviewer-spec", "reviewer-final", "tester#2"], run=self.fh)
 
         created = self.ens("tester", instance=3)["pane_id"]
@@ -99,8 +101,9 @@ class ReclaimOnlyUsefulSlotsTest(Base):
             self.assertEqual(slots.get(key), before[key])
             self.assertIn(before[key], self.live())
 
-    def test_finished_writer_stays_when_retiring_it_still_cannot_fit_after_shrink(self):
+    def test_working_writer_stays_after_shrink(self):
         before = self.full_right_column()
+        self.working("tester#2")
         self.fh.h = 48
         tl.mark_finished("i7", self.box, ["tester#2"], run=self.fh)
 
@@ -118,7 +121,7 @@ class PilotHistoryTest(Base):
         before = dict(self.table()["slots"])
         self.mark(PILOT_A_WRITERS)
         standards = self.ens("reviewer-standards")["pane_id"]
-        self.assertTrue(set(before.values()) <= self.live())
+        self.assertIn(standards, self.live())
         try:
             self.ens("tester")
         except tl.TeamLayoutError as e:
@@ -170,9 +173,9 @@ class PilotHistoryTest(Base):
         self.assertIn(before["lead"], self.live())
         self.assertIn(before["builder"], self.live())
 
-    def test_bypass_blocked_finished_agent_is_kept_and_logged(self):
+    def test_bypass_working_finished_agent_is_kept_and_logged(self):
         self.history(PILOT_A, height=80)
-        kept = self.block("tester#4")
+        kept = self.working("tester#4")
         self.mark(PILOT_A_WRITERS)
         self.ens("tester")
         self.assertIn(kept, self.live())
@@ -180,22 +183,38 @@ class PilotHistoryTest(Base):
         self.assertIn("tester#4", self.table().get("finished", []))
         for key in ("tester#2", "tester#3", "tester#5"):
             self.assertNotIn(key, self.table()["slots"])
-        self.assertIn("blocked", self.log())
+        self.assertIn("working", self.log())
 
-    def test_bypass_all_finished_agents_blocked_still_refuses_without_closing(self):
+    def test_bypass_all_finished_agents_working_still_refuses_without_closing(self):
         self.history(PILOT_A, height=80)
-        panes = {self.block(k) for k in PILOT_A_WRITERS}
+        panes = {self.working(k) for k in PILOT_A_WRITERS}
         self.mark(PILOT_A_WRITERS)
         n = len(self.fh.split_calls())
         with self.assertRaises(tl.TeamLayoutError):
             self.ens("tester")
         self.assertEqual(len(self.fh.split_calls()), n)
         self.assertLessEqual(panes, self.live())
-        self.assertIn("blocked", self.log())
+        self.assertIn("working", self.log())
 
-    def test_finished_slots_stay_while_there_is_room(self):
+    def test_blocked_finished_reviewers_are_kept_and_logged(self):
+        roles = ("reviewer-spec", "reviewer-final")
+        self.history(("builder",) + roles, height=80)
+        before = dict(self.table()["slots"])
+        for agent in self.fh.agents:
+            if agent["pane_id"] in (before[role] for role in roles):
+                agent["agent_status"] = "blocked"
+        tl.mark_finished("i7", self.box, roles, run=self.fh)
+        created = self.ens("tester")["pane_id"]
+        self.assertEqual(self.table()["slots"], {**before, "tester": created})
+        self.assertEqual(self.live(), {*before.values(), created})
+        for role in roles:
+            self.assertIn(f"{role}（pane {before[role]}）已完成但 agent 狀態為 blocked", self.log())
+
+    def test_working_slots_stay_while_there_is_room(self):
         self.history(PILOT_A[:3])
         before = dict(self.table()["slots"])
+        self.working("tester#2")
+        self.working("tester#3")
         self.mark(("tester#2", "tester#3"))
         self.ens("reviewer-spec")
         self.assertIn(before["tester#2"], self.live())

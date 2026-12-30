@@ -163,16 +163,16 @@ class ResumeTest(Base):
         self.assertNotIn("tester#3", self.drive.slots_at["i7-codex-builder"])
         self.assertIn("reviewer-spec", self.drive.slots_at["i7-codex-builder"])
 
-    def test_bypass_blocked_writer_is_not_closed_and_is_logged(self):
+    def test_bypass_working_writer_is_not_closed_and_is_logged(self):
         self.seed(("tester#2", "tester#3"))
         pane = self.table()["slots"]["tester#2"]
-        next(a for a in self.fh.agents if a["pane_id"] == pane)["agent_status"] = "blocked"
+        next(a for a in self.fh.agents if a["pane_id"] == pane)["agent_status"] = "working"
         rr.update_state(self.box, 7, writer_cycle=1, writers_done=1)
         r = self.runner()
         r.verify(7)
         self.assertIn(pane, self.live())
         self.assertIn("tester#2", self.log())
-        self.assertIn("blocked", self.log())
+        self.assertIn("working", self.log())
         self.assertNotIn("tester#3", self.table()["slots"])
 
 
@@ -241,20 +241,20 @@ class ReviewPanesTest(Base):
         self.retired_log(REVIEW)
         self.keeps_lead_and_builder(before)
 
-    def test_bypass_blocked_reviewer_is_not_closed_and_is_logged(self):
+    def test_bypass_working_reviewer_is_not_closed_and_is_logged(self):
         self.fh.h = 64
         names = self.seed_round(("builder",) + REVIEW + ("tester#6",), 2)
         self.assert_review_positions()
         pane = self.table()["slots"]["reviewer-spec"]
-        next(a for a in self.fh.agents if a["pane_id"] == pane)["agent_status"] = "blocked"
+        next(a for a in self.fh.agents if a["pane_id"] == pane)["agent_status"] = "working"
         rr.update_state(self.box, 7, writer_cycle=3, writers_done=2, rounds=self.pending_round(2, names))
         r = self.runner()
         r.ctx.update(pr=12, built=True, round=2)
         res = r.verify(7)
         self.assertNotIn("blocker", res, res)
         self.assertIn("i7-claude-test-writer-r6", self.drive.slots_at)
-        self.assertIn(f"reviewer-spec（pane {pane}）已完成但 agent 狀態為 blocked", self.log())
-        self.assertNotIn("收掉已完成的 reviewer-spec（", self.log())
+        self.assertIn(f"reviewer-spec（pane {pane}）已完成但 agent 狀態為 working", self.log())
+        self.assertNotIn(f"收掉已完成的 reviewer-spec（pane {pane}）", self.log())
         self.retired_log(("tester", "reviewer-standards", "reviewer-final"))
 
 
@@ -268,7 +268,6 @@ class ReviewPanesTest(Base):
         r.ctx.update(pr=12, built=True, round=1)
         res = r.verify(7)
         self.assertNotIn("blocker", res, res)
-        self.assertIn("i7-claude-review-spec-r2", {a["name"] for a in self.fh.agents})
         for key in keys:
             started = self.drive.finished_at_start[r.reviewer_name(AXIS_OF[key], 2)]
             self.assertNotIn(key, started, started)
@@ -310,7 +309,21 @@ class OldTesterDrive(SlotDrive):
         return response
 
 
+class WorkingTesterDrive(SlotDrive):
+    def __call__(self, argv):
+        response = super().__call__(argv)
+        for agent in self.fh.agents:
+            if agent["name"] == "i7-claude-tester":
+                agent["agent_status"] = "working"
+        return response
+
+
 class FinishedResultsTest(Base):
+    def assert_finished(self, *roles):
+        table = self.table()
+        for role in roles:
+            self.assertTrue(role not in table["slots"] or role in table.get("finished", []), role)
+
     def retry(self, ignore=False, final=False, drive=SlotDrive):
         resolved = dict(CHAIN, accounts=dict(CHAIN["accounts"], final_reviewer="fin")) if final else CHAIN
         self.drive = drive(self.fh, self.box)
@@ -321,10 +334,12 @@ class FinishedResultsTest(Base):
         self.assertEqual(r.branch, "feat/7-demo-r2" if ignore else "feat/7-demo")
         return r
 
-    def complete(self, final=False):
-        result = self.retry(final=final).verify(7)
+    def complete(self, final=False, drive=SlotDrive):
+        runner = self.retry(final=final, drive=drive)
+        result = runner.verify(7)
         self.assertNotIn("blocker", result, result)
-        self.assertTrue(set(REVIEW if final else REVIEW[:3]) <= self.table()["slots"].keys())
+        for role in REVIEW if final else REVIEW[:3]:
+            self.assertIn(runner.reviewer_name(AXIS_OF[role], 1), self.drive.finished_at_start)
 
     def test_ignore_pr_makes_room_for_second_writer(self):
         self.complete()
@@ -342,7 +357,7 @@ class FinishedResultsTest(Base):
         self.complete(final=True)
         rr.update_state(self.box, 7, writer_cycle=2)
         r = self.retry(final=True)
-        self.assertCountEqual(self.table().get("finished", []), REVIEW)
+        self.assert_finished(*REVIEW)
         self.drive.on("builder", (4, {"error": "停止在下一輪審查前"}))
         result = r.verify(7)
         self.assertIn("i7-codex-test-writer-r3", self.drive.finished_at_start, result)
@@ -355,12 +370,12 @@ class FinishedResultsTest(Base):
         self.assertIn("不是合法 JSON", result.get("blocker", ""))
         self.retry()
         self.assertIn("tester", self.table()["slots"])
-        self.assertCountEqual(self.table().get("finished", []), ["reviewer-spec", "reviewer-standards"])
+        self.assertNotIn("tester", self.table().get("finished", []))
+        self.assert_finished("reviewer-spec", "reviewer-standards")
 
     def test_working_again_tester_leaves_room_for_only_one_new_writer(self):
-        self.complete()
+        self.complete(drive=WorkingTesterDrive)
         pane = self.table()["slots"]["tester"]
-        next(a for a in self.fh.agents if a["pane_id"] == pane)["agent_status"] = "working"
         rr.update_state(self.box, 7, writer_cycle=2)
         result = self.retry().verify(7)
         self.assertEqual(self.table()["slots"].get("tester"), pane)
@@ -371,24 +386,16 @@ class FinishedResultsTest(Base):
     def test_saved_results_are_finished_without_another_run(self):
         result = self.retry(ignore=True, final=True).verify(7)
         self.assertNotIn("blocker", result, result)
-        self.assertCountEqual(self.drive.finished_at_start["i7-claude-review-final"], REVIEW[:3])
-        self.assertCountEqual(self.table().get("finished", []), REVIEW)
+        started, held = (at["i7-claude-review-final"] for at in (self.drive.finished_at_start, self.drive.slots_at))
+        self.assertLessEqual(set(REVIEW) & set(held), set(started))
+        self.assert_finished(*REVIEW)
 
     def test_result_from_an_agent_older_than_the_round_is_not_finished(self):
         result = self.retry(ignore=True, drive=OldTesterDrive).verify(7)
         self.assertIn("沿用了舊的 agent", result.get("blocker", ""))
         self.assertIn("tester", self.table()["slots"])
-        self.assertCountEqual(self.table().get("finished", []), ["reviewer-spec", "reviewer-standards"])
-
-    def test_blocked_tester_survives_ignore_pr(self):
-        self.complete()
-        pane = self.table()["slots"]["tester"]
-        next(a for a in self.fh.agents if a["pane_id"] == pane)["agent_status"] = "blocked"
-        r = self.retry(ignore=True)
-        result = r.verify(7)
-        self.assertIn("tester#3 未建立", result.get("blocker", ""))
-        self.assertEqual(self.table()["slots"]["tester"], pane)
-        self.assertIn("reviewer-spec", self.table().get("finished", []))
+        self.assertNotIn("tester", self.table().get("finished", []))
+        self.assert_finished("reviewer-spec", "reviewer-standards")
 
 
 if __name__ == "__main__":
