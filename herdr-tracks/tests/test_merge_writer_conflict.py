@@ -36,6 +36,18 @@ class WriterConflictTest(Repo):
         self.put(self.wt, self.path, content)
         self.git(self.wt, "add", self.path)
 
+    def test_builder_resolution_of_test_conflict_restores_pre_merge_state(self):
+        self.start("chore: 同步資料（#582）", self.common + self.theirs)
+        self.assert_builder_stopped(self.path, self.before)
+        self.assertEqual(self.git(self.wt, "diff", "--name-only", "--diff-filter=U"), self.path)
+        self.stage(self.common + self.ours + self.theirs)
+        rc, _, text = self.main()
+        self.assertNotEqual(rc, 0, text)
+        self.assertEqual(self.head(), self.before)
+        self.assertFalse(self.merging(), text)
+        self.assertEqual(self.git(self.wt, "status", "--porcelain"), "")
+        self.assertRegex(text, "tester|test_writer|寫測試")
+
     def test_clean_replacement_needs_writer_confirmation_of_both_sides(self):
         self.common += "    assert 4 == 4\n"
         base = self.theirs + self.common.replace("1 == 1", "5 == 5")
