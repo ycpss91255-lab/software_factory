@@ -31,3 +31,18 @@ class StatusLineTest(WsCase):
         self.assertEqual(row["state"], "missing")
         self.assertRegex(row["detail"], r"\b37(?!\d)")
         self.assertIn(".claude/settings.json", row["detail"].replace("\\", "/"))
+
+    def apply(self):
+        name = self.status()["name"]
+        return init.run(self.ws, home=self.home, only=[name], dry_run=False,
+                        consent=True, apply_only={name}, options={"interactive": True})
+
+    def test_apply_preserves_command_hooks_and_personal_bytes(self):
+        before = self.personal.read_bytes()
+        other = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "check"}]}]},
+                 "env": {"KEEP": "yes"}}
+        self.local.parent.mkdir()
+        self.local.write_text(json.dumps(other))
+        self.assertEqual(init.exit_code(self.apply()), 0)
+        self.assertEqual(json.loads(self.local.read_bytes()), dict(other, statusLine=self.command))
+        self.assertEqual(self.personal.read_bytes(), before)
