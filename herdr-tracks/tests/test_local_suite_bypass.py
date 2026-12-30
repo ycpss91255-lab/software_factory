@@ -30,6 +30,19 @@ class LocalSuiteBypassTest(unittest.TestCase):
                 with self.subTest(role=role, command=command):
                     self.assertEqual(self.decide(role, command)[0], "approve")
 
+    def test_line_continuations_do_not_supply_unittest_targets(self):
+        self.check_rejected(
+            "python3 -I -m unittest discover \\\n-s herdr-tracks/tests",
+            f"{DISCOVER} \\\n  -q",
+            f"{DISCOVER} \\\n# full",
+            "python3 -I -m unittest \\\n  -q",
+            "python3 -I -m unittest \\\n# test_a",
+        )
+        self.check_approved(
+            f"{DISCOVER} \\\n  -p test_a.py",
+            "python3 -I -m pytest \\\n  herdr-tracks/tests/test_a.py",
+        )
+
     def test_shell_comments_do_not_supply_unittest_targets(self):
         self.check_rejected(
             f"{DISCOVER} # full",
