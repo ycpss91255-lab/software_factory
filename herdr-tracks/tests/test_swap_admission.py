@@ -10,6 +10,21 @@ def sample(total, free):
 
 
 class SwapAdmissionTest(unittest.TestCase):
+    def test_swap_threshold(self):
+        cfg = {"resources": {"swap_free_low_mb": 512}}
+        self.assertEqual(resources.can_admit(sample(0, 0), cfg), (True, "ok"))
+        self.assertEqual(resources.can_admit(sample(8192, 317), {"resources": {"swap_free_low_mb": 256}}),
+                         (True, "ok"))
+        for free, config in ((317, cfg), (0, {})):
+            with self.subTest(free=free):
+                ok, reason = resources.can_admit(sample(8192, free), config)
+                self.assertFalse(ok)
+                self.assertTrue(reason.startswith("overloaded"))
+                self.assertIn("swap", reason.lower())
+                if config:
+                    self.assertIn(str(free), reason)
+                    self.assertIn("512", reason)
+
     def test_swap_probe(self):
         for total, free in ((8192, 317), (0, 0)):
             with self.subTest(total=total):
