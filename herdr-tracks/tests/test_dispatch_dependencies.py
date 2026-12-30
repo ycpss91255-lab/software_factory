@@ -42,3 +42,9 @@ class SingleDispatchTest(Env):
     def test_unreadable_dependency_prevents_launch(self):
         self.gh = FakeGh({2: issue(2, body="Blocked by #781")}, fail=[781])
         self.blocked_output()
+
+    def test_prose_dependency_prompts_to_add_relation(self):
+        self.gh = FakeGh({2: issue(2, body="請等 #781 合併後再做。"), 781: issue(781)})
+        rc, output = self.dispatch_one()
+        self.assertIn("Blocked by", output)
+        self.assertIn("781", output)
