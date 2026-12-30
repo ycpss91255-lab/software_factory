@@ -26,7 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pr_gates import PRIVACY  # noqa: E402
 import red_message  # noqa: E402
 
-COMMIT_LINT_SINCE_VERSION = 1
+COMMIT_LINT_SINCE_VERSION = 2
 FULL_SHA = re.compile(r"[0-9a-fA-F]{40}")
 SHA_LINE = r"[0-9a-f]{7,40}"
 RED_SUBJECT = re.compile(r"^test\([^)]+\): red\s+[—-]\s+\S")
@@ -105,20 +105,29 @@ def _replay_errors(text):
     return errs
 
 
-def _before_upgrade(sha):
+def read_upgrade_snapshot():
     ws = Path.cwd()
     snapshot = ws / ".herdr-tracks/settings/commit_lint_since.json"
     try:
         data = json.loads(snapshot.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return False, "未設定起算點"
+        return None, "未設定起算點"
     except (OSError, ValueError, RecursionError):
-        return False, "無法讀取或解析起算點"
+        return None, "無法讀取或解析起算點"
     if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != COMMIT_LINT_SINCE_VERSION:
-        return False, "起算點版本無效"
+        return None, "起算點版本無效，請更新"
     tips = data.get("shas")
     if not isinstance(tips, list) or not all(isinstance(t, str) and FULL_SHA.fullmatch(t) for t in tips):
-        return False, "起算點 SHA 清單格式錯誤"
+        return None, "起算點 SHA 清單格式錯誤"
+    return data, ""
+
+
+def _before_upgrade(sha):
+    data, reason = read_upgrade_snapshot()
+    if data is None:
+        return False, reason
+    tips = data["shas"]
+    ws = Path.cwd()
     if not isinstance(sha, str) or not FULL_SHA.fullmatch(sha):
         return False, "提交 SHA 無效"
     try:

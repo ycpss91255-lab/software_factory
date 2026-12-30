@@ -15,6 +15,7 @@ import os
 import re
 import sys
 import tomllib
+from datetime import datetime, timezone
 from html.parser import HTMLParser
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -392,32 +393,63 @@ def gate_privacy(pr):
 def _latest_handoffs(pr, cfg):
     trusted = cfg.get("trusted_authors")
     trusted = None if trusted is None else {str(a).strip().lower() for a in trusted}
-    items, bodies = [], {}
+    items, comments = [], {}
     for c in pr.get("comments", []):
         author = c.get("author")
         if trusted is not None and (author or "").strip().lower() not in trusted:
             continue
         for raw in handoff.blocks(c.get("body", "")):
             items.append((author, raw))
-            bodies[(author, raw)] = c.get("body", "")
-    return [(a, raw, bodies[(a, raw)]) for a, raw in handoff.latest_per_author_role(items)]
+            comments[(author, raw)] = c
+    return [(a, raw, comments[(a, raw)]) for a, raw in handoff.latest_per_author_role(items)]
 
 
-def _handoff_errors(raw, body):
-    return handoff.check_raw(raw) + evidence.check_comment(body)
+def _handoff_time(value, label):
+    if value is None or value == "":
+        return None, f"缺少{label}"
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", value):
+        return None, f"{label}格式錯誤"
+    try:
+        stamp = datetime.fromisoformat(value)
+    except ValueError:
+        return None, f"{label}無效"
+    if stamp > datetime.now(timezone.utc):
+        return None, f"{label}晚於現在"
+    return stamp, ""
+
+
+def _handoff_cutoff():
+    data, reason = _commit_lint().read_upgrade_snapshot()
+    if reason:
+        return None, reason
+    return _handoff_time(data.get("since"), "交接起算時間")
+
+
+def _handoff_errors(raw, comment, cutoff):
+    errors = handoff.check_raw(raw)
+    since, reason = cutoff
+    if since is not None:
+        created, reason = _handoff_time(comment.get("createdAt"), "GitHub 留言或審查時間")
+        if created is not None and created < since:
+            return errors
+    violations = evidence.check_comment(comment["body"])
+    if violations and reason:
+        errors.append(f"{reason}，仍檢查交接根據")
+    return errors + violations
 
 
 def handoff_failures(pr, cfg):
     out = []
-    for author, raw, body in _latest_handoffs(pr, cfg):
-        errs = _handoff_errors(raw, body)
+    cutoff = _handoff_cutoff()
+    for author, raw, comment in _latest_handoffs(pr, cfg):
+        errs = _handoff_errors(raw, comment, cutoff)
         if errs:
             try:
                 data = json.loads(raw)
             except ValueError:
                 data = None
             role = data.get("role") if isinstance(data, dict) and isinstance(data.get("role"), str) else None
-            out.append({"author": author, "role": role, "raw": raw, "body": body, "errors": errs})
+            out.append({"author": author, "role": role, "raw": raw, "body": comment["body"], "errors": errs})
     return out
 
 
@@ -490,13 +522,13 @@ def _legacy_suite_snapshot(pr, cfg):
     final = cfg.get("final_reviewer_account")
     verifier = (final or cfg.get("tester_account") or "").strip().lower()
     phase, role = ("review", "reviewer") if final else ("test", "tester")
-    for author, raw, body in _latest_handoffs(pr, cfg):
+    for author, raw, comment in _latest_handoffs(pr, cfg):
         if not verifier or (author or "").strip().lower() != verifier or handoff.check_raw(raw):
             continue
         data = json.loads(raw)
         if (data["phase"] == phase and data["role"] == role and data["status"] == "ok"
                 and pr.get("number") and data["pr"] == pr["number"] and data["head_sha"] == head
-                and _has_suite_record(body, raw)):
+                and _has_suite_record(comment["body"], raw)):
             return _res("full_suite", "gate", "pass", f"最終驗證者在 {head} 完整測試通過")
     return _res("full_suite", "gate", "fail", f"缺少最終驗證者在 {head} 的完整測試通過紀錄")
 
@@ -508,8 +540,9 @@ def gate_handoff(pr, cfg):
             return _res("handoff_schema", "gate", "fail", "要求交接留言，但沒有找到 JSON 區塊")
         return _res("handoff_schema", "gate", "skip", "沒有交接留言，且未要求")
     errs = []
-    for i, (_, raw, body) in enumerate(blocks):
-        errs += [f"區塊 {i}：{e}" for e in _handoff_errors(raw, body)]
+    cutoff = _handoff_cutoff()
+    for i, (_, raw, comment) in enumerate(blocks):
+        errs += [f"區塊 {i}：{e}" for e in _handoff_errors(raw, comment, cutoff)]
     return _res("handoff_schema", "gate", "fail" if errs else "pass", "；".join(errs) or f"{len(blocks)} 個區塊通過")
 
 
