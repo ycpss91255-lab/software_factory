@@ -270,6 +270,20 @@ class LoginScreenTest(unittest.TestCase):
                 self.assertEqual(reads[:2], [frame, frame])
                 self.assertEqual(data["result"], {"value": 42})
 
+    def test_codex_unruled_composer_only_counts_the_live_working_line(self):
+        working = "• Working (16s • esc to interrupt)"
+        composer = ("\n\n\n› Ask Codex to do anything\n\n"
+                    "  GPT-6.3-Astra low · Context 5% used · weekly 68% left · ~/proj\n"
+                    "  ← for agents · ? for shortcuts")
+        live = f"• 登入畫面如下：\n\n{indent(LOGIN['codex'], '  ')}\n\n{working}{composer}"
+        quoted = f"• 工作中的畫面如下：\n\n  {working}\n\n  以上是說明文字。{composer}"
+        for name, frame, finish, expected in (("live", live, True, (0, "ok", None)),
+                                              ("quoted", quoted, False, (3, "blocked", "unknown"))):
+            with self.subTest(screen=name):
+                code, data, reads = self.drive("codex", frame, frame, finish=finish)
+                self.assertEqual((code, data["status"], data.get("reason")), expected)
+                self.assertEqual(reads[:2], [frame, frame])
+
     def test_working_until_result(self):
         for field in ("login", "name"):
             with self.subTest(field=field):
