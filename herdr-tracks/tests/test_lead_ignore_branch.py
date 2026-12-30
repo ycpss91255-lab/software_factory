@@ -7,6 +7,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(__file__))
 import _paths  # noqa: F401
 from test_lead_io import REPO, FakeRun, mk  # noqa: E402
+from test_lead_resume import _block, _comment  # noqa: E402
 from test_lead_run import make  # noqa: E402
 
 ROOT = "feat/7-demo"
@@ -67,7 +68,7 @@ class IgnoredPrBranchTest(unittest.TestCase):
         self.assertNotEqual(io.branch, ROOT)
 
     def test_without_ignore_the_same_branch_closed_pr_still_closes_the_team(self):
-        r, io = self.runner({ROOT: [pr(194, "CLOSED", ROOT)]})
+        r, io = self.runner({ROOT: [pr(194, "CLOSED", ROOT)]}, comments=[_comment(_block("builder", "build", pr=194))])
         st = r.resume_state(7)
         self.assertEqual((st["stage"], st["pr"]), ("closed", 194))
         self.assertEqual(r.branch, ROOT)

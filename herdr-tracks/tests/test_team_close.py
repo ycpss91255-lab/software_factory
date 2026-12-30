@@ -293,7 +293,7 @@ class RunnerTest(unittest.TestCase):
         return [c for c in calls if any(x.endswith("cleanup.py") for x in c)]
 
     def test_closed_unmerged_stage_sets_closed_mode(self):
-        r, io, calls = self.mk(dict(OPEN, state="CLOSED"))
+        r, io, calls = self.mk(dict(OPEN, state="CLOSED"), [_comment(_block("builder", "build"))])
         self.assertEqual(r.resume_state(7)["stage"], "closed")
         r.close_agents(7)
         c = self.cleanup_calls(calls)[0]
@@ -308,7 +308,7 @@ class RunnerTest(unittest.TestCase):
         self.assertNotIn("--closed-unmerged", self.cleanup_calls(calls)[0])
 
     def test_residual_agents_are_retried_once_then_recorded(self):
-        r, io, calls = self.mk(dict(OPEN, state="CLOSED"),
+        r, io, calls = self.mk(dict(OPEN, state="CLOSED"), [_comment(_block("builder", "build"))],
                                results=[(1, json.dumps({"residual": ["i7-codex-builder"]})), (1, json.dumps({"residual": ["i7-codex-builder"]}))])
         r.resume_state(7)
         with self.assertRaises(lead_io.GhError) as cm:
@@ -317,14 +317,14 @@ class RunnerTest(unittest.TestCase):
         self.assertIn("i7-codex-builder", str(cm.exception))
 
     def test_retry_that_clears_the_residual_succeeds(self):
-        r, io, calls = self.mk(dict(OPEN, state="CLOSED"), results=[(1, json.dumps({"residual": ["i7-codex-builder"]})), (0, "")])
+        r, io, calls = self.mk(dict(OPEN, state="CLOSED"), [_comment(_block("builder", "build"))], results=[(1, json.dumps({"residual": ["i7-codex-builder"]})), (0, "")])
         r.resume_state(7)
         r.close_agents(7)
         self.assertEqual(len(self.cleanup_calls(calls)), 2)
 
     def test_refused_plan_is_not_retried_and_explains(self):
         refused = json.dumps({"allowed": False, "reason": "PR 已關閉未合併，但不符合清理條件：worktree 有未提交內容"})
-        r, io, calls = self.mk(dict(OPEN, state="CLOSED"), results=[(1, refused)])
+        r, io, calls = self.mk(dict(OPEN, state="CLOSED"), [_comment(_block("builder", "build"))], results=[(1, refused)])
         r.resume_state(7)
         with self.assertRaises(lead_io.GhError) as cm:
             r.close_agents(7)
@@ -332,7 +332,7 @@ class RunnerTest(unittest.TestCase):
         self.assertIn("未提交", str(cm.exception))
 
     def test_cleanup_runs_the_rest_phase_with_the_shared_agents_result(self):
-        r, io, calls = self.mk(dict(OPEN, state="CLOSED"))
+        r, io, calls = self.mk(dict(OPEN, state="CLOSED"), [_comment(_block("builder", "build"))])
         r.resume_state(7)
         r.close_agents(7)
         r.cleanup(7)
@@ -401,7 +401,7 @@ class AbandonCliTest(unittest.TestCase):
         cfg = os.path.join(tmp, "c.toml")
         open(cfg, "w", encoding="utf-8").write(CFG)
         ws = os.path.join(tmp, "p_ws")
-        complete_marker(ws)
+        complete_marker(ws, lint_since=None)
         run = FakeRun()
         run.on("gh", "pr", "list", out=json.dumps(prs))
         run.on("gh", "issue", "view", out=json.dumps(list(comments)))

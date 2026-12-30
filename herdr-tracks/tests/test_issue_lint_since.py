@@ -204,7 +204,7 @@ class MainWiringTest(unittest.TestCase):
         with open(p, "w", encoding="utf-8") as f:
             f.write(CFG_HEAD + cfg_extra + CFG_TAIL)
         ws = tmp + "/p_ws"
-        complete_marker(ws)
+        complete_marker(ws, lint_since=None)
         if since is not None:
             write_since(ws, since)
         buf = _io.StringIO()

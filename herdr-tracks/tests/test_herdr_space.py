@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from init_helpers import WsCase, complete_marker, fake_gh_login
 from test_use_check_coordinator import CFG
+from test_swap_admission import sample
 
 import coordinator
 import guided
@@ -60,6 +61,7 @@ class SpaceCase(WsCase):
 class DispatchCase(SpaceCase):
     def setUp(self):
         super().setUp()
+        self.enterContext(patch("resources.local_sample", return_value=sample(0, 0)))
         complete_marker(self.ws, home=self.home)
         cfg = Path(self.tmp, "config.toml")
         cfg.write_text(CFG, encoding="utf-8")
