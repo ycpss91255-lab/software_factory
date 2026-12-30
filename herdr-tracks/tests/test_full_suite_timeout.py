@@ -239,3 +239,13 @@ time.sleep(9)
     def test_total_timeout_reports_active_and_slowest(self):
         self.start_stuck_suite("python3 -I -m unittest discover -s tests", "tests", total=4, single=120)
         self.assert_stuck_report()
+
+    def test_single_timeout_applies_to_test_all_workers(self):
+        shutil.copy2(ROOT / "test-all", self.root)
+        quick = self.root / "worktree-tools/tests"
+        quick.mkdir(parents=True)
+        (quick / "test_quick.py").write_text(
+            "import unittest\nclass Quick(unittest.TestCase):\n    def test_ok(self): pass\n"
+        )
+        self.start_stuck_suite("python3 -I test-all --jobs 1", "herdr-tracks/tests", total=30, single=1)
+        self.assert_stuck_report()
