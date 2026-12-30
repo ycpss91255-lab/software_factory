@@ -49,7 +49,7 @@ class TurnFailDrive(SentDrive):
         self.turn_screen, self.turn_status = screen_text, status
 
     def screen(self, name, lines=80):
-        return self.turn_screen
+        return self.turn_screen if self.prompts else super().screen(name, lines)
 
     def status(self, name):
         return self.turn_status
