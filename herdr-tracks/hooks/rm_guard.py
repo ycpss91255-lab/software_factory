@@ -197,7 +197,7 @@ def agy_denial(command, cwd):
         head = os.path.basename(args[0] if args else words[0])
         if first and words[0] == "cd" and separator == "&&" and len(args) == 2 and not args[1].startswith("-"):
             if base is not None:
-                base /= args[1]
+                base = Path(os.path.normpath(base / args[1]))
         else:
             unsupported |= head in AGY_CONTROL or ("cd" in words and (head in AGY_EXECUTORS or "=" in head))
         first = False
