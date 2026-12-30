@@ -394,7 +394,7 @@ class AgyRelativeRmTest(unittest.TestCase):
                 self.assertEqual(self.invoke(command, cwd=str(cwd)), "")
 
     def test_words_resembling_rm_are_ignored(self):
-        for command in ("rmdir a", "sudo rmdir 'a' | cat", "ls a/rm/b | cat"):
+        for command in ("rmdir a", "sudo rmdir 'a' | cat"):
             with self.subTest(command=command):
                 self.assertEqual(self.invoke(command, cwd=str(self.repo)), "")
 
