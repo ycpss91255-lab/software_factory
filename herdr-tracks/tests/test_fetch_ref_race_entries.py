@@ -153,3 +153,14 @@ class RefRaceEntriesTest(ApprovalCase):
 
     def test_cleanup_stops_with_last_error(self):
         self.stops("cleanup.py", "pruned")
+
+    def test_permanent_errors_are_not_retried(self):
+        for entry, finished in (("worktree-add.sh", "created"), ("cleanup.py", "pruned")):
+            for error in ("fatal: Authentication failed for 'https://example.invalid/r/'",
+                          "fatal: unable to access 'https://example.invalid/r/': The requested URL returned error: 403",
+                          "fatal: couldn't find remote ref refs/heads/agent"):
+                with self.subTest(entry=entry, error=error):
+                    rc, result = self.enter(entry, LIMIT, error, 128)
+                    self.assertEqual(self.screen.steps(), ["fetch"], self.reports(result))
+                    self.assertNotEqual(rc, 0, result)
+                    self.assertEqual(result["status"], "blocked")
