@@ -150,6 +150,15 @@ class AgyRelativeRmTest(unittest.TestCase):
                 reason = self.assertDenied(self.invoke(command, cwd=str(cwd)))
                 self.assertEqual(reason, self.unsupported_reason)
 
+    def test_apostrophe_cannot_hide_later_rm(self):
+        for command in (
+            "cat <<EOF\nit's\nEOF\nrm file\necho 'done'",
+            r"echo $'it\'s'; rm file; echo 'done'",
+        ):
+            with self.subTest(command=command):
+                output = self.invoke(command, cwd=str(self.repo))
+                self.assertEqual(self.assertDenied(output), self.unsupported_reason)
+
     def test_unsupported_rm_requires_rewrite(self):
         for command in (
             "test -f file || { echo missing; exit 1; }; rm file",
