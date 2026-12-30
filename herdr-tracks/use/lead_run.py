@@ -1637,6 +1637,60 @@ class Runner:
         if head:
             round_restart.update_state(self.box, self.n, premise_base={"cycle": cycle, "head": head})
 
+    def _sync_request(self, latest):
+        target = re.escape(self.base or "")
+        request = (rf"決定：(?:只|僅)(?:需)?併入\s*(?:origin/)?{target}\s*"
+                   r"(?:並|與|及)同步測試(?:文件|檔案|檔)。?")
+        return bool(self.base and re.search(rf"^{request}\n類型：return$", latest, re.M)
+                    and re.findall(r"^決定：", latest, re.M) == ["決定："]
+                    and re.findall(r"^驗收條件：(.+)$", latest, re.M) == ["不變"])
+
+    def _verified_sync(self, start):
+        def git(*args):
+            return subprocess.check_output(
+                ["git", "-C", self.wt_path, *args], stderr=subprocess.PIPE, timeout=30
+            )
+
+        def hunks(parent, revision, path):
+            diff = git("--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color",
+                       "-U0", parent, revision, "--", path)
+            parts = re.split(rb"^@@ (-[0-9,]+) \+[0-9,]+ @@[^\n]*\n", diff, flags=re.M)
+            return set(zip(parts[1::2], parts[2::2]))
+
+        try:
+            head = self._worktree_head()
+            if not head or head == start:
+                return False
+            base = git("rev-parse", "--verify", f"refs/remotes/origin/{self.base}^{{commit}}").decode().strip()
+            cfg = configured_paths(self.config)
+            parent = start
+            for row in git("log", "--reverse", "--format=%H %P%x09%s", f"{start}..{head}").splitlines():
+                ids, subject = row.decode().split("\t", 1)
+                commit, previous = ids.split()
+                if previous != parent or not re.match(r"^test\([^)]+\): premise\s+[—-]\s+\S", subject):
+                    return False
+                files = git("diff", "--raw", "--no-renames", "-z", parent, commit).split(b"\0")[:-1]
+                if not files:
+                    return False
+                for meta, path in zip(files[::2], files[1::2]):
+                    if not is_test_path(path.decode(), cfg):
+                        return False
+                    if not meta.startswith(b":100644 100644 ") or not meta.endswith(b" M"):
+                        return False
+                    changes = hunks(parent, commit, path)
+                    if not changes or not changes <= hunks(parent, base, path):
+                        return False
+                parent = commit
+            if parent != head:
+                return False
+            body = (f"結論：第 1 位已完成純同步，略過其餘測試撰寫者。\n\n"
+                    f"依據：{self.issue_link()}\n"
+                    f"{start}..{head} 全為 premise，逐筆變更與 origin/{self.base}（{base}）相符。")
+            digest = hashlib.sha256(body.encode()).hexdigest()[:16]
+            return bool(lead_io.send_generated(self.io, self.n, f"{body}\n\n[decision:lead-{digest}]"))
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return False
+
     def _writers(self, cycle=1, feedback=None):
         if self._merge_blocks_writer() or not self._writer_backup(cycle):
             return
@@ -1646,7 +1700,10 @@ class Runner:
         if (rec or {}).get("verdict") and isinstance(rec.get("agents"), dict):
             self.finish_reviewers([a for a in rec["agents"] if a in round_restart.AXES + (round_restart.FINAL,)])
         prev = None
-        for st in self.writer_steps(cycle):
+        steps = self.writer_steps(cycle)
+        cap = self.ctx.get("cap") or {}
+        sync_start = cap.get("sync_start") if cap.get("sync_cycle") == cycle and not feedback else None
+        for st in steps:
             if self._merge_blocks_writer():
                 return
             r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
@@ -1656,6 +1713,8 @@ class Runner:
                            + "。處理後須帶新的 --decision 重開一輪，直接重跑會沿用舊結果。",
                            "unrecoverable")
                 return
+            if prev is None and len(steps) > 1 and sync_start and self._verified_sync(sync_start):
+                break
             prev = st["name"]
         if self._merge_blocks_writer():
             return
@@ -2157,9 +2216,13 @@ class Runner:
             if changed:
                 return
             cap.update(decision=key, head=head, done=False)
+            cap.pop("sync_start", None)
+            cap.pop("sync_cycle", None)
             changes = {"sync_rounds": 1} if cap.get("sync") else {}
             if self.writes_red():
                 cycle = state.get("writer_cycle", 1) + 1
+                if self._sync_request(latest) and self._worktree_head() == head:
+                    cap.update(sync_start=head, sync_cycle=cycle)
                 changes.update(writer_cycle=cycle, writer_base=cycle, tests_wrong_hold=None,
                                writer_feedback=state.get("writer_feedback") if state.get("tests_wrong_hold") else None)
                 saved = state.get("writer_backup")
