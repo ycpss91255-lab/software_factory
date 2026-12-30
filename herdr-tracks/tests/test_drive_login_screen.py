@@ -226,6 +226,23 @@ class LoginScreenTest(unittest.TestCase):
         self.assertEqual(data["screen"], "Loading C")
         self.assertGreaterEqual(len(seen), 4)
 
+    def test_codex_working_above_unruled_composer_until_result(self):
+        tip = "\n  └ Tip: Press ^o to copy the latest agent response as Markdown."
+        for elapsed, used, left, extra, path in (
+            ("16s", 5, 68, "", "~/proj"),
+            ("14s", 6, 97, "", "~/proj"),
+            ("1m 00s", 22, 83, tip, "~/proj/worktree/926/login-screen ·\n  fix/926-login-screen"),
+        ):
+            with self.subTest(elapsed=elapsed):
+                frame = (f"• Working ({elapsed} • esc to interrupt){extra}\n\n\n"
+                         "› Ask Codex to do anything\n\n"
+                         f"  GPT-6.3-Astra low · Context {used}% used · weekly {left}% left · {path}\n"
+                         "  ← for agents · ? for shortcuts")
+                code, data, reads = self.drive("codex", frame, frame, finish=True)
+                self.assertEqual((code, data["status"]), (0, "ok"), data)
+                self.assertEqual(reads[:2], [frame, frame])
+                self.assertEqual(data["result"], {"value": 42})
+
     def test_working_until_result(self):
         for field in ("login", "name"):
             with self.subTest(field=field):
