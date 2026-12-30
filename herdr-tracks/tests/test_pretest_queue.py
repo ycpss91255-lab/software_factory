@@ -182,6 +182,28 @@ class PretestQueueTest(unittest.TestCase):
         self.suite()
         self.assertEqual(self.calls.read_text(), "xx")
 
+    def test_branch_advancing_during_run_prevents_success(self):
+        stale = self.base
+        self.advance_base("previous PR")
+        branch = self.root / "agent"
+        branch.write_text(stale)
+        (self.root / "refs").write_text(self.source + " " + stale)
+        (self.root / "exit").write_text("0")
+        script = self.root / "suite.py"
+        script.write_text(script.read_text().replace(
+            "print('tests=1')",
+            f"(root / 'agent').write_text('{self.base}')\nprint('tests=1')"))
+        env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"],
+                   GH_TOKEN="fixture")
+        result = subprocess.run(
+            [sys.executable, "-I", str(SCRIPT), "--pr", "12", "--head", self.source,
+             "--worktree", str(self.repo), "--config", str(self.config)],
+            env=env, text=True, capture_output=True)
+        self.assertEqual(branch.read_text(), self.base)
+        rows = json.loads((self.root / (self.source + ".json")).read_text())
+        self.assertNotIn("success", [row["state"] for row in rows])
+        self.assertNotEqual(result.returncode, 0)
+
     def test_previous_pr_changes_during_prediction(self):
         self.advance_base("previous PR v1")
         first = self.base
