@@ -656,6 +656,11 @@ _ANY_PR = object()
 
 
 class Runner:
+    _description_rule = (
+        "PR 描述建立後不得編輯（#224）。對照表、缺口與項數的補充以 PR 留言為準，留言齊全就視為完成。"
+        "不得因決定要求補齊 PR 描述而退回，仍以 PR 留言判斷。\n"
+    )
+
     autonomous = False
     test_host = None
 
@@ -1438,6 +1443,7 @@ class Runner:
         if self.ctx.get("head"):
             common += (f"審查對象：PR head {self.ctx['head']}（patch-id {self.ctx.get('patch_id') or '未知'}）；只審這個 head，"
                        "交接留言的 head_sha 填它；PR head 已不是它就停止並回報，不沿用先前的結果。\n")
+        common += self._description_rule
         if self.ctx.get("review_context"):
             common += self.ctx["review_context"] + "\n"
         if axis == "spec":
@@ -3252,6 +3258,7 @@ class Runner:
         if self.ctx.get("head"):
             task += (f"審查對象：PR head {self.ctx['head']}（patch-id {self.ctx.get('patch_id') or '未知'}）；只審這個 head，"
                      "PR head 已不是它就停止並回報。\n")
+        task += self._description_rule
         if self.ctx.get("review_context"):
             task += self.ctx["review_context"] + "\n"
         task += ("【第一段審查與驗收 tester 的結果】\n"
