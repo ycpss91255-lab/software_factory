@@ -118,6 +118,12 @@ class WriterConflictTest(Repo):
                 self.assertTrue(self.merging())
                 self.assertEqual(self.head(), self.before)
 
+    def restart_for_writer(self, files):
+        if self.merging():
+            self.git(self.wt, "merge", "--abort")
+        self.assertEqual(self.expect(3, "red_conflict")["files"], files)
+        self.as_writer()
+
     def test_clean_replacement_and_text_conflict_are_confirmed_together(self):
         other = "tests/test_other.py"
         common = "def test_other():\n    assert 6 == 6\n    assert 7 == 7\n"
@@ -133,8 +139,10 @@ class WriterConflictTest(Repo):
         self.assertEqual(self.expect(3, "red_conflict")["files"], [other, self.path])
         both = self.common + self.ours + self.theirs
         self.stage(both)
-        self.assert_not_committed()
-        self.as_writer()
+        self.expect(2, "refused")
+        self.assertEqual(self.head(), self.before)
+        self.restart_for_writer([other, self.path])
+        self.stage(both)
         self.put(self.wt, other, updated)
         self.git(self.wt, "add", other)
         self.expect(2, "refused")
@@ -154,13 +162,17 @@ class WriterConflictTest(Repo):
         self.stage(both)
         self.expect(2, "refused")
         self.assertEqual(self.head(), self.before)
-        self.as_writer()
+        self.restart_for_writer([self.path])
+        self.stage(both)
         self.expect(0, "resolved")
         self.as_builder()
         self.stage(both + "\ndef test_extra():\n    assert True\n")
         self.expect(2, "refused")
         self.assertEqual(self.head(), self.before)
+        self.restart_for_writer([self.path])
         self.stage(both)
+        self.expect(0, "resolved")
+        self.as_builder()
         self.expect(0, "merged")
         self.assertEqual(self.parents(), [self.before, self.target])
         self.assertEqual(self.git(self.wt, "show", "HEAD:" + self.path), both.strip())
