@@ -1,0 +1,42 @@
+import json
+from pathlib import Path
+from unittest.mock import patch
+
+import _paths
+from test_lead_restart import ScriptedCase, ScriptedScreens
+
+NOW = 1700000000
+
+
+class BuilderQuotaScreens(ScriptedScreens):
+    def __init__(self, delay):
+        super().__init__([])
+        self.delay, self.waited, self.attempts = delay, 0, []
+
+    def drive(self, argv):
+        name = argv[argv.index("--name") + 1]
+        if name.endswith("-builder"):
+            task = Path(argv[argv.index("--task-file") + 1]).read_text()
+            self.attempts.append((self.waited, name, task))
+            if len(self.attempts) == 1:
+                return 3, json.dumps(dict(status="blocked", reason="quota", kind="codex", reset_at=NOW + self.delay,
+                                          screen="You've hit your usage limit."))
+        return super().drive(argv)
+
+
+class LeadQuotaBuilderTest(ScriptedCase):
+    def run_lead(self, tmp):
+        with patch("time.time", lambda: NOW + self.screen.waited):
+            return self.cli(tmp)
+
+    def test_builder_resumes_same_task_after_reset_without_counting_failure(self):
+        self.screen = BuilderQuotaScreens(600)
+        rc, result = self.run_lead(_paths.tmpdir())
+        self.assertEqual(rc, 0, result)
+        self.assertEqual(len(self.screen.attempts), 2)
+        first, second = self.screen.attempts
+        self.assertEqual(first[1:], second[1:])
+        self.assertGreaterEqual(second[0], 600)
+        self.assertEqual(self.screen.events, [])
+        self.assertEqual(self.screen.labels, [])
+        self.assertEqual(self.screen.keys, [])
