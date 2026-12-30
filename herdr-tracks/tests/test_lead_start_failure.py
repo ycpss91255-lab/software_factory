@@ -186,6 +186,20 @@ class LeadStartFailureTest(unittest.TestCase):
         self.assert_local(result)
         self.assertIn(reason, json.dumps(result, ensure_ascii=False))
 
+    def test_restart_agent_list_failure_names_and_records_the_current_role(self):
+        team = Setup()
+        team.r.verify(7)
+        team.r.fix(7, "x")
+        team.fh.fail.add("agent list")
+        stopped = team.r.verify(7)
+        self.assertEqual(stopped["reason"], "start_failed")
+        self.assertIn("boom", stopped["blocker"])
+        state = json.loads((Path(team.box) / "lead-7.state.json").read_text(encoding="utf-8"))
+        with self.subTest("message"):
+            self.assertIn("reviewer-spec", stopped["blocker"])
+        with self.subTest("record"):
+            self.assertIn("reviewer-spec", state.get("start_failures", {}))
+
     def test_round_restart_returns_to_lead_and_can_resume(self):
         team = Setup()
         team.r.verify(7)
