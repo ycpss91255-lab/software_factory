@@ -23,16 +23,24 @@ def snapshot(root):
     return files
 
 
-def discovered(tree, aliases):
+def discovered(tree, aliases, inherited=None):
     classes = [node for node in tree.body if isinstance(node, ast.ClassDef)]
     names = {node.name for node in classes}
     if len(names) != len(classes):
         raise ValueError
+    local_names = set()
+    if inherited is not None:
+        for method in ast.walk(tree):
+            if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                globals_ = {name for stmt in ast.walk(method) if isinstance(stmt, ast.Global) for name in stmt.names}
+                local_names.update(n for n in ast.walk(method) if isinstance(n, ast.Name) and n.id not in globals_)
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "load_tests":
             raise ValueError
         if isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, (ast.Store, ast.Del)):
             name = node.id if isinstance(node, ast.Name) else node.attr
+            if node in local_names and name.startswith("test") and name not in names:
+                continue
             if name in names or name.startswith("test") or name == "load_tests":
                 raise ValueError
     for cls in classes:
@@ -41,7 +49,9 @@ def discovered(tree, aliases):
         if not methods:
             continue
         bases = {ast.unparse(base) for base in cls.bases}
-        if not bases.intersection(aliases) or len({m.name for m in methods}) != len(methods):
+        if not bases.intersection(aliases) and cls.name not in (inherited or {}):
+            raise ValueError
+        if len({m.name for m in methods}) != len(methods):
             raise ValueError
         for method in methods:
             yield cls.name, method
@@ -83,7 +93,7 @@ def preserves_node(before, after):
     return True
 
 
-def inventory(files, paths):
+def inventory(files, paths, inherited=None):
     tests, bodies, skips = Counter(), {}, Counter()
     for path in paths:
         tree = ast.parse(files[path])
@@ -99,7 +109,7 @@ def inventory(files, paths):
                  if target in ("unittest.TestCase", "unittest.IsolatedAsyncioTestCase")}
         bases.update(f"{name}.{case}" for name, target in aliases.items() if target == "unittest"
                      for case in ("TestCase", "IsolatedAsyncioTestCase"))
-        for owner, method in discovered(tree, bases):
+        for owner, method in discovered(tree, bases, inherited):
             key = path, owner, method.name
             tests[key] += 1
             for decorator in method.decorator_list:
@@ -139,7 +149,8 @@ def plain_definition(node):
                for value in [*annotations, node.returns])
 
 
-def fixed_structure(source, methods, classes, imports, bound, keep_bodies=False, additions=False):
+def fixed_structure(source, methods, classes, imports, bound, keep_bodies=False, inherited=None):
+    additions = inherited is not None
     tree = ast.parse(source)
     retained = []
     for node in tree.body:
@@ -158,10 +169,13 @@ def fixed_structure(source, methods, classes, imports, bound, keep_bodies=False,
                 raise ValueError
             members = []
             reserved_names = bound | set(dir(unittest.IsolatedAsyncioTestCase)) if additions else set()
+            if additions:
+                reserved_names.update(inherited.get(node.name, ()))
             for member in node.body:
                 if additions and isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     if (node.name not in classes or
-                            (member.name not in reserved_names and not member.name.startswith("__"))):
+                            (node.name in inherited and member.name not in reserved_names
+                             and not member.name.startswith("__"))):
                         if not plain_definition(member):
                             raise ValueError
                         reserved_names.add(member.name)
@@ -197,7 +211,8 @@ def fixed_structure(source, methods, classes, imports, bound, keep_bodies=False,
     return ast.dump(tree)
 
 
-def allowed_edits(before, after, paths, tests, keep_bodies=False):
+def allowed_edits(before, after, paths, tests, inherited=None):
+    keep_bodies = inherited is not None
     for path in paths:
         source = before.get(path, b"")
         tree = ast.parse(source)
@@ -217,9 +232,50 @@ def allowed_edits(before, after, paths, tests, keep_bodies=False):
         prior = fixed_structure(source, methods, classes, imports.copy(), set(), keep_bodies)
         if keep_bodies:
             bound.update(node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute))
-        if prior != fixed_structure(after[path], methods, classes, imports, bound, keep_bodies, additions=keep_bodies):
+        if prior != fixed_structure(after[path], methods, classes, imports, bound, keep_bodies, inherited):
             return False
     return True
+
+
+def test_bases(source, path, read, seen=()):
+    if path in seen:
+        return {}
+    tree = ast.parse(source)
+    known = {}
+    imported = {}
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            for item in node.names:
+                if item.name == "unittest":
+                    for case in ("TestCase", "IsolatedAsyncioTestCase"):
+                        known[f"{item.asname or item.name}.{case}"] = set()
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            for item in node.names:
+                name = item.asname or item.name
+                if node.module == "unittest" and item.name in ("TestCase", "IsolatedAsyncioTestCase"):
+                    known[name] = set()
+                else:
+                    imported[name] = (node.module, item.name)
+    result = {}
+    for cls in tree.body:
+        if not isinstance(cls, ast.ClassDef) or len(cls.bases) != 1:
+            continue
+        base = ast.unparse(cls.bases[0])
+        if base in imported and base not in known:
+            module, original = imported[base]
+            relative = Path(*module.split(".")).with_suffix(".py")
+            for candidate in dict.fromkeys((Path(path).parent / relative, relative)):
+                data = read(candidate.as_posix())
+                if data:
+                    parents = test_bases(data, candidate.as_posix(), read, (*seen, path))
+                    if original in parents:
+                        known[base] = parents[original]
+                    break
+        if base in known:
+            names = {n.name for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+            names.update(n.id for n in ast.walk(cls) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store))
+            result[cls.name] = known[cls.name] = known[base] | names
+    return result
 
 
 def only_new_reds(root, branch, prior, head, kind):
@@ -248,9 +304,10 @@ def only_new_reds(root, branch, prior, head, kind):
             if gated(path) or "tests" not in Path(path).parts[:-1] or not Path(path).match("test_*.py"):
                 return False
             before, after = source(parent, path), source(sha, path)
-            old, _, _ = inventory(before, before)
-            new, _, _ = inventory(after, after)
-            if not old < new or (before and not allowed_edits(before, after, before, old, keep_bodies=True)):
+            inherited = test_bases(before[path], path, lambda p: source(parent, p).get(p)) if before else {}
+            old, _, _ = inventory(before, before, inherited)
+            new, _, _ = inventory(after, after, inherited)
+            if not old < new or (before and not allowed_edits(before, after, before, old, inherited)):
                 return False
         parent = sha
     return (parent == head and git("branch", "--show-current").decode().strip() == branch
