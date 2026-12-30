@@ -957,7 +957,9 @@ class Runner:
         attempts = prior.get("attempts", 0)
         if role == "test_writer" or role in REPLAY_ROLES:
             state = herdr_drive.load_state(Path(self.box) / f"{name}.state.json")
-            if state.get("hash") != digest:
+            cached = (state.get("hash") == digest and state.get("phase") == "done"
+                      and (Path(self.box) / f"{name}.{digest}.result.json").is_file())
+            if not cached and self._prompt_agent(name) is None:
                 try:
                     ready, reason = resources.wait_until_admit(
                         lambda: resources.local_sample(self.resource_cfg), self.resource_cfg)
