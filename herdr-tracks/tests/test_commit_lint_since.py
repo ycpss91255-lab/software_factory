@@ -98,7 +98,7 @@ class CommitLintSince(unittest.TestCase):
                 if case == "broken":
                     self.setting.write_text("{")
                 elif case == "unknown":
-                    self.snapshot(red["sha"], "f" * 40)
+                    self.snapshot("f" * 40)
                 result = self.gate(red)
                 self.assertEqual(result["status"], "fail")
                 detail = result["detail"]
