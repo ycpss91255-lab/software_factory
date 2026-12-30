@@ -231,6 +231,12 @@ class SyncWriterTest(unittest.TestCase):
     def test_unlisted_sync_wording_keeps_confirmation(self):
         self.assertEqual(self.dispatch(request="僅需併入 main 及同步測試檔。"), [FIRST, SECOND, BUILDER])
 
+    def test_each_single_word_variant_keeps_confirmation(self):
+        for listed, variant in (("只", "僅"), ("只", "只需"), ("並", "與"), ("並", "及"),
+                                ("文件", "檔案"), ("文件", "檔")):
+            with self.subTest(variant=variant):
+                self.assertEqual(self.dispatch(request=SYNC.replace(listed, variant)), [FIRST, SECOND, BUILDER])
+
     def test_merge_synonym_skips_only_for_sync_alone(self):
         request = "只合併 origin/main 並同步測試文件"
         self.assertEqual(self.dispatch(request=request + "，另請新增邊界案例。"), [FIRST, SECOND, BUILDER])
