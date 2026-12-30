@@ -77,6 +77,20 @@ class DeliveryEvidenceTest(ApprovalCase):
         self.assertEqual((rc, result["status"]), (2, "blocked"), result)
         self.assertIn(command, "".join(self.screen.comments))
 
+    def test_stuck_private_prompt_locates_one_omitted_command(self):
+        address = "10" + ".0.0.7"
+        command = f"git log --grep={address}"
+        tmp = self.scenario({"builder": [command] * 400})
+        rc, result = self.cli(tmp)
+        self.assertEqual((rc, result["status"]), (2, "blocked"), result)
+        saved = Path(tmp, "box", "escalation-7.jsonl").read_text(encoding="utf-8")
+        self.assertIn(command, saved)
+        body = "".join(self.screen.comments)
+        self.assertNotIn(address, body)
+        self.assertNotIn(tmp, body)
+        self.assertIn("box/escalation-7.jsonl", body)
+        self.assertRegex(body, r"(?:1|一)\s*筆")
+
     def test_located_batch_is_delivered_once(self):
         tmp = self.scenario({})
         self.screen = Delivery(self.audit, 127)
