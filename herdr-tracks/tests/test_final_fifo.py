@@ -10,6 +10,7 @@ import unittest
 
 import _paths
 import coordinator
+import lead
 import test_final_gate_queue as gate
 
 
@@ -27,6 +28,37 @@ class Aligned:
         if self.barrier:
             self.barrier.wait(15)
             self.barrier = None
+
+
+class UnstableMerge(gate.Forge):
+    failing = True
+
+    def reply(self, cmd, env=None):
+        if cmd[1:3] == ["pr", "merge"]:
+            if self.failing:
+                return 1, "gh: Bad Gateway (HTTP 502)"
+            self.observe("final")
+        return super().reply(cmd, env)
+
+
+def retry_worker(ws, n, channel):
+    forge = UnstableMerge(n, n + 5, 0)
+
+    def observe(event):
+        channel.send(event)
+        if event != "spec":
+            channel.recv()
+
+    def run_twice(issue, io, max_failures):
+        io.wait_for_github = lambda detail: True
+        first = lead.run_issue_safe(issue, io, max_failures)
+        observe(first["status"])
+        forge.failing = False
+        return lead.run_issue_safe(issue, io, max_failures)
+
+    forge.observe = observe
+    code, result = gate.execute(ws, forge, observe, run_issue=run_twice)
+    channel.send((code, result, forge.events))
 
 
 class FinalFIFO(unittest.TestCase):
@@ -174,6 +206,25 @@ class FinalFIFO(unittest.TestCase):
         self.assertEqual(self.receive(successor), "final")
         restarted = self.enqueue(53)
         self.check_order(successor, {53: restarted, 55: later})
+
+    def test_same_head_keeps_position_after_temporary_merge_error(self):
+        channel, child = self.context.Pipe()
+        proc = self.context.Process(target=retry_worker, args=(self.ws, 56, child))
+        proc.start()
+        child.close()
+        self.addCleanup(channel.close)
+        self.addCleanup(proc.join, 5)
+        self.addCleanup(proc.kill)
+        self.assertEqual(self.receive(channel), "spec")
+        self.assertEqual(self.receive(channel), "final")
+        _, successor = self.enqueue(57)
+        later = self.enqueue(58)
+        channel.send("continue")
+        self.assertEqual(self.receive(channel), "waiting")
+        self.assertEqual(self.receive(successor), "final")
+        channel.send("continue")
+        self.assertFalse(channel.poll(0.35), "#56 提前取得名額")
+        self.check_order(successor, {56: (proc, channel), 58: later})
 
     def test_fixed_return_joins_tail(self):
         returned = self.hold("return")
