@@ -94,6 +94,13 @@ class ReplayEntryTest(unittest.TestCase):
         self.assertIn(original, command)
         self.assert_refused(self.execute(command.replace(original, f"--config {duplicate}", 1)))
 
+    def test_replay_refuses_omitted_config_when_dispatch_recorded_one(self):
+        self.config.write_text(self.settings)
+        command = self.command()
+        original = f" --config {self.config}"
+        self.assertIn(original, command)
+        self.assert_refused(self.execute(command.replace(original, "", 1)))
+
     def test_replay_refuses_missing_config_before_testing(self):
         self.config.write_text(self.settings)
         command = self.command()
