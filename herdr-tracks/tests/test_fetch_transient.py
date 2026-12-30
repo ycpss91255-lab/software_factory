@@ -149,6 +149,16 @@ class FetchTransientTest(ApprovalCase):
             self.assertEqual(self.screen.fetches, 2)
             self.assertEqual(rc, 0, result)
 
+    def test_rejected_branch_name_does_not_trigger_retry(self):
+        for name in ("timeout", "fix-connection"):
+            with self.subTest(name=name):
+                rc, result = self.fetch("From https://example.invalid/r\n"
+                                        f" ! [rejected]        {name} -> origin/{name}  (non-fast-forward)")
+                self.assertEqual(self.screen.fetches, 1, result)
+                self.assertEqual(self.screen.waits, [])
+                self.assertNotEqual(rc, 0)
+                self.assertIn("non-fast-forward", "\n".join(self.screen.comments))
+
     def test_exhausted_retries_keep_credentials_out_of_output(self):
         log = io.StringIO()
         with redirect_stderr(log):
