@@ -8,6 +8,7 @@ from contextlib import redirect_stdout
 
 import _paths  # noqa: F401
 import coordinator  # noqa: E402
+from init_helpers import state_file  # noqa: E402
 
 URL = "https://example.invalid/o/r/issues/7#issuecomment-9"
 WORK = "• Editing herdr-tracks/use/x.py\n  12:01:05 wrote 3 lines\n✻ Thinking… (32s · esc to interrupt)\n> █\n"
@@ -264,7 +265,7 @@ class StuckTest(unittest.TestCase):
 class CliTest(unittest.TestCase):
     def setUp(self):
         self.tmp = _paths.tmpdir()
-        self.state = os.path.join(self.tmp, "s.json")
+        self.state = state_file(self.tmp)
         running().save(self.state)
 
     def cli(self, argv, **kw):
