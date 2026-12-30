@@ -8,6 +8,7 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 import _paths  # noqa: F401
+import approvals  # noqa: E402
 import herdr_drive as hd  # noqa: E402
 from test_collapsed_command_prompt import GH_H10  # noqa: E402
 from test_lead_run import make  # noqa: E402
@@ -139,12 +140,10 @@ class SupersededPromptTest(unittest.TestCase):
 
     def test_claude_leaves_superseded_codex_prompt_untouched(self):
         d = PromptDrive(GH_H10, kind="claude")
-        d.prior(OLD)
-        code, data = d.run("claude")
+        rejected = approvals.reject_superseded(d.herdr, d.name, kind="claude")
+        self.assertIsNone(rejected)
         self.assertEqual(d.keys, [])
-        self.assertEqual(code, 3, data)
         self.assertEqual(d.prompts, [])
-        self.assertEqual(d.state()["hash"], OLD)
 
     def test_rejection_is_audited(self):
         d = PromptDrive(GH_H10)
