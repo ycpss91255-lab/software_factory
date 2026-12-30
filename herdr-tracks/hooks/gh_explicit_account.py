@@ -62,7 +62,8 @@ def agy_main():
     try:
         data = json.load(sys.stdin)
         cmd = agy_command(data)
-        reason = denial(cmd, data.get("cwd"))
+        cwd = data.get("cwd")
+        reason = denial(cmd, cwd) or rm_guard.agy_denial(cmd, cwd)
         return agy_deny(reason) if reason else 0
     except Exception as e:
         if os.environ.get("HERDR_TRACKS_AGENT") != "1":
