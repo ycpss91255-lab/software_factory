@@ -220,13 +220,15 @@ def agy_denial(command, cwd):
         if not any(w == "rm" or w.endswith("/rm") for w in words):
             continue
         index = 0
-        while index < len(words) and re.match(r"[A-Za-z_][A-Za-z_0-9]*=", words[index]):
+        while index < len(args) and words[index] in ("if", "then", "elif", "else", "while", "until", "do", "{", "!"):
             index += 1
-        if index < len(words) and os.path.basename(words[index]) == "git":
+        while index < len(args) and re.match(r"[A-Za-z_][A-Za-z_0-9]*=", words[index]):
+            index += 1
+        if index < len(args) and os.path.basename(args[index]) == "git":
             if git_runs_command(args[index + 1:]):
                 return AGY_UNSUPPORTED
             continue
-        if head in AGY_EXECUTORS and words[1:3] == ["git", "rm"]:
+        if head in AGY_EXECUTORS and args[1:3] == ["git", "rm"]:
             continue
         if unsupported or head in AGY_EXECUTORS or "=" in head:
             return AGY_UNSUPPORTED
