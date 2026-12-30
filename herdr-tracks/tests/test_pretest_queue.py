@@ -1,0 +1,91 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+
+import _paths
+
+
+SCRIPT = Path(__file__).resolve().parents[1] / "use" / "full_suite.py"
+GH = """#!/usr/bin/env python3
+import json
+from pathlib import Path
+import sys
+
+args = sys.argv[1:]
+head, base = Path(__file__).with_name("refs").read_text().split()
+log = Path(__file__).with_name(head + ".json")
+rows = json.loads(log.read_text()) if log.exists() else []
+if args[:3] == ["pr", "view", "12"]:
+    print(json.dumps(dict(url="https://github.com/o/r/pull/12", state="OPEN",
+                          headRefOid=head, baseRefOid=base, baseRefName="agent")))
+elif args[:2] == ["api", "user"]:
+    print("fin")
+elif "repos/o/r/statuses/" + head in args and "POST" in args:
+    fields = dict(arg.split("=", 1) for arg in args if "=" in arg)
+    rows.insert(0, dict(fields, creator={"login": "fin"}, sha=head))
+    log.write_text(json.dumps(rows))
+elif any(arg.split("?")[0] == "repos/o/r/commits/" + head + "/statuses" for arg in args):
+    print(json.dumps([rows]))
+else:
+    sys.exit(str(args))
+"""
+
+
+class PretestQueueTest(unittest.TestCase):
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], cwd=self.repo, text=True).strip()
+
+    def commit(self, message):
+        self.git("add", "data")
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def setUp(self):
+        self.root = Path(_paths.tmpdir()).resolve()
+        self.repo = self.root / "repo"
+        self.repo.mkdir()
+        self.git("init", "-q", "-b", "agent")
+        self.git("config", "user.name", "Fixture")
+        self.git("config", "user.email", "fixture@example.invalid")
+        self.data = self.repo / "data"
+        self.data.write_text("base")
+        self.base = self.commit("base")
+        self.git("checkout", "-qb", "feature")
+        self.data.write_text("feature")
+        self.source = self.commit("prediction")
+        self.calls = self.root / "calls"
+        tool = self.root / "gh"
+        tool.write_text(GH)
+        tool.chmod(0o755)
+        (self.root / "suite.py").write_text(
+            "from pathlib import Path\n"
+            "root = Path(__file__).parent\n"
+            "with (root / 'calls').open('a') as log: log.write('x')\n"
+            "print('tests=1')\n"
+            "raise SystemExit(int((root / 'exit').read_text()))\n")
+        self.config = self.root / "config.toml"
+        self.config.write_text('[forge]\nfull_suite_command = "python3 -I ../suite.py"\n')
+
+    def suite(self, code=0):
+        head = self.git("rev-parse", "HEAD")
+        (self.root / "exit").write_text(str(code))
+        env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"],
+                   GH_TOKEN="fixture")
+        (self.root / "refs").write_text(head + " " + self.base)
+        result = subprocess.run([sys.executable, "-I", str(SCRIPT), "--pr", "12", "--head", head,
+                                 "--worktree", str(self.repo), "--config", str(self.config)],
+                                env=env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+        rows = json.loads((self.root / (head + ".json")).read_text())
+        self.assertEqual(rows[0]["state"], "failure" if code else "success")
+        return result.stdout + json.dumps(rows[0])
+
+    def test_matching_trees_reuse_success_and_report_source(self):
+        self.suite()
+        self.assertNotEqual(self.commit("actual"), self.source)
+        report = self.suite()
+        self.assertEqual(self.calls.read_text(), "x")
+        self.assertIn(self.source, report)
