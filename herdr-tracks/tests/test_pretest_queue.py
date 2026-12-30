@@ -26,6 +26,10 @@ if args[:3] == ["pr", "view", "12"]:
                           headRefOid=head, baseRefOid=base, baseRefName="agent")))
 elif args[:2] == ["api", "user"]:
     print("fin")
+elif args[:2] == ["api", "repos/o/r/branches/agent"]:
+    branch = log.with_name("agent")
+    tip = branch.read_text() if branch.exists() else base
+    print(tip if "--jq" in args else json.dumps({"commit": {"sha": tip}}))
 elif "repos/o/r/statuses/" + sha in args and "POST" in args:
     fields = dict(arg.split("=", 1) for arg in args if "=" in arg)
     rows.insert(0, dict(fields, creator={"login": "fin"}, sha=sha))
@@ -142,6 +146,16 @@ class PretestQueueTest(unittest.TestCase):
         self.data.write_text(value)
         self.base = self.commit(value)
         self.git("checkout", "-q", "feature")
+
+    def test_stale_pr_base_requires_fresh_run_after_branch_advances(self):
+        self.suite()
+        stale = self.base
+        self.advance_base("previous PR")
+        (self.root / "agent").write_text(self.base)
+        self.base = stale
+        self.commit("actual")
+        self.suite()
+        self.assertEqual(self.calls.read_text(), "xx")
 
     def test_changed_tree_or_base_requires_new_run(self):
         self.suite()
