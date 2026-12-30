@@ -99,3 +99,9 @@ class DispatchLintTest(Env):
         for login in ("lead-acct", "adm"):
             with self.subTest(login=login):
                 self.assert_dispatched(self.NO_SEAMS, comments=[(login, self.SEAMS)])
+
+    def test_skip_lint_still_requires_seams_unless_no_behavior(self):
+        skip = ("--skip-issue-lint", "舊格式")
+        self.assert_blocked("沒有段落的內文", "Test seams", extra=skip)
+        self.assert_dispatched(self.SEAMS, *skip)
+        self.assert_dispatched("沒有段落的內文", "--no-behavior")
