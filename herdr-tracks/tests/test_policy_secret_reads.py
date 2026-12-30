@@ -147,6 +147,19 @@ class SecretReads(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(self.check_command(command).stdout.strip(), "allow")
 
+    def test_clustered_file_inputs(self):
+        secret = self.home / ".ssh/config"
+        secret.parent.mkdir()
+        secret.touch()
+        for prefix, suffix in (
+            ("file -bf", ""), ("file -bm", " notes"), ("date -uf", ""), ("date -ur", ""),
+            ("diff -rX", " notes notes"), ("rg -nf", " notes"),
+        ):
+            with self.subTest(prefix=prefix):
+                self.assertDenied(f"{prefix}{secret}{suffix}")
+        result = self.check_command(f"sed -nf{secret} notes")
+        self.assertIn(result.stdout.strip(), ("deny", "uncovered"))
+
     def test_policy_list_is_the_only_source(self):
         custom = self.wt / "custom.toml"
         defaults = (ROOT / "policy.default.toml").read_text()
