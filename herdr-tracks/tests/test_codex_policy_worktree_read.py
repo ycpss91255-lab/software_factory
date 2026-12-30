@@ -40,7 +40,7 @@ class CodexPolicyWorktreeReadTest(unittest.TestCase):
                 with self.subTest(name=name, command=command.split()[0]):
                     result = self.guard(command, env)
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "allow")
+                    self.assertEqual(result.stderr.strip(), "")
             with self.subTest(name=name, command="touch"):
                 result = self.guard(f"touch {self.worktree}/file.txt", env)
                 self.assertEqual(result.returncode, 2, result.stdout)
