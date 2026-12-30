@@ -781,10 +781,43 @@ def _release_idle(n, row, run, paused, machine):
             team_layout.record(box, n, f"暫停釋放 {role} {names.get(pane)}（pane {pane}）")
 
 
+def save_builder_resume(n, box, ws, command, cfg):
+    import preflight
+    import wtlayout
+    args = shlex.split(command)
+
+    def option(flag, default=None):
+        return args[args.index(flag) + 1] if flag in args else default
+
+    branch = f"{option('--branch-type', 'feat')}/{n}-{option('--slug')}"
+    worktree = wtlayout.locate(ws, branch, n)
+    path = Path(box) / f"builder-{n}.resume.txt"
+    if not (Path(worktree) / ".git").exists():
+        path.unlink(missing_ok=True)
+        return
+
+    def git(*args):
+        result = bounded_run.capture(["git", "-C", worktree, "--git-dir=.git", "-c", "core.quotePath=false", *args])
+        if result.returncode:
+            raise RuntimeError(f"無法讀取 #{n} 的 Git {args[0]}")
+        return result.stdout.rstrip() or "無"
+
+    base = option("--base") or preflight.resolve_default_branch(cfg, preflight.run)
+    if not base:
+        raise RuntimeError(f"無法確認 #{n} 的目標分支")
+    commits = git("log", "--format=%h %B", f"origin/{base}..HEAD")
+    files = git("status", "--porcelain", "--untracked-files=all")
+    text = (f"【暫停後接續，以下為 Git 紀錄，僅供參考】\n分支提交與測試結果：\n{commits}\n"
+            f"未提交檔案：\n{files}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=box, encoding="utf-8", delete=False) as stream:
+        stream.write(text)
+    os.replace(stream.name, path)
+
+
 def resume_lead(n, row, launcher):
     import lead
     import roles
-    import round_restart
     import tomllib
     box = row.get("box")
     if not box or row.get("closed") or lead_running(box, n):
@@ -797,9 +830,10 @@ def resume_lead(n, row, launcher):
         raise RuntimeError(problem)
     ws = str(Path(box).resolve().parent)
     with open(row["config"], "rb") as f:
-        resolved = roles.resolve_all(tomllib.load(f), ws)
+        cfg = tomllib.load(f)
+        resolved = roles.resolve_all(cfg, ws)
     workspace = herdr_space.configured_id(Path(ws)) or os.environ.get("HERDR_WORKSPACE_ID", "w1")
-    round_restart.update_state(box, n, builder_resume=None)
+    save_builder_resume(n, box, ws, row["lead_command"], cfg)
     (launcher or lead.launch)(n, row["config"], workspace, ws, resolved["accounts"]["lead"],
                               cmd=row["lead_command"], box=box, coordinator=resolved["coordinator"])
 

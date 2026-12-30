@@ -1551,20 +1551,11 @@ class Runner:
         return _COMMIT_APPROVAL.format(gh="、gh")
 
     def builder_resume(self):
-        saved = round_restart.read_state(self.box, self.n).get("builder_resume", "")
-        if saved is not None:
-            return saved
-
-        def git(*args):
-            rc, out = self.sh(["git", "-C", self.wt_path, "--git-dir=.git", "-c", "core.quotePath=false", *args])
-            return "讀取失敗" if rc else out.rstrip() or "無"
-
-        commits = git("log", "--format=%h %B", f"origin/{self.base}..HEAD")
-        files = git("status", "--porcelain", "--untracked-files=all")
-        text = (f"【暫停後接續，以下為 Git 紀錄，僅供參考】\n分支提交與測試結果：\n{commits}\n"
-                f"未提交檔案：\n{files}")
-        round_restart.update_state(self.box, self.n, builder_resume=text)
-        return text
+        path = Path(self.box) / f"builder-{self.n}.resume.txt"
+        try:
+            return path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return ""
 
     def build_task(self, feedback=None, *, new_sync=False, found=None):
         if found is None:
