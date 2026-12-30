@@ -104,6 +104,20 @@ class InstallGuards(WsCase):
         group = {"matcher": "Bash", "hooks": [{"type": "command", "command": command}]}
         self.check_warning(".claude/settings.json", json.dumps({"hooks": {"PreToolUse": [group]}}))
 
+    def test_target_codex_hook_warning(self):
+        import json
+
+        command = f"python3 -I {self.ws}/.herdr-tracks/app/hooks/gh_explicit_account.py --codex"
+        group = {"matcher": "Bash", "hooks": [{"type": "command", "command": command, "timeout": 30}]}
+        self.check_warning(".codex/hooks.json", json.dumps({"hooks": {"PreToolUse": [group]}}))
+
+    def test_target_agy_hook_warning(self):
+        import json
+
+        command = f"python3 -I {self.ws}/.herdr-tracks/app/hooks/gh_explicit_account.py --agy"
+        group = {"matcher": "run_command", "hooks": [{"type": "command", "command": command, "timeout": 30}]}
+        self.check_warning(".agents/hooks.json", json.dumps({"herdr-tracks": {"PreToolUse": [group]}}))
+
     def test_target_template_warning(self):
         source = Path(__file__).resolve().parents[2] / "skills/tdd-workflow-init/templates/github"
         name = "pull_request_template.md"
