@@ -287,13 +287,40 @@ def _api_request(args):
         elif arg.startswith("-X"):
             method = arg[2:]
         elif flag in ("-f", "-F", "--field", "--raw-field", "--input"):
-            fields.append(value if eq else next(options))
+            fields.append((flag, value if eq else next(options)))
         elif arg.startswith(("-f", "-F")):
-            fields.append(arg[2:])
+            fields.append((arg[:2], arg[2:]))
         elif not arg.startswith("-") and not path:
             path = arg.partition("?")[0].rstrip("/")
     write = method.upper() not in ("GET", "HEAD") if method else bool(fields)
     return path, fields, write
+
+
+def _merge_file(cwd, name):
+    path = Path(cwd, name)
+    if name == "-" or EXPANSION in name or not path.is_file():
+        raise ValueError
+    return path.read_text(encoding="utf-8")
+
+
+def _merge_messages(fields, cwd):
+    keys = ("commit_title", "commit_message")
+    for flag, field in fields:
+        if flag == "--input":
+            payload = json.loads(_merge_file(cwd, field))
+            if not isinstance(payload, dict):
+                raise ValueError
+            for key in keys:
+                if key in payload:
+                    yield payload[key]
+            continue
+        key, _, value = field.partition("=")
+        if EXPANSION in key:
+            raise ValueError
+        if key in keys:
+            if flag in ("-F", "--field") and value.startswith("@"):
+                value = _merge_file(cwd, value[1:])
+            yield value
 
 
 def _pr_check(words, cwd, command):
@@ -320,17 +347,17 @@ def _pr_check(words, cwd, command):
                 return single_issue.RULE
         if re.search(r"/pulls(?:/\d+(?:/merge)?)?$", path):
             if path.endswith("/merge"):
-                messages = [a.partition("=")[2] for a in fields if a.startswith(("commit_title=", "commit_message="))]
+                messages = _merge_messages(fields, cwd)
                 return _merge_check([path.split("/")[-2], "--body", "\n".join(messages)], cwd, command, repo, issue)
-            values = [a.partition("=")[2] for a in fields if a.startswith("body=")]
+            values = [a.partition("=")[2] for _, a in fields if a.startswith("body=")]
             if len(values) != 1:
                 return single_issue.RULE
             if EXPANSION in values[0]:
                 return BODY_RULE
             return single_issue.validate({"body": values[0]}, issue, repo)
         if path.rsplit("/", 1)[-1] == "graphql":
-            queries = [field.partition("=")[2].strip() for field in fields if field.startswith("query=")]
-            if len(queries) != 1 or any(arg.partition("=")[0] == "--input" for arg in args):
+            queries = [field.partition("=")[2].strip() for _, field in fields if field.startswith("query=")]
+            if len(queries) != 1 or any(flag == "--input" for flag, _ in fields):
                 return single_issue.RULE
             query = queries[0]
             if not query or query.startswith("@") or EXPANSION in query:
