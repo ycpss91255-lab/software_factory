@@ -2665,10 +2665,14 @@ class Runner:
                 o = review_outcome(results, [c.get("sha", "") for c in snap.get("commits", [])],
                                    need_rerun=pr_gates.is_behavior_change(snap, self.gate_config()) and not self.no_red())
                 if final:
-                    round_restart.record_stage(self.box, self.n, rnd, "code_review", "pass" if o["ok"] else "return")
                     clean = bool(o["ok"] and not o["suggestions"] and not o["pre_existing"] and not o["minor"]
                                  and not any(r.get("findings") for r in results if r))
-                    round_restart.record_stage(self.box, self.n, rnd, "first_stage", {"round": rnd, "clean": clean})
+                    first_stage = {"round": rnd, "clean": clean}
+                    for key in ("suggestions", "pre_existing"):
+                        if o[key]:
+                            first_stage[key] = o[key]
+                    round_restart.record_stage(self.box, self.n, rnd, "first_stage", first_stage)
+                    round_restart.record_stage(self.box, self.n, rnd, "code_review", "pass" if o["ok"] else "return")
                 if o["ok"] and final:
                     suite_head = head if "head_sha" in snap or "full_suite_ci_check" in self.R else None
                     o = self._final_review(final, rnd, results, o, suite_head)
@@ -3383,6 +3387,10 @@ class Runner:
         first_stage = self._first_stage(source)
         review_items = source.get("review_items", v.get("review_items"))
         head = self.ctx.get("head")
+        if v["review"] == "pending_final":
+            if self.two_stage() and head and head != source.get("head"):
+                return self._repeat_final(rnd, prev, v, binding, snap, first_stage)
+            return None
         if head and head != source.get("head"):
             if v["review"] == "return":
                 if self.two_stage() and self._repeat_final_only(source):
@@ -3419,7 +3427,8 @@ class Runner:
         vendor = self.final_vendor_problem()
         if vendor:
             return self._stop(vendor, "coordinator_decision")
-        rnd, steps = self.start_round(rnd, final_only=True)
+        pending = v["review"] == "pending_final"
+        rnd, steps = self.start_round(rnd, final_only=True, reused_from=prev if pending else None)
         failure = self._prepare_review(snap, self.ctx["review_gates"], rnd)
         head = self.ctx["head"]
         if failure:
@@ -3492,7 +3501,7 @@ class Runner:
         except Exception:  # noqa: BLE001
             return []
 
-    def start_round(self, rnd, final_only=False):
+    def start_round(self, rnd, final_only=False, reused_from=None):
         pr = self.ctx["pr"]
         lead_io.invalidate_issue_if_cached(self.io, self.n)
         comments = self._issue_comments()
@@ -3508,6 +3517,8 @@ class Runner:
         if problems:
             raise RestartFailed("；".join(problems))
         target = {"pr": pr, "head": self.ctx["head"], "patch_id": self.ctx.get("patch_id")} if self.ctx.get("head") else None
+        if reused_from is not None:
+            target["reused_from"] = reused_from
         if target and self.ctx.get("decision"):
             target.update(decision=self.ctx["decision"], dispatch_decision=self.ctx["dispatch_decision"],
                           review_context=self.ctx.get("review_context") or "")
@@ -3525,6 +3536,10 @@ class Runner:
         try:
             body = round_restart.round_comment(self.n, rnd, names, info["retired"], pr, head=self.ctx.get("head") or "")
             self.send_handoff(body, f"已啟動第 {rnd} 輪審查")
+            if reused_from is not None:
+                body = round_restart.reuse_comment(self.n, rnd, reused_from, target["patch_id"],
+                                                   {"review": "pending_final"}, pr, head=target["head"])
+                self.send_handoff(body, f"第 {rnd} 輪沿用第 {reused_from} 輪的第一段審查")
         except Exception as e:  # noqa: BLE001
             print(f"警告：第 {rnd} 輪的識別留言失敗：{type(e).__name__}", file=sys.stderr)
         return rnd, steps
