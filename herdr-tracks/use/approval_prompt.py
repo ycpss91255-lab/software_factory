@@ -214,7 +214,7 @@ def _codex_menu(lines):
     return None
 
 
-def _codex_prompt(lines):
+def _codex_prompt(lines, preserve_lines=False):
     questions = []
     for i, line in enumerate(lines):
         if not re.match(r"^  \S", line):
@@ -251,6 +251,10 @@ def _codex_prompt(lines):
         stop = next(j for j, line in enumerate(rest) if _COLLAPSED.match(line))
         cmd, _ = _join_command(rest[starts[0]:stop])
         return {"type": "command", "command": "", "collapsed": True, "visible": cmd.strip()}
+    if preserve_lines:
+        visible = "\n".join(_DOLLAR.sub("", line).strip() for line in block).strip()
+        if "\n" in visible:
+            return {"type": "command", "command": "", "ambiguous": True, "visible": visible}
     cmd, ambiguous = _join_command(block)
     if ambiguous:
         return {"type": "command", "command": "", "ambiguous": True,
@@ -259,6 +263,8 @@ def _codex_prompt(lines):
 
 
 def _claude_prompt(lines):
+    if "Bash command" in lines and " Do you want to proceed?" in lines:
+        return {"type": "conflict"}
     if lines and re.fullmatch("─+", lines[-1]):
         lines = [line.removeprefix(" ") for line in lines[:-1]]
     questions = [i for i, line in enumerate(lines) if _CLAUDE_READ_Q.fullmatch(line)]
@@ -276,7 +282,7 @@ def _claude_prompt(lines):
     return {"type": "read_outside", "path": ""}
 
 
-def parse_prompt(screen, kind=None):
+def parse_prompt(screen, kind=None, *, preserve_lines=False):
     lines = [line.rstrip() for line in (screen or "").rstrip().splitlines()]
     if lines:
         lines[0] = re.sub(r"^[\w-]+：", "", lines[0])
@@ -284,7 +290,10 @@ def parse_prompt(screen, kind=None):
         return {"type": "trust"}
     parsers = {"codex": _codex_prompt, "claude": _claude_prompt, "agy": _agy_prompt}
     if kind is not None:
-        prompt = parsers[kind](lines) if kind in parsers else None
+        if kind == "codex":
+            prompt = _codex_prompt(lines, preserve_lines)
+        else:
+            prompt = parsers[kind](lines) if kind in parsers else None
         if prompt:
             return prompt
         for other, parse in parsers.items():

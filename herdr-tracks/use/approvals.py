@@ -130,6 +130,10 @@ def classify_prompt(pol, role, prompt, ctx, cwd=None):
                             "把該 pane 加寬（worker 欄至少 60 寬，#531）後以相同指令重跑"), "major", "ambiguous"
     if t == "command":
         cmd = prompt.get("command") or ""
+        if "\n" in policy.strip_pipefail(cmd).strip():
+            candidate = classify_command(pol, role, cmd.replace("\n", " "), ctx, cwd)
+            if candidate[0] != "approve":
+                return candidate
         return classify_command(pol, role, cmd, ctx, cwd)
     if t == "edit" and prompt.get("collapsed"):
         return "escalate", ("codex 的檔案編輯提示被收合，暫時調高 pane 後仍讀不到寫入路徑（#513）：不送按鍵，避免 esc 後重試又被收合；"
@@ -236,7 +240,36 @@ def _unreadable_prompt(p):
     return _collapsed_prompt(p) or _ambiguous_prompt(p)
 
 
-def _grow_and_read(herdr, pane, kind, grow="up", back="down", unreadable=_collapsed_prompt, then=None):
+def _restore_command(original, current):
+    if not current or current.get("type") != "command" or current.get("collapsed"):
+        return original
+    narrow = original["visible"]
+    wide = current.get("visible") or current["command"]
+    if narrow == wide:
+        return original
+
+    def gaps(text):
+        result = {}
+        removed = 0
+        for match in re.finditer(r"\s+", text):
+            result[match.start() - removed] = match.group()
+            removed += len(match.group())
+        return result
+
+    left, right = gaps(narrow), gaps(wide)
+    chars = re.sub(r"\s+", "", narrow)
+    if chars != re.sub(r"\s+", "", wide):
+        return original
+    parts = []
+    for i, char in enumerate(chars):
+        x, y = left.get(i, ""), right.get(i, "")
+        if x != y and "\n" not in (x, y):
+            return original
+        parts.extend((y if x == "\n" else x, char))
+    return {"type": "command", "command": "".join(parts)}
+
+
+def _grow_and_read(herdr, pane, kind, grow="up", back="down", unreadable=_collapsed_prompt, then=None, original=None):
     try:
         lay = _layout(herdr("pane", "layout", "--pane", pane))
         if lay.get("zoomed") is not False:
@@ -247,7 +280,7 @@ def _grow_and_read(herdr, pane, kind, grow="up", back="down", unreadable=_collap
         return None
     if not nb:
         if grow == "left":
-            return _grow_and_read(herdr, pane, kind, "right", "left", unreadable, then)
+            return _grow_and_read(herdr, pane, kind, "right", "left", unreadable, then, original)
         return then() if then else None
     before = _ratios(lay)
     after = before
@@ -257,9 +290,14 @@ def _grow_and_read(herdr, pane, kind, grow="up", back="down", unreadable=_collap
                                           "--amount", str(GROW_STEP)))) or after
             for _ in range(READ_TRIES):
                 _sleep(READ_WAIT_S)
-                p = parse_prompt(_read_screen(herdr, pane), kind)
+                screen = _read_screen(herdr, pane)
+                p = parse_prompt(screen, kind, preserve_lines=True)
+                if original:
+                    p = _restore_command(original, p)
+                elif grow in ("left", "right") and _ambiguous_prompt(p) and not _ambiguous_prompt(parse_prompt(screen, kind)):
+                    p = {"type": "command", "command": p["visible"]}
                 if p is None or not unreadable(p):
-                    return then() if then and _ambiguous_prompt(p) else p
+                    return then(p) if then and _ambiguous_prompt(p) else p
         return None
     except Exception:  # noqa: BLE001
         return None
@@ -278,15 +316,18 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None, *, exp
     if not pane:
         return {"action": "none", "reason": f"找不到 agent {agent}"}
     screen = _read_screen(herdr, pane)
-    prompt = parse_prompt(screen, kind)
+    prompt = parse_prompt(screen, kind, preserve_lines=True)
     if expected_screen is not None:
-        if expected_screen.strip() not in (screen.strip(), herdr_drive.redact(screen).strip()) or _unreadable_prompt(prompt):
+        if expected_screen.strip() not in (screen.strip(), herdr_drive.redact(screen).strip()) or _collapsed_prompt(prompt):
             return {"action": "none", "reason": "提示已改變或無法辨識"}
-    elif _collapsed_prompt(prompt):
-        prompt = _grow_and_read(herdr, pane, kind, then=lambda: _grow_and_read(herdr, pane, kind, "left", "right",
-                                                                          _unreadable_prompt)) or prompt
+
+    def widen(original=None):
+        return _grow_and_read(herdr, pane, kind, "left", "right", _unreadable_prompt, original=original)
+
+    if _collapsed_prompt(prompt):
+        prompt = _grow_and_read(herdr, pane, kind, then=widen) or prompt
     elif _ambiguous_prompt(prompt):
-        prompt = _grow_and_read(herdr, pane, kind, "left", "right", _ambiguous_prompt) or prompt
+        prompt = widen(prompt) or prompt
     if prompt is None:
         return {"action": "none", "reason": "畫面上沒有核准提示"}
     rctx = dict(ctx, agent=agent)
