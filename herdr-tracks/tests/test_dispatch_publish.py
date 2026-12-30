@@ -85,6 +85,19 @@ class DispatchPublishTest(unittest.TestCase):
                 self.assertEqual([c for c in push_clauses(msg)
                                   if re.search(denied, c) and not re.search(other_target, c)], [])
 
+    def test_pr_permission_covers_every_agent_name_form(self):
+        for name in ("sf-i1031-builder", "i1031-codex-builder", "i1031-claude-builder"):
+            with self.subTest(agent=name):
+                self.assertRegex(dispatch_agent(name),
+                                 r"已授權[^。！？；不未禁勿]*open_pr\.py[^。！？；不未禁勿]*向整合分支開一個\s*PR\b")
+        for name in ("sf-i1031-test-writer-r2", "i1031-codex-test-writer", "sf-i1031-tester", "i1031-codex-tester-r2",
+                     "i1031-codex-review-spec", "sf-i1031-review-standards-r2", "sf-i1031-review-final-r2"):
+            with self.subTest(agent=name):
+                clauses = [c for c in re.split(r"[。！？；，\n]", dispatch_agent(name))
+                           if re.search(r"(?<![A-Za-z])PR(?![A-Za-z])|open_pr|pull request", c)]
+                self.assertEqual([c for c in clauses if re.search(r"授權|允許|可|必須|請|須", c)
+                                  and not re.search(r"不|未|沒有|無|禁止|勿", c)], [])
+
     def test_push_permission_depends_on_role(self):
         grant = r"(?<![不未])(?:授權|允許|可(?:以)?|必須|須依|應依)[^。，]*(?:推送|push\b)"
         with self.subTest(role="builder"):
