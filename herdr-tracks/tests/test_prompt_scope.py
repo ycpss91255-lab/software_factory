@@ -16,6 +16,12 @@ def handle(screen, kind="codex"):
 
 
 class PromptScopeTest(unittest.TestCase):
+    def test_agy_marker_above_prompt(self):
+        screen = PROMPT.format(command="git status")
+        expected = ("approved", [("p9", "1")])
+        self.assertEqual(handle(screen, "agy"), expected)
+        self.assertEqual(handle("Requesting permission for:\n" + screen, "agy"), expected)
+
     def test_two_aligned_questions(self):
         earlier = CODEX_SCREEN.format(cmd="git push origin agent")
         current = CODEX_SCREEN.format(cmd="git add docs/a.md")
