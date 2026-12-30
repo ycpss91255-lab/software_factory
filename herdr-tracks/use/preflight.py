@@ -834,6 +834,9 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
                     check_merge_policy(add, {**f, "base": base}, lambda a: run(["gh", *a], env={"GH_TOKEN": tokens[adm]}))
                     check_delete_branch(add, f, lambda a: run(["gh", *a], env={"GH_TOKEN": tokens[adm]}))
                     check_ruleset_bypass(add, f, lambda a: run(["gh", *a], env={"GH_TOKEN": tokens[adm]}))
+                elif not adm:
+                    add(False, "ruleset bypass 名單", "未確認：未設定 admin 帳號",
+                        f"設定 [forge.accounts] 的 admin，或在 {f['repo']} 的 Settings → Rules 逐一查看 Bypass list")
                 for role, acct in f.get("accounts", {}).items():
                     if acct in tokens:
                         check_permissions(add, role, acct, f,
