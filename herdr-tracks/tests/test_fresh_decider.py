@@ -1,0 +1,59 @@
+import json
+import unittest
+from pathlib import Path
+
+import test_coordinator_watch as watch
+
+
+class FreshWatch(unittest.TestCase):
+    poll = watch.WatchTest.poll
+
+    def setUp(self):
+        watch.WatchTest.setUp(self)
+        config = Path(self.ws, "demo.toml")
+        config.write_text('[coordinator]\nsummary_limit = 512\n', encoding="utf-8")
+        self.herdr.screens["i7-claude-lead"] = "private-old-conversation"
+        table = watch.running()
+        table.rows[7]["config"] = str(config)
+        table.save(self.state)
+        self.url = "https://github.com/o/r/issues/7#issuecomment-42"
+        self.report = dict(kind="needs-coordinator", handoff_url=self.url,
+                           reason="重跑 '單元測試' $(echo x)\n第二行")
+
+    def starts(self):
+        return [call for call in self.herdr.calls if "decider" in " ".join(call)
+                and call[:2] not in (["agent", "list"], ["pane", "read"])]
+
+    def test_fresh_once_for_literal_report(self):
+        notices = [self.poll(100), self.poll(501)]
+        self.assertEqual(len(self.starts()), 1)
+        command = self.starts()[0]
+        self.assertNotIn("--resume", command)
+        self.assertNotIn("--continue", command)
+        self.assertNotIn("private-old-conversation", " ".join(command))
+        self.assertTrue(any(self.report["reason"] in arg for arg in command))
+        self.assertEqual(notices, ["", ""])
+
+    def test_oversized_summary_uses_location(self):
+        self.report["reason"] = "大" * 4096
+        notice = self.poll(100)
+        self.assertEqual(len(self.starts()), 1)
+        command = self.starts()[0]
+        summary = next((arg for arg in command if self.url in arg), "")
+        self.assertIn(self.url, summary)
+        self.assertLessEqual(len(summary), 512)
+        self.assertNotIn("大", "".join(command))
+        self.assertEqual(notice, "")
+
+    def test_aborted_decider_escalates_once(self):
+        runner = self.herdr
+
+        def abort(argv):
+            result = runner(argv)
+            return (1, "decider exited") if "decider" in " ".join(argv) else result
+
+        self.herdr = abort
+        first = self.poll(100)
+        self.assertTrue(any("decider" in " ".join(call) for call in runner.calls))
+        self.assertIn(self.url, first)
+        self.assertEqual(self.poll(101), "")
