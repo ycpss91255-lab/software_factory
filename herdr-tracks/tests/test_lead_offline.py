@@ -102,6 +102,25 @@ class OfflineLead(unittest.TestCase):
                 self.assertEqual(self.sent, [])
                 self.assertIn("決定只接受清單", errors.getvalue())
 
+    def test_outbox_rejects_record_without_conclusion(self):
+        def forge(cmd, env=None, stdin=None):
+            if cmd[1:3] == ["pr", "view"]:
+                return 0, json.dumps({"headRefOid": "a" * 40})
+            if cmd[1:3] == ["pr", "review"]:
+                self.sent.append(stdin)
+                return 0, ""
+            return self.gh(cmd, env, stdin)
+
+        self.online = True
+        body = self.handoff_body("已完成").replace("結論：", "", 1)
+        for pr, head in ((None, None), (12, "a" * 40)):
+            with self.subTest(pr=pr):
+                self.sent.clear()
+                client = lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box))
+                with contextlib.redirect_stderr(io.StringIO()) as errors:
+                    client.worker_record(788, pr, body, head, source="no-conclusion")
+                self.assertEqual(self.sent, [])
+                self.assertIn("第一個非空白行須以「結論：」開頭", errors.getvalue())
 
     def pending(self):
         return [p for p in (self.box / "outbox").rglob("*") if p.is_file()]
