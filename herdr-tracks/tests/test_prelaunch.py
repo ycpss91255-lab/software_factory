@@ -1,4 +1,5 @@
 import io
+import shutil
 import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -180,3 +181,37 @@ class Prelaunch(unittest.TestCase):
                 rc, out, effects = self.lead_effects(*change)
                 self.assertEqual(effects, [], out)
                 self.assertNotIn(rc, (0, 130), out)
+
+    def batch(self):
+        args = [*self.team.args]
+        at = args.index("--issue")
+        args[at:at + 4] = ["--issues", "7:demo"]
+        with redirect_stdout(io.StringIO()) as out, redirect_stderr(out), patch("subprocess.run", self.team.command), \
+                patch("preflight.collect", return_value=self.rows):
+            rc = coordinator.main(["dispatch", *args, "--state", str(self.state)], launcher=self.team.launch,
+                                  run=lambda argv: (0, '{"result":{"agents":[],"tabs":[],"panes":[]}}'),
+                                  resources=lambda *a, **kw: {"slots": 8, "source": "test"})
+        return rc, out.getvalue()
+
+    def test_only_shared_state_file_is_accepted(self):
+        shared = self.state
+        for path in (self.team.ws / ".box/other.json", self.team.ws / "state.json"):
+            with self.subTest(path=path.name):
+                self.state = path
+                self.team.effects.clear()
+                rc, out = self.call("dispatch", *self.team.args)
+                self.assertNotEqual(rc, 0, out)
+                self.assertEqual(self.team.effects, [], out)
+                self.assertIn(".box/coord/state.json", out)
+                self.assertFalse(path.exists())
+        self.state = shared
+        self.team.effects.clear()
+        rc, out = self.batch()
+        self.assertEqual((rc, self.team.effects), (0, ["launch"]), out)
+        moved = self.team.ws / ".box/moved"
+        shutil.copytree(shared.parent, moved)
+        self.state = moved / "state.json"
+        with self.subTest(command="expand"):
+            rc, out = self.call("expand")
+            self.assertNotEqual(rc, 0, out)
+            self.assertIn(".box/coord/state.json", out)
