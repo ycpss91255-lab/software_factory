@@ -312,6 +312,18 @@ class AgyRelativeRmTest(unittest.TestCase):
                 output = self.invoke(command, cwd=str(self.repo))
                 self.assertEqual(self.assertDenied(output), self.unsupported_reason)
 
+    def test_unlisted_segment_next_to_rm_requires_rewrite(self):
+        for command in (
+            "source enter.sh && rm file",
+            ". ./enter.sh && rm file",
+            "fictional_runner_822 && rm file",
+            "rm file; fictional_runner_822",
+            "A=1 && rm file",
+        ):
+            with self.subTest(command=command):
+                output = self.invoke(command, cwd=str(self.root))
+                self.assertEqual(self.assertDenied(output), self.unsupported_reason)
+
     def test_allowed_commands_with_rm_are_silent(self):
         for command in ("git -C . rm file", f"mkdir a && rm {self.root / 'file'}"):
             with self.subTest(command=command):
