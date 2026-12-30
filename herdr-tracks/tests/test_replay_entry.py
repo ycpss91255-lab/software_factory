@@ -60,6 +60,18 @@ class ReplayEntryTest(unittest.TestCase):
         self.assertTrue(self.log.exists(), result.stdout)
         self.assertEqual(self.log.read_text().splitlines(), ["tests/test_calc.py red", "tests/test_calc.py green"])
 
+    def test_replay_refuses_replaced_config_before_testing(self):
+        self.config.write_text(self.settings)
+        alternate = self.config.with_name("alternate.toml")
+        alternate.write_text("")
+        command = self.command()
+        original = f"--config {self.config}"
+        self.assertIn(original, command)
+        result = self.execute(command.replace(original, f"--config {alternate}", 1))
+        self.assertFalse(self.local.exists(), result.stdout)
+        self.assertFalse(self.log.exists(), result.stdout)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+
     def test_replay_refuses_missing_config_before_testing(self):
         self.config.write_text(self.settings)
         command = self.command()
