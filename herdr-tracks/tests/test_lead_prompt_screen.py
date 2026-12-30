@@ -1,8 +1,11 @@
+import tempfile
 import unittest
 
 import _paths  # noqa: F401
 import coordinator
+import lead
 from test_drive_login_screen import COMPOSER, LOGIN, TRUST
+from test_lead import FakeHerdr
 
 
 FIRST = "❯ No, exit"
@@ -39,3 +42,40 @@ class ForwardReplyScreen(unittest.TestCase):
         result, inputs = self.forward(COMPOSER["claude"])
         self.assertEqual(result, (0, "sent"))
         self.assertEqual(inputs, [["agent", "prompt", "i7-claude-lead", "reply"]])
+
+
+class LaunchScreen(unittest.TestCase):
+    def launch(self, frame, inputs):
+        shell = FakeHerdr()
+        started = False
+
+        def herdr(*args):
+            nonlocal started
+            if args[:2] == ("agent", "read"):
+                return {"raw": frame}
+            if started:
+                inputs.append(args)
+            if args[:2] == ("agent", "start"):
+                started = True
+            return shell(*args)
+
+        with tempfile.TemporaryDirectory() as box:
+            return lead.launch(7, "cfg.toml", "ws1", "/work/proj_ws", "lead-acct",
+                               coordinator="coord-main", herdr=herdr, box=box)
+
+    def test_blocked_launch_reports_no_delivery_without_input(self):
+        for stage, frame in BLOCKED.items():
+            with self.subTest(stage=stage):
+                inputs = []
+                try:
+                    with self.assertRaisesRegex(RuntimeError, "未送出"):
+                        self.launch(frame, inputs)
+                finally:
+                    self.assertEqual([args[:2] for args in inputs], [])
+
+    def test_launch_sends_one_brief_with_composer(self):
+        inputs = []
+        name = self.launch(COMPOSER["claude"], inputs)
+        self.assertEqual(name, "i7-claude-lead")
+        self.assertEqual([args[:3] for args in inputs], [("agent", "prompt", name)])
+        self.assertIn("#7", inputs[0][3])
