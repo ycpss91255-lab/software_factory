@@ -178,7 +178,8 @@ class RelayLookupTest(unittest.TestCase):
     Q = "紅綠分開 commit 是否可以合併成一個？"
 
     def test_relay_carries_the_lookup_result(self):
-        msg = coordinator.relay_to_user(f"needs-decision #7 {URL}", question=self.Q, lookup=looked())
+        msg = coordinator.relay_to_user(f"needs-decision #7 {URL}", question=self.Q, decision_kind="preference",
+                                        lookup=looked())
         self.assertIn("#7", msg)
         self.assertIn(URL, msg)
         self.assertIn("已查：", msg)
@@ -192,7 +193,7 @@ class RelayLookupTest(unittest.TestCase):
         for kw in ({}, {"question": self.Q}, {"lookup": looked()}):
             with self.subTest(kw=list(kw)):
                 with self.assertRaises(ValueError):
-                    coordinator.relay_to_user(f"needs-decision #7 {URL}", **kw)
+                    coordinator.relay_to_user(f"needs-decision #7 {URL}", decision_kind="preference", **kw)
 
     def test_bypass_empty_lookup_is_refused(self):
         for lk in ({}, looked(keywords=()), looked(keywords=("  ",)), {"keywords": ["紅綠分開"], "hits": []},
@@ -204,7 +205,8 @@ class RelayLookupTest(unittest.TestCase):
 
     def test_bypass_lookup_unrelated_to_question_is_refused(self):
         with self.assertRaises(ValueError):
-            coordinator.relay_to_user(f"needs-decision #7 {URL}", question=self.Q, lookup=looked(keywords=("docker",)))
+            coordinator.relay_to_user(f"needs-decision #7 {URL}", question=self.Q, decision_kind="preference",
+                                      lookup=looked(keywords=("docker",)))
 
     def test_needs_coordinator_without_question_stays_internal(self):
         self.assertIn(coordinator.COORDINATOR_ASK, coordinator.relay_to_user(f"needs-coordinator #7 {URL}"))
@@ -219,13 +221,15 @@ class RelayLookupTest(unittest.TestCase):
             json.dump(looked(keywords=("docker",)), f)
         buf = io.StringIO()
         with redirect_stdout(buf):
-            rc = coordinator.main(["relay", "--line", f"needs-decision #7 {URL}", "--question", self.Q, "--lookup-file", path])
+            rc = coordinator.main(["relay", "--line", f"needs-decision #7 {URL}", "--question", self.Q, "--lookup-file", path,
+                                   "--decision-kind", "preference"])
         self.assertEqual(rc, 1)
         with open(path, "w", encoding="utf-8") as f:
             json.dump(looked(), f)
         buf = io.StringIO()
         with redirect_stdout(buf):
-            rc = coordinator.main(["relay", "--line", f"needs-decision #7 {URL}", "--question", self.Q, "--lookup-file", path])
+            rc = coordinator.main(["relay", "--line", f"needs-decision #7 {URL}", "--question", self.Q, "--lookup-file", path,
+                                   "--decision-kind", "preference"])
         self.assertEqual(rc, 0)
         self.assertIn("已查：", buf.getvalue())
 
