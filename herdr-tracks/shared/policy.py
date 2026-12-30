@@ -516,19 +516,87 @@ def _unwrap(words):
     return words
 
 
+EXPANSION = "__substitution__"
+
+
+def _substitutions(command, start=0, end=None, depth=0, *, split_groups=False, mark_vars=False,
+                   preserve_braces=False):
+    if depth > MAX_SHELL_DEPTH:
+        raise ValueError("命令替換層數超過檢查上限")
+    quote = None
+    outer, nested = [], []
+    i = start
+    while i < len(command):
+        char = command[i]
+        if char == "\\" and quote != "'":
+            outer.append(command[i:i + 2])
+            i += 2
+            continue
+        if quote is None and char == end:
+            return "".join(outer), nested, i + 1
+        if quote != "'" and (char == "`" or command.startswith("$(", i)):
+            closer = "`" if char == "`" else ")"
+            offset = 1 if char == "`" else 2
+            body, children, i = _substitutions(command, i + offset, closer, depth + 1,
+                                               split_groups=split_groups, mark_vars=mark_vars,
+                                               preserve_braces=preserve_braces)
+            nested.extend(children)
+            nested.append(body)
+            outer.append(EXPANSION)
+            continue
+        if mark_vars and quote != "'" and char == "$" and re.match(r"[\w{@*#?$!-]", command[i+1:i+2]):
+            char = EXPANSION
+        if quote is None:
+            if char in "'\"":
+                quote = char
+            elif char in ("()" if preserve_braces else "(){}") and (
+                char in "()" or (i == 0 or command[i - 1] in " \t\n;|&")
+            ):
+                if not split_groups:
+                    raise ValueError("含不支援的 Shell 群組語法")
+                char = ";"
+        elif char == quote:
+            quote = None
+        outer.append(char)
+        i += 1
+    if end is not None:
+        raise ValueError("無法解析命令替換")
+    return "".join(outer), nested, i
+
+
+def _manual_shell(command, depth):
+    if "herdr" not in re.sub(r"""['"\\]""", "", command.lower()):
+        return False
+    if depth > MAX_SHELL_DEPTH:
+        return True
+    try:
+        outer, nested, _ = _substitutions(command, split_groups=True, preserve_braces=True)
+    except ValueError:
+        return True
+    for part in [*nested, outer]:
+        for segment in _split(part):
+            words = _canon_tokens(segment, keep_env=True)
+            if words is None or manual_herdr(words, depth):
+                return True
+    return False
+
+
 def manual_herdr(words, depth=0):
     if not words:
         return False
-    while words and words[0] in SHELL_PREFIXES:
+    while words and (words[0] in SHELL_PREFIXES or words[0] == "{"):
         words = words[1:]
     words = _unwrap(words)
     inner = shell_command(words)
-    if inner and depth < 12:
-        return any(manual_herdr(_canon_tokens(seg, keep_env=True), depth + 1) for seg in _split(inner))
+    if inner:
+        return _manual_shell(inner, depth + 1)
     if not words:
         return False
     tokens = _herdr_arguments(words)
-    if os.path.basename(next(tokens, "")).lower() not in ("herdr", "herdr.exe"):
+    executable = next(tokens, "")
+    if depth and EXPANSION in executable:
+        return True
+    if os.path.basename(executable).lower() not in ("herdr", "herdr.exe"):
         return False
     command = []
     for token in tokens:
@@ -537,16 +605,13 @@ def manual_herdr(words, depth=0):
         if token in ("--machine", "--session", "--remote", "--remote-keybindings"):
             next(tokens, None)
         elif not token.startswith("-"):
-            if re.search(r"[$`{}*?\[\]]", token) or "__substitution__" in token:
+            if re.search(r"[$`{}*?\[\]]", token) or EXPANSION in token:
                 return True
             command.append(token)
             if len(command) == 2:
                 break
     if command == ["pane", "run"]:
-        if depth >= 12:
-            return True
-        return any(manual_herdr(_canon_tokens(segment, keep_env=True), depth + 1)
-                   for arg in words[1:] if "herdr" in arg.lower() for segment in _split(arg))
+        return any(_manual_shell(arg, depth + 1) for arg in words[1:])
     return not command or not command[0] or command in (["machine", "add"], ["machine", "reconnect"])
 
 

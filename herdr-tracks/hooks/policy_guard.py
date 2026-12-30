@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
 import policy  # noqa: E402
 import single_issue  # noqa: E402
 from policy import MAX_SHELL_DEPTH, SHELL_PREFIXES, _unwrap
+from policy import EXPANSION, _substitutions
 from policy import HERDR_MANUAL, manual_herdr, mentions_manual_machine
 from policy import SPACE_CONSENT, _canon_tokens, _mask_data, _split, creates_space, mentions_space_creation, shell_command
 
@@ -113,53 +114,7 @@ def _check_api(args):
     return "allow", ""
 
 
-
-
-EXPANSION = "__substitution__"
 BODY_RULE = single_issue.RULE + "請用 --body-file 指定固定路徑。"
-
-
-def _substitutions(command, start=0, end=None, depth=0, *, split_groups=False, mark_vars=False):
-    if depth > MAX_SHELL_DEPTH:
-        raise ValueError("命令替換層數超過檢查上限")
-    quote = None
-    outer, nested = [], []
-    i = start
-    while i < len(command):
-        char = command[i]
-        if char == "\\" and quote != "'":
-            outer.append(command[i:i + 2])
-            i += 2
-            continue
-        if quote is None and char == end:
-            return "".join(outer), nested, i + 1
-        if quote != "'" and (char == "`" or command.startswith("$(", i)):
-            closer = "`" if char == "`" else ")"
-            offset = 1 if char == "`" else 2
-            body, children, i = _substitutions(command, i + offset, closer, depth + 1,
-                                               split_groups=split_groups, mark_vars=mark_vars)
-            nested.extend(children)
-            nested.append(body)
-            outer.append(EXPANSION)
-            continue
-        if mark_vars and quote != "'" and char == "$" and re.match(r"[\w{@*#?$!-]", command[i+1:i+2]):
-            char = EXPANSION
-        if quote is None:
-            if char in "'\"":
-                quote = char
-            elif char in "(){}" and (
-                char in "()" or (i == 0 or command[i - 1] in " \t\n;|&")
-            ):
-                if not split_groups:
-                    raise ValueError("含不支援的 Shell 群組語法")
-                char = ";"
-        elif char == quote:
-            quote = None
-        outer.append(char)
-        i += 1
-    if end is not None:
-        raise ValueError("無法解析命令替換")
-    return "".join(outer), nested, i
 
 
 def _pr_args(args):
