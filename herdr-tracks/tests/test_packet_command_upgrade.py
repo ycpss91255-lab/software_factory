@@ -237,6 +237,34 @@ class PacketUpgradeTest(unittest.TestCase):
         self.assertEqual(set(drive.tasks["i7-claude-review-final"]), finished,
                          "最後把關收到不同的任務，會重新審查")
 
+    def test_upgrade_during_first_stage_keeps_later_final_review_task(self):
+        review = self.configure()
+        drive = review.s.drive
+
+        def hold(argv):
+            if "review-standards" in argv[argv.index("--name") + 1]:
+                raise shared.lead_run.Waiting("blocked", "等待規範審查")
+            return drive(argv)
+
+        def interrupt(argv):
+            response = drive(argv)
+            if "review-final" in argv[argv.index("--name") + 1]:
+                raise shared.lead_run.Waiting("blocked", "最後把關完成後中斷")
+            return response
+
+        self.cli("等待規範審查", drive=hold)
+        self.assertNotIn("code_review", self.round_data()["stages"])
+        self.save_legacy_packet()
+        self.assertNotIn("--config", self.replay()["command"])
+        self.cli("最後把關完成後中斷", drive=interrupt)
+        self.assertEqual(self.round_data()["stages"]["code_review"], "pass")
+        finished = set(drive.tasks["i7-claude-review-final"])
+        self.assertEqual(len(finished), 1)
+        result = self.cli()
+        self.assertEqual(self.round_data().get("verdict", {}).get("review"), "pass", result)
+        self.assertEqual(set(drive.tasks["i7-claude-review-final"]), finished,
+                         "最後把關收到不同的任務，會重新審查")
+
     def test_upgrade_reruns_changed_related_command(self):
         calls = self.review.related_files(["tests/test_a.py"])
         result = self.cli()
