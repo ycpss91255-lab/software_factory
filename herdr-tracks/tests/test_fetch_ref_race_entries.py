@@ -147,3 +147,9 @@ class RefRaceEntriesTest(ApprovalCase):
 
     def test_worktree_creation_stops_with_last_error(self):
         self.stops("worktree-add.sh", "created")
+
+    def test_cleanup_retries_after_wait(self):
+        self.recovers("cleanup.py", "pruned")
+
+    def test_cleanup_stops_with_last_error(self):
+        self.stops("cleanup.py", "pruned")
