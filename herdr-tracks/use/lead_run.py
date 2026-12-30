@@ -1791,7 +1791,8 @@ class Runner:
             return
         try:
             team_layout.retire_finished(f"i{self.n}", self.box, [team_layout.slot_key("tester", st["instance"]) for st in done],
-                                        names=[st["name"] for st in done], workspace=self.workspace, run=self.herdr_run)
+                                        names=[st["name"] for st in done], workspace=self.workspace, run=self.herdr_run,
+                                        idle_only=require_result)
         except team_layout.TeamLayoutError as e:
             print(f"警告：收掉已完成的寫測試 tester 失敗：{e}", file=sys.stderr)
 
