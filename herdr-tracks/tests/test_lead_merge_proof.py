@@ -536,6 +536,34 @@ class LeadMergeProofTest(unittest.TestCase):
         result = rerun()
         self.assertEqual(names(self.drive)[1:], ["i7-codex-builder"], result)
 
+    def test_unknown_commit_before_confirmation_result_blocks_initial_push_and_retry(self):
+        self.merged = self.remote = self.h.merge("a = 5\n")
+        self.before_push = self.snapshot(12)
+        confirm = self.dispatch
+
+        def dispatch(argv):
+            if "builder" in val(argv, "--name"):
+                self.drive(argv)
+                raise lead_run.Waiting("推送前中斷")
+            reply = confirm(argv)
+            if "test-writer" in val(argv, "--name"):
+                self.assertEqual(self.h.git("rev-parse", "HEAD^"), self.remote)
+                self.h.put("a = 9\n", "src/unknown.py")
+                self.h.commit("other-acct", "fix(x): 來源不明的修改（#7）")
+            return reply
+
+        self.dispatch = dispatch
+        self.cache_results()
+        reasons = []
+        for _ in range(2):
+            try:
+                reasons.append(self.push_runner().verify(7).get("reason"))
+            except lead_run.Waiting:
+                reasons.append("waiting")
+        self.assertTrue(self.writers())
+        self.assertEqual(names(self.drive), self.writers())
+        self.assertEqual(reasons, ["coordinator_decision"] * 2)
+
     def test_unknown_commit_over_confirmation_after_timeout_is_reported(self):
         self.check_unknown_commit_after_timeout()
 
