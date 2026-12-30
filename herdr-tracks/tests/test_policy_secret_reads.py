@@ -93,6 +93,21 @@ class SecretReads(unittest.TestCase):
                 self.assertDenied(f"diff {options} notes ~/.ssh/config")
                 self.assertDenied(f"diff {options} -X ~/.ssh/config notes notes")
 
+    def test_git_file_options(self):
+        secret = "../../../../.ssh/config"
+        for command in ("git blame notes", "git blame -L '/a$/,+2' --contents=notes -- notes",
+                        "git blame --ignore-revs-file notes notes", "git blame -S notes notes",
+                        "git grep -f ../../../.box/report -- notes", "git grep -n 'a$' -- notes"):
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        for command in (f"git blame --contents={secret} -- notes", f"git blame --cont {secret} notes",
+                        f"git blame --ignore-revs-file {secret} notes",
+                        f"git blame --ignore-revs-file={secret} notes", f"git blame -S {secret} notes",
+                        f"git grep -f {secret} -- notes", f"git grep -nf{secret} -- notes"):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+
     def test_literal_less_than(self):
         for literal in ("'<'", '"<"', r"\<"):
             for prefix, safe, forbidden in (("grep", "notes", "~/.ssh/config"),
