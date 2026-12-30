@@ -678,7 +678,23 @@ _GIT_TOKEN = re.compile(
 )
 
 
+def _shell_expands(raw):
+    unquoted = re.sub(_SHELL_QUOTED, "", raw, flags=re.S)
+    if raw.startswith("~") or re.search(r"[$`]|\{.*(?:,|\.\.).*\}", unquoted):
+        return True
+    for match in re.finditer(_SHELL_QUOTED, raw, re.S):
+        if match[0].startswith('"') and re.search(r"[$`]", re.sub(r"\\.", "", match[0], flags=re.S)):
+            return True
+    return False
+
+
 def _git_arguments(body):
+    def quoted_word(match):
+        token = match[0]
+        if not token.startswith('"'):
+            return token
+        return re.sub(r"\\.", lambda pair: pair[0][1] if pair[0][1] in "$`" else pair[0], token, flags=re.S)
+
     def join_lines(match):
         token = match[0]
         if token.startswith("'"):
@@ -697,28 +713,32 @@ def _git_arguments(body):
             redirect = False
         else:
             raw = token[0]
-            words.append(raw)
-            if "{" in raw:
-                unquoted = re.sub(_SHELL_QUOTED, "", raw, flags=re.S)
-                if re.search(r"\{.*(?:,|\.\.).*\}", unquoted):
-                    expands = True
+            words.append(re.sub(_SHELL_QUOTED, quoted_word, raw, flags=re.S))
+            expands = expands or _shell_expands(raw)
     return _canon_tokens(" ".join(words)), expands
+
+
+_ADD_OPTIONS = {"-v", "--verbose", "-n", "--dry-run", "-f", "--force", "-N", "--intent-to-add"}
 
 
 def _broad_add(args, cwd, worktree):
     options = True
+    has_path = False
     for arg in args:
         if options and arg == "--":
             options = False
         elif options and arg.startswith("-"):
-            if re.match(r"^-[^-]*A", arg) or any(flag.startswith(arg) for flag in ("--all", "--no-ignore-removal")):
+            if arg not in _ADD_OPTIONS:
                 return True
         else:
-            if arg.startswith((":", "~")) or any(c in arg for c in "*?[$`"):
+            has_path = True
+            if arg.startswith(":") or any(c in arg for c in "*?["):
                 return True
-            if os.path.normpath(arg) == ".":
+            if not arg or arg.endswith("/") or os.path.basename(arg) in (".", ".."):
                 return True
             path = os.path.join(cwd or "", arg)
+            if os.path.isdir(path):
+                return True
             if not os.path.isabs(path):
                 if ".." in path.split(os.sep):
                     return True
@@ -726,7 +746,7 @@ def _broad_add(args, cwd, worktree):
                 root, target = _real(worktree), _real(path)
                 if target == root or not _under(target, root):
                     return True
-    return False
+    return not has_path
 
 
 def _git_restriction(body, cwd, worktree):
@@ -746,11 +766,10 @@ def _git_restriction(body, cwd, worktree):
     if subcommand == "config" and _config_write(args):
         return "禁止寫入 git config"
     if subcommand == "add":
-        paths = list(args)
-        if expands or _broad_add(paths, cwd, worktree):
-            return "請明列 git add 的檔案路徑，不得整批暫存"
-        args = iter(paths)
-    if subcommand not in ("add", "commit"):
+        if expands or _broad_add(args, cwd, worktree):
+            return "請使用 git add <檔案> 明列路徑，不得整批或互動式暫存"
+        return None
+    if subcommand != "commit":
         return None
     commit_hint = "禁止互動式提交，請改用 git commit -m <訊息> 或 git commit -F <檔案>"
     needs_editor = True
@@ -758,10 +777,6 @@ def _git_restriction(body, cwd, worktree):
         if arg == "--":
             break
         option = arg.split("=", 1)[0]
-        if subcommand == "add":
-            if _interactive_git_option(option) or re.match(r"-[A-Za-z]*[pie]", arg):
-                return "禁止互動式暫存，請改用 git add <檔案>"
-            continue
         if (_interactive_git_option(option) or option == "--reedit-message"
                 or re.match(r"^-[asvqinobz]*[epc]", arg)):
             return commit_hint
