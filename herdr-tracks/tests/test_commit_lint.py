@@ -164,8 +164,7 @@ class ReplayableRedTest(unittest.TestCase):
             with self.subTest(assertion=assertion):
                 status, out = self.lint(red_with(f"指令：{COMMAND}", f"失敗輸出摘要：\n  {assertion}"))
                 self.assertEqual(status, 1, out)
-                self.assertIn("失敗輸出摘要", out)
-                self.assertIn("FAIL: test_", out)
+                self.assertRegex(out, r"(?m)^\s+- .*失敗輸出摘要.*FAIL: ")
 
     def test_runner_failure_lines_are_accepted(self):
         for command, line in (
@@ -173,6 +172,7 @@ class ReplayableRedTest(unittest.TestCase):
             (COMMAND, "ERROR: test_outer (test_x.T.test_outer)"),
             ("python3 -m pytest", "FAILED tests/test_x.py::T::test_outer - AssertionError"),
             ("python3 -m pytest", "ERROR tests/test_x.py::test_outer - ValueError"),
+            ("python3 -m pytest", "E   AssertionError: assert 0 == 1\n  FAILED tests/test_x.py::test_outer - assert 0 == 1"),
             ("just test bats-path test/bats/x.bats", "not ok 1 opens"),
             ("go test ./...", "--- FAIL: TestSum (0.00s)"),
         ):

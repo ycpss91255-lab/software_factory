@@ -489,6 +489,20 @@ class ReplayMessageLayoutTest(unittest.TestCase):
                     self.assertIn("紅燈原因：符合（test_add）", out)
                     self.assertNotRegex(out, r"紅燈原因：.*test_inner")
 
+    def test_every_result_line_is_compared_when_assertions_sit_between_them(self):
+        r = ReplayRepo(self)
+        r.write("calc.py", "def add(a, b): return 0\ndef double(n): return 0\n", r.wt)
+        r.write("tests/test_calc.py", TWO_CALC.format(double=DOUBLE), r.wt)
+        summary = ("失敗輸出摘要：\n  FAIL: test_add (test_calc.CalcTest.test_add)\n  AssertionError: 0 != 3\n"
+                   "  FAIL: test_double (test_calc.CalcTest.test_double)\n  AssertionError: 0 != 4")
+        red = r.commit(body_message(f"指令：{DISCOVER}", summary), r.wt)
+        r.green(red, body="def add(a, b): return a + b\ndef double(n): return n * 2\n")
+
+        status, out = r.replay()
+
+        self.assertEqual(status, 0, out)
+        self.assertIn("紅燈原因：符合（test_add、test_double）", out)
+
     def test_legacy_assertion_mismatch_is_not_skipped(self):
         summary = "失敗輸出摘要：\n  AssertionError: 'x' not found in 'FAIL: test_inner.T.test_inner'"
         status, out = self.replay_with(f"指令：{DISCOVER}", summary)
