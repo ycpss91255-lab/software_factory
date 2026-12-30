@@ -52,10 +52,14 @@ class PacketUpgradeTest(unittest.TestCase):
         index = replay["command"].index("--config")
         del replay["command"][index:index + 2]
         self.update_packet(command=replay["command"])
-        tasks = self.review.s.drive.tasks
-        for name, sent in tasks.items():
+        drive = self.review.s.drive
+        for name, sent in drive.tasks.items():
             if "review-" in name or "tester" in name:
-                tasks[name] = [self.legacy_task(task) for task in sent]
+                for i, task in enumerate(sent):
+                    sent[i] = self.legacy_task(task)
+                    if (name, task) in drive.saved:
+                        drive.saved.remove((name, task))
+                        drive.saved.add((name, sent[i]))
 
     def legacy_task(self, task):
         body, marker, footer = task.partition("\n\n【交接 JSON 區塊")
