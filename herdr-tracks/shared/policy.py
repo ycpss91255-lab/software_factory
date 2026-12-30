@@ -1046,8 +1046,17 @@ def _join_shell_lines(seg):
     return "".join(result)
 
 
+_SHELL_LITERAL = r"""'(?:[^']*)'|"(?:\\.|[^"\\])*"|\\."""
+_INIT_REDIRECT = re.compile(
+    rf"""(?:{_SHELL_LITERAL})|(?P<redirect>(?:(?<!\S)[0-9]+)?(?:&>>?|>>|>\||>&|<&|<>|[<>])"""
+    rf"""[ \t]*(?![-\s])(?:{_SHELL_LITERAL}|[^\s<>&|'"\\])+)"""
+)
+
+
 def _init_invocations(seg, depth=0):
     seg = _join_shell_lines(seg)
+    if ">" in seg or "<" in seg:
+        seg = _INIT_REDIRECT.sub(lambda match: " " if match["redirect"] else match[0], seg)
     lexer = shlex.shlex(seg, posix=True, punctuation_chars="<>&|")
     lexer.whitespace_split = True
     lexer.commenters = ""
@@ -1096,7 +1105,7 @@ def _read_only_init(args):
             value = next(tokens, "")
         if not value or value.startswith("-") or "\n" in value:
             return False
-        if option == "--ws" and value.startswith("~/"):
+        if option in ("--ws", "--config", "--home") and value.startswith("~/"):
             value = value[2:]
         if _SCRIPT_EXPANSION.search(value):
             return False
