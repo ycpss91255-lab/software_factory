@@ -534,7 +534,7 @@ _WALK_CAP = 5000
 
 def _rm_protected(path, ctx):
     real = _real(path)
-    hint = "；移除 worktree 請用 git worktree remove"
+    hint = "；禁止直接執行 git worktree remove，請由流程透過 cleanup.py 清理"
     if ctx.get("worktree") and real == _real(ctx["worktree"]):
         return f"rm 不得指向 worktree 根{hint}"
     if os.path.basename(real) == ".git":
@@ -740,6 +740,20 @@ def _git_output(pol, role, toks, ctx, body, outer_error):
         verb, verb_raw = next(words, ("", ""))
     if not re.fullmatch(r"[a-z-]+", verb_raw):
         return "deny", "請直接寫出 Git 子命令，不使用引號、展開或重新導向"
+    if verb in ("worktree", "branch"):
+        hint = "工作樹與分支請由流程透過 cleanup.py 清理"
+        for arg, raw in words:
+            if outer_error or _git_expansion_error(raw):
+                return "deny", hint
+            if verb == "worktree":
+                if re.match(r"^(?:remove|prune)(?:[<>]|$)", arg):
+                    return "deny", hint
+                break
+            if arg == "--":
+                break
+            if re.match(r"^-[a-zA-Z]*[dD]", arg) or (arg.startswith("--d") and "--delete".startswith(arg)):
+                return "deny", hint
+        return None
     if verb == "stash":
         action, action_raw = next(words, (None, None))
         if action is None:
