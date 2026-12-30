@@ -131,3 +131,25 @@ time.sleep(7)
                 finally:
                     self.stop()
                     self.pids = []
+
+    def test_plain_command_streams_both_channels_without_per_test_limit(self):
+        (self.root / "plain.py").write_text("""
+import sys, time
+from pathlib import Path
+print("stdout-marker", flush=True)
+print("stderr-marker", file=sys.stderr, flush=True)
+print("test_slow (probe.C.test_slow) ... ", file=sys.stderr, flush=True)
+for _ in range(80):
+    if Path("release").exists():
+        break
+    time.sleep(0.05)
+print("tests=1")
+""")
+        self.start("python3 -I plain.py", single=1)
+        self.wait_for(lambda: self.log.exists() and all(
+            marker in self.log.read_text() for marker in ("stdout-marker", "stderr-marker")
+        ), 2)
+        time.sleep(1.2)
+        self.assertIsNone(self.proc.poll())
+        (self.root / "release").touch()
+        self.assertEqual(self.proc.wait(timeout=4), 0, self.output.read_text())
