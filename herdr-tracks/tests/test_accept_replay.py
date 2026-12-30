@@ -393,6 +393,33 @@ class ReplayRedReasonTest(unittest.TestCase):
                     self.assertEqual(status, expected, log)
                     self.assertRegex(log, rf"紅燈原因：{reason}.*test_demo")
 
+    def test_pytest_result_line_ignores_names_in_its_assertion(self):
+        for named, quoted, expected in (("test_demo", "test_inner", 0), ("test_other", "test_demo", 1)):
+            with self.subTest(named=named):
+                r = ReplayRepo(self)
+                r.write("tests/test_calc.py", "def test_demo(): assert False\n", r.wt)
+                summary = (f"FAILED tests/test_calc.py::{named} - "
+                           f"AssertionError: 'x' not found in 'FAIL: {quoted}'")
+                r.green(r.commit(red_message("python3 -I -m pytest", summary), r.wt), rel="fixed", body="done\n")
+                r.write("python3", (
+                    "#!/bin/sh\n"
+                    '[ "$*" = "-I -m pytest" ] || exit 2\n'
+                    "if [ -f fixed ]; then exit 0; fi\n"
+                    "echo 'FAILED tests/test_calc.py::test_demo - assert False'\nexit 1\n"
+                ), r.root)
+                stub = Path(r.root, "python3")
+                stub.chmod(0o755)
+                with mock.patch.object(sys, "executable", str(stub)):
+                    status, out = r.replay()
+                self.assertIn("紅 退出碼 1", out)
+                self.assertIn("綠 退出碼 0", out)
+                self.assertEqual(status, expected, out)
+                if expected:
+                    self.assertRegex(out, r"紅燈原因：不符.*test_other")
+                else:
+                    self.assertIn("紅燈原因：符合（test_demo）", out)
+                    self.assertNotRegex(out, r"紅燈原因：.*test_inner")
+
     def red_with_summary(self, r, summary):
         r.write("tests/test_calc.py", TEST_CALC.format(a=1, b=2, want=3), r.wt)
         red = r.commit(red_message(DISCOVER, summary), r.wt)
