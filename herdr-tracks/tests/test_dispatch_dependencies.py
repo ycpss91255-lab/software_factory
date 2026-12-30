@@ -1,0 +1,33 @@
+from unittest.mock import Mock
+
+from test_expand import Env, FakeGh, issue
+from init_helpers import fake_gh_login
+
+
+def setUpModule():
+    fake_gh_login()
+
+
+class SingleDispatchTest(Env):
+    def dispatch_one(self, *extra):
+        self.herdr = Mock(wraps=self.herdr)
+        rc, out, err = self.call("dispatch", "--config", self.cfg, "--issue", "2", "--slug", "demo",
+                                 "--ws", self.ws, "--cwd", self.tmp, "--state", self.state, *extra)
+        return rc, out + err
+
+    def blocked_output(self):
+        rc, output = self.dispatch_one()
+        self.assertEqual(self.launched, [], output)
+        for call in self.herdr.call_args_list:
+            self.assertNotRegex(" ".join(call.args[0]), r"\btab (?:create|new)\b")
+        self.assertNotEqual(rc, 0, output)
+        self.assertRegex(output, r"\b781\b")
+        return output
+
+    def test_open_dependency_prevents_launch(self):
+        self.gh = FakeGh({2: issue(2, body="Blocked by #781"), 781: issue(781)})
+        self.blocked_output()
+
+    def test_open_github_relation_prevents_launch(self):
+        self.gh = FakeGh({2: issue(2, blocked_by=[(781, "OPEN")]), 781: issue(781)})
+        self.blocked_output()
