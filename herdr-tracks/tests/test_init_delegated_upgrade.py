@@ -66,3 +66,23 @@ class DelegatedUpgrade(WsCase):
         output = self.cli("--delegated-upgrade", success=False)
         self.assertRegex(output, r"(?i)委託|delegation")
         self.assertEqual(snapshot(self.tmp), before)
+
+    def test_only_terminal_user_controls_delegation(self):
+        before = snapshot(self.tmp)
+        for agent, terminal in ((True, True), (True, False), (False, False)):
+            self.cli("--grant-upgrade", agent=agent, terminal=terminal, success=False)
+            self.assertEqual(snapshot(self.tmp), before)
+        self.cli("--grant-upgrade", agent=False, terminal=True)
+        record = self.root / ".herdr-tracks/upgrade-delegation.json"
+        grant = json.loads(record.read_text())
+        self.assertEqual(grant["workspace"], self.ws)
+        self.assertRegex(grant["date"], r"^\d{4}-\d{2}-\d{2}")
+        self.assertCountEqual(grant["allowed"], ["app", "skills", "hooks", "docs"])
+        granted = snapshot(self.tmp)
+        for action in ("--grant-upgrade", "--revoke-upgrade"):
+            self.cli(action, terminal=True, success=False)
+            self.assertEqual(snapshot(self.tmp), granted)
+        self.cli("--revoke-upgrade", agent=False, terminal=True)
+        revoked = snapshot(self.tmp)
+        self.cli("--delegated-upgrade", success=False)
+        self.assertEqual(snapshot(self.tmp), revoked)
