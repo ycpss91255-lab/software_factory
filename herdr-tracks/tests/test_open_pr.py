@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import subprocess
 import unittest
 from contextlib import redirect_stdout
 
@@ -16,12 +17,12 @@ TITLE = "驗證 session message 的收件來源與狀態（#395）"
 GOOD_BODY = """Closes #395
 
 ## 事件
-驗證 session message 的收件來源。
+依 lead-789c8d501f 與 coordinator-789c8d501f 驗證 session message 的收件來源。
 
 ## Commit 對照表
 | 行為 | 紅 | 綠 | 整理 |
 |---|---|---|---|
-| 收件來源 | abc1234 | def5678 | |
+| 收件來源 | {red} | {green} | |
 
 ## Test seams
 - `session_message.main`｜抓得到：來源｜抓不到：真實 herdr
@@ -46,6 +47,9 @@ class FakeGh:
             return (0, self.branch + "\n", "") if self.branch else (1, "", "")
         if a[0] == "git" and a[3:] == ["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"]:
             return (0, self.origin_head + "\n", "") if self.origin_head else (1, "", "")
+        if a[0] == "git":
+            p = subprocess.run(a, env=env, text=True, capture_output=True)
+            return p.returncode, p.stdout, p.stderr
         if a[:3] == ["gh", "pr", "list"]:
             return 0, json.dumps([{"url": u} for u in self.existing]), ""
         if a[:3] == ["gh", "issue", "view"]:
@@ -59,12 +63,30 @@ class FakeGh:
 
 
 class Base(unittest.TestCase):
+    def git(self, *args):
+        return subprocess.check_output(["git", "-C", self.wt, *args], text=True).strip()
+
+    def commit(self, path, message):
+        self.write(os.path.join(self.wt, path), "pass\n")
+        self.git("add", path)
+        self.git("commit", "-qm", message)
+        return self.git("rev-parse", "HEAD")
+
     def setUp(self):
         self.tmp = _paths.tmpdir()
         self.wt = os.path.join(self.tmp, "p_ws", ".worktree", "feat-395-session-message-verify")
         os.makedirs(self.wt)
+        self.git("init", "-q", "-b", BRANCH)
+        self.git("config", "user.name", "Test")
+        self.git("config", "user.email", "test@example.invalid")
+        self.base = self.commit("README.md", "docs: 起點（#395）")
+        for base in ("agent", "milestone/v2.0.0"):
+            self.git("update-ref", "refs/remotes/origin/" + base, self.base)
+        self.red = self.commit("test_source.py", "test(source): red — 驗證來源（#395）")
+        self.green = self.commit("source.py", f"feat(source): 驗證來源（#395）\n\nRed: {self.red}")
+        self.description = GOOD_BODY.format(red=self.red[:8], green=self.green[:8])
         self.title = self.write("i395-title.txt", TITLE + "\n")
-        self.body = self.write("i395-codex-builder.0123456789abcdef.comment.md", GOOD_BODY)
+        self.body = self.write("i395-codex-builder.0123456789abcdef.comment.md", self.description)
         self.cfg = self.write("config.toml", f'[forge]\nhost = "github.com"\nrepo = "{REPO}"\n'
                                              '[workspace]\ndefault_branch = "agent"\n')
         self.env = {"GH_TOKEN": TOKEN, "PATH": "/usr/bin"}
