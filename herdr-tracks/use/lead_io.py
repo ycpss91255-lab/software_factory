@@ -869,30 +869,59 @@ class LeadIO:
     def ignored_on_branch(self, issue):
         return {p.get("number") for p in self._branch_prs(issue)} & set(self.ignore_prs)
 
-    def first_dispatch_error(self, ws, issue):
+    def completion_record(self, issue, lead):
+        for record in self.issue_comment_records(issue, fresh=True):
+            if record["author"] != lead:
+                continue
+            body = record["body"]
+            block = handoff.parse(body)
+            if (block and not handoff.validate(block) and block["issue"] == issue
+                    and block["role"] == "supervisor" and block["phase"] == "report" and block["status"] == "ok"):
+                return True
+            if (re.match(rf"lead 放棄 issue(?: #{issue}（[^\n]+）)?\n", body) and re.search(r"\n原因：\s*\S", body)
+                    and re.search(r"<!-- herdr-tracks:abandon:[0-9a-f]{12} -->\s*$", body)):
+                return True
+        return False
+
+    def first_dispatch_error(self, ws, issue, require_dispatch=False, ignore=()):
         state = round_restart.read_state(self.box, issue)
-        if state.get("created_branch") == self.branch:
-            return
-        for comment in self.issue_comments(issue, fresh=True):
+        created = state.get("created_branch") == self.branch
+        comments = self.issue_comments(issue, fresh=True)
+        known = set()
+        for comment in comments:
             block = handoff.parse(comment)
             if block and not handoff.validate(block) and block.get("issue") == issue:
-                return
+                known.add(block.get("pr"))
         prs = self._branch_prs(None)
         hint = f"分支 {self.branch} 已被使用，請更換 --slug"
         if prs:
+            ignored = ignored_prs(comments) | set(ignore)
+            prs = [p for p in prs if p["state"] != "CLOSED" or p["number"] not in ignored]
+            if not prs and (known or created or not require_dispatch):
+                return
             try:
                 current = self._current_pr(issue, prs)
             except MergeError:
                 current = None
+            if (created and current and current["state"] == "OPEN"
+                    and re.search(rf"(?i)\b(?:Closes|Fixes|Resolves)\s+#{issue}\b", current.get("body") or "")):
+                return
             rounds = state.get("rounds")
             records = list(rounds.values()) if isinstance(rounds, dict) else []
             records.append(state.get("pending_sync"))
-            if current and any(isinstance(record, dict) and record.get("pr") == current["number"] for record in records):
+            if current and (current["number"] in known or any(
+                    isinstance(record, dict) and record.get("pr") == current["number"] for record in records)):
                 return
-            return hint + "（PR " + "、".join(f"#{p['number']}" for p in prs) + "）"
+            return hint + "（PR " + "、".join(f"#{p['number']}" for p in prs) + "），已關閉未合併可先用 --ignore-pr"
+        if created:
+            return
+        missing_dispatch = "請先使用 coordinator.py dispatch 派工" if require_dispatch else None
+        if known:
+            path = Path(ws) / "worktree" / str(issue) / self.branch.split("-", 1)[1]
+            return None if (path / ".git").exists() else missing_dispatch
         src = target.path(ws)
         if not os.path.exists(os.path.join(src, ".git")):
-            return
+            return missing_dispatch
         ref = f"refs/heads/{self.branch}"
         for args, missing in ((["show-ref", "--verify", "--quiet", ref], 1),
                               (["ls-remote", "--exit-code", "--heads", "origin", ref], 2)):
@@ -905,6 +934,7 @@ class LeadIO:
                 return hint
             if result.returncode != missing:
                 return f"無法檢查分支 {self.branch}（git {args[0]} 結束碼 {result.returncode}）"
+        return missing_dispatch
 
     def _branch_prs(self, issue, cached=False):
         head = ["--head", self.branch] if self.branch else []
