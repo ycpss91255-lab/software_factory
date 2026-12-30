@@ -208,13 +208,13 @@ def gate_chain(pr, cfg=None):
 
 
 def gate_description_shas(pr):
-    shas = [c.get("sha", "") for c in pr.get("commits", [])]
+    shas = [c.get("sha", "").lower() for c in pr.get("commits", [])]
     bad = []
     body = DECISION_ID.sub(" ", pr.get("body", ""))
-    bare = sorted(set(BARE_DECISION_ID.findall(body)))
+    bare = sorted(t for t in set(BARE_DECISION_ID.findall(body)) if not any(s.startswith(t) for s in shas))
     for t in SHA_TOKEN.findall(BARE_DECISION_ID.sub(" ", body)):
         if (any(ch.isdigit() for ch in t) and any(ch in "abcdef" for ch in t)) or len(t) == 40:
-            if not any(s.lower().startswith(t) for s in shas):
+            if not any(s.startswith(t) for s in shas):
                 bad.append(t)
     errors = []
     if bad:
