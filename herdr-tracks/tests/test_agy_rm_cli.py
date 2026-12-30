@@ -300,6 +300,18 @@ class AgyRelativeRmTest(unittest.TestCase):
                 output = self.invoke(command, cwd=str(self.repo))
                 self.assertEqual(self.assertDenied(output), self.unsupported_reason)
 
+    def test_quotes_cannot_hide_rm(self):
+        for command in (
+            'bash -c "rm file"',
+            "sudo sh -c 'rm file'",
+            'fictional_runner_822 "rm file"',
+            '"/bin/rm" file',
+            "/bin/r''m file",
+        ):
+            with self.subTest(command=command):
+                output = self.invoke(command, cwd=str(self.repo))
+                self.assertEqual(self.assertDenied(output), self.unsupported_reason)
+
     def test_allowed_commands_with_rm_are_silent(self):
         for command in ("git -C . rm file", f"mkdir a && rm {self.root / 'file'}"):
             with self.subTest(command=command):
