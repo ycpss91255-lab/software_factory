@@ -124,6 +124,24 @@ class IdleTeam(Base):
         self.cli(*watch, forge=lambda n, **kwargs: {})
         self.released()
 
+    def test_pause_retries_release_after_agent_list_failure(self):
+        self.check_release_retry("agent list")
+
+    def test_pause_retries_release_after_tab_close_failure(self):
+        self.check_release_retry("tab close")
+
+    def check_release_retry(self, command):
+        self.start_team()
+        self.fh.fail.add(command)
+        self.pause()
+        self.assertIn(command.split(), [call[:2] for call in self.fh.calls])
+        self.assertEqual(self.table()["slots"], self.slots)
+        self.assertCountEqual([agent["pane_id"] for agent in self.fh.agents], self.slots.values())
+        self.preserved()
+        self.fh.fail.clear()
+        self.cli("sweep", "--close", "--box", self.box)
+        self.released()
+
     def test_coded_workspace_waits_for_work_and_closes_only_its_own_team(self):
         self.slots = self.team(("builder",))
         table = self.table()
