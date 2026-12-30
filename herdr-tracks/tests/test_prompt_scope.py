@@ -127,6 +127,20 @@ class PromptScopeTest(unittest.TestCase):
         self.assertEqual(handle(screen), expected)
         self.assertEqual(handle(quote + screen), expected)
 
+    def test_deeper_question_above_read_and_edit(self):
+        read = "Allow this read outside the working directories?"
+        edit = "Would you like to make the following edits?"
+        edit_screen = f"  {edit}\n\n  Destination: {{path}}\n\n› 1. Yes, proceed (y)\n  2. No (esc)\n"
+        for name, question, screen, kind, expected in (
+            ("read allowed", read, CLAUDE_READ_SCREEN.format(path=f"{CWD}/a.py"), "claude",
+             ("approved", [("p9", "4")])),
+            ("edit allowed", edit, edit_screen.format(path="docs/a.md"), "codex", ("approved", [("p9", "y")])),
+            ("edit denied", edit, edit_screen.format(path="/etc/hosts"), "codex", ("rejected", [("p9", "esc")])),
+        ):
+            for quote in ("", f"```text\n    {question}\n```\n"):
+                with self.subTest(name=name, quote=quote):
+                    self.assertEqual(handle(quote + screen, kind), expected)
+
     def test_conflicting_prompts_never_send_keys(self):
         question = "  Would you like to run the following command?\n"
         trust = question + CLAUDE_TRUST_SCREEN
