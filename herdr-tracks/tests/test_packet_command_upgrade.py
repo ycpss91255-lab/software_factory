@@ -203,6 +203,28 @@ class PacketUpgradeTest(unittest.TestCase):
         started = [e for e in self.review.events if "review-" in e or "tester" in e]
         self.assertEqual(started, ["i7-claude-review-final"])
 
+    def test_upgrade_after_final_review_finished_keeps_its_task(self):
+        self.configure()
+        drive = self.review.s.drive
+
+        def interrupt(argv):
+            response = drive(argv)
+            if "review-final" in argv[argv.index("--name") + 1]:
+                raise shared.lead_run.Waiting("blocked", "最後把關完成後中斷")
+            return response
+
+        self.cli("最後把關完成後中斷", drive=interrupt)
+        self.save_legacy_packet()
+        self.assertNotIn("--config", self.replay()["command"])
+        finished = set(drive.tasks["i7-claude-review-final"])
+        self.assertEqual(len(finished), 1)
+        self.review.events.clear()
+        result = self.cli()
+        self.assertEqual(self.round_data().get("verdict", {}).get("review"), "pass", result)
+        self.assertEqual(self.review.events.count("replay"), 1)
+        self.assertEqual(set(drive.tasks["i7-claude-review-final"]), finished,
+                         "最後把關收到不同的任務，會重新審查")
+
     def test_upgrade_reruns_changed_related_command(self):
         calls = self.review.related_files(["tests/test_a.py"])
         result = self.cli()
