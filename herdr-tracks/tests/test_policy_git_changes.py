@@ -169,6 +169,10 @@ class GitChangesTest(unittest.TestCase):
             "cd tests && git add test_demo.py",
         ), {("allow", 0)}, roles)
 
+    def test_add_quoted_literal_braces_allowed(self):
+        roles = ("lead", "supervisor", "builder", "test_writer")
+        self.check_commands(("git add 'docs/guide{en}.md'",), {("allow", 0)}, roles)
+
     def test_add_shell_expanded_or_short_exclude_paths_denied(self):
         roles = ("lead", "supervisor", "builder", "test_writer")
         self.check_commands((
