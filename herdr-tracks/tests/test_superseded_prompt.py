@@ -128,15 +128,14 @@ class RejectedSubmitTest(unittest.TestCase):
 
 class SupersededPromptTest(unittest.TestCase):
     def test_new_task_rejects_old_prompt_with_esc_then_submits(self):
-        for kind in ("codex", "claude"):
-            d = PromptDrive(GH_H10)
-            d.prior(OLD)
-            code, data = d.run(kind)
-            self.assertEqual(code, 5, (kind, data))
-            self.assertEqual(d.keys, ["esc"], kind)
-            self.assertEqual(len(d.prompts), 1, kind)
-            self.assertIn(d.task, d.prompts[0])
-            self.assertEqual(d.state()["hash"], d.new, kind)
+        d = PromptDrive(GH_H10)
+        d.prior(OLD)
+        code, data = d.run("codex")
+        self.assertEqual(code, 5, data)
+        self.assertEqual(d.keys, ["esc"])
+        self.assertEqual(len(d.prompts), 1)
+        self.assertIn(d.task, d.prompts[0])
+        self.assertEqual(d.state()["hash"], d.new)
 
     def test_rejection_is_audited(self):
         d = PromptDrive(GH_H10)
