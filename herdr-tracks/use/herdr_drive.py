@@ -347,11 +347,11 @@ def codex_composer_start(lines):
     spans = _input_spans(lines, re.compile(r"^\s*›(?!\s*\d+\.)"))
     if spans and spans[-1][1] >= len(lines) - 3:
         return spans[-1][0]
-    if not lines or not lines[-1].strip().endswith("? for shortcuts"):
+    if not lines or not re.search(r"\? for shortcuts(?:\s+\d+% context left)?$", lines[-1]):
         return None
     for i in range(len(lines) - 3, max(-1, len(lines) - INPUT_MAX_LINES), -1):
         if re.match(r"^\s*›(?!\s*\d+\.)", lines[i]) and not lines[i + 1].strip():
-            if " · " in lines[i + 2]:
+            if " · " in lines[i + 2] or not any(line.strip() for line in lines[i + 2:-1]):
                 return i
     return None
 
@@ -398,21 +398,30 @@ def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_
     key = CLEAR_INPUT_KEY.get(kind)
     if kind == "agy" and parse_prompt(read(), kind):
         return {"waiting": "approval_prompt"}
-    if key:
+    if key or (require_input_box and kind == "codex"):
         sleep = sleep or time.sleep
         n = 0
+        previous = None
         while True:
             scr = read() or ""
             reason = classify_block(scr, kind=kind)["reason"]
-            if reason in ("login_required", "trust_folder", "codex_hook_review"):
-                return {"waiting": reason}
-            if reason in ("approval_prompt", "outside_cwd"):
-                return {"waiting": "approval_prompt"}
-            box = input_box(scr)
-            if require_input_box and scr and box is None:
-                return {"waiting": reason}
+            if reason != "unknown":
+                waiting = "approval_prompt" if reason == "outside_cwd" else reason
+                return {"waiting": waiting, "screen": scr} if require_input_box else {"waiting": waiting}
+            if kind == "codex":
+                lines = scr.rstrip().splitlines()
+                if lines and (lines[-1].strip() == "›" or codex_composer_start(lines) is not None):
+                    break
+            box = input_box(scr) if key else None
+            if require_input_box and (scr or previous is not None) and box is None:
+                if previous == scr:
+                    return {"waiting": reason, "screen": scr}
+                previous = scr
+                sleep(RETRY_INTERVAL_S)
+                continue
             if not box:
                 break
+            previous = None
             if n >= CLEAR_MAX:
                 return {"waiting": "input_not_cleared"}
             send_key(key)
@@ -1198,7 +1207,7 @@ def run():
                             on_stall=on_stall, require_input_box=True)
         if "waiting" in sent:
             unsent()
-            scr = redact(screen(a.name))
+            scr = redact(sent["screen"] if "screen" in sent else screen(a.name))
             c = ({"reason": "input_not_cleared", "hint": INPUT_HINT}
                  if sent["waiting"] == "input_not_cleared" else classify_block(scr, a.ws or a.cwd, a.kind))
             emit({"status": "blocked", **c, "screen": scr}, 3)
