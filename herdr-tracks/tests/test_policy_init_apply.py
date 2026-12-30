@@ -148,6 +148,12 @@ class UpgradePolicyTest(unittest.TestCase):
         for suffix in ("", " #'"):
             self.assert_upgrade_context_denied(r"echo $'a\'' ; {}" + suffix, ("sh", "bash"))
 
+    def test_dollar_quote_context_cannot_hide_upgrade_command_after_any_separator(self):
+        for separator in (" && ", "\n", " | ", " & "):
+            self.assert_upgrade_context_denied(r"echo $'a\''" + separator + "{} #'", ("sh", "bash"))
+        for template in ("echo \"$'\" ; {} #'", r"echo \$'a\' ; {} #'"):
+            self.assert_upgrade_context_denied(template, ("sh", "bash"))
+
     def test_process_substitution_cannot_run_upgrade_commands(self):
         for template in ("cat <({})", "cat >({})", "cat > >({})"):
             self.assert_upgrade_context_denied(template, ("sh",))
