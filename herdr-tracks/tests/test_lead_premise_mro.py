@@ -29,3 +29,15 @@ class PremiseMethodResolution(unittest.TestCase):
             return source + "\n    def one(self):\n        return 2\n" + NEW_RED
 
         self.assertEqual(run_with_red(self, files, change), (2, 2, True))
+
+    def test_new_method_not_shadowing_subclass_in_another_file_resumes_builder(self):
+        files = {
+            "test_calc.py": SOURCE + "\n\n" + LOCAL,
+            "test_other.py": ("from test_calc import Local\n" + SHARED +
+                              "\n\nclass OtherTest(Local, Shared):\n    pass\n"),
+        }
+
+        def change(source):
+            return source + "\n    def two(self):\n        return 2\n" + NEW_RED
+
+        self.assertEqual(run_with_red(self, files, change), (3, 0, False))
