@@ -712,15 +712,36 @@ MACHINE_UNSUPPORTED = ("dispatch 暫不支援 --machine（#497）：lead 只會�
 BATCH_OPTIONS = ("config", "ws", "cwd", "base", "branch_type", "machine", "workspace", "box")
 
 
+def _topic_problems(a, data):
+    path = Path(_team_box(a)) / f"i{a.issue}-single-topic.json"
+    missing = [f"請 coordinator 讀完整內文與留言，在 {path.name} 記錄單一事件判斷"]
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return missing
+    if not isinstance(record, dict) or not isinstance(record.get("single"), bool):
+        return missing
+    comments = [{"author": {"login": (c.get("author") or {}).get("login")}, "body": c["body"]}
+                for c in data["comments"]]
+    if record.get("body") != data["body"] or record.get("comments") != comments:
+        return ["內文或留言與紀錄不符，請重新判斷單一事件並更新記錄"]
+    if not record["single"]:
+        return ["包含多件事，請 coordinator 先拆分 issue 再分別派工"]
+    return []
+
+
 def _dispatch_problems(a, cfg, accounts, gh):
     import lead_run
     from lead_run import body_lint
 
-    if a.no_behavior or body_lint.is_exempt(a.issue, body_lint.issue_lint_since(a.ws)):
+    if body_lint.is_exempt(a.issue, body_lint.issue_lint_since(a.ws)):
         return []
     read = gh or _default_gh(cfg)
     data = json.loads(read("issue", "view", str(a.issue), "-R", cfg["forge"]["repo"],
                            "--json", "body,labels,comments"))
+    problems = _topic_problems(a, data)
+    if problems or a.no_behavior:
+        return problems
     labels = {label["name"] for label in data["labels"]}
     trusted = {accounts[key] for key in ("lead", "admin") if accounts.get(key)}
     records = ({"author": (c.get("author") or {}).get("login"), "body": c["body"]} for c in data["comments"])
