@@ -16,6 +16,12 @@ def handle(screen, kind="codex"):
 
 
 class PromptScopeTest(unittest.TestCase):
+    def test_menu_followed_by_output_never_gets_keys(self):
+        screen = CODEX_SCREEN.format(cmd="git add docs/a.md")
+        footer = "\n  Press enter to confirm or esc to cancel\n"
+        self.assertEqual(handle(screen + footer), ("approved", [("p9", "y")]))
+        self.assertEqual(handle(screen + footer + "\n• Ran git status\n")[1], [])
+
     def test_prompt_of_other_agent_never_gets_keys(self):
         for kind, screen in (
             ("claude", CODEX_SCREEN.format(cmd="git add docs/a.md")),
