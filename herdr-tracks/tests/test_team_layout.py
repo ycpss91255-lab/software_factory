@@ -488,6 +488,27 @@ class RestartTest(Base):
         with self.assertRaises(tl.TeamLayoutError):
             tl.retire_slot("i7", "lead", self.box, run=self.fh)
 
+    def test_restore_lead_above_reviewer_or_left_of_lone_builder(self):
+        for roles in (("builder", "reviewer-spec"), ("builder",)):
+            with self.subTest(roles=roles):
+                tab = f"i{len(roles)}"
+                slots = self.team(roles, tab=tab)
+                tid = self.tid(tab)
+                self.fh.kill_pane(slots.pop("lead"))
+                restored = self.ens("lead", tab=tab)
+                self.assertEqual(restored["tab_id"], tid)
+                self.assertTrue(restored["created"])
+                lead = restored["pane_id"]
+                rects = self.fh.rects(tid)[0]
+                self.assertCountEqual(rects, [lead, *slots.values()])
+                self.assertEqual((rects[lead]["x"], rects[lead]["y"]), (0, 0))
+                self.assertGreater(rects[slots["builder"]]["x"], 0)
+                if "reviewer-spec" in slots:
+                    reviewer = rects[slots["reviewer-spec"]]
+                    self.assertEqual(reviewer["x"], 0)
+                    self.assertGreater(reviewer["y"], 0)
+                self.assertEqual(self.ens("lead", tab=tab)["pane_id"], lead)
+
     def test_lead_vanished_is_error_not_silent_rebuild(self):
         p = self.team()
         self.fh.kill_pane(p["lead"])
