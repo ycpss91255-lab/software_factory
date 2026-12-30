@@ -401,7 +401,7 @@ class AbandonCliTest(unittest.TestCase):
         cfg = os.path.join(tmp, "c.toml")
         open(cfg, "w", encoding="utf-8").write(CFG)
         ws = os.path.join(tmp, "p_ws")
-        complete_marker(ws)
+        complete_marker(ws, lint_since=None)
         run = FakeRun()
         run.on("gh", "pr", "list", out=json.dumps(prs))
         run.on("gh", "issue", "view", out=json.dumps(list(comments)))

@@ -274,7 +274,7 @@ class MainGuardTest(unittest.TestCase):
                 mock.patch.object(lead_run.lead_io, "LeadIO", return_value=fake), \
                 mock.patch.object(lead_run.Runner, "bind", lambda self, io: None), \
                 redirect_stdout(out), redirect_stderr(err):
-            complete_marker(tmp + "/p_ws")
+            complete_marker(tmp + "/p_ws", lint_since=None)
             rc = lead_run.main(["--config", cfg, "--issue", "7", "--slug", "demo", "--ws", tmp + "/p_ws", "--cwd", tmp,
                                 "--no-behavior"], run=lambda *a, **k: (0, "main", ""))
         self.assertEqual(rc, lead_run.exit_code("blocked"))

@@ -79,14 +79,18 @@ class DispatchTest(Env):
         self.assertEqual((args[args.index("--ws") + 1], seen["cwd"], seen["box"]),
                          (ws, ws, os.path.join(ws, ".box")))
 
-    def test_dispatch_does_not_read_issue_content(self):
+    def test_exempt_issue_is_dispatched_when_its_content_is_unreadable(self):
         calls = []
 
         def launcher(issue, config_path, workspace, cwd, gh_user, **kw):
             calls.append("launch")
             return "x"
-        cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo", "--ws", self.tmp, "--cwd", self.tmp,
-             "--state", self.state], launcher=launcher, now=1)
+
+        def gh(*args):
+            raise RuntimeError("gh 失敗")
+        rc, out = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo", "--ws", self.tmp,
+                       "--cwd", self.tmp, "--state", self.state], launcher=launcher, now=1, gh=gh)
+        self.assertEqual(rc, 0, out)
         self.assertEqual(calls, ["launch"])
 
     def test_bad_config_exit_1(self):
