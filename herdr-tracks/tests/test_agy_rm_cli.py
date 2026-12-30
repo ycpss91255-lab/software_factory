@@ -196,6 +196,17 @@ class AgyRelativeRmTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertDenied(self.invoke(command, cwd=str(self.repo)))
 
+    def test_shell_expansion_cannot_hide_worktree_target(self):
+        for command in (
+            "rm */file",
+            "rm $PWD/sub/file",
+            "rm {sub,other}/file",
+            "cd $PWD/sub && rm file",
+            "echo $(rm sub/file)",
+        ):
+            with self.subTest(command=command):
+                self.assertDenied(self.invoke(command, cwd=str(self.root)))
+
     def test_rm_as_data_is_ignored(self):
         for command in ("grep rm file", "git rm file", "echo 'rm'", "echo form"):
             with self.subTest(command=command):
