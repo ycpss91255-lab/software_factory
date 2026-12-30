@@ -72,6 +72,19 @@ class ReplayEntryTest(unittest.TestCase):
         self.assertFalse(self.log.exists(), result.stdout)
         self.assertNotEqual(result.returncode, 0, result.stdout)
 
+    def assert_refused(self, result):
+        self.assertFalse(self.local.exists(), result.stdout)
+        self.assertFalse(self.log.exists(), result.stdout)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertRegex(result.stdout, r"設定檔|紀錄|記錄|(?i:config)")
+
+    def test_replay_refuses_config_without_dispatch_record(self):
+        self.config.write_text(self.settings)
+        command = self.command()
+        for entry in Path(self.repo.box).iterdir():
+            entry.unlink()
+        self.assert_refused(self.execute(command))
+
     def test_replay_refuses_missing_config_before_testing(self):
         self.config.write_text(self.settings)
         command = self.command()
