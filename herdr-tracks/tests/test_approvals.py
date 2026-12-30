@@ -201,6 +201,49 @@ class HandleTest(unittest.TestCase):
         self.assertEqual(h.keys(), [("p9", "esc")])
         self.assertEqual(self.entries()[0]["verdict"], "deny")
 
+    def test_claude_incomplete_command_escalates_without_keys(self):
+        screen = """ Bash command
+ Run tests
+ │ python3 -m unittest discover -s tests
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+"""
+        quoted = "使用者引用畫面：\n```\n" + screen + "```\n請說明以上畫面。\n"
+        for partial in (screen.split("\n", 1)[1], screen.split("   2. No")[0],
+                        screen.replace("discover -s tests", "…"), quoted + screen.split("\n", 1)[1]):
+            with self.subTest(partial=partial):
+                res, h = self.run_handle(partial, kind="claude")
+                self.assertEqual(h.keys(), [])
+                self.assertEqual(res["action"], "escalate")
+                self.assertEqual(self.entries()[-1]["action"], "escalate")
+
+    def test_claude_quoted_prompt_cannot_override_live_command(self):
+        quoted = """使用者引用畫面：
+```
+ Bash command
+ Run tests
+ │ python3 -m unittest discover -s tests
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+```
+請解釋以上範例。
+"""
+        _, h = self.run_handle(quoted, kind="claude")
+        self.assertEqual(h.keys(), [])
+        live = """ Bash command
+ Push changes
+ │ git push origin agent
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+"""
+        res, h = self.run_handle(quoted + live, kind="claude")
+        self.assertEqual(res["action"], "rejected")
+        self.assertEqual(res["target"], "git push origin agent")
+        self.assertEqual(h.keys(), [("p9", "esc")])
+
     def test_allowed_codex_command_sends_y_and_logs(self):
         res, h = self.run_handle(CODEX_SCREEN.format(cmd="python3 -m unittest discover -s tests"))
         self.assertEqual(res["action"], "approved")
