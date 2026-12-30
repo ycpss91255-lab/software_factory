@@ -1073,7 +1073,8 @@ class Runner:
         attempts = prior.get("attempts", 0)
         pending = round_restart.read_state(self.box, self.n).get("prompt_waits", {})
         saved = pending.get(name, {})
-        if saved.get("task") != digest:
+        step = self._step_key(name)
+        if saved.get("step") != step and saved.get("task") != digest:
             saved = {}
         previous = saved.get("prompt")
         previous_action = saved.get("action")
@@ -1085,7 +1086,7 @@ class Runner:
         reclaimed = False
 
         def save_wait(identity, action, seconds, screen, count):
-            pending[name] = dict(task=digest, agent=agent, prompt=identity, action=action, waited=seconds,
+            pending[name] = dict(step=step, task=digest, agent=agent, prompt=identity, action=action, waited=seconds,
                                  screen=screen, consecutive=count)
             round_restart.update_state(self.box, self.n, prompt_waits=pending)
         while True:
