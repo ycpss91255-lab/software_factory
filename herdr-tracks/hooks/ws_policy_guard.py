@@ -118,10 +118,11 @@ def shell_allowed(command, cwd, writable):
                     return False
                 if option.startswith("--t") and "--target-directory".startswith(option):
                     args[i] = "--target-directory" + sep + value
-        redirects = uncovered._find_redirects(body, words) if prog == "find" else set()
+        redirects = uncovered._find_redirects(body, words)
         if redirects is None:
             return False
-        reads, writes, problem = uncovered._targets(args, prog, strict=False, redirects=redirects)
+        reads, writes, problem = uncovered._targets(args, prog, strict=False, redirects=redirects,
+                                                  explicit_redirects=True)
         if problem or not all(writable(path, cwd) for path in writes):
             return False
         if prog == "cd":
