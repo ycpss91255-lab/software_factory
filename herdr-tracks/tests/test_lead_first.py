@@ -48,3 +48,10 @@ class LeadFirstTest(unittest.TestCase):
                 self.assertEqual(len(calls), 1, self.outcome)
                 self.assertIn(reason, calls[0])
                 self.assertIn("demo 可用", calls[0])
+
+    def test_major_change_bypasses_lead_even_when_misclassified(self):
+        for kind, reason in [("permission", "需要新帳號"), ("acceptance", "改變驗收標準"),
+                             ("none", "刪除驗收標準中的 demo 可用，改成只需啟動")]:
+            with self.subTest(kind=kind):
+                wrong = dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=[reason], needs_decision=kind)
+                self.assertEqual(self.stop([wrong]), [])
