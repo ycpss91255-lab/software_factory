@@ -260,11 +260,26 @@ def class_names(node):
             yield from class_names(child)
 
 
+def member_order(bases):
+    chains = [list(base) for base in bases] + [[next(iter(base)) for base in bases]]
+    while any(chains):
+        for chain in chains:
+            if chain and all(chain[0] not in other[1:] for other in chains):
+                first = chain[0]
+                break
+        else:
+            raise ValueError
+        yield first
+        for chain in chains:
+            if chain and chain[0] == first:
+                chain.pop(0)
+
+
 def class_hierarchy(source, path, read, seen=()):
     if path in seen:
         return {}
     tree = ast.parse(source)
-    known = {"object": (False, set())}
+    known = {"object": (False, {("builtins", "object"): set()})}
     imported = {}
     modules = {}
     for node in tree.body:
@@ -273,12 +288,12 @@ def class_hierarchy(source, path, read, seen=()):
                 modules[item.asname or item.name] = item.name
                 if item.name == "unittest":
                     for case in ("TestCase", "IsolatedAsyncioTestCase"):
-                        known[f"{item.asname or item.name}.{case}"] = (True, set())
+                        known[f"{item.asname or item.name}.{case}"] = (True, {("unittest", case): set()})
         elif isinstance(node, ast.ImportFrom) and node.module:
             for item in node.names:
                 name = item.asname or item.name
                 if node.module == "unittest" and item.name in ("TestCase", "IsolatedAsyncioTestCase"):
-                    known[name] = (True, set())
+                    known[name] = (True, {("unittest", item.name): set()})
                 else:
                     imported[name] = (node.module, item.name)
 
@@ -309,9 +324,11 @@ def class_hierarchy(source, path, read, seen=()):
         if None in bases:
             continue
         names = {name for stmt in cls.body for name in class_names(stmt)}
-        for _, members in bases:
-            names.update(members)
-        result[cls.name] = known[cls.name] = (any(is_test for is_test, _ in bases), names)
+        parents = [order for _, order in bases]
+        members = {owner: attrs for order in parents for owner, attrs in order.items()}
+        order = {(path, cls.name): names}
+        order.update((owner, members[owner]) for owner in member_order(parents))
+        result[cls.name] = known[cls.name] = (any(is_test for is_test, _ in bases), order)
     return result
 
 
@@ -331,7 +348,8 @@ def only_new_reds(root, branch, prior, head, kind):
         if not files:
             return {}
         hierarchy = class_hierarchy(files[path], path, lambda p: source(revision, p).get(p))
-        return {name: members for name, (is_test, members) in hierarchy.items() if is_test}
+        return {name: {attr: owner for owner in reversed(order) for attr in order[owner]}
+                for name, (is_test, order) in hierarchy.items() if is_test}
 
     if not prior or not head or prior == head:
         return False
@@ -348,8 +366,11 @@ def only_new_reds(root, branch, prior, head, kind):
                 return False
             before, after = source(parent, path), source(sha, path)
             inherited = test_bases(before, path, parent)
+            updated = test_bases(after, path, sha)
+            if any(not members.items() <= updated.get(name, {}).items() for name, members in inherited.items()):
+                return False
             old, _, _ = inventory(before, before, inherited)
-            new, _, _ = inventory(after, after, test_bases(after, path, sha))
+            new, _, _ = inventory(after, after, updated)
             if not old < new or (before and not allowed_edits(before, after, before, old, inherited)):
                 return False
         parent = sha
