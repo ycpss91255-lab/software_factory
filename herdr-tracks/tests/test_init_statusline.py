@@ -69,6 +69,19 @@ class StatusLineTest(WsCase):
         self.assertEqual(init.exit_code(self.apply()), 0)
         self.assertEqual(self.local.stat().st_mtime_ns, before)
 
+    def test_workspace_command_without_interval_inherits_personal_interval(self):
+        local_command = dict(self.command, command="local-status")
+        self.local.parent.mkdir()
+        self.local.write_text(json.dumps({"statusLine": local_command}))
+        before = self.personal.read_bytes()
+        row = self.status()
+        self.assertEqual(row["state"], "missing")
+        self.assertRegex(row["detail"], r"\b37(?!\d)")
+        self.assertEqual(init.exit_code(self.apply()), 0)
+        self.assertEqual(json.loads(self.local.read_bytes())["statusLine"],
+                         dict(local_command, refreshInterval=86400))
+        self.assertEqual(self.personal.read_bytes(), before)
+
     def test_installed_harness_stays_complete_after_apply(self):
         init.run(self.ws, home=self.home, only=["ws-harness"], dry_run=False, consent=True)
         hooks = json.loads(self.local.read_bytes())["hooks"]
