@@ -17,8 +17,8 @@ import json
 import sys
 
 args = sys.argv[1:]
-pr = dict(number=13, headRefOid="a"*40, headRefName="fix/7-x", state="OPEN",
-          head=dict(sha="a"*40, ref="fix/7-x"))
+pr = dict(number=13, headRefOid="a"*40, headRefName="fix/7-x", body="Closes #7",
+          state="open" if args[0] == "api" else "OPEN", head=dict(sha="a"*40, ref="fix/7-x"))
 if args[0] == "auth" or args[:2] == ["api", "user"]:
     print("lead")
 elif "-i" in args:
@@ -26,10 +26,10 @@ elif "-i" in args:
     print(json.dumps([dict(number=7, updated_at="2026-12-23T12:00:00Z",
                            state="open", labels=[], comments=0)]))
 elif "list" in args or any("/pulls?" in a for a in args):
-    print(json.dumps([pr]))
+    print(json.dumps([[pr]] if "--slurp" in args else [pr]))
 elif "view" in args or any("/pulls/" in a for a in args):
     if "14" in args or any(a.endswith("/pulls/14") for a in args):
-        pr.update(number=14, headRefName="fix/8-y")
+        pr.update(number=14, headRefName="fix/8-y", body="Closes #8")
         pr["head"]["ref"] = "fix/8-y"
     print(json.dumps(pr))
 else:
