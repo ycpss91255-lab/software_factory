@@ -63,6 +63,15 @@ class SecretReads(unittest.TestCase):
                 with self.subTest(separator=separator, target=target):
                     self.assertDenied(prefix + target)
 
+    def test_rg_ignore_file_flags(self):
+        for flag in ("--no-ignore-files", "--ignore-files", "--ignore-dot", "--ignore-exclude",
+                     "--ignore-global", "--ignore-parent", "--ignore-vcs", "--ignore",
+                     "--ignore-file-case-insensitive", "--no-ignore-file-case-insensitive",
+                     "--ignore-messages", "--no-ignore-messages"):
+            with self.subTest(flag=flag):
+                self.assertDenied(f"rg {flag} TDD ~/.ssh")
+                self.assertEqual(self.check_command(f"rg {flag} TDD notes").stdout.strip(), "allow")
+
     def test_protected_reads_across_roles(self):
         for role in ("builder", "lead", "tester", "test_writer", "reviewer", "coordinator",
                      "researcher", "supervisor", "admin"):
