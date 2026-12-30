@@ -134,6 +134,16 @@ class LoginScreenTest(unittest.TestCase):
                 self.assertEqual((code, data["status"]), (0, "ok"), data)
                 self.assertEqual(data["result"], {"value": 42})
 
+    def test_working_below_a_quoted_prompt_until_result(self):
+        activity = {"claude": "✻ Thinking… (32s · esc to interrupt)\n\n",
+                    "codex": "• Working (1m 34s • esc to interrupt)\n\n"}
+        for kind, quoted, reason in PROMPTS:
+            if kind in COMPOSER:
+                with self.subTest(kind=kind, reason=reason):
+                    frame = conversation(kind, quoted, activity[kind])
+                    code, data, _ = self.drive(kind, frame, frame, finish=True)
+                    self.assertEqual((code, data["status"]), (0, "ok"), data)
+
     def test_prompt_and_quotation(self):
         for kind, frame, reason in PROMPTS:
             with self.subTest(kind=kind, reason=reason):
