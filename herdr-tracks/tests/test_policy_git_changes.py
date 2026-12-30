@@ -72,6 +72,30 @@ class GitChangesTest(unittest.TestCase):
                         )
                         self.assertEqual((result.stdout.strip(), result.returncode), expected, result.stderr)
 
+    def test_add_directory_after_unresolved_cd_denied(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp).resolve()
+            wt = ws / "worktree" / "1" / "demo"
+            cases = wt / "tests" / "nested_cases"
+            cases.mkdir(parents=True)
+            (cases / "test_demo.py").touch()
+            for role in ("lead", "supervisor", "builder", "test_writer"):
+                for command, expected in (
+                    ('cd "$DIR" && git add nested_cases', ("deny", 2)),
+                    ("git status; cd tests && git add nested_cases", ("deny", 2)),
+                    ("cd tests; sh -c 'git add nested_cases'", ("deny", 2)),
+                    (f"cd tests; git add {cases}/test_demo.py", ("allow", 0)),
+                    ("git status; git add tests/nested_cases/test_demo.py", ("allow", 0)),
+                ):
+                    with self.subTest(role=role, command=command):
+                        result = subprocess.run(
+                            [sys.executable, "-I", str(POLICY), "check-command",
+                             "--role", role, "--cwd", wt, "--worktree", wt,
+                             "--ws", ws, "--box", ws / ".box", command],
+                            cwd=wt, capture_output=True, text=True,
+                        )
+                        self.assertEqual((result.stdout.strip(), result.returncode), expected, result.stderr)
+
     def test_add_all_denied(self):
         self.check_commands((
             "git add -A",
