@@ -44,6 +44,17 @@ class InstallGuards(WsCase):
         item.apply = write
         self.assertTrue(self.apply(item)["failed"])
 
+    def test_replacing_workspace_file_directly_fails(self):
+        path = Path(self.ws, ".herdr-tracks", "kept.txt")
+        path.parent.mkdir()
+        path.write_text("old", encoding="utf-8")
+        source = Path(self.tmp, "staged.txt")
+        source.write_text("new", encoding="utf-8")
+        item = init.Item("replace", 1,
+                         lambda ctx: init.Status("done" if path.read_text(encoding="utf-8") == "new" else "missing"),
+                         "Install?", lambda ctx: os.replace(source, path))
+        self.assertTrue(self.apply(item)["failed"])
+
     def test_changed_content_requires_higher_version(self):
         def install(content, version):
             def check(ctx):
