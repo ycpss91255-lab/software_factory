@@ -217,6 +217,14 @@ class HandleTest(unittest.TestCase):
         self.assertIn(reason, sent[0])
         self.assertRegex(sent[0].replace(reason, ""), r"改用|改以|改成|保留|略過|跳過|替代|不要刪|避免刪|留待|不要自行刪|留給")
 
+    def test_claude_hook_actual_screen_without_title_escalates(self):
+        probe = "/w/demo_ws/.box/tmp/i1000-tw2"
+        screen = claude_hook_screen(f"rm -rf {probe}", probe, f"{probe}/probe")
+        res, h = self.run_handle(screen.split(" Bash command\n", 1)[1], kind="claude", role="test_writer")
+        self.assertEqual(h.keys(), [])
+        self.assertEqual(res["action"], "escalate")
+        self.assertEqual(self.entries()[-1]["action"], "escalate")
+
     def test_claude_hook_overrides_allowed_command(self):
         screen = """ Bash command
  Run tests
