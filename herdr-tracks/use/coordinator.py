@@ -784,6 +784,7 @@ def _release_idle(n, row, run, paused, machine):
 def resume_lead(n, row, launcher):
     import lead
     import roles
+    import round_restart
     import tomllib
     box = row.get("box")
     if not box or row.get("closed") or lead_running(box, n):
@@ -798,6 +799,7 @@ def resume_lead(n, row, launcher):
     with open(row["config"], "rb") as f:
         resolved = roles.resolve_all(tomllib.load(f), ws)
     workspace = herdr_space.configured_id(Path(ws)) or os.environ.get("HERDR_WORKSPACE_ID", "w1")
+    round_restart.update_state(box, n, builder_resume=None)
     (launcher or lead.launch)(n, row["config"], workspace, ws, resolved["accounts"]["lead"],
                               cmd=row["lead_command"], box=box, coordinator=resolved["coordinator"])
 

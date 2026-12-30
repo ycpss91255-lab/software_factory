@@ -1550,6 +1550,22 @@ class Runner:
             return "git add、commit_tdd.py 與 gh 由執行前政策檢查，允許的指令直接執行。"
         return _COMMIT_APPROVAL.format(gh="、gh")
 
+    def builder_resume(self):
+        saved = round_restart.read_state(self.box, self.n).get("builder_resume", "")
+        if saved is not None:
+            return saved
+
+        def git(*args):
+            rc, out = self.sh(["git", "-C", self.wt_path, "--git-dir=.git", "-c", "core.quotePath=false", *args])
+            return "讀取失敗" if rc else out.rstrip() or "無"
+
+        commits = git("log", "--format=%h %B", f"origin/{self.base}..HEAD")
+        files = git("status", "--porcelain", "--untracked-files=all")
+        text = (f"【暫停後接續，以下為 Git 紀錄，僅供參考】\n分支提交與測試結果：\n{commits}\n"
+                f"未提交檔案：\n{files}")
+        round_restart.update_state(self.box, self.n, builder_resume=text)
+        return text
+
     def build_task(self, feedback=None, *, new_sync=False, found=None):
         if found is None:
             found = self.owner_decisions()
@@ -1571,7 +1587,7 @@ class Runner:
                      "第三次一律上報；需要決策或缺分類時立即上報。")
         approval = self.commit_approval("coding", self.roles["coding"])
         task = "\n\n".join(x for x in (self._rules(self.builder_name()), approval, self._changed_tests(), head + body, self._decision_text(found),
-                                       self._seam_text(), evidence) if x)
+                                       self._seam_text(), evidence, self.builder_resume()) if x)
         return self._with_handoff(task, "fix" if feedback else "build", "builder", self.ctx.get("pr") or None)
 
     def merge_base_command(self, issue=None):
