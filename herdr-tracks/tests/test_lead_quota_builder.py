@@ -77,7 +77,63 @@ class LateQuotaScreens(RepeatedQuotaScreens):
         return super().drive(argv)
 
 
+class CachedPeerScreens(ScriptedScreens):
+    def __init__(self):
+        super().__init__([])
+        self.waited = 0
+        self.attempts = []
+        self.finished = set()
+        self.agent = QuotaDrive("codex", "You've hit your usage limit. Try again at 3:22 AM.")
+
+    def drive(self, argv):
+        name = argv[argv.index("--name") + 1]
+        if name.endswith("-review-standards"):
+            task = Path(argv[argv.index("--task-file") + 1]).read_text()
+            self.attempts.append((name, task))
+            (self.agent.root / "task.md").write_text(task)
+            code, data = self.agent.run()
+            if code:
+                return code, json.dumps(data)
+            return super().drive(argv)
+        code, out = super().drive(argv)
+        reply = dict(json.loads(out), cached=name in self.finished)
+        self.finished.add(name)
+        return code, json.dumps(reply)
+
+
 class LeadQuotaBuilderTest(ScriptedCase):
+    def test_cached_peer_result_does_not_block_review_after_recovery(self):
+        self.screen = CachedPeerScreens()
+        tmp = _paths.tmpdir()
+        start = datetime(2026, 1, 15, 3, 20).timestamp()
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls.fromtimestamp(time.time(), tz)
+
+        def finish(message):
+            Path(sent_result_path(message)).write_text("{}")
+            return "{}"
+
+        with patch("herdr_drive.datetime", Clock), patch("time.time", lambda: start + self.screen.waited):
+            for elapsed in (0, 600):
+                self.screen.waited = max(self.screen.waited, elapsed)
+                rc, result = self.cli(tmp)
+                self.assertIn(rc, (2, 3), result)
+                self.assertIn("needs-coordinator", self.screen.labels)
+                self.assertEqual(self.screen.agent.sent, [])
+                self.screen.issue_labels.clear()
+                self.screen.labels.clear()
+            self.screen.agent.screen = box_screen()
+            self.screen.agent.on_prompt = finish
+            rc, result = self.cli(tmp)
+        self.assertEqual(rc, 0, result)
+        self.assertEqual(self.screen.agent.sent, ["prompt"])
+        self.assertEqual(self.screen.attempts[-1], self.screen.attempts[0])
+        self.assertTrue(self.screen.reviewed)
+        self.assertEqual(self.screen.keys, [])
+
     def test_stale_reset_screen_escalates_then_same_box_resumes_builder(self):
         self.screen = RepeatedQuotaScreens()
         tmp = _paths.tmpdir()
