@@ -3,7 +3,12 @@ import json
 import re
 import shlex
 import sys
+from pathlib import Path
+from urllib.parse import unquote
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "use"))
+
+LABEL_DENIAL = ("deny", "不得手動移除上報標籤，請使用 coordinator.py decide")
 ALLOWED_EDIT_FLAGS = {"-R", "--repo", "--add-label", "--remove-label", "--add-assignee", "--remove-assignee",
                       "--add-reviewer", "--remove-reviewer", "--add-project", "--remove-project",
                       "--milestone", "--remove-milestone"}
@@ -38,14 +43,31 @@ def _method(args):
     return None
 
 
+def _protected(name):
+    from report import ESCALATION_LABELS, LEGACY_LABELS
+    return name.strip().casefold() in ESCALATION_LABELS + LEGACY_LABELS
+
+
 def _check_gh(args):
+    while len(args) > 1 and args[0] in ("issue", "pr"):
+        if args[1] in ("-R", "--repo"):
+            args = args[:1] + args[3:]
+        elif args[1].startswith(("--repo=", "-R")):
+            args = args[:1] + args[2:]
+        else:
+            break
     if len(args) < 2:
         return "allow", ""
     sub, action, rest = args[0], args[1], args[2:]
     if sub in ("issue", "pr") and action == "edit":
-        for t in rest:
+        for i, t in enumerate(rest):
             if t.startswith("-"):
-                flag = t.split("=", 1)[0]
+                flag, equals, value = t.partition("=")
+                if flag == "--remove-label":
+                    if not equals and i + 1 < len(rest):
+                        value = rest[i + 1]
+                    if any(_protected(name) for name in value.split(",")):
+                        return LABEL_DENIAL
                 if flag in BASE_FLAGS and sub == "pr":
                     continue
                 if flag not in ALLOWED_EDIT_FLAGS:
@@ -57,11 +79,17 @@ def _check_gh(args):
         return "allow", ""
     if sub == "api":
         text = " ".join(args)
+        if "graphql" in args and re.search(r"\b(?:remove|clear)LabelsFromLabelable\b", text):
+            return LABEL_DENIAL
         if "graphql" in args and MUTATION.search(text):
             return _deny("graphql 的 update／delete mutation")
         method = _method(args)
         endpoints = [a for a in args[1:] if not a.startswith("-") and ("/" in a or a == "graphql")]
-        path = next((e for e in endpoints if "/" in e), "")
+        path = unquote(next((e for e in endpoints if "/" in e), "").split("?")[0])
+        if method in ("DELETE", "PUT"):
+            labels = re.search(r"(?:^|/)issues/\d+/labels(?:/(.*))?$", path.rstrip("/"))
+            if labels and (not labels[1] or _protected(labels[1])):
+                return LABEL_DENIAL
         if method in ("PATCH", "PUT", "DELETE") and CONTENT_PATH.search(path):
             return _deny(f"gh api {method} {path.split('?')[0]}")
         has_body = any(a in ("-f", "-F", "--field", "--raw-field", "--input") or a.startswith(("--field=", "--raw-field=", "--input="))
