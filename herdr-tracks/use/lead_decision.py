@@ -303,21 +303,37 @@ def verified_change(args):
         return (git("branch", "--show-current") == args.branch and not git("status", "--porcelain")
                 and git("rev-parse", "HEAD") == head)
 
+    def rejected(key, sha, reason):
+        return {key: dict(command=f"git show --stat {sha}", result=f"{reason}（{sha}）", passed=False)}
+
     if args.category != "strengthen_tests" or not args.branch or not args.base or not args.box:
         raise ValueError
     head = git("rev-parse", "HEAD")
     ref = f"{args.prior}^{{commit}}" if args.prior else f"refs/remotes/origin/{args.branch}^{{commit}}"
-    prior = git("rev-parse", "--verify", ref)
+    try:
+        prior = git("rev-parse", "--verify", ref)
+    except ValueError:
+        return rejected("prior", head, "找不到指定起點" if args.prior else "找不到遠端分支")
     if not args.prior and args.pr_head and args.pr_head != prior:
-        raise ValueError
-    if not clean() or prior == head or git("merge-base", prior, head) != prior:
-        raise ValueError
-    base = git("rev-parse", "--verify", f"{args.base}^{{commit}}")
+        return rejected("pr_head", prior, "PR HEAD 與遠端分支不符")
+    if git("branch", "--show-current") != args.branch:
+        return rejected("branch", head, "目前分支與指定分支不符")
+    if git("status", "--porcelain") or git("rev-parse", "HEAD") != head:
+        return rejected("worktree", head, "工作樹不乾淨或 HEAD 已變動")
+    if prior == head:
+        return rejected("prior", head, "起點等於 HEAD，沒有新提交")
+    try:
+        ancestor = git("merge-base", prior, head)
+    except ValueError:
+        return rejected("ancestor", prior, f"無法確認起點與 HEAD {head} 的共同祖先")
+    if ancestor != prior:
+        return rejected("ancestor", prior, f"起點不是 HEAD {head} 的祖先")
+    try:
+        base = git("rev-parse", "--verify", f"{args.base}^{{commit}}")
+    except ValueError:
+        return rejected("base", head, "找不到基底提交")
     scope = git("diff", "--no-renames", "--name-only", f"{base}...{prior}").splitlines()
     paths = git("diff", "--no-renames", "--name-only", prior, head).splitlines()
-    def rejected(key, sha, reason):
-        return {key: dict(command=f"git show --stat {sha}", result=f"{reason}（{sha}）", passed=False)}
-
     commits = git("rev-list", "--reverse", f"{prior}..{head}").splitlines()
     for sha in commits:
         if len(git("rev-list", "--parents", "-1", sha).split()) != 2:
