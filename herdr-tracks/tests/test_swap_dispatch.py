@@ -38,6 +38,8 @@ class SwapDispatchTest(Env):
                                       if v and k not in ("swap_free_mb", "swap_total_mb")}, ensure_ascii=False)
                 self.assertRegex(details, "(?i)" + decision)
                 self.assertRegex(details, r"(?i)swap|交換空間")
+                if decision.startswith("warn"):
+                    self.assertNotRegex(details, "(?i)block|deny|overload|阻擋|擋下|拒絕")
 
 
     def test_blocked_dispatch_suggests_pause_for_idle_team_only(self):
@@ -82,6 +84,12 @@ class SwapDispatchTest(Env):
         self.assertIn("i7-claude-lead", output)
         self.assertRegex(output, r"(?i)warn|警告|警示")
         self.assertRegex(output, r"(?i)swap|交換空間")
+
+    def test_dispatch_with_ample_swap_has_no_warning(self):
+        rc, output = self.dispatch_sample(free=8000)
+        self.assertEqual(rc, 0, output)
+        self.assertIn("i7-claude-lead", output)
+        self.assertNotRegex(output, r"(?i)warn|警告|警示|swap|交換空間")
 
     def test_dispatch_still_blocks_low_memory_pressure_or_unknown_swap(self):
         for values in (dict(available=1024), dict(psi=25.0), dict(free=None)):
