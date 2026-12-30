@@ -118,8 +118,7 @@ class AgyRelativeRmTest(unittest.TestCase):
 
     def test_rm_after_another_command(self):
         for command, cwd in (("echo ok && rm file", self.root),
-                             ("echo ok; rm file", self.root),
-                             ("echo 'ok && rm file'", self.repo)):
+                             ("echo ok; rm file", self.root)):
             with self.subTest(target="none inside", command=command):
                 self.assertEqual(self.invoke(command, cwd=str(cwd)), "")
         for command in ("echo ok && rm file", "echo ok; rm file", "rm ../file && rm file"):
@@ -289,18 +288,17 @@ class AgyRelativeRmTest(unittest.TestCase):
                 self.assertEqual(self.assertDenied(output), self.unsupported_reason)
 
     def test_rm_as_data_is_ignored(self):
-        for command in ("grep rm file", "git rm file", "echo 'rm'", "echo form"):
+        for command in ("grep rm file", "git rm file", "echo form"):
             with self.subTest(command=command):
                 self.assertEqual(self.invoke(command, cwd=str(self.repo)), "")
 
-    def test_git_rm_with_variable_prefix_is_ignored(self):
-        self.assertEqual(self.invoke("LC_ALL=C git rm file", cwd=str(self.repo)), "")
-
-    def test_quoted_git_rm_with_variable_prefix_is_ignored(self):
-        self.assertEqual(self.invoke('LC_ALL=C "git" rm file', cwd=str(self.repo)), "")
-
-    def test_git_rm_in_compound_commands_is_ignored(self):
+    def test_rm_outside_allowed_syntax_requires_rewrite(self):
         for command in (
+            "echo 'ok && rm file'",
+            "echo 'rm'",
+            "LC_ALL=C git rm file",
+            'LC_ALL=C "git" rm file',
+            "git rm file | cat",
             "if true; then git rm file; fi",
             "if git rm file; then echo ok; fi",
             "while true; do git rm file; done",
@@ -308,7 +306,8 @@ class AgyRelativeRmTest(unittest.TestCase):
             "! git rm file",
         ):
             with self.subTest(command=command):
-                self.assertEqual(self.invoke(command, cwd=str(self.repo)), "")
+                output = self.invoke(command, cwd=str(self.repo))
+                self.assertEqual(self.assertDenied(output), self.unsupported_reason)
 
     def test_complex_commands_without_rm_are_ignored(self):
         for command in (
@@ -319,7 +318,7 @@ class AgyRelativeRmTest(unittest.TestCase):
             "echo 'ok",
             "docker run --rm image | cat",
             "cat rm.txt | cat",
-            "git rm file | cat",
+            "echo 'ok' | cat",
         ):
             with self.subTest(command=command):
                 self.assertEqual(self.invoke(command, cwd=str(self.repo)), "")
@@ -333,17 +332,17 @@ class AgyRelativeRmTest(unittest.TestCase):
             self.assertIn(str(self.repo), reason)
             self.assertIn("git rm", reason)
 
-    def test_redirection_is_not_an_rm_target(self):
+    def test_rm_with_redirection_requires_rewrite(self):
         for redirection in ("2>/dev/null", ">/dev/null 2>&1", "> log"):
             with self.subTest(target="outside", redirection=redirection):
-                self.assertEqual(self.invoke(f"rm ../file {redirection}", cwd=str(self.repo)), "")
+                output = self.invoke(f"rm ../file {redirection}", cwd=str(self.repo))
+                self.assertEqual(self.assertDenied(output), self.unsupported_reason)
             with self.subTest(target="inside", redirection=redirection):
                 reason = self.assertDenied(self.invoke(f"rm file {redirection}", cwd=str(self.repo)))
-                self.assertIn(str(self.repo), reason)
-                self.assertIn("git rm", reason)
+                self.assertEqual(reason, self.unsupported_reason)
         with self.subTest(target="outside without cwd"):
             command = shlex.join(["rm", str(self.root / "file")]) + " 2>/dev/null"
-            self.assertEqual(self.invoke(command), "")
+            self.assertEqual(self.assertDenied(self.invoke(command)), self.unsupported_reason)
 
     def test_agent_flag_keeps_worktree_decision(self):
         entry = Path(__file__).resolve().parents[1] / "hooks" / "gh_explicit_account.py"
