@@ -1,10 +1,22 @@
+import importlib
+import json
+import subprocess
 from unittest.mock import patch
 
 import _paths
 import coordinator
+import resources
 from init_helpers import fake_gh_login
 from test_coordinator_cli import Env, cli
-from test_swap_admission import sample
+from test_lead import FakeHerdr
+from test_resources import probe_out
+
+
+def host_probe(available, psi, free, total=8192, memory=32054):
+    probe = probe_out(total_kb=memory * 1024, avail_kb=available * 1024)
+    probe = probe.replace("swap_total_kb=0", f"swap_total_kb={total * 1024}")
+    probe = probe.replace("swap_free_kb=0", "" if free is None else f"swap_free_kb={free * 1024}")
+    return probe if psi is None else probe + f"psi_memory_some_avg10={psi}\n"
 
 
 def setUpModule():
@@ -14,19 +26,13 @@ def setUpModule():
 class SwapDispatchTest(Env):
     def test_resource_cli_explains_low_swap_decision(self):
         import io
-        import json
-
-        import resources
-        from test_resources import FakeRun, probe_out
+        from test_resources import FakeRun
 
         for available, psi, decision in ((15220, 0, "warn|警告|警示"),
                                          (1024, 0, "block|deny|overload|阻擋|擋下|拒絕"),
                                          (15220, 25, "block|deny|overload|阻擋|擋下|拒絕")):
             with self.subTest(available=available, psi=psi):
-                probe = probe_out(total_kb=32054 * 1024, avail_kb=available * 1024)
-                probe = probe.replace("swap_total_kb=0", f"swap_total_kb={8192 * 1024}")
-                probe = probe.replace("swap_free_kb=0", f"swap_free_kb={77 * 1024}")
-                probe += f"psi_memory_some_avg10={psi}\n"
+                probe = host_probe(available, psi, 77)
                 out = io.StringIO()
                 rc = resources.main(["--config", self.cfg, "--local-only"],
                                     run=FakeRun({"local": (0, probe, "")}), stdout=out)
@@ -43,8 +49,6 @@ class SwapDispatchTest(Env):
 
 
     def test_blocked_dispatch_suggests_pause_for_idle_team_only(self):
-        import json
-
         table = coordinator.StatusTable()
         agents, tabs = [], []
         for issue, status in ((81, "idle"), (82, "working")):
@@ -71,7 +75,6 @@ class SwapDispatchTest(Env):
 
     def test_suggested_pause_runs_and_skips_team_with_running_lead(self):
         import fcntl
-        import json
         import os
         import shlex
 
@@ -117,13 +120,27 @@ class SwapDispatchTest(Env):
         rc, detail = cli(["pauses", "--state", self.state])
         self.assertEqual([row.get("issue") for row in json.loads(detail)], [81], detail)
 
-    def dispatch_sample(self, available=15220, psi=0.0, free=77, **kwargs):
-        host = dict(sample(8192, free), mem_total_mb=32054, mem_available_mb=available,
-                    mem_available_pct=round(available * 100 / 32054, 1), psi_mem_some_avg10=psi)
-        with patch("resources.local_sample", return_value=host), \
-                patch("lead.launch", return_value="i7-claude-lead"):
+    def dispatch_sample(self, available=15220, psi=0.0, free=77, total=8192, memory=32054, **kwargs):
+        probe = host_probe(available, psi, free, total, memory)
+        herdr = FakeHerdr()
+        run = subprocess.run
+
+        def command(argv, **options):
+            if argv == ["sh", "-s"]:
+                return subprocess.CompletedProcess(argv, 0, probe, "")
+            if argv[0] == "herdr":
+                args = argv[3:] if argv[1] == "--machine" else argv[1:]
+                return subprocess.CompletedProcess(argv, 0, json.dumps(herdr(*args)), "")
+            return run(argv, **options)
+
+        with patch.dict(vars(resources)), patch("subprocess.run", side_effect=command):
+            importlib.reload(resources)
             rc, output = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo",
                               "--ws", self.tmp + "/p_ws", "--cwd", self.tmp, "--state", self.state], **kwargs)
+        if rc:
+            self.assertFalse(any(call[:2] in (("tab", "create"), ("pane", "run")) for call in herdr.calls))
+        else:
+            self.assertTrue(any(call[:2] == ("pane", "run") and "lead_run.py" in call[-1] for call in herdr.calls))
         return rc, output
 
     def test_dispatch_warns_but_launches_with_spare_memory(self):
@@ -151,12 +168,8 @@ class SwapDispatchTest(Env):
     def test_dispatch_blocks_low_swap_before_launch(self):
         with open(self.cfg, "a", encoding="utf-8") as config:
             config.write("[resources]\nswap_free_low_mb=937\n")
-        with patch("resources.local_sample", return_value=sample(4096, 623)), \
-                patch("lead.launch", return_value="i7-claude-lead") as launch:
-            rc, output = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo",
-                              "--ws", self.tmp + "/p_ws", "--cwd", self.tmp, "--state", self.state])
+        rc, output = self.dispatch_sample(available=0, psi=None, free=623, total=4096, memory=0)
         self.assertNotEqual(rc, 0, output)
-        launch.assert_not_called()
         self.assertIn("623", output)
         self.assertIn("937", output)
         row = coordinator.StatusTable.load(self.state).rows.get(7, {})
