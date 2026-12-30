@@ -288,7 +288,7 @@ class CodexHookReviewTest(unittest.TestCase):
         quotes = {"menu": self.MENU, "full menu": self.NARROW_STARTUP_MENU,
                   "list": HOOK_REVIEW, "events": self.EVENTS_PAGE,
                   "untrusted hook": self.UNTRUSTED_HOOK_PAGE, "managed hook": self.MANAGED_HOOK_PAGE}
-        endings = {"text": "以上為畫面說明。",
+        endings = {"text": "以上為畫面說明。\n\n› ",
                    "composer": "› Ask Codex to do anything\n\n\n  ? for shortcuts          100% context left  "}
         for name, quote in quotes.items():
             for kind, ending in endings.items():
