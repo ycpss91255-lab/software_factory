@@ -79,3 +79,8 @@ class InstallGuards(WsCase):
         command = f"python3 -I {self.ws}/.herdr-tracks/app/hooks/gh_explicit_account.py"
         group = {"matcher": "Bash", "hooks": [{"type": "command", "command": command}]}
         self.check_warning(".claude/settings.json", json.dumps({"hooks": {"PreToolUse": [group]}}))
+
+    def test_target_template_warning(self):
+        source = Path(__file__).resolve().parents[2] / "skills/tdd-workflow-init/templates/github"
+        name = "pull_request_template.md"
+        self.check_warning(".github/" + name, (source / name).read_text(encoding="utf-8"))
