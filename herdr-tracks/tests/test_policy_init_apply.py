@@ -116,6 +116,13 @@ class UpgradePolicyTest(unittest.TestCase):
                     self.assert_decision(role, f"{self.entry}{redirect} {self.workspace} {flag}{value}", "deny")
                     self.assert_decision(role, f"{self.entry} {self.workspace} {flag}{redirect}{value}", "deny")
 
+    def test_glob_directory_and_filename_are_denied(self):
+        for directory in ("shared", "use"):
+            entry = f"python3 -I herdr-tracks/{directory}/../ini?/ini?.py"
+            for role in policy.ROLES:
+                for option in ("--delegated-upgrade", "--grant-upgrade", "--revoke-upgrade", "--restore-upgrade backup"):
+                    self.assert_decision(role, f"{entry} {self.workspace} {option}", "deny")
+
     def test_mentioning_upgrade_options_without_running_init_is_allowed(self):
         for option in ("--delegated-upgrade", "--grant-upgrade"):
             for role in policy.ROLES:
