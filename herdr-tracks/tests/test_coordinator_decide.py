@@ -158,7 +158,7 @@ class DecideTest(unittest.TestCase):
 class OwnerProofTest(unittest.TestCase):
     text = "同意第七項改用離線驗證"
 
-    def decide(self, rows, by="owner", target="--issue"):
+    def decide(self, rows, by="owner", target="--issue", title="demo-coordinator", missing=None):
         forge = FakeIO()
         output = io.StringIO()
         with tempfile.TemporaryDirectory() as home, contextlib.chdir(home):
@@ -166,13 +166,17 @@ class OwnerProofTest(unittest.TestCase):
             root = Path(home) / ".claude"
             folder = root / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(Path.cwd()))
             folder.mkdir(parents=True)
-            records = [{"type": "custom-title", "customTitle": "demo-coordinator"}, *rows]
+            records = [{"type": "custom-title", "customTitle": title}, *rows]
             (folder / f"{session}.jsonl").write_text("".join(
                 json.dumps({"sessionId": session, "cwd": str(Path.cwd()), **row}) + "\n"
                 for row in records), encoding="utf-8")
             config = Path(home) / "demo.toml"
             config.write_text('[coordinator]\nname = "demo-coordinator"\n', encoding="utf-8")
             env = {"HOME": home, "CLAUDE_CONFIG_DIR": str(root), "CLAUDE_CODE_SESSION_ID": session}
+            if missing == "session":
+                del env["CLAUDE_CODE_SESSION_ID"]
+            elif missing == "transcript":
+                (folder / f"{session}.jsonl").unlink()
             with patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(output):
                 result = coordinator.main(["decide", "--config", str(config), target, "7",
                                            "--kind", "approve", "--basis", "依 #7", "--by", by,
@@ -213,6 +217,15 @@ class OwnerProofTest(unittest.TestCase):
             with self.subTest(text=text, fields=fields):
                 result, posted, output = self.decide([
                     {"type": "user", "message": {"role": "user", "content": text}, **fields}])
+                self.assertNotEqual(result, 0)
+                self.assertEqual(posted, [])
+                self.assertIn("coordinator", output)
+
+    def test_bypass_owner_without_coordinator_conversation_is_refused(self):
+        rows = [{"type": "user", "message": {"role": "user", "content": self.text}}]
+        for options in ({"missing": "session"}, {"missing": "transcript"}, {"title": "demo-i7-lead"}):
+            with self.subTest(options=options):
+                result, posted, output = self.decide(rows, **options)
                 self.assertNotEqual(result, 0)
                 self.assertEqual(posted, [])
                 self.assertIn("coordinator", output)
