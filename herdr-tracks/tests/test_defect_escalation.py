@@ -39,6 +39,12 @@ class DefectEscalationTest(unittest.TestCase):
                 errors = report.validate_escalation(esc(decision_kind=kind, is_defect=True))
                 self.assertRegex(" ".join(errors), "(?i)issue|編號")
 
+    def test_defect_rejects_values_that_are_not_issue_numbers(self):
+        for value in ("待開", True, 0):
+            with self.subTest(defect_issue=value):
+                errors = report.validate_escalation(release_request(is_defect=True, defect_issue=value))
+                self.assertRegex(" ".join(errors), "(?i)issue|編號")
+
 
 class CoordinatorInstructionsTest(unittest.TestCase):
     def test_defect_workflow_before_reporting(self):
