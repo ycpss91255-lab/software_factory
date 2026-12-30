@@ -96,6 +96,21 @@ class LocalSuiteBypassTest(unittest.TestCase):
         for option in ("--junit-prefix", "--log-date-format", "--log-disable", "--doctest-glob", "--report-chars"):
             self.check_rejected(f"python3 -I -m pytest {option} {target}")
 
+    def test_pytest_long_options_with_separate_values_preserve_targets(self):
+        for option in (
+            "--log-level INFO", "--log-cli-level INFO", "--log-file-level INFO", "--log-file-mode w",
+            "--log-date-format x", "--log-cli-date-format x", "--log-file-date-format x",
+            "--log-auto-indent on", "--log-disable x", "--durations-min 1", "--verbosity 2",
+            "--show-capture no", "--code-highlight no", "--max-warnings 5", "--report-chars a",
+            "--lfnf all", "--last-failed-no-failures all", "--junit-prefix x", "--junitprefix x",
+            "--pdbcls a:b", "--doctest-report none", "--doctest-glob x", "--assert plain",
+            "--config-file pytest.ini",
+        ):
+            command = f"python3 -I -m pytest {option}"
+            self.check_rejected(command, f"{command} herdr-tracks/tests")
+            self.check_approved(f"{command} herdr-tracks/tests/test_a.py")
+        self.check_rejected("python3 -I -m pytest --cov=herdr-tracks/tests/test_a.py")
+
     def test_pytest_arguments_file_is_rejected(self):
         self.check_rejected("python3 -I -m pytest @herdr-tracks/tests/args.py")
 
