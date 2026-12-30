@@ -129,6 +129,14 @@ class AgyRelativeRmTest(unittest.TestCase):
                 self.assertIn(str(self.repo), reason)
                 self.assertIn("git rm", reason)
 
+    def test_rm_uses_new_directory_when_cd_failure_exits(self):
+        with self.subTest(target="inside"):
+            reason = self.assertDenied(self.invoke("cd sub || exit; rm file", cwd=str(self.root)))
+            self.assertIn(str(self.repo), reason)
+            self.assertIn("git rm", reason)
+        with self.subTest(target="outside"):
+            self.assertEqual(self.invoke("cd .. || exit; rm file", cwd=str(self.repo)), "")
+
     def test_agent_flag_keeps_worktree_decision(self):
         entry = Path(__file__).resolve().parents[1] / "hooks" / "gh_explicit_account.py"
 
