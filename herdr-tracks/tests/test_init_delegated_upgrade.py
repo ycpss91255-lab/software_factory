@@ -164,3 +164,30 @@ class DelegatedUpgrade(WsCase):
         output = self.cli("--delegated-upgrade", success=False)
         self.assertRegex(output, r"(?i)init|初始化")
         self.assertEqual(snapshot(self.ws), before)
+
+    def test_failed_upgrade_restores_all_installed_files(self):
+        self.grant()
+        template = self.source / "skills/tdd-workflow-init/templates/ws/AGENTS.md"
+        template.write_text(template.read_text() + "\nUpdated guide\n")
+        added = self.app / "use/upgrade_fixture"
+        added.mkdir()
+        module = added / "example.py"
+        obstruction = self.root / ".herdr-tracks/app/use/upgrade_fixture"
+        for phase in ("install", "check"):
+            with self.subTest(phase=phase):
+                if phase == "install":
+                    obstruction.write_text("existing file")
+                    module.write_text("value = 1\n")
+                    self.release("1.2.0")
+                else:
+                    obstruction.unlink()
+                    module.write_text("value =\n")
+                    self.release("1.3.0")
+                before = snapshot(self.ws)
+                output = self.cli("--delegated-upgrade", success=False)
+                self.assertRegex(output, r"(?i)restored|rolled back|已還原|已復原")
+                after = snapshot(self.ws)
+                for path, digest in before.items():
+                    self.assertEqual(after.get(path), digest, path)
+                self.assertFalse(obstruction.is_dir())
+                self.assertFalse((self.root / "AGENTS.md").read_text().endswith("Updated guide\n"))
