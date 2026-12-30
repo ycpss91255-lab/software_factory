@@ -155,7 +155,7 @@ class HandleTest(unittest.TestCase):
    2. No
 
  tab to amend · ctrl+x r to report unwanted prompt · esc to cancel
-{rule} i7-test-writer ─
+{"─" * (width - 17)} i7-test-writer ─
 """
 
     def test_hook_allowed_once(self):
@@ -169,9 +169,9 @@ class HandleTest(unittest.TestCase):
                 self.assertEqual(result["target"], command)
 
     def test_hook_rejected_with_reason(self):
-        folder = "/w/demo_ws/.box/tmp/i1000-tw2"
-        home = "/w/demo_ws/.box/tmp/i926-r2-home-codex"
-        trust = "/w/demo_ws/.box/tmp/i926-r2-trust-codex"
+        folder = "/w/demo_ws/src/vendor"
+        home = "/w/demo_ws/src/i926-home"
+        trust = "/w/demo_ws/src/third_party/i926-r2-trust-codex-home"
         for width, command, root, tree in (
             (60, f"rm -rf {folder}", folder, f"{folder}/probe"),
             (80, f"rm -rf {home}\n │  {trust}", home, f"{home}/.codex/.tmp/plugins"),
