@@ -144,3 +144,16 @@ class IdleTeam(Base):
         self.ens("tester", instance=3)
         self.assertNotIn(old, self.fh.rects(self.tid())[0])
         self.assertNotIn("tester#2", self.table()["slots"])
+
+    def test_sweep_restored_finished_role_preserves_waiting_builder(self):
+        self.start_team()
+        table = self.table()
+        table["finished"] = ["tester"]
+        tl.save_table(self.box, 7, table)
+        self.cli("sweep", "--close", "--box", self.box)
+        self.preserved()
+        slots = self.table()["slots"]
+        self.assertNotIn("tester", slots)
+        self.assertNotIn(self.slots["tester"], self.fh.rects(self.tid())[0])
+        self.assertEqual(slots["builder"], self.slots["builder"])
+        self.assertIn(self.slots["builder"], [a["pane_id"] for a in self.fh.agents])
