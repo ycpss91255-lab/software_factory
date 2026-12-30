@@ -229,9 +229,10 @@ class HandleTest(unittest.TestCase):
 
     def test_hook_rejects_forbidden_target_on_continuation(self):
         first = "/w/demo_ws/.box/tmp/i926-r2-home-codex"
-        second = "/w/demo_ws/src/vendor"
+        second = "/w/demo_ws/src/third_party/i926-vendor"
         reason = f"rm 目標 {second} 涉及 Git 工作樹 {second}"
-        screen = self.hook_screen(f"│ rm -rf {first}\n │  {second}", reason, border="─")
+        wrapped = reason.replace("工作樹 ", "工作樹\n │ ")
+        screen = self.hook_screen(f"│ rm -rf {first}\n │  {second}", wrapped, border="─")
         result, h = self.run_handle(screen, kind="claude", role="test_writer")
         self.assertEqual(result["action"], "rejected")
         self.assertEqual(h.keys(), [("p9", "esc")])
