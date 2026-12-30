@@ -248,6 +248,17 @@ class DispatchFailureTest(Env):
             self.failing()()
         return launcher
 
+    def test_failure_preserves_existing_team_tab(self):
+        h = FakeHerdr(agents=[{"name": "i7-codex-builder", "tab_id": "t7", "pane_id": "p1"},
+                              {"name": "i7-claude-reviewer-spec", "tab_id": "t7", "pane_id": "p2"}],
+                      tabs=[{"tab_id": "t7", "label": "i7"}])
+        rc, out = cli(self.argv(), launcher=self.failing("cannot restore lead"), run=h, now=1)
+        self.assertEqual(rc, 5)
+        result = json.loads(out.splitlines()[0])
+        self.assertEqual(result["blocked"], 7)
+        self.assertIn("cannot restore lead", result["error"])
+        self.assertEqual(result["closed"], [])
+
     def test_failure_closes_own_tab_and_panes_only(self):
         h = FakeHerdr(
             agents=[{"name": "i8-claude-lead", "tab_id": "t8", "pane_id": "p8"}],
