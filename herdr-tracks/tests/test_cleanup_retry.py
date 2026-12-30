@@ -63,7 +63,7 @@ esac""",
         self.git("worktree", "add", "-b", OLD, self.old)
         self.git("-C", self.old, "commit", "--allow-empty", "-m", "old")
         self.env["TIP"] = self.git("rev-parse", OLD)
-        self.git("-C", "../remote.git", "fetch", str(self.src), f"{OLD}:refs/heads/{OLD}")
+        self.git("-C", self.old, "push", "origin", OLD)
         self.git("worktree", "add", "-b", NEW, self.new)
 
     def test_merged_retry_finishes_once_and_leaves_other_issue(self):
