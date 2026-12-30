@@ -422,11 +422,12 @@ def _base_sync(repo, sha, parents):
     return not git_in(repo, "show", "--remerge-diff", "--format=", "--raw", "--no-ext-diff", sha)
 
 
-def replay_pairs(repo, base, target):
-    history = git_in(repo, "rev-list", "--reverse", "--parents", f"{base}..{target}")
+def replay_pairs(repo, base, target, *, report_replaced=False):
+    history = git_in(repo, "rev-list", "--reverse", "--topo-order", "--parents", f"{base}..{target}")
     parents = {sha: rest for sha, *rest in (line.split() for line in history.splitlines())}
     commits = list(parents)
-    pairs = []
+    latest = {}
+    replaced = []
     cfg = configured_paths()
     premise_only = True
     premises = set()
@@ -447,8 +448,13 @@ def replay_pairs(repo, base, target):
                 red = git_in(repo, "rev-parse", "--verify", f"{ref}^{{commit}}")
             except ValueError:
                 red = ref
-            pairs.append((red, green, red in commits[:index]))
-    return pairs, premises, bool(premises) and premise_only
+            if red in latest and latest[red][1] != green:
+                replaced.append((red, latest[red][1]))
+            latest[red] = (red, green, red in commits[:index])
+    if report_replaced:
+        for red, old in replaced:
+            print(f"紅 {red[:12]} 綠 {old[:12]}：已由後面的提交補齊（綠 {latest[red][1][:12]}）")
+    return list(latest.values()), premises, bool(premises) and premise_only
 
 
 def apply_replay_diff(clone, tmp, patch, tests):
@@ -568,7 +574,7 @@ def replay(args):
         raise ValueError(f"分支 {args.branch} 在 {target}，已不是審查對象 {args.head}")
     base = git_in(repo, "rev-parse", "--verify", f"{args.base}^{{commit}}")
     print(f"目標提交：{target}")
-    pairs, premises, premise_only = replay_pairs(repo, base, target)
+    pairs, premises, premise_only = replay_pairs(repo, base, target, report_replaced=True)
     if premise_only:
         print("只有測試調整，無須重播紅綠快照")
         return 0
