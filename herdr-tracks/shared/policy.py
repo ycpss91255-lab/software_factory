@@ -1026,7 +1026,28 @@ def _compound_deny(pol, role, segs):
 _SCRIPT_EXPANSION = re.compile(r"[$?*\[{~`]")
 
 
+def _join_shell_lines(seg):
+    if "\\\n" not in seg:
+        return seg
+    result = []
+    quote = None
+    chars = iter(seg)
+    for char in chars:
+        if char == "\\" and quote != "'":
+            following = next(chars, "")
+            if following != "\n":
+                result.append(char + following)
+            continue
+        if char == quote:
+            quote = None
+        elif quote is None and char in ("'", '"'):
+            quote = char
+        result.append(char)
+    return "".join(result)
+
+
 def _init_invocations(seg, depth=0):
+    seg = _join_shell_lines(seg)
     lexer = shlex.shlex(seg, posix=True, punctuation_chars="<>&|")
     lexer.whitespace_split = True
     lexer.commenters = ""
@@ -1063,21 +1084,36 @@ def _init_invocations(seg, depth=0):
         yield words
 
 
+def _read_only_init(args):
+    tokens = iter(args)
+    for token in tokens:
+        if token in ("--help", "-h", "--json"):
+            continue
+        option, attached, value = token.partition("=")
+        if option not in ("--ws", "--only", "--home", "--base", "--config"):
+            return False
+        if not attached:
+            value = next(tokens, "")
+        if not value or value.startswith("-") or "\n" in value:
+            return False
+        if option == "--ws" and value.startswith("~/"):
+            value = value[2:]
+        if _SCRIPT_EXPANSION.search(value):
+            return False
+    return True
+
+
 def _upgrade_denial(role, cmd, ctx, words):
-    if (os.path.basename(words[0]) == "init.py" and len(words) >= 3 and words[1] == "--ws"
-            and re.fullmatch(r"~/[\w./-]+", words[2]) and words[3:] in ([], ["--json"])
-            and not _SCRIPT_EXPANSION.search(words[0])):
-        return None
-    if any(_SCRIPT_EXPANSION.search(word) for word in words):
-        return "init 的入口與參數必須使用固定文字，不得使用 shell 展開"
+    if _SCRIPT_EXPANSION.search(words[0]):
+        return "Python 腳本路徑不得使用 shell 展開"
     if os.path.basename(words[0]) != "init.py":
+        if any(_SCRIPT_EXPANSION.search(word) for word in words[1:]):
+            return "init 參數不得使用 shell 展開"
         return None
-    flags = [word.partition("=")[0] for word in words[1:] if word.startswith("--") and word != "--"]
-    if any(option.startswith(flag) for flag in flags
-           for option in ("--grant-upgrade", "--revoke-upgrade", "--restore-upgrade")):
-        return "建立、撤回委託與還原升級只限使用者在終端機執行"
-    if not any("--delegated-upgrade".startswith(flag) for flag in flags):
+    if _read_only_init(words[1:]):
         return None
+    if "--delegated-upgrade" not in words:
+        return "agent 只可使用已知唯讀參數。請使用者在終端機執行互動模式 python3 -I <clone>/herdr-tracks/init/init.py --ws <ws>"
     ws = ctx.get("ws")
     clone = ctx.get("skill")
     if not clone:
