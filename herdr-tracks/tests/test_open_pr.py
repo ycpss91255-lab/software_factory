@@ -171,6 +171,12 @@ class LocalPrecheckTest(Base):
         reason = self.rejected(self.description.replace("## Test seams", f"| 其他 | {orphan} | | |\n\n## Test seams"))
         self.assertIn(orphan[:7], reason)
 
+    def test_lists_missing_section_together_with_foreign_sha(self):
+        body = self.description.replace("## 檢查結果\n全部測試通過。\n", "")
+        reason = self.rejected(body + f"\n參照 {self.base}\n")
+        self.assertIn("檢查結果", reason)
+        self.assertIn(self.base, reason)
+
     def created(self, description):
         gh = FakeGh()
         rc, result, _ = self.run_main(self.argv(body_file=self.write("check.md", description)), gh)
