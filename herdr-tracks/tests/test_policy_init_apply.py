@@ -234,6 +234,12 @@ class UpgradePolicyTest(unittest.TestCase):
             self.assert_decision("lead", command, "deny")
             self.assert_decision("lead", self.sh_quoted_parameter_command(command), "deny")
 
+    def test_sh_quoted_parameter_variants_preserve_remote_denial(self):
+        command = "git remote show demo"
+        for role in policy.ROLES:
+            for cmd in (self.sh_quoted_parameter_command(command), *self.sh_quoted_parameter_variants(command)):
+                self.assert_decision(role, cmd, "deny")
+
     def test_expansions_preserve_remote_add_denial(self):
         command = "git remote add demo ./demo"
         self.assert_decision("lead", command, "deny")
