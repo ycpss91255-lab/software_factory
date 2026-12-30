@@ -245,13 +245,24 @@ def checked_line(result, limit=5):
     return f"已查：{kws}，命中 {len(hits)} 處：{where}"
 
 
+def _matches_comment(d, body):
+    who = _TITLE_WHO.get(d["by"], d["by"])
+    return (body.rstrip().endswith("\n" + marker(d["id"]))
+            and re.search(rf"(?m)^{who} 決定（\d{{4}}-\d{{2}}-\d{{2}}）$", body)
+            and re.search(r"(?m)^決定：[ \t]*\S", body)
+            and re.search(r"(?m)^依據：[ \t]*\S", body))
+
+
 def audit(blocks, comments):
-    text = "\n".join(comments)
+    string_count = 0
     missing, unauthorized, invalid = [], [], []
     for b in blocks:
         if b.get("status") == "blocked" and not b.get("decisions") and not b.get("blockers"):
             invalid.append("blocked 的交接區塊必須列出 blockers 或 decisions")
         for d in b.get("decisions", []):
+            if isinstance(d, str):
+                string_count += 1
+                continue
             errs = check_decision(d)
             if errs:
                 if isinstance(d, dict) and d.get("id") and any("無權" in e for e in errs):
@@ -259,9 +270,10 @@ def audit(blocks, comments):
                 else:
                     invalid.append("；".join(errs))
                 continue
-            if marker(d["id"]) not in text:
+            if not any(_matches_comment(d, body) for body in comments):
                 missing.append(d["id"])
     return {"missing": missing, "unauthorized": unauthorized, "invalid": invalid,
+            "string_count": string_count,
             "complete": not (missing or unauthorized or invalid)}
 
 
