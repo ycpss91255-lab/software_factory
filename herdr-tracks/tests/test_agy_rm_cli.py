@@ -159,6 +159,10 @@ class AgyRelativeRmTest(unittest.TestCase):
                 output = self.invoke(command, cwd=str(self.repo))
                 self.assertEqual(self.assertDenied(output), self.unsupported_reason)
 
+    def test_eval_cd_before_rm_requires_rewrite(self):
+        output = self.invoke('eval "cd sub" && rm file', cwd=str(self.root))
+        self.assertEqual(self.assertDenied(output), self.unsupported_reason)
+
     def test_unsupported_rm_requires_rewrite(self):
         for command in (
             "test -f file || { echo missing; exit 1; }; rm file",
