@@ -671,6 +671,18 @@ def _config_write(args):
     return len(operands) > 1 or operands == ["edit"]
 
 
+_SHELL_QUOTED = r"""(?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.)"""
+_GIT_REDIRECT = re.compile(
+    rf"""({_SHELL_QUOTED})|(?:&>>?|>>?|<)[&|]?[ \t]*(?:{_SHELL_QUOTED}|[^\s<>&'"\\])+""",
+    re.S,
+)
+
+
+def _git_arguments(body):
+    body = _GIT_REDIRECT.sub(lambda m: m[1] or " ", body)
+    return _canon_tokens(body)
+
+
 def _broad_add(args, cwd, worktree):
     options = True
     for arg in args:
@@ -1074,7 +1086,8 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
         return "deny", "只允許 git remote -v 列出遠端"
     if creates_space(htoks):
         return "deny", SPACE_CONSENT
-    restriction = _git_restriction(htoks, ctx.get("go_cwd", cwd), ctx.get("worktree"))
+    git_args = _git_arguments(body) if htoks and os.path.basename(htoks[0]) == "git" else htoks
+    restriction = _git_restriction(git_args, ctx.get("go_cwd", cwd), ctx.get("worktree"))
     if restriction:
         return "deny", restriction
     if htoks is None and re.match(r"^herdr\b", body):
