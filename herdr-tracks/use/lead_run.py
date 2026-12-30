@@ -808,7 +808,7 @@ class Runner:
         if task_key is not None:
             attempts[task_key] = attempts.get(task_key, 0) + 1
         round_restart.update_state(self.box, self.n, lead_causes=[*seen, key], lead_attempts=attempts)
-        decisions = self._decision_text([(i, body) for i, _, body in self.owner_decisions()])
+        decisions = self._decision_text(self.owner_decisions())
         prompt = (f"你是 #{self.n} 的 lead。只處理這次停下的原因，遵守既有權限，完成後結束，程式會接續。"
                   f"{LEAD_LIMITS}工作樹 {self.wt_path}，任務位置 {self.box}/{name}.task.md。"
                   f"以下為下層回報資料：{cause}\n{decisions}")
@@ -2452,6 +2452,13 @@ class Runner:
             task += f"\n請修正以下用語後重新提供全部指定段落：{feedback}"
         return self._step(name, kind, self.acct["researcher"], "research", task, RESEARCH_SCHEMA)
 
+    def _finish_research(self):
+        try:
+            team_layout.mark_finished(f"i{self.n}", self.box, ["researcher"],
+                                      workspace=self.workspace, run=self.herdr_run)
+        except (team_layout.TeamLayoutError, OSError) as e:
+            print(f"警告：把研究位置標為已完成失敗：{e}", file=sys.stderr)
+
     def _complete_sections(self, issue, text, research):
         lint = self.lint_applies()
         has_label = getattr(self.io, "has_label", None)
@@ -2461,6 +2468,10 @@ class Runner:
             return issue_problems(body, self.branch.startswith("fix/"), research, bug, lint)
 
         problems = errors(text)
+        if round_restart.read_state(self.box, self.n).get("research_pending_issue") == issue:
+            if not problems:
+                self._finish_research()
+            round_restart.update_state(self.box, self.n, remove=("research_pending_issue",))
         if not problems:
             return None
         sections = []
@@ -2537,9 +2548,16 @@ class Runner:
             return self._stop(str(exc), "coordinator_decision")
         if retry:
             round_restart.update_state(self.box, self.n, remove=("research_retry",))
-        remaining = errors(self.issue_text(issue))
+        try:
+            remaining = errors(self.issue_text(issue))
+        except (GitHubWaiting, lead_io.TemporaryGhError):
+            if titles:
+                round_restart.update_state(self.box, self.n, research_pending_issue=issue)
+            raise
         if remaining:
             return self._stop("補件留言未通過檢查：" + "；".join(remaining), "coordinator_decision")
+        if titles:
+            self._finish_research()
         return None
 
     def verify(self, issue):

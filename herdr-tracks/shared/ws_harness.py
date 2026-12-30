@@ -119,12 +119,25 @@ def _sources(src):
     return os.path.abspath(src), skills, os.path.join(skills, "tdd-workflow-init", "templates", "ws", "AGENTS.md")
 
 
+def workspace_claude_settings(ws):
+    settings = claude_settings(ws)
+    path = os.path.join(ws, CLAUDE_SETTINGS)
+    if os.path.isfile(path) and not os.path.islink(path):
+        try:
+            current = json.loads(_read(path))
+        except (OSError, ValueError):
+            return settings
+        if isinstance(current, dict) and "statusLine" in current:
+            settings["statusLine"] = current["statusLine"]
+    return settings
+
+
 def entries(ws, src=None):
     app_src, skills_src, template = _sources(src)
     out = [("AGENTS.md", "file", _read(template)),
            ("CLAUDE.md", "link", "AGENTS.md"),
            (os.path.join(".claude", "skills"), "link", os.path.join("..", ".agents", "skills")),
-           (CLAUDE_SETTINGS, "file", json_text(claude_settings(ws))),
+           (CLAUDE_SETTINGS, "file", json_text(workspace_claude_settings(ws))),
            (CODEX_HOOKS, "file", json_text(codex_hooks(ws))),
            (AGY_HOOKS, "file", json_text(agy_hooks(ws)))]
     for n in SKILLS:
@@ -190,7 +203,16 @@ def _mode(path):
 
 def _record(ws, rel):
     p = os.path.join(ws, rel)
-    return {"sha256": digest(_read(p)), "mode": _mode(p)}
+    text = _read(p)
+    if rel == CLAUDE_SETTINGS:
+        try:
+            settings = json.loads(text)
+        except ValueError:
+            settings = None
+        if isinstance(settings, dict) and "statusLine" in settings and json_text(settings) == text:
+            del settings["statusLine"]
+            text = json_text(settings)
+    return {"sha256": digest(text), "mode": _mode(p)}
 
 
 def _untouched(ws, rel, rec):
