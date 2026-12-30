@@ -503,6 +503,34 @@ class LeadMergeProofTest(unittest.TestCase):
         self.h.git("checkout", "feature")
         self.check_reported_then_pushed(lambda: setattr(self, "remote", self.merged))
 
+    def test_resume_after_restored_red_was_pushed_goes_to_the_writer(self):
+        self.interrupt_push(restore=True)
+        push = self.dispatch
+
+        def implement(argv):
+            self.assertIn("builder", val(argv, "--name"))
+            self.h.put("a = 8\n", "src/a.py")
+            self.h.commit("bld-acct", "fix(x): 補回行為（#7）", f"Red: {self.pending}")
+            push(argv)
+            raise lead_run.Waiting("推送後中斷")
+
+        self.dispatch = implement
+        try:
+            result = self.push_runner().verify(7)
+        except lead_run.Waiting:
+            result = None
+        self.assertEqual(self.h.git("rev-parse", f"{self.remote}^"), self.pending, result)
+
+        def receive(argv):
+            self.drive(argv)
+            raise lead_run.Waiting("收到下一個任務")
+
+        self.dispatch = receive
+        with self.assertRaises(lead_run.Waiting):
+            self.push_runner().verify(7)
+        self.assertEqual(names(self.drive).count("i7-codex-builder"), 1)
+        self.assertEqual(names(self.drive)[2:], self.writers()[1:])
+
     def test_confirmation_is_pushed_to_the_pr_before_review(self):
         self.check_push()
 
