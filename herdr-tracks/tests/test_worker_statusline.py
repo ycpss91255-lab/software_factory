@@ -50,6 +50,25 @@ class WorkerStatusLineTest(unittest.TestCase):
         settings, _ = self.launch(raw)
         self.assertEqual(settings.get("statusLine"), dict(line, refreshInterval=86400))
 
+    def test_worker_adds_only_status_line_beside_guard_hooks(self):
+        self.personal.write_text(json.dumps({
+            "model": "personal-model",
+            "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "personal-stop"}]}]},
+            "statusLine": {"type": "command", "command": "status", "refreshInterval": 5},
+        }))
+        args = herdr_drive.start_args("claude", "sf-i1036-builder", worker=True, ws=str(self.ws),
+                                      edit_guard="guard-edit", shell_guard="guard-shell")
+        self.assertEqual(json.loads(args[args.index("--settings") + 1]), {
+            "promptSuggestionEnabled": False,
+            "hooks": {"PreToolUse": [
+                {"matcher": "Bash", "hooks": [{"type": "command", "command": "check-shell"}]},
+                {"matcher": "Write|Edit|MultiEdit|NotebookEdit",
+                 "hooks": [{"type": "command", "command": "guard-edit"}]},
+                {"matcher": "Bash", "hooks": [{"type": "command", "command": "guard-shell"}]},
+            ]},
+            "statusLine": {"type": "command", "command": "status", "refreshInterval": 86400},
+        })
+
     def test_worker_omits_override_and_warns_on_read_or_json_error(self):
         for raw in (b'{}', b'{"statusLine":{"type":"command","command":"status"}}',
                     b'{"statusLine":', None):
