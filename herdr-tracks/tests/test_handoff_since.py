@@ -143,3 +143,23 @@ class HandoffSince(unittest.TestCase):
                 self.assertEqual(result["status"], "fail")
                 self.assertIn(error, result["detail"])
                 self.assertNotIn("decisions[0]", result["detail"])
+
+    def test_damaged_cutoff_or_review_time_only_blocks_missing_evidence(self):
+        reason = "缺|沒有|找不到|未設定|不存在|無法|未記錄|格式|解析|無效|錯誤|損毀|損壞|missing|invalid|malformed"
+        no_since = {k: v for k, v in SETTING.items() if k != "since"}
+        for setting, source, when in (
+            ([], "comments", OLD),
+            (no_since, "comments", OLD),
+            (dict(SETTING, since=None), "comments", OLD),
+            (dict(SETTING, since=20200102), "comments", OLD),
+            (SETTING, "reviews", None),
+            (SETTING, "reviews", "broken"),
+        ):
+            with self.subTest(setting=setting, source=source, when=when):
+                self.path.write_text(json.dumps(setting))
+                clean = self.gate(when, source, decisions=[])
+                self.assertEqual(clean["status"], "pass", clean["detail"])
+                result = self.gate(when, source)
+                self.assertEqual(result["status"], "fail")
+                self.assertIn("decisions[0]", result["detail"])
+                self.assertRegex(result["detail"].replace("缺少可定位的根據", ""), reason)
