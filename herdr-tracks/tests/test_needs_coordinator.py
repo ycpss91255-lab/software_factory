@@ -131,9 +131,9 @@ class RunnerStopPointTest(unittest.TestCase):
 
     def test_restart_failure_is_needs_coordinator(self):
         s = Setup()
+        s.fh.fail.add("pane close")
         s.r.verify(7)
         s.r.fix(7, "x")
-        s.fh.fail.add("pane close")
         res = s.r.verify(7)
         self.assertIn("舊 agent 關不掉", res["blocker"])
         self.assertEqual(escalated_label(res, s.r.fix_rounds()), COORD)

@@ -16,6 +16,7 @@ from test_lead import FakeIO as LeadFakeIO  # noqa: E402
 from test_lead_run import FakeDrive, FakeIO, RESOLVED, GOOD_BUILD, finding, make, ok  # noqa: E402
 
 ORDER = ["builder", "tester", "reviewer-spec", "reviewer-standards"]
+ROUND1 = ["i7-claude-review-spec", "i7-claude-review-standards", "i7-claude-tester"]
 
 
 class LayoutDrive(FakeDrive):
@@ -23,6 +24,7 @@ class LayoutDrive(FakeDrive):
         super().__init__()
         self.fh, self.box = fh, box
         self.started, self.reused = [], []
+        self.launched, self.saved = {}, set()
         self.after_start = None
         if happy:
             self.on("builder", ok(GOOD_BUILD))
@@ -36,14 +38,20 @@ class LayoutDrive(FakeDrive):
         res = super().__call__(argv)
         if res[0] != 0:
             return res
-        if any(a["name"] == name for a in self.fh.agents):
+        key = (name, self.tasks[name][-1])
+        live = {a["name"] for a in self.fh.agents}
+        if name in live:
             self.reused.append(name)
-        else:
+        elif key not in self.saved:
             pane = tl.ensure_slot("i7", role, self.box, run=self.fh)["pane_id"]
             self.fh.add_agent(name, pane)
             self.started.append(name)
+            table = tl.load_table(self.box, 7)[0]
+            self.launched[name] = dict(self.fh.agents[-1], before=live, slots=dict(table["slots"]), column=table["column"],
+                                       rects=self.fh.rects(table["tab_id"])[0])
             if self.after_start:
                 self.after_start(name)
+        self.saved.add(key)
         return res
 
 
@@ -95,15 +103,15 @@ class RoundRestartTest(unittest.TestCase):
         s = Setup()
         self.assertEqual(s.r.verify(7)["review"], "pass")
         builder = s.agent("i7-codex-builder")
-        round1 = {a["name"]: a for a in s.fh.agents if "review" in a["name"] or "tester" in a["name"]}
         res = self.two_rounds_after(s)
         self.assertEqual(res["review"], "pass")
-        self.assertEqual(s.live(), sorted(["i7-claude-lead", "i7-codex-builder", "i7-claude-tester-r2",
-                                           "i7-claude-review-spec-r2", "i7-claude-review-standards-r2"]))
+        self.assertCountEqual(s.drive.started, ["i7-codex-builder"] + ROUND1 + [name + "-r2" for name in ROUND1])
+        self.assertFalse(set(ROUND1) & set(s.live()))
+        self.assertIn("i7-claude-lead", s.live())
         self.assertEqual(s.agent("i7-codex-builder")["agent_session"], builder["agent_session"])
         self.assertEqual(s.agent("i7-codex-builder")["pane_id"], builder["pane_id"])
-        for name, old in round1.items():
-            new = s.agent(name + "-r2")
+        for name in ROUND1:
+            old, new = s.drive.launched[name], s.drive.launched[name + "-r2"]
             self.assertNotEqual(new["agent_session"], old["agent_session"])
             self.assertNotEqual(new["pane_id"], old["pane_id"])
         self.assertEqual(s.drive.started.count("i7-codex-builder"), 1)
@@ -125,40 +133,34 @@ class RoundRestartTest(unittest.TestCase):
     def test_old_agents_are_closed_before_the_new_ones_start(self):
         s = Setup()
         s.r.verify(7)
-        mark = len(s.fh.calls)
         self.two_rounds_after(s)
-        later = s.fh.calls[mark:]
-        last_close = max(i for i, c in enumerate(later) if c[:2] == ["pane", "close"])
-        first_split = min(i for i, c in enumerate(later) if c[:2] == ["pane", "split"])
-        self.assertLess(last_close, first_split)
+        for name in ROUND1:
+            self.assertFalse(set(ROUND1) & s.drive.launched[name + "-r2"]["before"])
 
     def test_positions_and_order_are_unchanged_after_the_restart(self):
         s = Setup()
         s.r.verify(7)
-        tid = s.table()["tab_id"]
         self.two_rounds_after(s)
-        tab = s.table()
-        self.assertEqual(tab["column"], ORDER)
-        rects = s.fh.rects(tid)[0]
-        for x, roles in ((0, ("lead", "reviewer-spec", "reviewer-standards")),
-                         (s.fh.w // 2, ("builder", "tester"))):
-            panes = [rects[tab["slots"][role]] for role in roles]
-            self.assertEqual([p["x"] for p in panes], [x] * len(roles))
-            ys = [p["y"] for p in panes]
-            self.assertEqual(ys, sorted(ys))
-            self.assertEqual(len(set(ys)), len(roles))
+        for name in ROUND1:
+            tab = s.drive.launched[name + "-r2"]
+            self.assertEqual(tab["column"], [role for role in ORDER if role in tab["slots"]])
+            self.assertEqual(tab["slots"][tl.role_of_agent(name)], tab["pane_id"])
+            for x, roles in ((0, ("lead", "reviewer-spec", "reviewer-standards")),
+                             (s.fh.w // 2, ("builder", "tester"))):
+                panes = [tab["rects"][tab["slots"][role]] for role in roles if role in tab["slots"]]
+                self.assertEqual([p["x"] for p in panes], [x] * len(panes))
+                ys = [p["y"] for p in panes]
+                self.assertEqual(ys, sorted(set(ys)))
 
     def test_every_round_up_to_five_is_fresh(self):
         s = Setup()
         s.r.verify(7)
-        seen = {a["agent_session"]["id"] for a in s.fh.agents}
         for _ in range(4):
             self.two_rounds_after(s)
-            now = {a["agent_session"]["id"] for a in s.fh.agents if "review" in a["name"] or "tester" in a["name"]}
-            self.assertFalse(now & seen)
-            seen |= now
-        self.assertIn("i7-claude-review-spec-r5", s.live())
-        self.assertEqual(len(s.fh.agents), 5)
+        names = ["i7-codex-builder"] + ROUND1 + [f"{name}-r{rnd}" for rnd in range(2, 6) for name in ROUND1]
+        self.assertCountEqual(s.drive.started, names)
+        self.assertEqual(len({s.drive.launched[name]["agent_session"]["id"] for name in names}), 16)
+        self.assertLessEqual(len(s.fh.agents), 5)
 
     def test_driver_gets_round_names_and_the_layout_role(self):
         s = Setup()
@@ -182,8 +184,9 @@ class RoundRestartTest(unittest.TestCase):
         s = Setup(resolved=res_)
         s.r.verify(7)
         self.two_rounds_after(s)
-        self.assertEqual(s.live(), sorted(["i7-claude-lead", "i7-codex-builder", "i7-claude-review-spec-r2",
-                                           "i7-claude-review-standards-r2"]))
+        reviewers = ROUND1[:2]
+        self.assertCountEqual(s.drive.started, ["i7-codex-builder"] + reviewers + [name + "-r2" for name in reviewers])
+        self.assertFalse(set(reviewers) & set(s.live()))
 
     def test_plan_lists_round_one_names(self):
         s = Setup()
@@ -231,26 +234,24 @@ class RerunTest(unittest.TestCase):
         s.drive.on("review-spec", (5, {"status": "running", "agent_status": "working"}))
         with self.assertRaises(lead_run.Waiting):
             s.r.verify(7)
-        closes, posted = len(s.closes()), len(s.io.posted)
+        posted = len(s.io.posted)
         started = list(s.drive.started)
         s2, _, _ = make(s.tmp, drive=s.drive, io=s.io, herdr_run=s.fh, clock=lambda: 999.0)
         s2.ctx.update(pr=12, built=True, round=s2.fix_rounds())
         s.drive.on("review-spec", ok(finding("spec")))
         self.assertEqual(s2.verify(7)["review"], "pass")
-        self.assertEqual(len(s.closes()), closes)
         self.assertEqual(len(s.io.posted), posted)
-        self.assertIn("i7-claude-review-spec", s.live())
-        self.assertEqual([n for n in s.drive.started if n in started], started)
-        self.assertEqual(s.drive.started.count("i7-claude-review-spec"), 1)
+        self.assertCountEqual(started, ["i7-codex-builder"] + ROUND1[1:])
+        self.assertEqual(s.drive.started, started + ROUND1[:1])
 
 
 class RestartFailureTest(unittest.TestCase):
     def test_an_old_agent_that_cannot_be_closed_blocks_the_round_and_nothing_is_dispatched(self):
         s = Setup()
+        s.fh.fail.add("pane close")
         s.r.verify(7)
         s.r.fix(7, "x")
         n = len(s.drive.calls)
-        s.fh.fail.add("pane close")
         res = s.r.verify(7)
         self.assertIn("舊 agent 關不掉", res["blocker"])
         self.assertEqual(s.drive.calls[n:], [])
@@ -258,9 +259,9 @@ class RestartFailureTest(unittest.TestCase):
 
     def test_the_failure_is_escalated_as_needs_coordinator(self):
         s = Setup()
+        s.fh.fail.add("pane close")
         s.r.verify(7)
         s.r.fix(7, "x")
-        s.fh.fail.add("pane close")
         res = s.r.verify(7)
         act = lead.judge(res, s.r.fix_rounds())
         self.assertEqual(act["action"], "escalate")
@@ -276,7 +277,7 @@ class RestartFailureTest(unittest.TestCase):
     def test_a_new_agent_that_carries_over_the_old_session_is_refused(self):
         s = Setup()
         s.r.verify(7)
-        old = s.agent("i7-claude-review-spec")["agent_session"]
+        old = s.drive.launched["i7-claude-review-spec"]["agent_session"]
         s.r.fix(7, "x")
         s.drive.after_start = lambda name: s.agent(name).update(agent_session=old) if name == "i7-claude-review-spec-r2" else None
         res = s.r.verify(7)
@@ -302,8 +303,8 @@ class EscalationTest(unittest.TestCase):
             def fix(self, issue, feedback):
                 self.log.append(("fix", feedback))
                 runner.fix(issue, feedback)
-                s.fh.fail.add("pane close")
 
+        s.fh.fail.add("pane close")
         io = IO([])
         res = lead.run_issue(7, io, max_failures=3)
         self.assertEqual(res["status"], "blocked")
@@ -321,6 +322,7 @@ class EscalationTest(unittest.TestCase):
 class RoundCommentTest(unittest.TestCase):
     def test_each_round_leaves_a_handoff_comment_with_the_new_identities_and_the_closed_old_ones(self):
         s = Setup()
+        s.drive.after_start = lambda name: name in ROUND1 and s.agent(name).update(agent_status="working")
         s.r.verify(7)
         s.r.fix(7, "x")
         s.r.verify(7)

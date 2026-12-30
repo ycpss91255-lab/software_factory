@@ -187,7 +187,7 @@ class FinalBypassTest(unittest.TestCase):
 
         def reuse_spec_session(name):
             if name.startswith("i7-claude-review-final"):
-                spec = next(a for a in s.fh.agents if a["name"] == "i7-codex-review-spec")
+                spec = s.drive.launched["i7-codex-review-spec"]
                 s.fh.agents[-1]["agent_session"] = dict(spec["agent_session"])
         s.drive.after_start = reuse_spec_session
         res = s.r.verify(7)
