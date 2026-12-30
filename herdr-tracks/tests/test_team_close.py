@@ -111,6 +111,20 @@ class CloseDecisionAuditTest(HookCase):
                 self.assertNotIn("cleanup", io.log)
                 self.assertRegex(json.dumps([result, io.comments], ensure_ascii=False), "missing-74")
 
+    def test_bypass_unreadable_comments_do_not_count_as_audited(self):
+        class Unreadable(DecisionAuditIO):
+            def issue_comments(self, issue, fresh=False):
+                raise lead_io.GhError("留言讀取被拒")
+
+        io = Unreadable()
+        try:
+            status = lead.close_team(7, io, "merged", 12, "abc1234", False)["status"]
+        except lead_io.GhError:
+            status = "raised"
+        self.assertNotEqual(status, "done")
+        self.assertNotIn("close_agents", io.log)
+        self.assertNotIn("cleanup", io.log)
+
     def test_matching_decision_allows_normal_close(self):
         io = DecisionAuditIO(handoff.render("交接", block(dec())), comment_for(dec()))
         result = lead.close_team(7, io, "merged", 12, "abc1234", False)
