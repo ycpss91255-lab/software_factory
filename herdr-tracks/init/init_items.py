@@ -304,7 +304,59 @@ def space_items():
             for item in (q, code)]
 
 
-PROVIDERS = [core_items, lint_since_items, target_items, space_items, init_harness.harness_items, init_sandbox.sandbox_items, init_sandbox_image.sandbox_image_items,
+def _claude_settings(path):
+    try:
+        with open(path, encoding="utf-8") as stream:
+            data = json.load(stream)
+    except FileNotFoundError:
+        return {}
+    except ValueError as error:
+        raise init.InitError(f"{path}: JSON {error}") from error
+    if not isinstance(data, dict) or not isinstance(data.get("statusLine", {}), dict):
+        raise init.InitError(tr("items.status_invalid", path=path))
+    return data
+
+
+def _status_plan(ctx):
+    path = os.path.join(ctx.ws, ws_harness.CLAUDE_SETTINGS)
+    personal = os.path.join(ctx.home, ws_harness.CLAUDE_SETTINGS)
+    if os.path.realpath(path) == os.path.realpath(personal):
+        raise init.InitError(tr("items.status_same", path=path))
+    line = _claude_settings(personal).get("statusLine", {}).copy()
+    local = _claude_settings(path)
+    override = local.get("statusLine", {})
+    seconds = override.get("refreshInterval") or line.get("refreshInterval")
+    line.update(override)
+    if not seconds or seconds == 86400 or not line.get("command"):
+        return init.Status("done"), None
+    line["refreshInterval"] = 86400
+    local["statusLine"] = line
+    detail = tr("items.status_plan", seconds=seconds, path=path)
+    return init.Status("missing", detail, paths=(path,)), local
+
+
+def status_items():
+    question = tr("items.status_question")
+    refusal = guided.Question("status-line", "status_line", question, question, str)
+
+    def check(ctx):
+        state, value = guided._load(ctx.ws, refusal)
+        if state == "bad":
+            return init.Status("conflict", value)
+        if value == "declined":
+            return init.Status("done")
+        return _status_plan(ctx)[0]
+
+    def apply(ctx):
+        status, settings = _status_plan(ctx)
+        if settings is not None:
+            ctx.write_text(status.paths[0], ws_harness.json_text(settings), overwrite=True)
+
+    return [init.Item("status-line", init_contract.REQUIRED_ITEMS["status-line"], check, question, apply,
+                      refusal=(refusal, "declined"))]
+
+
+PROVIDERS = [core_items, lint_since_items, target_items, space_items, init_harness.harness_items, status_items, init_sandbox.sandbox_items, init_sandbox_image.sandbox_image_items,
              init_agents_md.agents_md_items, init_roles.role_items, commit_lint_since_items]
 
 
