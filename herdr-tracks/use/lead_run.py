@@ -568,7 +568,9 @@ def _pull_rows(io, repo, pr, head, key, fields):
 
 def fetch_snapshot(io, repo, pr, worktree=None):
     view = ("pr", "view", str(pr), "-R", repo, "--json")
-    info = json.loads(io.gh(*view, "title,body,headRefOid"))
+    info = json.loads(io.gh(*view, "title,body,headRefOid,baseRefName,headRefName,closingIssuesReferences"))
+    if info.get("closingIssuesReferences") == []:
+        info["defaultBranchRef"] = json.loads(io.gh("repo", "view", repo, "--json", "defaultBranchRef")).get("defaultBranchRef")
     head = info.get("headRefOid")
     if not head:
         raise RuntimeError("缺少 PR headRefOid")
@@ -610,7 +612,8 @@ def fetch_snapshot(io, repo, pr, worktree=None):
                     raise
     if json.loads(io.gh(*view, "headRefOid")).get("headRefOid") != head:
         raise IncompleteSnapshot("commits", head, len(entries), len(entries), "讀取 PR 期間 headRefOid 改變")
-    return {"number": pr, "head_sha": head, "statuses": [],
+    return {"number": pr, "head_sha": head, "statuses": [], "repo": repo,
+            **{k: info[k] for k in ("baseRefName", "headRefName", "closingIssuesReferences", "defaultBranchRef") if k in info},
             "title": info.get("title", ""), "body": info.get("body", ""), "commits": commits, "diff": diff, "sources": sources,
             "files": [{"path": f["path"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0)}
                       for f in info.get("files", [])],
@@ -3036,6 +3039,10 @@ class Runner:
                 raise GitHubWaiting("running", f"等待 PR 快照：{e}") from e
             detail = str(e) if isinstance(e, IncompleteSnapshot) else type(e).__name__
             return f"合併前讀取 PR #{pr} 快照失敗（{detail}），無法重檢交接留言或提交狀態，不合併"
+        if "closingIssuesReferences" in snap:
+            reason = pr_gates.single_issue.validate(snap, self.n, self.repo)
+            if reason:
+                return reason
         g = pr_gates.gate_handoff(snap, cfg)
         if g["status"] == "fail":
             return f"合併前重檢交接留言未通過：{g['name']} {g['detail']}"
