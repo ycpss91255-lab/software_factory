@@ -102,3 +102,23 @@ class BodyDiffPairTest(unittest.TestCase):
                 self.assertEqual(status, 1, output)
                 self.assertEqual(repo.state(), before)
                 self.assertEqual(os.listdir(repo.box), [])
+
+    def test_replay_marks_the_diff_pair_and_judges_original_failures_as_ordinary_reds(self):
+        body = "def add(a, b):\n    return a + b\n"
+        hunk = "@@ -2 +2 @@\n-    return a + b\n+    return a - b\n"
+        double = "\n    def test_double(self):\n        self.assertEqual(broken.double(2), 4)\n"
+        repo = ReplayRepo(self)
+        valid = self.pair(repo, "applied", diff_of("applied", hunk), body=body)
+        ordinary = self.pair(repo, "ordinary", "", body="def add(a, b):\n    return 0\n", fixed=body)
+        broken = self.pair(repo, "broken", diff_of("broken", hunk), body=body, extra_test=double,
+                           fixed=body + "\n\ndef double(a):\n    return a * 2\n")
+        before = repo.state()
+        status, output = repo.replay()
+        self.assertRegex(self.section(output, valid), r"\A\S*：通過", output)
+        self.assertIn("diff", self.section(output, valid).lower())
+        self.assertRegex(self.section(output, ordinary), r"\A\S*：通過", output)
+        self.assertNotIn("diff", self.section(output, ordinary).lower())
+        self.assertRegex(self.section(output, broken), r"\A\S*：不通過", output)
+        self.assertEqual(status, 1, output)
+        self.assertEqual(repo.state(), before)
+        self.assertEqual(os.listdir(repo.box), [])
