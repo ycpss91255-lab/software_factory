@@ -158,7 +158,8 @@ class DecideTest(unittest.TestCase):
 class OwnerProofTest(unittest.TestCase):
     text = "同意第七項改用離線驗證"
 
-    def decide(self, rows, by="owner", target="--issue", title="demo-coordinator", missing=None):
+    def decide(self, rows, by="owner", target="--issue", title="demo-coordinator", missing=None,
+               quote=text, explanation=None):
         forge = FakeIO()
         output = io.StringIO()
         with tempfile.TemporaryDirectory() as home, contextlib.chdir(home):
@@ -177,10 +178,13 @@ class OwnerProofTest(unittest.TestCase):
                 del env["CLAUDE_CODE_SESSION_ID"]
             elif missing == "transcript":
                 (folder / f"{session}.jsonl").unlink()
+            basis = "依 #7"
+            if by == "owner" and quote is not None:
+                basis += f"\n使用者原話：{quote}"
             with patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(output):
                 result = coordinator.main(["decide", "--config", str(config), target, "7",
-                                           "--kind", "approve", "--basis", "依 #7", "--by", by,
-                                           self.text], decide_io=forge)
+                                           "--kind", "approve", "--basis", basis, "--by", by,
+                                           explanation or self.text], decide_io=forge)
         return result, forge.posted, output.getvalue()
 
     def test_owner_requires_matching_user_input(self):
@@ -216,7 +220,7 @@ class OwnerProofTest(unittest.TestCase):
         ):
             with self.subTest(text=text, fields=fields):
                 result, posted, output = self.decide([
-                    {"type": "user", "message": {"role": "user", "content": text}, **fields}])
+                    {"type": "user", "message": {"role": "user", "content": text}, **fields}], quote=text)
                 self.assertNotEqual(result, 0)
                 self.assertEqual(posted, [])
                 self.assertIn("coordinator", output)
