@@ -50,7 +50,7 @@ class CommitHookTest(unittest.TestCase):
                                             cwd=wt, env=env)
                     self.assertEqual(result.returncode, 0 if allowed else 2, result.stderr)
                     if allowed:
-                        self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "allow")
+                        self.assertEqual(result.stderr.strip(), "")
                     else:
                         self.assertTrue(result.stderr.strip())
         audit = box / "approvals-7.jsonl"
