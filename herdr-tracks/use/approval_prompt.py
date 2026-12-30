@@ -197,7 +197,7 @@ def _claude_command(lines):
         rows.pop()
     question = "Do you want to proceed?"
     title = "Bash command"
-    marker = "│ Hook PreToolUse:Bash requires confirmation for this command:"
+    marker = "Hook PreToolUse:Bash requires confirmation for this command:"
     incomplete = {"type": "command", "claude": True, "command": ""}
     q = start = None
     for i in reversed(range(len(rows))):
@@ -217,7 +217,7 @@ def _claude_command(lines):
         if start is None:
             return None
         body = rows[start + 1:]
-        if marker in body or (body and body[-1].startswith("│ ")):
+        if any(row.startswith("│ Hook ") for row in body) or (body and body[-1].startswith("│ ")):
             return incomplete
         if len(body) >= 2 and re.fullmatch("╌+", body[1]) and body[1] not in body[2:-1]:
             return incomplete
@@ -242,16 +242,23 @@ def _claude_command(lines):
     if "" in body:
         return incomplete
     prompt = dict(incomplete)
-    if marker in body:
-        split = body.index(marker)
-        reason = body[split + 1:]
+    split = next((i for i, row in enumerate(body) if row.startswith("│ Hook ")), None)
+    if split is not None:
+        reason = body[split:]
         body = body[:split]
         if reason and reason[-1] == "settings.json to update hooks":
             reason.pop()
         if not reason or not all(row.startswith("│ ") for row in reason):
             return incomplete
-        prompt["hook_reason"] = " ".join(row[1:].strip() for row in reason).removesuffix(" [settings]")
-    if body and re.fullmatch("╌+", body[0]):
+        message = " ".join(row[1:].strip() for row in reason).removesuffix(" [settings]")
+        if not message.startswith(marker + " "):
+            return incomplete
+        prompt["hook_reason"] = message[len(marker):].strip()
+    frame = next((i for i, row in enumerate(body) if re.fullmatch("╌+", row)), None)
+    if frame is not None:
+        if frame and (split is None or not all(row.startswith("│ ") for row in body[:frame])):
+            return incomplete
+        body = body[frame:]
         if len(body) < 3 or body[-1] != body[0]:
             return incomplete
         body = body[1:-1]
