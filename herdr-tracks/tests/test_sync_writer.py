@@ -13,12 +13,16 @@ SYNC = "只併入 origin/main 並同步測試文件。"
 FIRST = "i7-codex-test-writer-r3"
 SECOND = "i7-claude-test-writer-r4"
 BUILDER = "i7-codex-builder"
+INITIAL = "i7-codex-test-writer"
 
 
 class SyncWriterTest(unittest.TestCase):
-    def dispatch(self, *, request=SYNC, available=True, extra="", kind="premise"):
+    def dispatch(self, *, request=SYNC, available=True, extra="", kind="premise", replace=("", ""), earlier=None):
         io = self.io = CapIO()
-        io.comment(7, decisions.coordinator_comment("return", "#976", request, "2026-12-30"))
+        if request:
+            io.comment(7, decisions.coordinator_comment("return", "#976", request, "2026-12-30"))
+        else:
+            io.pr_state = lambda issue: None
         drive = chain_drive([ok(dict(GOOD_BUILD, status="blocked_real", blockers=["stop"]))])
         drive.on("test-writer", ok(dict(WROTE, summary="僅同步測試文件", red_commits=[])))
 
@@ -27,8 +31,11 @@ class SyncWriterTest(unittest.TestCase):
                                   capture_output=True, text=True).stdout.strip()
 
         def dispatch_writer(argv):
-            if val(argv, "--name") == FIRST:
-                path.write_text(updated + extra, encoding="utf-8")
+            if val(argv, "--name") in (FIRST, INITIAL):
+                if earlier:
+                    path.write_text('VERSION = "v2"\n', encoding="utf-8")
+                    git("commit", "-qam", f"test(demo): {earlier} — 前一筆（#7）\n\n原因：同步基底。")
+                path.write_text(updated.replace(*replace) + extra, encoding="utf-8")
                 git("commit", "-qam", f"test(demo): {kind} — 同步測試文件（#7）\n\n原因：同步基底。")
             return drive(argv)
 
@@ -62,6 +69,17 @@ class SyncWriterTest(unittest.TestCase):
         self.assertEqual(self.dispatch(kind="red"), both)
         self.assertEqual(self.dispatch(request="併入 origin/main 並同步測試文件，另請新增邊界案例。"), both)
         self.assertEqual(self.dispatch(), [FIRST, BUILDER])
+
+    def test_changed_or_removed_assertion_keeps_confirmation(self):
+        both = [FIRST, SECOND, BUILDER]
+        self.assertEqual(self.dispatch(replace=("assert 1 == 1", "assert 2 == 2")), both)
+        self.assertEqual(self.dispatch(replace=("    assert 1 == 1\n", "")), both)
+
+    def test_any_non_premise_commit_in_the_round_keeps_confirmation(self):
+        self.assertEqual(self.dispatch(earlier="red"), [FIRST, SECOND, BUILDER])
+
+    def test_first_round_without_return_decision_keeps_confirmation(self):
+        self.assertEqual(self.dispatch(request=None), [INITIAL, "i7-claude-test-writer-r2", BUILDER])
 
     def skip_basis(self):
         return [record["body"] for record in self.io.records[1:]
