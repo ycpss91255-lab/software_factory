@@ -63,6 +63,28 @@ class WriterConflictTest(Repo):
         self.assertEqual(self.parents(), [self.before, self.target])
         self.assertEqual(self.git(self.wt, "show", "HEAD:" + self.path), both.strip())
 
+    def assert_not_committed(self):
+        rc, _, text = self.main()
+        self.assertNotEqual(rc, 0, text)
+        self.assertEqual(self.head(), self.before)
+        self.assertTrue(self.merging())
+
+    def test_builder_cannot_finish_a_clean_replacement_without_the_writer(self):
+        self.common += "    assert 4 == 4\n"
+        base = self.common.replace("1 == 1", "5 == 5")
+        self.start(RED_MSG, base)
+        self.git(self.wt, "merge", "--no-ff", "--no-commit", "origin/agent")
+        self.assert_not_committed()
+        self.git(self.wt, "merge", "--abort")
+        self.assert_builder_stopped(self.path, self.before)
+        for content in (self.common + self.ours, base, base + self.ours):
+            with self.subTest(content=content):
+                self.stage(content)
+                self.assert_not_committed()
+        self.git(self.wt, "merge", "--abort")
+        self.git(self.wt, "merge", "--no-ff", "--no-commit", "origin/agent")
+        self.assert_not_committed()
+
     def check_flow(self, message):
         self.start(message, self.common + self.theirs)
         self.assertEqual(self.expect(3, "red_conflict")["files"], [self.path])
