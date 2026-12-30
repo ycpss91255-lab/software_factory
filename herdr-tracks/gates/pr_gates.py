@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "use"))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import evidence  # noqa: E402
+import single_issue  # noqa: E402
 from path_rules import is_test_path, merge_test_paths  # noqa: E402
 from decisions import DECIDERS  # noqa: E402
 import handoff  # noqa: E402
@@ -91,10 +92,8 @@ def _section(body, title):
 
 
 def gate_closes(pr):
-    ids = sorted(set(CLOSES_RX.findall(pr.get("body", ""))))
-    ok = len(ids) == 1
-    return _res("closes_exactly_one", "gate", "pass" if ok else "fail",
-                f"關閉 {len(ids)} 個 issue：{', '.join('#' + i for i in ids) or '無'}")
+    reason = single_issue.validate(pr, repo=pr.get("repo", ""))
+    return _res("closes_exactly_one", "gate", "fail" if reason else "pass", reason)
 
 
 SHA_TOKEN = re.compile(r"(?<![0-9A-Za-z])[0-9a-f]{7,40}(?![0-9A-Za-z])")
