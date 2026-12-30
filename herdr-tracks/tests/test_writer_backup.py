@@ -1,7 +1,5 @@
-from pathlib import Path
-
 from test_lead_run_wrong_stash_resume import (
-    GOOD_BUILD, OLD_TEST, WRONG, StashFixture, chain_drive, ok,
+    GOOD_BUILD, MARKER, OLD_TEST, WRONG, StashFixture, chain_drive, ok,
 )
 
 
@@ -19,3 +17,23 @@ class WriterBackupTest(StashFixture):
         self.assertEqual(len(self.seen), 1)
         self.assertEqual(self.seen[0]["test_x.py"], OLD_TEST.replace("[1]", "[1, 2]"))
         self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def mixed_changes(self):
+        super().change()
+        self.git("add", "impl.py")
+        (self.root / "impl.py").write_text("questions = [1, 2, 3]\n")
+        (self.root / "tests").mkdir()
+        (self.root / "tests/helpers.py").write_text("draft_value = 731\n")
+        self.git("add", "tests/helpers.py")
+        (self.root / "pending_test.py").write_text("pending_value = 928\n")
+
+    def test_mixed_backup_restores_only_product_changes(self):
+        self.change = self.mixed_changes
+        result = self.verify_round()
+        self.assertEqual(self.states, ["", ""], result)
+        self.assertEqual(len(self.seen), 1, result)
+        self.assertEqual(self.git("show", ":impl.py"), "questions = [1, 2]\n")
+        self.assertEqual(self.seen[0]["new.py"], f"{MARKER} = True\n")
+        self.assertEqual(self.seen[0]["test_x.py"], OLD_TEST.replace("[1]", "[1, 2]"))
+        self.assertEqual(self.seen[0]["impl.py"], "questions = [1, 2, 3]\n")
+        self.assertEqual(self.git("status", "--porcelain", "-uall"), "MM impl.py\n?? new.py\n")
