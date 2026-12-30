@@ -154,6 +154,15 @@ class UpgradePolicyTest(unittest.TestCase):
                     self.assert_decision(role, cmd, "deny")
                     self.assert_decision(role, f"sh -c '{cmd}'", "deny")
 
+    def test_undefined_init_arguments_are_denied_even_in_subshell(self):
+        for argument in ("--unknown", "-x", "backup", "-- backup", "--json backup"):
+            cmd = f"{self.entry} {self.workspace} {argument}"
+            for role in policy.ROLES:
+                self.assert_decision(role, cmd, "deny")
+                self.assert_decision(role, f"sh -c '{cmd}'", "deny")
+        for role in policy.ROLES:
+            self.assert_decision(role, f"{self.entry} {self.workspace} '--grant-\\\nupgrade'", "deny")
+
     def test_read_only_init_with_home_relative_workspace_stays_allowed(self):
         for role in policy.ROLES:
             for option in ("", " --json"):
