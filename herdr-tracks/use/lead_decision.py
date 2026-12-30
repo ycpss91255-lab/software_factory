@@ -237,44 +237,70 @@ def allowed_edits(before, after, paths, tests, inherited=None):
     return True
 
 
-def test_bases(source, path, read, seen=()):
+def class_names(node):
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        yield node.name
+    elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+        yield node.id
+    elif isinstance(node, ast.alias):
+        yield node.asname or node.name.split(".")[0]
+    elif not isinstance(node, (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+        for child in ast.iter_child_nodes(node):
+            yield from class_names(child)
+
+
+def class_hierarchy(source, path, read, seen=()):
     if path in seen:
         return {}
     tree = ast.parse(source)
-    known = {}
+    known = {"object": (False, set())}
     imported = {}
+    modules = {}
     for node in tree.body:
         if isinstance(node, ast.Import):
             for item in node.names:
+                modules[item.asname or item.name] = item.name
                 if item.name == "unittest":
                     for case in ("TestCase", "IsolatedAsyncioTestCase"):
-                        known[f"{item.asname or item.name}.{case}"] = set()
+                        known[f"{item.asname or item.name}.{case}"] = (True, set())
         elif isinstance(node, ast.ImportFrom) and node.module:
             for item in node.names:
                 name = item.asname or item.name
                 if node.module == "unittest" and item.name in ("TestCase", "IsolatedAsyncioTestCase"):
-                    known[name] = set()
+                    known[name] = (True, set())
                 else:
                     imported[name] = (node.module, item.name)
+
+    def resolve(base):
+        if base in known:
+            return known[base]
+        prefix, _, original = base.rpartition(".")
+        if base in imported:
+            module, original = imported[base]
+        elif prefix in modules:
+            module = modules[prefix]
+        else:
+            return None
+        relative = Path(*module.split(".")).with_suffix(".py")
+        for candidate in dict.fromkeys((Path(path).parent / relative, relative)):
+            data = read(candidate.as_posix())
+            if data:
+                parents = class_hierarchy(data, candidate.as_posix(), read, (*seen, path))
+                known[base] = parents.get(original)
+                return known[base]
+        return None
+
     result = {}
     for cls in tree.body:
-        if not isinstance(cls, ast.ClassDef) or len(cls.bases) != 1:
+        if not isinstance(cls, ast.ClassDef):
             continue
-        base = ast.unparse(cls.bases[0])
-        if base in imported and base not in known:
-            module, original = imported[base]
-            relative = Path(*module.split(".")).with_suffix(".py")
-            for candidate in dict.fromkeys((Path(path).parent / relative, relative)):
-                data = read(candidate.as_posix())
-                if data:
-                    parents = test_bases(data, candidate.as_posix(), read, (*seen, path))
-                    if original in parents:
-                        known[base] = parents[original]
-                    break
-        if base in known:
-            names = {n.name for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
-            names.update(n.id for n in ast.walk(cls) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store))
-            result[cls.name] = known[cls.name] = known[base] | names
+        bases = [resolve(ast.unparse(base)) for base in cls.bases]
+        if None in bases:
+            continue
+        names = {name for stmt in cls.body for name in class_names(stmt)}
+        for _, members in bases:
+            names.update(members)
+        result[cls.name] = known[cls.name] = (any(is_test for is_test, _ in bases), names)
     return result
 
 
@@ -290,6 +316,12 @@ def only_new_reds(root, branch, prior, head, kind):
             raise ValueError
         return {path: git("cat-file", "blob", entry.split()[2])}
 
+    def test_bases(files, path, revision):
+        if not files:
+            return {}
+        hierarchy = class_hierarchy(files[path], path, lambda p: source(revision, p).get(p))
+        return {name: members for name, (is_test, members) in hierarchy.items() if is_test}
+
     if not prior or not head or prior == head:
         return False
     parent = prior
@@ -304,9 +336,9 @@ def only_new_reds(root, branch, prior, head, kind):
             if gated(path) or "tests" not in Path(path).parts[:-1] or not Path(path).match("test_*.py"):
                 return False
             before, after = source(parent, path), source(sha, path)
-            inherited = test_bases(before[path], path, lambda p: source(parent, p).get(p)) if before else {}
+            inherited = test_bases(before, path, parent)
             old, _, _ = inventory(before, before, inherited)
-            new, _, _ = inventory(after, after, inherited)
+            new, _, _ = inventory(after, after, test_bases(after, path, sha))
             if not old < new or (before and not allowed_edits(before, after, before, old, inherited)):
                 return False
         parent = sha
