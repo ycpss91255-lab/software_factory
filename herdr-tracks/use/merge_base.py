@@ -242,7 +242,7 @@ class Merge:
                 changed = self.names("diff", "--cached", "--name-only", "--no-renames", tree)
                 edited = self.red_conflicts.intersection(changed) - self.unmerged_red()
                 if edited:
-                    self.abort_test_edit(reason, sorted(edited))
+                    self.abort_test_edit(reason, sorted(edited), tree)
             raise Refused(reason + "：" + "、".join(sorted(self.red_conflicts)))
         if self.role == "test_writer":
             if "resolved" in state or state["outside"] != self.outside_snapshot():
@@ -255,10 +255,17 @@ class Merge:
         if "resolved" not in state and state.get("initial") == self.red_index():
             raise RedConflict(sorted(self.red_conflicts))
         if state.get("resolved") != self.red_index() or self.out("diff", "--name-only", "-z", "--", *sorted(self.red_conflicts)):
-            self.abort_test_edit("紅燈測試檔與 tester 交接版本不符", sorted(self.red_conflicts))
+            self.abort_test_edit("紅燈測試檔與 tester 交接版本不符", sorted(self.red_conflicts), tree)
         return None
 
-    def abort_test_edit(self, reason, files):
+    def abort_test_edit(self, reason, files, tree):
+        for source in ("HEAD", tree):
+            deleted = self.names("diff", "--cached", "--name-only", "--no-renames", "--diff-filter=D", source)
+            if deleted:
+                copies = set(deleted).intersection(self.names("ls-files", "--others"))
+                if copies:
+                    self.out("--literal-pathspecs", "restore", "--source", source,
+                             "--staged", "--worktree", "--", *sorted(copies))
         staged = self.names("diff", "--cached", "--name-only", "--no-renames", "--diff-filter=AMT", "HEAD")
         dirty = set(staged).intersection(self.names("diff", "--name-only", "--no-renames"))
         if dirty:
@@ -371,7 +378,7 @@ class Merge:
             changed = self.names("diff", "--cached", "--name-only", "--no-renames", tree)
             hit = sorted(merge_test_paths(changed + left, self.red_locked(), self.cfg) - self.red_conflicts)
             if hit:
-                self.abort_test_edit("暫存內容改了紅燈 commit 的測試檔，與自動合併結果不符", hit)
+                self.abort_test_edit("暫存內容改了紅燈 commit 的測試檔，與自動合併結果不符", hit, tree)
         if left:
             raise Conflicted(left)
         mb = self.out("merge-base", "HEAD", "MERGE_HEAD").strip()
