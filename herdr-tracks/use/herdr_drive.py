@@ -1399,8 +1399,8 @@ def run():
                 return
         emit({"status": "blocked", **block, "screen": redact(scr)}, 3)
 
-    poll_start = time.time()
-    deadline = poll_start + min(a.timeout_s, a.poll_s)
+    last_activity = time.time()
+    deadline = last_activity + min(a.timeout_s, a.poll_s)
     if resumed and observe_status(agent_status(a.name)) == "blocked":
         check_block()
     while time.time() < deadline:
@@ -1412,7 +1412,7 @@ def run():
             break
         status = observe_status((st.get("result") or {}).get("agent", {}).get("agent_status") or agent_status(a.name))
         if was_working or status == "working":
-            poll_start = time.time()
+            last_activity = time.time()
         if status == "blocked":
             check_block()
             continue
@@ -1434,7 +1434,7 @@ def run():
                 progress = worktree_progress(a.worktree or a.cwd)
                 now = time.time()
                 if "fallback_since" not in state:
-                    state.update(fallback_since=poll_start, progress=progress)
+                    state.update(fallback_since=last_activity, progress=progress)
                     write_json_atomic(state_path, state)
                 elif progress is not None and progress != state["progress"]:
                     state.update(fallback_since=now, progress=progress)
@@ -1456,6 +1456,7 @@ def run():
             state["fixes"] += 1
             write_json_atomic(state_path, state)
             submit(f"（上一次結果不合格：{err}。請修正後重寫結果檔。）")
+            last_activity = time.time()
         if status is None:
             emit({"status": "failed", "error": "agent 已不存在"}, 4)
     emit({"status": "running", "agent_status": observe_status(agent_status(a.name))}, 5)
