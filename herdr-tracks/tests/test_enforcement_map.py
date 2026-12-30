@@ -256,6 +256,11 @@ class RepoMapTest(unittest.TestCase):
             "lead.md", "(?:7|沙箱).*report|report.*(?:7|沙箱)",
         )
 
+    def test_classified_language_config(self):
+        self.assert_classified(
+            "config.md", "language|產出語言",
+        )
+
     def test_requires_receiver_docs(self):
         docs = doc_paths(ROOT)
         for name in ("coordinator.md", "lead.md"):
