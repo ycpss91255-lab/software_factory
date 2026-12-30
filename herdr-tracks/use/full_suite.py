@@ -120,15 +120,26 @@ def _pretested(repo, account, key):
     try:
         source = pretest_path(key).read_text().strip()
         if not re.fullmatch(r"[0-9a-f]{40}", source):
+            print("本機預測紀錄的來源提交格式錯誤，重新執行完整測試。", file=sys.stderr)
             return None
         rows = statuses(_gh, repo, source)
         prior = latest(rows, source, account)
         row = latest(rows, source, account, "merge-pretest")
         if prior and not passed(prior):
             return None
-        if passed(row) and row.get("target_url") == _source_url(repo, source, key):
-            return source, int(row["description"].split("=")[-1])
+        if not row or row.get("state") != "success":
+            return None
+        if not passed(row):
+            print("預測成功狀態的測試數或描述無效，重新執行完整測試。", file=sys.stderr)
+            return None
+        if row.get("target_url") != _source_url(repo, source, key):
+            print("預測紀錄的來源網址與本次內容不符，重新執行完整測試。", file=sys.stderr)
+            return None
+        return source, int(row["description"].split("=")[-1])
+    except FileNotFoundError:
+        return None
     except (ValueError, OSError, subprocess.TimeoutExpired, TypeError):
+        print("無法讀取或解析預測紀錄，重新執行完整測試。", file=sys.stderr)
         return None
 
 
