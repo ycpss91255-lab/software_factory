@@ -377,6 +377,15 @@ Antigravity CLI requires permission to read, edit, and execute files here.
                 self.assertEqual((code, data["status"], self.inputs), (0, "ok", ["prompt"]), data)
                 self.assertIn(composer, before_input)
 
+    def test_codex_idle_with_login_in_a_wrapped_status_line_dispatches_once(self):
+        frame = ("› Ask Codex to do anything\n\n"
+                 "  GPT-6.3 Astra low · Context 25% used · weekly 48% left · ~/proj/worktree/926/login-screen ·\n"
+                 "  fix/926-login-screen · +946 -61\n"
+                 "  ← for agents · ? for shortcuts")
+        code, data, _ = self.drive("codex", finish=True, initial_screen=frame)
+        self.assertEqual((code, data["status"], self.inputs), (0, "ok", ["prompt"]), data)
+        self.assertEqual(data["result"], {"value": 42})
+
     def test_codex_working_above_unruled_composer_until_result(self):
         tip = "\n  └ Tip: Press ^o to copy the latest agent response as Markdown."
         for elapsed, used, left, extra, path in (
