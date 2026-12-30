@@ -59,3 +59,13 @@ class ReplayEntryTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertTrue(self.log.exists(), result.stdout)
         self.assertEqual(self.log.read_text().splitlines(), ["tests/test_calc.py red", "tests/test_calc.py green"])
+
+    def test_replay_refuses_missing_config_before_testing(self):
+        self.config.write_text(self.settings)
+        command = self.command()
+        self.config.unlink()
+        result = self.execute(command)
+        self.assertFalse(self.local.exists(), result.stdout)
+        self.assertFalse(self.log.exists(), result.stdout)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertRegex(result.stdout, r"設定檔|settings\.toml|(?i:config|no such file)")
