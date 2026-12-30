@@ -1167,7 +1167,7 @@ def run():
                   "error": f"{a.name} 無法開始回合（codex：{reason}）；codex 以啟動當下的權限設定比對，"
                            f"重送任務不會成功，需重新啟動此 agent（#604）", "screen": redact(scr)}, 4)
 
-    def check_result(*, submitting_retry=False):
+    def check_result(*, retry_updates=None):
         if MACHINE:
             if scp_get(os.path.basename(result_path), result_path):
                 comment = result_path.removesuffix(".result.json") + ".comment.md"
@@ -1194,8 +1194,8 @@ def run():
                             data["fixes"] = [summary or "最後把關未通過"]
                         data["return_reasons"] = ["defect"] * len(data["fixes"])
                     else:
-                        if submitting_retry:
-                            state["rewrite_lengths"] = True
+                        if retry_updates is not None:
+                            retry_updates["rewrite_lengths"] = True
                         if not validate(data, schema):
                             return None, "$: fixes 至少需要 1 個非空白項目"
         errs = validate(data, schema)
@@ -1334,7 +1334,8 @@ def run():
             scr = screen(a.name) if a.kind == "agy" else None
             if scr and parse_prompt(scr, a.kind):
                 emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd, a.kind), "screen": redact(scr)}, 3)
-            data, err = check_result(submitting_retry=True)
+            retry_updates = {}
+            data, err = check_result(retry_updates=retry_updates)
             if data is not None:
                 state["phase"] = "done"
                 write_json_atomic(state_path, state)
@@ -1365,6 +1366,7 @@ def run():
             if MACHINE:
                 rb = a.remote_box.replace("/", "\\")
                 ssh_run(f'if exist "{rb}\\{os.path.basename(result_path)}" del /f /q "{rb}\\{os.path.basename(result_path)}"')
+            state.update(retry_updates)
             state["fixes"] += 1
             write_json_atomic(state_path, state)
             submit(f"（上一次結果不合格：{err}。請修正後重寫結果檔。）")
