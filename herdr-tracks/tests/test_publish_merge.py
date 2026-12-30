@@ -37,3 +37,18 @@ class PublishMergeTest(unittest.TestCase):
         self.assertIn(PUBLISH, reason)
         self.assertIn("發布", reason)
         self.assertRegex(reason, "同意|核准|確認")
+
+    def test_publish_consent_only_resumes_same_pr_and_head(self):
+        consent = dict(author="bld", body=f"/approve-publish 12 {HEAD}")
+        self.io.snap["comments"].append(consent)
+        with self.subTest(author="builder"):
+            self.assertIsNotNone(self.guard())
+        self.io.snap["comments"].append(dict(consent, author="adm"))
+        self.assertIsNone(self.guard())
+        for pr, head in [(12, "b" * 40), (13, HEAD)]:
+            with self.subTest(pr=pr):
+                self.io.snap["head_sha"] = head
+                reason = self.guard(pr)
+                self.assertIsNotNone(reason)
+                self.assertIn(PUBLISH, reason)
+                self.assertRegex(reason, "同意|核准|確認")
