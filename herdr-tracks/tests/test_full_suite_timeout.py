@@ -84,6 +84,30 @@ elif "--paginate" in sys.argv:
                 self.fail(self.output.read_text())
             time.sleep(0.02)
 
+    def test_named_unittest_respects_worktree_import_and_isolation(self):
+        (self.root / "helper931.py").write_text("VALUE = 931\n")
+        (self.root / "test_named931.py").write_text("""
+import unittest
+from helper931 import VALUE
+
+class Named(unittest.TestCase):
+    def test_value(self):
+        self.assertEqual(VALUE, 931)
+""")
+        target = "test_named931.Named.test_value"
+        for flags in ("-I ", ""):
+            with self.subTest(flags=flags):
+                self.start(f"python3 {flags}-m unittest {target}")
+                code = self.proc.wait(timeout=6)
+                output = self.output.read_text()
+                if flags:
+                    self.assertNotEqual(code, 0, output)
+                    self.assertIn("No module named 'test_named931'", output)
+                else:
+                    self.assertEqual(code, 0, output)
+                    self.assertIn("Ran 1 test", output)
+                    self.assertIn("full-suite success", output)
+
     def test_worker_output_streams_and_survives_suite_timeout(self):
         shutil.copy2(ROOT / "test-all", self.root)
         for suite in ("herdr-tracks", "worktree-tools"):
