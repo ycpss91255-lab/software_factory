@@ -136,6 +136,8 @@ class ResultTests(unittest.TestCase):
             command = tuple(cmd)
             if command in checkout:
                 output = checkout[command]
+            elif command[:2] == ("git", "fetch") and "origin" in command:
+                output = ""
             elif command[:2] == ("git", "log"):
                 self.assertEqual(command[3:], (expected_range, "--"))
                 scanned.append(command[2])
@@ -228,6 +230,8 @@ class ResultTests(unittest.TestCase):
                 def run_command(cmd):
                     command = tuple(cmd)
                     calls.add(command)
+                    if command[:2] == ("git", "fetch") and "origin" in command:
+                        return subprocess.CompletedProcess(cmd, 0, "")
                     code, output = outcomes[command]
                     return subprocess.CompletedProcess(cmd, code, output)
 
