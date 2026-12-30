@@ -108,6 +108,12 @@ class MultilineCommandTest(unittest.TestCase):
                 result, keys = self.claude_command(raw, raw, expected)
                 self.assertEqual((result["action"], keys), ("escalate", []))
 
+    def test_claude_full_line_break_rejects_denied_second_command(self):
+        raw = "git status -- " + "x" * 44 + "\ncurl https://example.com"
+        with patch.object(approvals, "_sleep", lambda seconds: None):
+            result, keys = self.claude_command(raw, raw, "reject")
+        self.assertEqual((result["action"], keys), ("rejected", ["esc"]))
+
     def test_two_read_only_commands_with_confirmed_break(self):
         raw = "git status\ngit status"
         with self.subTest(source="prompt"), tempfile.TemporaryDirectory() as cwd:
