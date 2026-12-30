@@ -126,6 +126,18 @@ class FirstDispatch(unittest.TestCase):
                     else:
                         self.rejected("#12", dispatch=True)
 
+    def closes_pr_known_from(self, **state):
+        self.existing_branch()
+        self.prs = [pr(12, "CLOSED", self.branch)]
+        round_restart.update_state(str(self.ws / ".box"), 7, **state)
+        self.assertEqual(self.reaches("cleanup", "cleanup", ["issue", "comment"]), 0)
+
+    def test_lead_closes_own_closed_pr_recorded_in_rounds(self):
+        self.closes_pr_known_from(rounds={"2": {"pr": 12, "head": "abc1234def5678"}})
+
+    def test_lead_closes_own_closed_pr_recorded_in_pending_sync(self):
+        self.closes_pr_known_from(pending_sync={"pr": 12, "head": "abc1234def5678"})
+
     def test_own_closed_pr_still_closes_the_team(self):
         self.existing_branch()
         self.handoff("builder", "build", 12)
