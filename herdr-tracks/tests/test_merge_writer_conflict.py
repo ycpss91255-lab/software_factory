@@ -221,6 +221,30 @@ class WriterConflictTest(Repo):
             "base replacement": self.common + self.ours + self.theirs,
         }, updated + self.ours + self.theirs)
 
+    def command_lists(self):
+        self.common = ("class Commands(unittest.TestCase):\n"
+                       "    def test_commands(self):\n"
+                       "        self.assertTrue(actual)\n"
+                       "        self.assertEqual(actual, ['init'])\n")
+        feature = self.common.replace("]", ", 'commit-lint-since']")
+        base = self.common.replace("]", ", 'status-line']")
+        return feature, base, feature.replace("]", ", 'status-line']")
+
+    def test_writer_combines_list_additions_without_losing_checks(self):
+        feature, base, both = self.command_lists()
+        self.check_choice(feature, base, {
+            "message": base.replace("])", "], msg='commit-lint-since')"),
+            "method": both.replace("assertEqual", "assertIn"),
+            "original": both.replace("'init', ", ""),
+            "independent": both.replace("        self.assertTrue(actual)\n", ""),
+        }, both)
+
+    def test_writer_combines_additions_after_uncontested_deletion(self):
+        self.common = "def test_commands(self):\n    self.assertEqual(actual, ['init', 'old'])\n"
+        feature = self.common.replace("'old'", "'feature'")
+        base = self.common.replace("]", ", 'base']")
+        self.check_replacement(feature, base, feature.replace("]", ", 'base']"))
+
     def test_clean_base_edit_of_a_premise_test_still_merges(self):
         self.common = "import sys\n" + "\n" * 6 + self.common
         base = self.common.replace("import sys", "import os")
