@@ -14,7 +14,7 @@ SUMMARY = "失敗輸出摘要"
 HEADER = re.compile(rf"^(?:{COMMAND}|{SUMMARY}|為何因預期原因失敗|對應 seam)[:：]")
 LEGACY_NAME = re.compile(r"\btest_\w+\b(?!\.)", re.ASCII)
 PYTHON_FAILURE = re.compile(
-    r"(?:(?:FAIL|ERROR):[ \t]+|(?:FAILED|ERROR)[ \t]+(?:[^\s:]|:(?!:))+::(?:[^\s:\[]+::)*)"
+    r"(?:(?:FAIL|ERROR):[ \t]+|(?:FAILED|ERROR)[ \t]+(?:[^:]|:(?!:))+::(?:[^\s:\[]+::)*)"
     r"(test_\w+)\b(?!\.)",
     re.ASCII,
 )
@@ -131,7 +131,7 @@ def python_failure_names(summary):
             continuation = not names or line.endswith(":")
         elif names and line.startswith("==="):
             continuation = False
-        elif match := PYTHON_FAILURE.match(line):
+        elif match := PYTHON_FAILURE.match(line.partition(" - ")[0]):
             if not continuation or not line.startswith(("FAIL:", "ERROR:")):
                 names.append(match[1])
     return list(dict.fromkeys(names))
