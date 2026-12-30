@@ -67,6 +67,11 @@ class LocalSuiteBypassTest(unittest.TestCase):
             self.check_rejected(command, f"{command} herdr-tracks/tests")
             self.check_approved(f"{command} herdr-tracks/tests/test_a.py")
 
+    def test_pytest_strict_config_preserves_targets(self):
+        command = "python3 -I -m pytest --strict-config"
+        self.check_rejected(command, f"{command} herdr-tracks/tests")
+        self.check_approved(f"{command} herdr-tracks/tests/test_a.py")
+
     def test_pytest_arguments_file_is_rejected(self):
         self.check_rejected("python3 -I -m pytest @herdr-tracks/tests/args.py")
 
