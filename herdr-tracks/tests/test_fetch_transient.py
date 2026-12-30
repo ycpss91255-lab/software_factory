@@ -109,6 +109,21 @@ class FetchTransientTest(ApprovalCase):
         self.assertEqual(self.screen.fetches, 2)
         self.assertEqual(rc, 0, result)
 
+    def test_names_do_not_change_failure_kind(self):
+        with self.subTest("分支名稱含 timeout-503"):
+            reason = "couldn't find remote ref"
+            rc, result = self.fetch(f"fatal: {reason} refs/heads/timeout-503")
+            self.assertEqual(self.screen.fetches, 1)
+            self.assertEqual(self.screen.waits, [])
+            self.assertNotEqual(rc, 0)
+            self.assertIn(reason, "\n".join(self.screen.comments))
+        with self.subTest("網址含 403"):
+            rc, result = self.fetch("fatal: unable to access 'https://example.invalid/fix-403/r/': "
+                                    "The requested URL returned error: 503")
+            self.assertEqual(self.screen.waits.count(60), 1)
+            self.assertEqual(self.screen.fetches, 2)
+            self.assertEqual(rc, 0, result)
+
 
 class SyncFailure(SyncLogin):
     updates = 0
