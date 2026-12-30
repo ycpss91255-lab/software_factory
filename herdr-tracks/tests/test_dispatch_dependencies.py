@@ -1,11 +1,31 @@
-from unittest.mock import Mock
+import json
+import os
+from unittest.mock import Mock, patch
 
 from test_expand import Env, FakeGh, issue
-from init_helpers import fake_gh_login
+from init_helpers import fake_gh_env, fake_gh_login
 
 
 def setUpModule():
     fake_gh_login()
+
+
+class BatchDispatchDependencyTest(Env):
+    def test_closed_dependency_without_merge_does_not_block_batch(self):
+        issues = {2: issue(2, blocked_by=[(781, "CLOSED")]),
+                  781: {**issue(781, state="CLOSED"), "closedByPullRequestsReferences": {"nodes": []}}}
+        self.gh = FakeGh(issues)
+        replies = "".join(
+            f"*' number={n} '*) printf '%s\\n' '{json.dumps({'data': {'repository': {'issue': data}}})}'; exit 0 ;;\n"
+            for n, data in issues.items())
+        script = ('#!/bin/sh\ncase "$1 $2" in\n'
+                  '"auth token") printf \'fake-%s\\n\' "$4"; exit 0 ;;\n'
+                  '"api user") printf \'%s\\n\' "${GH_TOKEN#fake-}"; exit 0 ;;\nesac\n'
+                  'case " $* " in\n' + replies + 'esac\nexit 1\n')
+        with patch.dict(os.environ, {"PATH": fake_gh_env(self.tmp, script)["PATH"]}):
+            rc, out, err = self.batch("2:demo")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.launched, [2], out + err)
 
 
 class SingleDispatchTest(Env):
