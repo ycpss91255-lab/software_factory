@@ -76,6 +76,13 @@ class HarnessUpgradeTest(WsCase):
         self.assertEqual(init.exit_code(self.go(dry_run=False, consent=True)), 0)
         self.assertEqual(self.read(self.agents), self.new_agents())
 
+    def test_same_content_from_another_clone_needs_no_version_bump(self):
+        self.release = Path(shutil.copytree(self.release, Path(self.tmp) / "other"))
+        plan = self.install_release(OLD)
+        self.assertEqual(row(plan)["state"], "done")
+        source = json.loads(self.read(os.path.join(self.ws, ".herdr-tracks/app/source.json")))
+        self.assertTrue(os.path.samefile(source["herdr_tracks"], self.release / "herdr-tracks"))
+
     def test_unmodified_old_file_is_listed_as_an_update_and_written_after_consent(self):
         plan = self.go()
         self.assertEqual(row(plan)["state"], "missing")
