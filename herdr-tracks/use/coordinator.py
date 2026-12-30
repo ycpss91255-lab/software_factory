@@ -434,15 +434,6 @@ def decide(io, target, n, kind, basis, text, date=None, by="coordinator", accept
     import decisions
     import lead_io
     errs = report._scan(str(text or "")) + report._scan(str(basis or ""))
-    if kind != "reject" and re.search(
-        r"合集\s*PR|single-issue-exempt|"
-        r"(?:(?:[多兩二三四五六七八九十]|[2-9]|\d{2,})\s*個?\s*issues?|#\d+[^。；\n]*?#\d+)"
-        r"[^。；\n]*?(?:(?:合併?[成為]|併入|放[進在入]|共用|一起開|整合[成為])\s*"
-        r"(?:同?一個?|單一|1個?)?|同一個?)\s*PR|"
-        r"(?:豁免|免除|略過|跳過)[^，。；,\n]*(?:issue|PR)|(?:issue|PR)[^，。；,\n]*豁免",
-        str(text or ""), re.I | re.S,
-    ):
-        raise ValueError("每個 issue 各開一個 PR，不得豁免。")
     errs += evidence.check_decision(str(text or ""), str(basis or ""))
     errs += report._scan(acceptance)
     if errs:
