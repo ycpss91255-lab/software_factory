@@ -134,6 +134,17 @@ def parse_session_message(line):
     return m.group(1), int(m.group(2)), m.group(3)
 
 
+def defect_errors(fields):
+    is_defect = fields.get("is_defect")
+    defect_issue = fields.get("defect_issue")
+    if fields.get("decision_kind") == "side_effect" or "is_defect" in fields:
+        if not isinstance(is_defect, bool):
+            return ["請以布林值 is_defect 判斷是否為缺陷"]
+    if is_defect is True and (not _is_int(defect_issue) or defect_issue <= 0):
+        return ["缺陷須附正整數 issue 編號 defect_issue"]
+    return []
+
+
 def validate_escalation(e):
     if not isinstance(e, dict):
         return ["上報必須是物件"]
@@ -149,6 +160,7 @@ def validate_escalation(e):
     if not _URL.match(str(e["url"])):
         errs.append("url 必須是連結")
     if e["kind"] == "needs_decision":
+        errs.extend(defect_errors(e))
         opts = e.get("options")
         if not isinstance(opts, list) or not opts:
             errs.append("needs_decision 必須列出選項")
@@ -204,6 +216,8 @@ def format_decision_request(e, date):
     if errs:
         raise ValueError("；".join(errs))
     lines = [f"決策請求（{date}）", "", f"問題：{e['question']}"]
+    if e["kind"] == "needs_decision" and e.get("is_defect") is True:
+        lines.append(f"缺陷追蹤：#{e['defect_issue']}")
     if e.get("other_issue"):
         lines.append(f"衝突的 issue：#{e['other_issue']}")
     if e.get("options"):

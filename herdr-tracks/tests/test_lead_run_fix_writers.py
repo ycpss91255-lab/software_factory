@@ -150,7 +150,7 @@ class PilotBRerunTest(unittest.TestCase):
 
 
 class PilotBLayoutTest(Base):
-    def test_pilot_b_184x54_fix_round_writer_gets_a_slot_beside_the_round_three_reviewers(self):
+    def test_pilot_b_184x54_fix_round_writers_get_slots_after_round_three(self):
         self.seed(("builder", "reviewer-spec", "reviewer-standards", "tester"))
         state = pilot_b_state()
         state["rounds"]["3"]["pr"] = 12
@@ -162,8 +162,7 @@ class PilotBLayoutTest(Base):
         self.assertNotIn("未建立", self.log())
         self.assertIn("收掉已完成的 tester#4", self.log())
         self.assertIn("收掉已完成的 tester#5", self.log())
-        self.assertIn("i7-codex-builder", self.drive.slots_at)
-        self.assertIn("reviewer-spec", self.drive.slots_at["i7-codex-builder"])
+        self.assertIn("builder", self.drive.slots_at["i7-codex-builder"])
 
 
 if __name__ == "__main__":

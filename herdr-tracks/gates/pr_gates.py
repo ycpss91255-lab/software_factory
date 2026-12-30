@@ -99,7 +99,10 @@ def gate_closes(pr):
 
 SHA_TOKEN = re.compile(r"(?<![0-9A-Za-z])[0-9a-f]{7,40}(?![0-9A-Za-z])")
 DECISION_PREFIXES = "|".join(re.escape(prefix) for _, prefix in DECIDERS.values())
-DECISION_ID = re.compile(rf"(?<![0-9A-Za-z_-])(?:{DECISION_PREFIXES})[0-9a-f]{{10}}(?![0-9A-Za-z])")
+DECISION_ID = re.compile(
+    rf"(?<![0-9A-Za-z_-])(?:(?:{DECISION_PREFIXES})[0-9a-f]{{10}}|lead-[0-9a-f]{{16}})(?![0-9A-Za-z])")
+BARE_DECISION_ID = re.compile(
+    r"(?:決定|決策)(?:編號)?\s*[:：]?\s*`?([0-9a-f]{10}|[0-9a-f]{16})(?![0-9A-Za-z])")
 DESC_SECTIONS = ("事件", "Commit 對照表", "Test seams", "未涵蓋", "檢查結果")
 EVIDENCE_HEAD_RX = re.compile(r"^##\s*(?:Red|Green) evidence\b", re.I | re.M)
 
@@ -206,15 +209,20 @@ def gate_chain(pr, cfg=None):
 
 
 def gate_description_shas(pr):
-    shas = [c.get("sha", "") for c in pr.get("commits", [])]
+    shas = [c.get("sha", "").lower() for c in pr.get("commits", [])]
     bad = []
     body = DECISION_ID.sub(" ", pr.get("body", ""))
-    for t in SHA_TOKEN.findall(body):
+    bare = sorted(t for t in set(BARE_DECISION_ID.findall(body)) if not any(s.startswith(t) for s in shas))
+    for t in SHA_TOKEN.findall(BARE_DECISION_ID.sub(" ", body)):
         if (any(ch.isdigit() for ch in t) and any(ch in "abcdef" for ch in t)) or len(t) == 40:
-            if not any(s.lower().startswith(t) for s in shas):
+            if not any(s.startswith(t) for s in shas):
                 bad.append(t)
-    return _res("description_shas", "gate", "fail" if bad else "pass",
-                ("描述中的 SHA 不存在於此 PR 歷史：" + "、".join(sorted(set(bad)))) if bad else "描述中的 SHA 都存在")
+    errors = []
+    if bad:
+        errors.append("描述中的 SHA 不存在於此 PR 歷史：" + "、".join(sorted(set(bad))))
+    if bare:
+        errors.append("決策編號缺少前綴：" + "、".join(bare))
+    return _res("description_shas", "gate", "fail" if errors else "pass", "；".join(errors) or "描述中的 SHA 都存在")
 
 
 def gate_table(pr):
