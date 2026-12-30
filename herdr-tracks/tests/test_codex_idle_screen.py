@@ -82,6 +82,11 @@ class CodexIdleTest(unittest.TestCase):
             with self.subTest(status=name):
                 self.assert_blocked_without_input("• DONE\n\n› 未送出的內容\n  第二行\n" + status, "unknown")
 
+    def test_draft_with_blank_line_between_paragraphs_gets_no_input(self):
+        for name, status in (("context_first", self.CONTEXT_FIRST), ("wrapped", STATUS)):
+            with self.subTest(status=name):
+                self.assert_blocked_without_input("• DONE\n\n› 第一段\n\n  第二段\n" + status, "unknown")
+
     def test_input_row_followed_by_output_gets_no_input(self):
         screens = {"submitted_task": "› 前一個任務\n\n• 已讀取檔案，正在整理結果。",
                    "longer_output": "› 前一個任務\n\n• 已讀取檔案。\n\n• 正在整理結果。\n\n  第一項\n  第二項",
