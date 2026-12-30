@@ -135,9 +135,26 @@ def _instrument(cmd, env, events):
     return cmd
 
 
+def _launchers():
+    session = os.getsid(0)
+    pid = os.getppid()
+    parents = []
+    while pid > 1:
+        try:
+            fields = Path(f"/proc/{pid}/stat").read_bytes().rsplit(b") ", 1)[1].split()
+        except OSError:
+            break
+        if int(fields[3]) != session or fields[0] == b"Z":
+            break
+        parents.append(pid)
+        pid = int(fields[1])
+    return parents
+
+
 def _monitor(proc, events, log, total, single, interrupted):
     deadline = time.monotonic() + total
     parent = os.getppid()
+    launchers = _launchers()
     active = {}
     slowest = []
     stdout, stderr = bytearray(), bytearray()
@@ -166,7 +183,7 @@ def _monitor(proc, events, log, total, single, interrupted):
             now = time.monotonic()
             reason = None
             overdue.extend(name for start, name in active.values() if now - start >= single)
-            if interrupted or os.getppid() != parent:
+            if interrupted or os.getppid() != parent or _launchers() != launchers:
                 reason = "完整測試中斷"
             elif now >= deadline:
                 reason = f"完整測試逾時 {total} 秒"
