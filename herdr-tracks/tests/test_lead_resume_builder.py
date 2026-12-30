@@ -105,6 +105,17 @@ class ResumeBuilderTest(Env):
         task = self.task()
         self.assertEqual([p.name for p in (before, after) if p.name in task], [before.name])
 
+    def test_first_task_uses_commits_present_at_resume(self):
+        before, after = "feat(calc): 新增稅額（#7）", "feat(calc): 新增匯率（#7）"
+        self.git("commit", "--allow-empty", "-m", before)
+        self.resume()
+        self.git("commit", "--allow-empty", "-m", after)
+        head = self.git("rev-parse", "HEAD")
+        saved = self.git("rev-parse", "HEAD~1")
+        task = self.task()
+        listed = [subject for subject, sha in ((before, saved), (after, head)) if sha[:7] in task or subject in task]
+        self.assertEqual(listed, [before])
+
     def test_resume_snapshot_stays_fixed_until_next_resume(self):
         draft = self.root / "draft.csv"
         draft.write_text("price\n")
