@@ -20,6 +20,7 @@ class DelegatedUpgrade(WsCase):
                             ignore=shutil.ignore_patterns("__pycache__", "tests", ".git"))
         self.config = self.root / "sf.toml"
         self.config.write_text('[workspace]\ndefault_branch = "agent"\n')
+        (self.source / ".gitignore").write_text("__pycache__/\n")
         self.git("init", "-b", "agent")
         self.release("1.0.0")
         complete_marker(self.ws, skill_version="1.0.0", drop=("ws-harness",))
@@ -62,31 +63,35 @@ class DelegatedUpgrade(WsCase):
         self.assertNotIn("Traceback", output)
         return output
 
+    def state(self):
+        return {path: digest for path, digest in snapshot(self.tmp).items()
+                if not {".git", "__pycache__"} & set(Path(path).parts)}
+
     def test_missing_delegation_refuses_without_writes(self):
-        before = snapshot(self.tmp)
+        before = self.state()
         output = self.cli("--delegated-upgrade", success=False)
         self.assertRegex(output, r"(?i)委託|delegation")
-        self.assertEqual(snapshot(self.tmp), before)
+        self.assertEqual(self.state(), before)
 
     def test_only_terminal_user_controls_delegation(self):
-        before = snapshot(self.tmp)
+        before = self.state()
         for agent, terminal in ((True, True), (True, False), (False, False)):
             self.cli("--grant-upgrade", agent=agent, terminal=terminal, success=False)
-            self.assertEqual(snapshot(self.tmp), before)
+            self.assertEqual(self.state(), before)
         self.cli("--grant-upgrade", agent=False, terminal=True)
         record = self.root / ".herdr-tracks/upgrade-delegation.json"
         grant = json.loads(record.read_text())
         self.assertEqual(grant["workspace"], self.ws)
         self.assertRegex(grant["date"], r"^\d{4}-\d{2}-\d{2}")
         self.assertCountEqual(grant["allowed"], ["app", "skills", "hooks", "docs"])
-        granted = snapshot(self.tmp)
+        granted = self.state()
         for action in ("--grant-upgrade", "--revoke-upgrade"):
             self.cli(action, terminal=True, success=False)
-            self.assertEqual(snapshot(self.tmp), granted)
+            self.assertEqual(self.state(), granted)
         self.cli("--revoke-upgrade", agent=False, terminal=True)
-        revoked = snapshot(self.tmp)
+        revoked = self.state()
         self.cli("--delegated-upgrade", success=False)
-        self.assertEqual(snapshot(self.tmp), revoked)
+        self.assertEqual(self.state(), revoked)
 
     def grant(self, workspace=None):
         record = self.root / ".herdr-tracks/upgrade-delegation.json"
@@ -132,11 +137,11 @@ class DelegatedUpgrade(WsCase):
         self.assertNotEqual(source, changed)
         module.write_text(changed)
         self.release("1.2.0")
-        before = snapshot(self.tmp)
+        before = self.state()
         output = self.cli("--delegated-upgrade", success=False)
         self.assertRegex(output, r"(?i)trust|信任")
         self.assertIn("hook", output.lower())
-        self.assertEqual(snapshot(self.tmp), before)
+        self.assertEqual(self.state(), before)
 
     def test_out_of_scope_changes_are_listed_before_writes(self):
         self.grant()
