@@ -181,6 +181,9 @@ class WorkspacePolicyTest(WsCase):
             f"/usr/bin/cat a.json > {target}",
             f"git log > {target}",
             f"git log --output={target}",
+            f"git --no-pager log --output={target}",
+            f"git --no-pager log -1 > {target}",
+            f"git -c alias.save='!cp a.json {target}' save",
             f"gh pr view 1 > {target}",
         ):
             with self.subTest(command=command):
