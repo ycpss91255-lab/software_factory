@@ -1,6 +1,5 @@
 from pathlib import Path
 import unittest
-from unittest.mock import patch
 
 import _paths
 import lead
@@ -42,9 +41,10 @@ class DeliveryEvidenceTest(ApprovalCase):
     def test_notification_alone_keeps_batch_pending(self):
         tmp = self.scenario({})
         self.screen = Delivery(self.audit, 127)
-        response = {"status": "blocked", "session_message": "needs-coordinator #7 " + URL + "#issuecomment-9"}
-        with patch.object(lead, "_escalate", return_value=response) as notify:
-            _, result = self.cli(tmp)
-        notify.assert_called_once()
+        private = "curl " + "10" + ".0.0.7"
+        self.screen.entries.append(record(private))
+        Path(tmp, "box", "escalation-7.jsonl").mkdir(parents=True)
+        _, result = self.cli(tmp)
+        self.assertNotIn(private, "".join(self.screen.comments))
         self.assertCountEqual([r["target"] for r in result.get("escalations", [])],
-                              ["sudo ls", "sudo id"])
+                              ["sudo ls", "sudo id", private])
