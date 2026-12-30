@@ -484,6 +484,14 @@ class ReplayMessageLayoutTest(unittest.TestCase):
                 self.assertEqual(status, 0, out)
                 self.assertIn("紅燈原因：符合（test_add）", out)
 
+    def test_failure_name_ends_at_any_separator_when_replayed(self):
+        for suffix in ("；預期為 3", "：0 != 3", ": 0 != 3", "、test_double", ", 0 != 3", "失敗"):
+            with self.subTest(suffix=suffix):
+                summary = f"失敗輸出摘要：\n  FAIL: test_add{suffix}"
+                status, out = self.replay_with(f"指令：{DISCOVER}", summary)
+                self.assertEqual(status, 0, out)
+                self.assertRegex(out, r"紅燈原因：符合（test_add[）、]")
+
     def test_only_result_lines_identify_failed_tests(self):
         for named, quoted, expected in (("test_add", "test_inner", 0), ("test_subtract", "test_add", 1)):
             with self.subTest(named=named):
