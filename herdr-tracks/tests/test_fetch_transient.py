@@ -59,6 +59,29 @@ class FetchTransientTest(ApprovalCase):
         self.assertEqual(self.screen.fetches, 2)
         self.assertEqual(rc, 0, result)
 
+    def test_rate_limited_url_recovers_unless_failure_is_permanent(self):
+        limited = "fatal: unable to access 'https://example.invalid/r/': The requested URL returned error: 429"
+        with self.subTest("只有 429"):
+            rc, result = self.fetch(limited)
+            self.assertEqual(self.screen.waits.count(60), 1, result)
+            self.assertEqual(self.screen.fetches, 2)
+            self.assertEqual(rc, 0, result)
+        missing = "fatal: repository 'https://example.invalid/r/' not found"
+        rpc_limited = "error: RPC failed; HTTP 429 curl 22 The requested URL returned error: 429"
+        for error, reason, label in (
+                (missing, "not found", "needs-coordinator"),
+                (f"{rpc_limited}\n{missing}", "not found", "needs-coordinator"),
+                (f"{rpc_limited}\nfatal: The requested URL returned error: 404", "error: 404", "needs-coordinator"),
+                (f"{rpc_limited}\nfatal: The requested URL returned error: 401", "error: 401", "ready-for-human"),
+                (f"{rpc_limited}\nfatal: The requested URL returned error: 403", "error: 403", "ready-for-human")):
+            with self.subTest(error=error):
+                rc, result = self.fetch(error)
+                self.assertEqual(self.screen.fetches, 1, result)
+                self.assertEqual(self.screen.waits, [])
+                self.assertNotEqual(rc, 0)
+                self.assertIn(reason, "\n".join(self.screen.comments))
+                self.assertIn(label, result["report"])
+
     def test_interrupted_connection_recovers(self):
         for error in ("fatal: SSL_ERROR_SYSCALL in connection to example.invalid:443",
                       "fatal: early EOF",
