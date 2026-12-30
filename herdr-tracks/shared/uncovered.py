@@ -25,7 +25,7 @@ NON_MAJOR = (
     ("outside_read", "讀取可讀範圍以外的位置，或 cd 到範圍外"),
     ("push_branch", "推送 feature 分支的其他寫法（只經 push_branch.py）"),
 )
-ALTERNATIVES = ("改用允許的做法：測試照原樣跑 python3 -I -m unittest discover -s <測試目錄>；改檔用 CLI 內建編輯"
+ALTERNATIVES = ("改用允許的做法：相關測試逐檔跑 python3 -I -m unittest discover -s <測試目錄> -p <檔名>；改檔用 CLI 內建編輯"
                 "（codex 的 apply_patch）；commit 用 git add <paths> 加 commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔名>（builder）或 git commit（其他可寫角色）；推送用 push_branch.py --config "
                 "<設定檔> --worktree <worktree>；合併 base 用 merge_base.py --worktree <worktree>（builder）；開 PR 用 open_pr.py "
                 "--config <設定檔> --worktree <worktree> --title-file <標題檔> --body-file <描述檔>（builder）；送 review 用 "

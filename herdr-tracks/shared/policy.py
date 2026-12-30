@@ -893,6 +893,55 @@ def _go_test_decision(role, names, body, cwd, worktree):
     return "allow", ""
 
 
+def _unittest_suite(args):
+    discover = args[:1] == ["discover"]
+    parser = argparse.ArgumentParser(add_help=False, exit_on_error=False)
+    for flag, long in (("-q", "--quiet"), ("-v", "--verbose"), ("-f", "--failfast"),
+                       ("-b", "--buffer"), ("-c", "--catch")):
+        parser.add_argument(flag, long, action="store_true")
+    parser.add_argument("--locals", action="store_true")
+    parser.add_argument("-k")
+    parser.add_argument("--durations")
+    if discover:
+        for flag, name in (("-s", "start-directory"), ("-p", "pattern"), ("-t", "top-level-directory")):
+            dest = name.split("-")[0]
+            parser.add_argument(flag, "--" + name, dest=dest)
+            parser.add_argument(dest, nargs="?", default=argparse.SUPPRESS)
+        args = args[1:]
+    else:
+        parser.add_argument("targets", nargs="*")
+    try:
+        opts, extra = parser.parse_known_args(args)
+    except argparse.ArgumentError:
+        return True
+    if extra:
+        return True
+    if not discover:
+        return not opts.targets
+    return not opts.pattern or any(c in opts.pattern for c in "*?[")
+
+
+def _pytest_suite(args):
+    targets = []
+    tokens = iter(args)
+    for arg in tokens:
+        if arg == "--":
+            targets.extend(tokens)
+            break
+        if arg in {"-k", "-m", "-c", "-o", "-p", "-n", "-r", "-W", "--ignore", "--ignore-glob",
+                   "--deselect", "--maxfail", "--rootdir", "--confcutdir", "--basetemp", "--junitxml",
+                   "--junit-xml", "--durations", "--tb", "--capture", "--override-ini", "--log-file"}:
+            next(tokens, None)
+        elif not arg.startswith("-"):
+            targets.append(arg)
+        elif "=" not in arg and not re.fullmatch(r"-[qvxs]+", arg) and arg not in {
+            "--quiet", "--verbose", "--collect-only", "--co", "--disable-warnings", "--lf",
+            "--last-failed", "--ff", "--failed-first", "--exitfirst", "--showlocals", "--strict-markers",
+        }:
+            return True
+    return not targets or any(not re.fullmatch(r"[^*?\[]+\.py(?:::.+)?", t) for t in targets)
+
+
 def _local_suite(words):
     if not words:
         return False
@@ -912,19 +961,16 @@ def _local_suite(words):
                 return os.path.basename(arg) == "test-all"
         else:
             return False
+    tokens = iter(args)
+    args = []
+    for token in tokens:
+        if token in _REDIRECT_OPS:
+            next(tokens, None)
+        elif not re.match(r"^(?:\d*|&)>", token):
+            args.append(token)
     if program == "pytest":
-        return not any(re.fullmatch(r"[^*?\[]+\.py(?:::.+)?", a) for a in args)
-    if program != "unittest":
-        return False
-    if "discover" not in args:
-        return not any(re.fullmatch(r"[\w./-]+", a) and not a.startswith("-") for a in args)
-    pattern = None
-    for i, arg in enumerate(args):
-        if arg in {"-p", "--pattern"}:
-            pattern = args[i + 1] if i + 1 < len(args) else None
-        elif arg.startswith(("-p", "--pattern=")):
-            pattern = arg.removeprefix("--pattern=").removeprefix("-p").lstrip("=")
-    return not pattern or any(c in pattern for c in "*?[")
+        return _pytest_suite(args)
+    return program == "unittest" and _unittest_suite(args)
 
 
 def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
