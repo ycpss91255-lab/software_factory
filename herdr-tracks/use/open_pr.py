@@ -135,12 +135,12 @@ def open_pr(argv, run, environ):
         base = origin_head.split("/", 1)[1]
     if not base:
         raise Refused("查不到 base：設定檔沒有 [workspace] default_branch，worktree 也沒有 origin/HEAD")
-    _precheck(run, wt, git_env, base, body, {"test": cfg.get("test", {})})
     env = dict(environ, GH_TOKEN=token, GH_PROMPT_DISABLED="1")
     found = json.loads(_gh(run, env, "pr", "list", "-R", repo, "--head", branch, "--state", "open", "--json", "url") or "[]")
     if found:
         return {"status": "exists", "repo": repo, "base": base, "head": branch, "url": found[0].get("url"),
                 "reason": "這個分支已有開啟中的 PR，不重開；描述檔沒有送出"}, 0
+    _precheck(run, wt, git_env, base, body, {"test": cfg.get("test", {})})
     kind, suffix = branch.split("/", 1)
     label = BRANCH_LABELS.get(kind)
     if not label:
