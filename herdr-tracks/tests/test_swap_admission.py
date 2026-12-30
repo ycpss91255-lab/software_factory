@@ -10,6 +10,13 @@ def sample(total, free):
 
 
 class SwapAdmissionTest(unittest.TestCase):
+    def test_unreadable_swap(self):
+        for total, free in ((8192, None), (None, None)):
+            with self.subTest(total=total):
+                ok, reason = resources.can_admit(sample(total, free), {})
+                self.assertFalse(ok)
+                self.assertIn("swap", reason.lower())
+
     def test_swap_threshold(self):
         cfg = {"resources": {"swap_free_low_mb": 512}}
         self.assertEqual(resources.can_admit(sample(0, 0), cfg), (True, "ok"))
