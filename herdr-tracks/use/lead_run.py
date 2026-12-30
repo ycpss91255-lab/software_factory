@@ -1941,9 +1941,20 @@ class Runner:
         if missing:
             task += ("\n下列原路徑缺檔或無快照，請先核對並補回遺漏測試，無法補回或核對時回報 blocked_real 與原因。"
                      "不得自行產生確認記錄。\n" + "\n".join(missing))
-        r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
-                       self._with_handoff(task, "test", "tester", self.ctx["pr"]),
-                       TESTW_SCHEMA, instance=st["instance"])
+        task = self._with_handoff(task, "test", "tester", self.ctx["pr"])
+        self._finish_merge_confirmation(head, task, cycle)
+
+    def _finish_merge_confirmation(self, head, task, cycle, expected=None):
+        st = self.writer_steps(cycle)[0]
+        try:
+            r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
+                           task, TESTW_SCHEMA, instance=st["instance"])
+        except Waiting:
+            sha = self._worktree_head()
+            if not expected and sha and sha != head:
+                round_restart.update_state(self.box, self.n, pending_merge_push={
+                    "pr": self.ctx["pr"], "sha": sha, "task": task, "cycle": cycle, "head": head})
+            raise
         if r["status"] != "done":
             self._hold("tester 無法確認合併：" + blocked_reason(r), "unrecoverable")
             return
@@ -1951,7 +1962,7 @@ class Runner:
                     if r["red_commits"] else "tester 已提交合併確認，只需推送目前分支，回報原 PR 與測試證據。")
         feedback = f"核對依據 PR HEAD {head}。" + feedback
         sha = self._worktree_head()
-        if not sha or sha == head:
+        if not sha or sha == head or (expected and sha != expected):
             self._hold("無法取得 tester 的合併確認提交", "coordinator_decision")
             return
         round_restart.update_state(self.box, self.n, pending_merge_push={
@@ -2635,7 +2646,10 @@ class Runner:
                         problem = self._align_review_head(sha, syncing=True)
                         if problem:
                             return self._stop(problem, "coordinator_decision")
-                        self._builder(push["feedback"])
+                        if "task" in push:
+                            self._finish_merge_confirmation(push["head"], push["task"], push["cycle"], sha)
+                        else:
+                            self._builder(push["feedback"])
                         if self.ctx["blocker"]:
                             return self._held()
                         push = None
