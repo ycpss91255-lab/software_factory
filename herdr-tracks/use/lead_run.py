@@ -644,8 +644,13 @@ def fetch_snapshot(io, repo, pr, worktree=None):
 def _comments_and_reviews(info):
     items = [(c.get("createdAt") or "", c) for c in info.get("comments") or []]
     items += [(r.get("submittedAt") or "", r) for r in info.get("reviews") or [] if (r.get("body") or "").strip()]
-    return [{"body": c.get("body", ""), "author": (c.get("author") or {}).get("login")}
-            for _, c in sorted(items, key=lambda x: x[0])]
+    comments = []
+    for stamp, c in sorted(items, key=lambda x: x[0] if isinstance(x[0], str) else ""):
+        row = {"body": c.get("body", ""), "author": (c.get("author") or {}).get("login")}
+        if stamp:
+            row["createdAt"] = stamp
+        comments.append(row)
+    return comments
 
 
 def _default_drive(argv):

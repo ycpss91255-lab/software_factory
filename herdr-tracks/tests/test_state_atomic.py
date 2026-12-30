@@ -11,7 +11,7 @@ from unittest import mock
 
 import _paths
 import herdr_drive as drive
-from test_no_prompt_suggestion import box_screen
+from idle_screens import COMPOSER
 
 TASK_HASH = hashlib.sha256(b"dispatch{}").hexdigest()[:16]
 
@@ -34,7 +34,7 @@ class StateAtomicTest(unittest.TestCase):
             elif command == ["pane", "process-info"]:
                 result = {"process_info": {"foreground_processes": [{"pid": process.pid, "name": "claude"}]}}
             elif command == ["agent", "read"]:
-                return subprocess.CompletedProcess(argv, 0, "" if prompts else box_screen(), "")
+                return subprocess.CompletedProcess(argv, 0, "" if prompts else COMPOSER["claude"], "")
             elif command == ["agent", "prompt"]:
                 prompts.append(argv)
                 if prompt:

@@ -13,6 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "gates"))
 import body_lint  # noqa: E402
+import pr_gates  # noqa: E402
 import push_branch  # noqa: E402
 
 PR_URL = re.compile(r"https://\S+/pull/\d+")
@@ -83,13 +84,37 @@ def _gh(run, env, *args):
     return out or ""
 
 
+def _precheck(run, wt, env, base, body, cfg):
+    def records(*args):
+        rc, out, err = run(["git", "-C", wt, *args], env=env)
+        if rc:
+            raise Refused(f"無法讀取本機分支歷史：{err.strip()}")
+        return out.removesuffix("\0").split("\0") if out else []
+
+    ref = f"refs/remotes/origin/{base}"
+    fields = iter(records("log", "--reverse", "--topo-order", "-z", "--format=%H%x00%P%x00%s%x00%b",
+                          f"{ref}..HEAD", "--"))
+    commits = [{"sha": sha, "parents": parents.split(), "subject": subject, "body": message}
+               for sha, parents, subject, message in zip(fields, fields, fields, fields, strict=True)]
+    paths = records("diff", "--name-only", "--no-renames", "-z", f"{ref}...HEAD", "--")
+    pr = {"body": body, "commits": commits, "files": [{"path": path} for path in paths]}
+    errors = body_lint.check_pr(body)
+    checks = [pr_gates.gate_description_format(pr), pr_gates.gate_description_shas(pr), pr_gates.gate_table(pr)]
+    if pr_gates.code_files(pr, cfg) or "red" in pr_gates._kinds(pr):
+        checks.append(pr_gates.gate_chain(pr, cfg))
+    for check in checks:
+        if check["status"] == "fail":
+            errors.append(check["detail"])
+            if check["name"] == "description_shas":
+                errors.append("若為決策編號，請補上 coordinator- 或 lead- 前綴")
+    if errors:
+        raise Refused("PR 描述預檢失敗：" + "；".join(errors) + "（描述建立後不得編輯，修正後再執行）")
+
+
 def open_pr(argv, run, environ):
     a = _args(argv)
     title = _title(a.title_file)
     body = _read(a.body_file, "描述檔")
-    errs = body_lint.check_pr(body)
-    if errs:
-        raise Refused("PR 描述沒通過 body_lint pr：" + "；".join(errs) + "（描述建立後不得編輯，修正描述檔後再執行）")
     token = (environ.get("GH_TOKEN") or "").strip()
     if not token:
         raise Refused("環境變數 GH_TOKEN 沒有設定：token 只取 pane 啟動時設定的 GH_TOKEN，不使用 gh 的 active 帳號")
@@ -115,6 +140,7 @@ def open_pr(argv, run, environ):
     if found:
         return {"status": "exists", "repo": repo, "base": base, "head": branch, "url": found[0].get("url"),
                 "reason": "這個分支已有開啟中的 PR，不重開；描述檔沒有送出"}, 0
+    _precheck(run, wt, git_env, base, body, {"test": cfg.get("test", {})})
     kind, suffix = branch.split("/", 1)
     label = BRANCH_LABELS.get(kind)
     if not label:

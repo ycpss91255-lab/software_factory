@@ -72,6 +72,8 @@ class NamedInputBoxTest(unittest.TestCase):
                 d.draft = "一般輸出"
                 d.reply = None
                 code, data = d.run("claude")
+                self.assertEqual((code, data["status"], data["reason"], d.keys, d.prompts),
+                                 (3, "blocked", "unknown", [], []))
                 self.assertEqual((code, data["status"], d.prompts, d.keys), (3, "blocked", [], []))
 
     def test_empty_input_below_output_separators_needs_no_clear(self):
