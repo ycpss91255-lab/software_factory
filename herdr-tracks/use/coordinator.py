@@ -18,6 +18,7 @@ import herdr_space  # noqa: E402
 import name_conflicts  # noqa: E402
 import team_layout  # noqa: E402
 import report  # noqa: E402
+import resources as host_resources  # noqa: E402
 import sandbox  # noqa: E402
 import use_check  # noqa: E402
 
@@ -1345,6 +1346,15 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         if a.machine:
             _emit({"error": MACHINE_UNSUPPORTED})
             return 1
+        if not from_queue:
+            try:
+                reason = host_resources.swap_reason(host_resources.local_sample(cfg), cfg)
+            except host_resources.ConfigError as exc:
+                _emit({"blocked": a.issue, "error": str(exc)})
+                return 1
+            if reason:
+                _emit({"blocked": a.issue, "reason": reason})
+                return 1
         if test_host is None:
             try:
                 if expand.test_hosts(cfg):
