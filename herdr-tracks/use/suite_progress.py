@@ -1,6 +1,10 @@
-import json
 import os
 import sys
+
+if __name__ == "__main__" and not sys.flags.safe_path:
+    sys.path[0] = os.getcwd()
+
+import json
 import time
 import unittest
 
