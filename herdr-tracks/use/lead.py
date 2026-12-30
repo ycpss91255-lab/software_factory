@@ -454,6 +454,7 @@ def _keep_original(issue, io, original, error):
         with open(os.path.join(box, f"escalation-{issue}.jsonl"), "a", encoding="utf-8") as f:
             f.write(json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "issue": issue, "error": error,
                                 "escalation": raw}, ensure_ascii=False) + "\n")
+        return f"{os.path.basename(os.path.normpath(box))}/escalation-{issue}.jsonl"
     except OSError as oe:
         print(f"警告：#{issue} 上報原文未寫入本機紀錄：{type(oe).__name__}", file=sys.stderr)
 
@@ -488,6 +489,14 @@ def _review_blockers(items, escalation):
     return blockers
 
 
+class WorkerReport(str):
+    def __new__(cls, text, narrative, count=0):
+        value = super().__new__(cls, text)
+        value.narrative = narrative
+        value.record_count = count
+        return value
+
+
 def _escalate(issue, io, escalation, *, url=None, review_items=None, cause="other"):
     incomplete = []
     url = url or _step("issue_url", lambda: io.issue_url(issue), incomplete) or ""
@@ -501,21 +510,47 @@ def _escalate(issue, io, escalation, *, url=None, review_items=None, cause="othe
             "\n" + "\n".join("- " + item for item in blockers))
     status = "needs-decision" if e["kind"] == "needs_decision" else "blocked"
     date = time.strftime("%Y-%m-%d")
+    data = original["question"] if isinstance(original["question"], WorkerReport) else None
+    inline = located = False
     try:
         prose = report.format_decision_request(e, date)
         question = e["question"]
+        if data:
+            narrative = herdr_drive.redact(data.narrative)
+            errors = lead_io.item_errors(f"{narrative}（{url}）", "blockers", url)
+            errors.extend(lead_io.body_lint._privacy(prose))
+            if errors:
+                raise ValueError("；".join(errors))
+            inline = True
     except ValueError as ve:
         question = "上報內容未通過格式或隱私檢查，已改用泛用訊息；詳情見 lead 的終端輸出"
+        path = _keep_original(issue, io, original, str(ve))
+        if data and data.record_count and path:
+            question = f"未列出 {data.record_count} 筆重大指令紀錄，完整紀錄保存於 `{path}`。"
+            located = True
         prose = f"決策請求（{date}）\n\n問題：{question}（{ve}）\n"
-        _keep_original(issue, io, original, str(ve))
-    thash = escalation_hash(e["kind"], question)
+    thash = escalation_hash(e["kind"], f"worker|{e['question']}|{question}" if data else question)
     nxt = ("等待 owner 決定" if status == "needs-decision" else
            "等待 coordinator 依 contract 決定" if e["kind"] == "coordinator_decision" else "等待排除阻礙")
     prose = f"結論：{nxt}（{url}）\n\n{prose}"
     block = _block(issue, "blocked", None, "", [], blockers or [f"{question}（{url}）"], nxt, thash)
     block["cause"] = cause
+
+    def send():
+        if not data:
+            return post_handoff(io, issue, prose, block, url, nxt)
+        body = handoff.render(prose, block)
+        if not inline:
+            return lead_io.send_generated(io, issue, body, "handoff")
+        checked = handoff.render(prose.replace(question, narrative, 1),
+                                 dict(block, blockers=[f"{narrative}（{url}）"]))
+        errors = lead_io.body_lint.check_comment(checked, "handoff") + lead_io.body_lint._privacy(body)
+        if errors:
+            raise ValueError("；".join(errors))
+        return io.comment(issue, body)
+
     if not _already(io, "has_comment", False, issue, thash):
-        curl = _step("comment", lambda: post_handoff(io, issue, prose, block, url, nxt), incomplete)
+        curl = _step("comment", send, incomplete)
     else:
         curl = _step("comment_url", lambda: _hook(io, "escalation_comment_url", "", issue, thash), [])
     try:
@@ -535,6 +570,8 @@ def _escalate(issue, io, escalation, *, url=None, review_items=None, cause="othe
     msg = session_message(label, issue, curl) if confirmed else None
     if msg:
         res["session_message"] = msg
+        if data and data.record_count and (located or inline):
+            res["batch_delivered"] = True
     if incomplete:
         res["incomplete"] = incomplete
     return res
