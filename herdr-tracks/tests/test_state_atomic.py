@@ -2,9 +2,10 @@ import hashlib
 import io
 import json
 import os
+import subprocess
 import sys
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -15,25 +16,53 @@ TASK_HASH = hashlib.sha256(b"dispatch{}").hexdigest()[:16]
 
 
 class StateAtomicTest(unittest.TestCase):
+    @contextmanager
+    def worker(self, status, prompt=None):
+        name = "i840-claude-tester"
+        flags = drive.start_args("claude", name, worker=True)
+        prompts = []
+
+        def run(argv, **kwargs):
+            if argv[0] == "git":
+                return subprocess.CompletedProcess(argv, 128, "", "not a git repository")
+            self.assertEqual(argv[0], "herdr")
+            command = argv[1:3]
+            result = {}
+            if command in (["agent", "get"], ["agent", "wait"]):
+                result = {"agent": {"agent_status": status, "pane_id": "p1"}}
+            elif command == ["pane", "process-info"]:
+                result = {"process_info": {"foreground_processes": [{"pid": process.pid, "name": "claude"}]}}
+            elif command == ["agent", "read"]:
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            elif command == ["agent", "prompt"]:
+                prompts.append(argv)
+                if prompt:
+                    return subprocess.CompletedProcess(argv, 1, "", prompt())
+            else:
+                self.fail(f"未預期的命令 {command}")
+            return subprocess.CompletedProcess(argv, 0, json.dumps({"result": result}), "")
+
+        with (subprocess.Popen(["claude", "-c", "import sys; sys.stdin.read()", *flags],
+                               executable=sys.executable, stdin=subprocess.PIPE,
+                               env={"HERDR_TRACKS_AGENT": "1", "GH_TOKEN": "dummy"}) as process,
+              mock.patch.object(subprocess, "run", side_effect=run)):
+            yield prompts
+
     def dispatch(self, box):
         task = box / "task.md"
         schema = box / "schema.json"
         task.write_text("dispatch")
         schema.write_text("{}")
         argv = ["herdr_drive.py", "--name", "i840-claude-tester", "--task-file", str(task),
-                "--schema-file", str(schema), "--tab", "i840", "--kind", "claude",
+                "--schema-file", str(schema), "--use-pane", "p1", "--kind", "claude",
                 "--box", str(box), "--cwd", str(box), "--poll-s", "0"]
         err = io.StringIO()
-        with (mock.patch.object(sys, "argv", argv), mock.patch.object(drive, "ensure_agent"),
-              mock.patch.object(drive, "herdr", return_value={}) as calls,
-              mock.patch.object(drive, "agent_status", return_value="working"),
-              mock.patch.object(drive, "screen", return_value=""),
-              mock.patch.object(drive, "box_in_worktree", return_value=False),
+        with (mock.patch.object(sys, "argv", argv), self.worker("working") as prompts,
               mock.patch.object(drive.time, "sleep"), redirect_stdout(io.StringIO()) as out,
               redirect_stderr(err), self.assertRaises(SystemExit) as exit_info):
             drive.main()
         self.assertEqual(exit_info.exception.code, 5, out.getvalue())
-        self.assertEqual(sum(c.args[:2] == ("agent", "prompt") for c in calls.call_args_list), 1)
+        self.assertEqual(len(prompts), 1)
         return err.getvalue()
 
     def test_corrupt_state_is_preserved_with_warning_and_redispatched(self):
@@ -65,17 +94,13 @@ class StateAtomicTest(unittest.TestCase):
         (box / f"i840-claude-tester.{TASK_HASH}.result.json").write_text("{}")
         self.dispatch(box)
 
-    def interrupt(self, box, herdr, fsync):
+    def interrupt(self, box, fsync, prompt=None):
         (box / "task.md").write_text("dispatch")
         (box / "schema.json").write_text("{}")
         argv = ["herdr_drive.py", "--name", "i840-claude-tester", "--task-file", str(box / "task.md"),
-                "--schema-file", str(box / "schema.json"), "--tab", "i840", "--kind", "claude",
+                "--schema-file", str(box / "schema.json"), "--use-pane", "p1", "--kind", "claude",
                 "--box", str(box), "--cwd", str(box), "--poll-s", "20", "--max-fixes", "1"]
-        with (mock.patch.object(sys, "argv", argv), mock.patch.object(drive, "ensure_agent"),
-              mock.patch.object(drive, "herdr", side_effect=herdr),
-              mock.patch.object(drive, "agent_status", return_value="idle"),
-              mock.patch.object(drive, "screen", return_value=""),
-              mock.patch.object(drive, "box_in_worktree", return_value=False),
+        with (mock.patch.object(sys, "argv", argv), self.worker("idle", prompt),
               mock.patch.object(drive.time, "sleep"), mock.patch.object(os, "fsync", side_effect=fsync),
               redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()),
               self.assertRaises(KeyboardInterrupt), self.assertRaises(SystemExit)):
@@ -87,7 +112,7 @@ class StateAtomicTest(unittest.TestCase):
         submitted = {"hash": TASK_HASH, "phase": "submitted", "fixes": 0}
         state.write_text(json.dumps(submitted))
         (box / f"i840-claude-tester.{TASK_HASH}.result.json").write_text("{}")
-        self.interrupt(box, lambda *args, **kwargs: {}, KeyboardInterrupt)
+        self.interrupt(box, KeyboardInterrupt)
         self.assertEqual(json.loads(state.read_bytes()), submitted)
 
     def test_interrupted_fix_count_keeps_submitted_state(self):
@@ -95,7 +120,7 @@ class StateAtomicTest(unittest.TestCase):
         state = box / "i840-claude-tester.state.json"
         submitted = {"hash": TASK_HASH, "phase": "submitted", "fixes": 0}
         state.write_text(json.dumps(submitted))
-        self.interrupt(box, lambda *args, **kwargs: {}, KeyboardInterrupt)
+        self.interrupt(box, KeyboardInterrupt)
         self.assertEqual(json.loads(state.read_bytes()), submitted)
 
     def test_interrupted_restore_after_rejected_prompt_keeps_readable_state(self):
@@ -104,17 +129,15 @@ class StateAtomicTest(unittest.TestCase):
         state.write_text(json.dumps({"hash": "old", "phase": "submitted", "fixes": 1}))
         before = []
 
-        def herdr(*args, **kwargs):
-            if args[:2] != ("agent", "prompt"):
-                return {}
+        def reject():
             before.append(json.loads(state.read_bytes()))
-            return {"error": json.dumps({"error": {"code": "agent_blocked", "message": "agent is blocked"}})}
+            return json.dumps({"error": {"code": "agent_blocked", "message": "agent is blocked"}})
 
         def fsync(fd):
             if before:
                 raise KeyboardInterrupt
 
-        self.interrupt(box, herdr, fsync)
+        self.interrupt(box, fsync, reject)
         self.assertEqual([json.loads(state.read_bytes())], before)
 
 
