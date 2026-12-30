@@ -106,3 +106,7 @@ class CommitLintSinceTest(WsCase):
         self.assertFalse(self.path.exists())
         self.assertEqual(row["state"], "missing")
         self.assertRegex(row["detail"], r"(?i)fatal|failed|cannot|unable|could not|error|失敗|無法|錯誤|不存在")
+
+    def test_snapshot_records_the_rule_version_accepted_by_the_gate(self):
+        self.assertEqual(self.apply()["state"], "done")
+        self.assertEqual(self.read()["version"], 1)
