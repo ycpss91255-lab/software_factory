@@ -1,7 +1,10 @@
 from pathlib import Path
 import unittest
+from unittest import mock
 
 import _paths
+import test_approve_in_process as prompts
+from test_agy_prompt import PROMPT, REASON
 import lead
 import lead_run
 from test_lead_resilience import FakeIO, URL
@@ -57,6 +60,16 @@ class EvidenceTest(unittest.TestCase):
 
 
 class DeliveryEvidenceTest(ApprovalCase):
+    def test_agy_reason_words_keep_the_major_command(self):
+        command = "sudo ls"
+        tmp = self.scenario({"builder": [command]})
+        config = prompts.BASE_CFG.replace('coding="codex"', 'coding="agy"')
+        screen = PROMPT.replace(REASON, "可能需要權限").replace("{command}", "{cmd}")
+        with mock.patch.multiple(prompts, BASE_CFG=config, RUN_SCREEN=screen):
+            rc, result = self.cli(tmp)
+        self.assertEqual((rc, result["status"]), (2, "blocked"), result)
+        self.assertIn(command, "".join(self.screen.comments))
+
     def test_worker_screen_words_keep_the_stuck_command(self):
         command = "git log --grep=可能"
         tmp = self.scenario({"builder": [command] * 400})
