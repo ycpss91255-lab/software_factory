@@ -1,12 +1,16 @@
 import dataclasses
 import json
 import os
+import shutil
+import subprocess
+import sys
 import unittest
-from unittest import mock
+from pathlib import Path
 
 from init_helpers import WsCase, init
 
-import ws_harness
+ROOT = Path(__file__).resolve().parents[2]
+TEMPLATE = Path("skills/tdd-workflow-init/templates/ws/AGENTS.md")
 
 NAME = "ws-harness"
 OLD = "# old AGENTS.md from a previous skill version\n"
@@ -22,14 +26,24 @@ class HarnessUpgradeTest(WsCase):
         super().setUp()
         self.agents = os.path.join(self.ws, "AGENTS.md")
         self.item = dataclasses.replace(next(i for i in init.items() if i.name == NAME))
-        old = os.path.join(self.tmp, "old_agents.md")
-        with open(old, "w", encoding="utf-8") as f:
-            f.write(OLD)
-        with mock.patch.object(ws_harness, "AGENTS_TEMPLATE", old):
-            plan = self.go(dry_run=False, consent=True)
+        self.release = Path(self.tmp) / "release"
+        for folder in ("herdr-tracks", "skills", "worktree-tools/scripts"):
+            shutil.copytree(ROOT / folder, self.release / folder,
+                            ignore=shutil.ignore_patterns("tests", "__pycache__"))
+        plan = self.install_release(OLD)
         self.assertEqual(row(plan)["state"], "done")
         self.assertEqual(self.read(self.agents), OLD)
         self.item.version += 1
+
+    def install_release(self, text):
+        (self.release / TEMPLATE).write_text(text, encoding="utf-8")
+        result = subprocess.run(
+            [sys.executable, "-I", self.release / "herdr-tracks/init/init.py",
+             "--ws", self.ws, "--home", self.home, "--only", NAME, "--apply", "--yes", "--json"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        return json.loads(result.stdout)
 
     def go(self, **kw):
         return init.run(self.ws, home=self.home, registry=[self.item], **kw)
@@ -39,7 +53,7 @@ class HarnessUpgradeTest(WsCase):
             return f.read()
 
     def new_agents(self):
-        return self.read(ws_harness.AGENTS_TEMPLATE)
+        return self.read(ROOT / TEMPLATE)
 
     def test_changed_agents_requires_version_bump(self):
         self.item.version -= 1
@@ -73,12 +87,10 @@ class HarnessUpgradeTest(WsCase):
 
     def test_updated_file_can_be_updated_again_on_the_next_upgrade(self):
         self.go(dry_run=False, consent=True)
-        newer = os.path.join(self.tmp, "newer_agents.md")
-        with open(newer, "w", encoding="utf-8") as f:
-            f.write("# newer\n")
-        with mock.patch.object(ws_harness, "AGENTS_TEMPLATE", newer):
-            self.item.version += 1
-            plan = self.go(dry_run=False, consent=True)
+        contract = self.release / "herdr-tracks/shared/init_contract.py"
+        with contract.open("a", encoding="utf-8") as stream:
+            stream.write(f"\nREQUIRED_ITEMS[{NAME!r}] += 2\n")
+        plan = self.install_release("# newer\n")
         self.assertEqual(row(plan)["state"], "done")
         self.assertEqual(self.read(self.agents), "# newer\n")
 
