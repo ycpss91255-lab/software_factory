@@ -1096,29 +1096,33 @@ _GIT_DIFF_REQUIRED = frozenset((
 ))
 
 
-def _git_blocked_option(verb, args):
+def _git_checked_operands(verb, args):
     blocked, required, optional = _GIT_READ_OPTIONS[verb]
+    positional = []
     tokens = iter(args)
     for arg in tokens:
         if arg == "--":
+            positional.extend(tokens)
             break
         if arg.startswith("--"):
             name = arg.partition("=")[0]
             if any(option.startswith(name) for option in _GIT_BLOCKED_LONG):
-                return True
+                return None
             if verb == "diff" and arg in _GIT_DIFF_REQUIRED:
                 next(tokens, None)
         elif arg.startswith("-"):
             for index, flag in enumerate(arg[1:], 2):
                 if flag in blocked:
-                    return True
+                    return None
                 if flag in optional:
                     break
                 if flag in required:
                     if index == len(arg):
                         next(tokens, None)
                     break
-    return False
+        else:
+            positional.append(arg)
+    return positional
 
 
 def _mark_git_home(body):
@@ -1141,7 +1145,8 @@ def _git_read_guard(pol, args, ctx, cwd):
     if not args or args[0] not in _GIT_READ_OPTIONS:
         return None
     verb, *operands = args
-    if _git_blocked_option(verb, operands):
+    positional = _git_checked_operands(verb, operands)
+    if positional is None:
         return "deny", "Git 選項可存取外部檔案或執行外部程式"
     roots = _roots(pol["paths"]["deny"], ctx)
     for arg in operands:
@@ -1150,8 +1155,13 @@ def _git_read_guard(pol, args, ctx, cwd):
         if not target or not os.path.exists(path):
             continue
         real = _real(path)
-        if any(_under(real, root) or (verb == "diff" and _under(root, real)) for root in roots):
+        if any(_under(real, root) for root in roots):
             return "deny", "Git 讀取範圍含禁止存取的位置"
+    if verb == "diff" and len(positional) == 2:
+        directories = [os.path.join(cwd or "", arg) for arg in positional]
+        if all(os.path.isdir(path) for path in directories):
+            if any(_under(root, _real(path)) for path in directories for root in roots):
+                return "deny", "Git 目錄比對範圍含禁止存取的位置"
     return None
 
 
