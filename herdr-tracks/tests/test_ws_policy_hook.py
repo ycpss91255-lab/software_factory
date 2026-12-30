@@ -145,6 +145,10 @@ class WorkspacePolicyTest(WsCase):
         self.assert_protected("ln -s ../.herdr-tracks/identity .box/l && cp a.json .box/l/i762-builder.json")
         self.assertIsNone(self.denial("Bash", command="ln -s ../a.json .box/a.json"))
 
+    def test_monitor_commands_are_checked_like_bash(self):
+        self.assert_protected("cp a.json .herdr-tracks/identity/i762-builder.json", tool="Monitor")
+        self.assertIsNone(self.denial("Monitor", command="tail -f .box/run.log"))
+
     def test_claude_file_tools_are_judged_by_real_target(self):
         (self.root / ".herdr-tracks/identity").mkdir(exist_ok=True)
         (self.root / ".box").mkdir(exist_ok=True)
