@@ -1,4 +1,5 @@
 import json
+import io
 import os
 import shlex
 import sys
@@ -308,6 +309,28 @@ class PermissionTest(unittest.TestCase):
         rows = self._local(rulesets=[{"id": 1, "bypass_actors": [{"actor_type": "Team", "actor_id": 9}]}])
         row = [r for r in rows if r[1] == "ruleset bypass 名單"][0]
         self.assertIn("Team", row[2])
+
+    def test_ruleset_bypass_unknown(self):
+        team = {"actor_type": "Team", "actor_id": 9}
+        for rulesets, fail in (
+            (False, ()),
+            ([{"id": 1}], ("rulesets/1",)),
+            ([{"id": 1}], ()),
+            ([{"id": 1, "bypass_actors": [team]}], ("teams/",)),
+        ):
+            with self.subTest(rulesets=rulesets, fail=fail):
+                rows = self._local(rulesets=rulesets, fail=fail)
+                row = next(r for r in rows if r[1] == "ruleset bypass 名單")
+                with mock.patch.object(preflight, "collect", return_value=[row]), \
+                        mock.patch.object(sys, "argv", ["preflight.py"]), \
+                        mock.patch("sys.stdout", new_callable=io.StringIO) as output, \
+                        self.assertRaises(SystemExit):
+                    preflight.main()
+                report = output.getvalue()
+                self.assertNotIn("✓ ruleset bypass 名單", report)
+                self.assertNotIn("1/1 通過", report)
+                self.assertIn("未確認", report)
+                self.assertRegex(report, r"gh api|Settings|/rulesets|設定頁")
 
     def test_missing_repo_scope_fails(self):
         rows = self._local(scopes="gist")
