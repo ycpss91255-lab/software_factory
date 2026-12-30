@@ -32,15 +32,33 @@ def _tokens(command):
     return list(lex)
 
 
-def _method(args):
-    for i, a in enumerate(args):
-        if a in ("-X", "--method") and i + 1 < len(args):
-            return args[i + 1].upper()
-        if a.startswith("--method="):
-            return a.split("=", 1)[1].upper()
-        if a.startswith("-X") and len(a) > 2:
-            return a[2:].upper()
-    return None
+VALUE_FLAGS = (ALLOWED_EDIT_FLAGS - {"--remove-milestone"}) | BASE_FLAGS | {
+    "-X", "--method", "-H", "--header", "-q", "--jq", "-t", "--template",
+    "-f", "--raw-field", "-F", "--field", "--input", "--hostname", "--cache",
+    "-p", "--preview", "--title", "--body", "--body-file", "-b",
+}
+
+
+def _gh_arguments(args):
+    words, options = [], []
+    tokens = iter(args)
+    for token in tokens:
+        if token == "--":
+            words.extend(tokens)
+            break
+        if not token.startswith("-"):
+            words.append(token)
+            continue
+        short = re.fullmatch(r"-i*([XHqtfFpRBb])(.*)", token, re.S)
+        if short:
+            flag = "-" + short[1]
+            value = short[2].removeprefix("=") if short[2] else next(tokens, "")
+        else:
+            flag, equals, value = token.partition("=")
+            if not equals and flag in VALUE_FLAGS:
+                value = next(tokens, "")
+        options.append((flag, value))
+    return words, options
 
 
 def _protected(name):
@@ -49,32 +67,21 @@ def _protected(name):
 
 
 def _check_gh(args):
-    while len(args) > 1 and args[0] in ("issue", "pr"):
-        if args[1] in ("-R", "--repo"):
-            args = args[:1] + args[3:]
-        elif args[1].startswith(("--repo=", "-R")):
-            args = args[:1] + args[2:]
-        else:
-            break
-    if len(args) < 2:
+    words, options = _gh_arguments(args)
+    if len(words) < 2:
         return "allow", ""
-    sub, action, rest = args[0], args[1], args[2:]
+    sub, action = words[:2]
     if sub in ("issue", "pr") and action == "edit":
-        for i, t in enumerate(rest):
-            if t.startswith("-"):
-                flag, equals, value = t.partition("=")
-                if flag == "--remove-label":
-                    if not equals and i + 1 < len(rest):
-                        value = rest[i + 1]
-                    if any(_protected(name) for name in value.split(",")):
-                        return LABEL_DENIAL
-                if flag in BASE_FLAGS and sub == "pr":
-                    continue
-                if flag not in ALLOWED_EDIT_FLAGS:
-                    return _deny(f"gh {sub} edit 只允許標籤、指派、審查者、專案、里程碑，旗標 {flag} 不在允許清單")
+        for flag, value in options:
+            if flag == "--remove-label" and any(_protected(name) for name in value.split(",")):
+                return LABEL_DENIAL
+            if flag in BASE_FLAGS and sub == "pr":
+                continue
+            if flag not in ALLOWED_EDIT_FLAGS:
+                return _deny(f"gh {sub} edit 只允許標籤、指派、審查者、專案、里程碑，旗標 {flag} 不在允許清單")
         return "allow", ""
     if sub in ("issue", "pr") and action == "comment":
-        if any(t in ("--edit-last", "--delete-last") for t in rest):
+        if any(flag in ("--edit-last", "--delete-last") for flag, _ in options):
             return _deny(f"gh {sub} comment 的 --edit-last／--delete-last")
         return "allow", ""
     if sub == "api":
@@ -83,17 +90,15 @@ def _check_gh(args):
             return LABEL_DENIAL
         if "graphql" in args and MUTATION.search(text):
             return _deny("graphql 的 update／delete mutation")
-        method = _method(args)
-        endpoints = [a for a in args[1:] if not a.startswith("-") and ("/" in a or a == "graphql")]
-        path = unquote(next((e for e in endpoints if "/" in e), "").split("?")[0])
+        method = next((v.upper() for f, v in reversed(options) if f in ("-X", "--method")), None)
+        path = unquote(action.split("?")[0])
         if method in ("DELETE", "PUT"):
             labels = re.search(r"(?:^|/)issues/\d+/labels(?:/(.*))?$", path.rstrip("/"))
             if labels and (not labels[1] or _protected(labels[1])):
                 return LABEL_DENIAL
         if method in ("PATCH", "PUT", "DELETE") and CONTENT_PATH.search(path):
             return _deny(f"gh api {method} {path.split('?')[0]}")
-        has_body = any(a in ("-f", "-F", "--field", "--raw-field", "--input") or a.startswith(("--field=", "--raw-field=", "--input="))
-                       for a in args)
+        has_body = any(f in ("-f", "-F", "--field", "--raw-field", "--input") for f, _ in options)
         if has_body and TARGET_PATH.search(path.split("?")[0]):
             return _deny(f"gh api 對 {path.split('?')[0]} 寫入內容")
     return "allow", ""
