@@ -150,7 +150,7 @@ class RunnerWiringTest(unittest.TestCase):
         self.assertIn(194, io.ignore_prs)
 
     def test_same_branch_closed_pr_tears_the_team_down_unless_ignored(self):
-        r, io = self.mk(dict(OPEN, state="CLOSED"))
+        r, io = self.mk(dict(OPEN, state="CLOSED"), [_comment(_block("builder", "build"))])
         self.assertEqual(r.resume_state(7)["stage"], "closed")
 
 

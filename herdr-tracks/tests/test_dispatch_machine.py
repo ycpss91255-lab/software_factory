@@ -9,6 +9,7 @@ from contextlib import redirect_stderr, redirect_stdout
 import _paths  # noqa: F401
 import coordinator  # noqa: E402
 from init_helpers import complete_marker  # noqa: E402
+from test_expand import FakeGh, issue  # noqa: E402
 
 CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
        '[coordinator]\nname="coord-main"\n[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\n'
@@ -88,6 +89,7 @@ class LaunchFailureCleanupHostTest(Env):
     def test_cleanup_after_local_launch_failure_stays_on_local_host(self):
         def failing(*a, **kw):
             raise RuntimeError("herdr agent start i7-claude-lead 失敗：agent_not_ready")
+        self.gh = FakeGh({7: issue(7)})
         rc, out, err = self.single(launcher=failing)
         self.assertEqual(rc, coordinator.BLOCKED_EXIT, out + err)
         self.assertTrue(self.herdr_calls)
