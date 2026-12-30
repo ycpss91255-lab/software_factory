@@ -74,6 +74,17 @@ class UpgradePolicyTest(unittest.TestCase):
         yield f"{self.entry} {option} {self.workspace}"
         yield cmd.replace("-upgrade", "-up")
 
+    def test_delegated_upgrade_requires_coordinator_and_fixed_command(self):
+        option = "--delegated-upgrade"
+        cmd = f"{self.entry} {self.workspace} {option}"
+        for role in policy.ROLES:
+            self.assert_decision(role, cmd, "allow" if role == "coordinator" else "deny")
+            for variant in self.variants(option):
+                self.assert_decision(role, variant, "deny")
+            for variant in (cmd.replace("/w/skill/", "/other/"), cmd.replace("/w/demo_ws", "/other"),
+                            cmd.replace(" -I ", " "), f"{cmd} --home /other"):
+                self.assert_decision(role, variant, "deny")
+
     def test_no_agent_can_manage_delegation_or_restore(self):
         for option in ("--grant-upgrade", "--revoke-upgrade", "--restore-upgrade backup"):
             for role in policy.ROLES:
