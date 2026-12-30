@@ -16,6 +16,22 @@ def handle(screen, kind="codex"):
 
 
 class PromptScopeTest(unittest.TestCase):
+    def test_same_question_quoted_above_follows_policy(self):
+        question = "Would you like to run the following command?\n"
+        old_prompt = f"{question}  $ git status\n› 1. Yes, proceed (y)\n  2. No (esc)\n"
+        for command, expected in (
+            ("git add docs/a.md", ("approved", [("p9", "y")])),
+            ("git push origin agent", ("rejected", [("p9", "esc")])),
+        ):
+            screen = CODEX_SCREEN.format(cmd=command)
+            for name, quote in (
+                ("none", ""),
+                ("first column fence", f"~~~\n{question}~~~\n\n"),
+                ("indented two options", indent(old_prompt, "    ")),
+            ):
+                with self.subTest(command=command, quote=name):
+                    self.assertEqual(handle(quote + screen), expected)
+
     def test_wrapped_trust_prefix(self):
         command = "git grep 'label Quick safety check: example'"
         wrapped = "git grep 'label\n    Quick safety check: example'"
