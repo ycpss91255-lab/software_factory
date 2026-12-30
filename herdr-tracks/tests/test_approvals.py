@@ -351,6 +351,15 @@ class HandleTest(unittest.TestCase):
                 res, h = self.run_handle(screen, kind="claude")
                 self.assertEqual((res["action"], h.keys()), ("escalate", []))
 
+    def test_claude_hook_with_misaligned_options_escalates(self):
+        folder = ".box/tmp/demo"
+        screen = claude_hook_screen(f"rm -rf {folder}", folder, f"{folder}/plugins")
+        shifted = screen.replace(" ❯ 1. Yes\n   2. No\n", "     ❯ 1. Yes\n       2. No\n")
+        self.assertNotEqual(shifted, screen)
+        res, h = self.run_handle(shifted, kind="claude", role="test_writer")
+        self.assertEqual((res["action"], h.keys()), ("escalate", []))
+        self.assertEqual([e["action"] for e in self.entries()], ["escalate"])
+
     def test_claude_command_approves_only_once(self):
         for command in ("python3 -m unittest discover -s tests", "python3 -m unittest\n │ discover -s tests"):
             with self.subTest(command=command):
