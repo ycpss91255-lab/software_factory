@@ -32,6 +32,10 @@ class SingleDispatchTest(Env):
         self.gh = FakeGh({2: issue(2, blocked_by=[(781, "OPEN")]), 781: issue(781)})
         self.blocked_output()
 
+    def test_open_sub_issue_prevents_launch(self):
+        self.gh = FakeGh({2: issue(2, subs=[(781, "OPEN")]), 781: issue(781)})
+        self.blocked_output()
+
     def test_closed_without_merge_requires_confirmation(self):
         prior = issue(781, state="CLOSED")
         prior["closedByPullRequestsReferences"] = {
