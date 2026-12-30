@@ -1,4 +1,9 @@
+import json
+import subprocess
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 import _paths  # noqa: F401
 import resources  # noqa: E402
@@ -22,6 +27,22 @@ class SwapAdmissionTest(unittest.TestCase):
         ok, reason = resources.can_admit(dict(metrics, reachable=True, recommended_parallel=2), {}, running=0)
         self.assertFalse(ok)
         self.assertIn("swap", reason.lower())
+
+    def test_cli_reports_swap_of_this_host(self):
+        meminfo = Path("/proc/meminfo").read_text(encoding="utf-8").splitlines()
+        total_kb = next(int(line.split()[1]) for line in meminfo if line.startswith("SwapTotal:"))
+        with tempfile.TemporaryDirectory() as folder:
+            config = Path(folder) / "local.toml"
+            config.write_text("[resources]\n", encoding="utf-8")
+            done = subprocess.run([sys.executable, "-I", resources.__file__, "--config", str(config), "--local-only"],
+                                  capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        host = json.loads(done.stdout)["hosts"][0]
+        self.assertTrue(host["reachable"])
+        self.assertEqual(host.get("swap_total_mb"), total_kb // 1024)
+        self.assertIsInstance(host.get("swap_free_mb"), int)
+        self.assertGreaterEqual(host["swap_free_mb"], 0)
+        self.assertLessEqual(host["swap_free_mb"], host["swap_total_mb"])
 
     def test_swap_threshold(self):
         cfg = {"resources": {"swap_free_low_mb": 512}}
