@@ -80,7 +80,7 @@ class ParseTest(unittest.TestCase):
         self.assertIsNone(approvals.parse_prompt(""))
 
     def test_command_prompt_without_command_is_unparsed_command(self):
-        p = approvals.parse_prompt("Would you like to run the following command?\n\n› 1. Yes (y)\n")
+        p = approvals.parse_prompt("  Would you like to run the following command?\n\n› 1. Yes (y)\n")
         self.assertEqual(p["type"], "command")
         self.assertEqual(p["command"], "")
 

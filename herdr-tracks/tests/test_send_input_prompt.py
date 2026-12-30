@@ -4,7 +4,7 @@ import _paths  # noqa: F401
 import approval_prompt  # noqa: E402
 
 
-SEND_INPUT = r"""Would you like to send input to terminal 12345?
+SEND_INPUT = r"""  Would you like to send input to terminal 12345?
 
   Input: "y\nq\n"
 

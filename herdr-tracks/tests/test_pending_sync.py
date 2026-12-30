@@ -105,7 +105,7 @@ esac""")):
                     wrong = dict(queue.GOOD_BUILD, status=action, pr="", blockers=[reason], needs_decision="none")
                     return 0, json.dumps(queue.ok(wrong)[1])
                 if action == "approval":
-                    screen = "Would you like to run the following command?\n\n  $ git status\n\n› 1. Yes, proceed (y)\n"
+                    screen = "  Would you like to run the following command?\n\n  $ git status\n\n› 1. Yes, proceed (y)\n"
                     return 3, json.dumps(dict(status="blocked", reason="approval_prompt", screen=screen))
                 if action == "wait":
                     return 5, json.dumps(dict(status="running", agent_status="working"))

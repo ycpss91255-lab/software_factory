@@ -47,7 +47,7 @@ EDIT_SCREEN = """  Would you like to make the following edits?
 
   Press enter to confirm or esc to cancel
 """
-CODEX_CMD_SCREEN = """Would you like to run the following command?
+CODEX_CMD_SCREEN = """  Would you like to run the following command?
 
   $ python3 -m unittest
 

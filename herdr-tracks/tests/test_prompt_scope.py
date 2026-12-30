@@ -59,11 +59,11 @@ class PromptScopeTest(unittest.TestCase):
         self.assertEqual(handle(quote + screen), expected)
 
     def test_conflicting_prompts_never_send_keys(self):
-        question = "Would you like to run the following command?\n"
+        question = "  Would you like to run the following command?\n"
         trust = question + CLAUDE_TRUST_SCREEN
         self.assertEqual(approval_prompt.parse_prompt(trust)["type"], "trust")
         self.assertEqual(handle(trust, "claude"), ("escalate", []))
-        screen = question + "Would you like to make the following edits?\n" + (
+        screen = question + "  Would you like to make the following edits?\n" + (
             "  $ git add docs/a.md\n› 1. Yes, proceed (y)\n  2. No (esc)\n"
         )
         self.assertEqual(handle(screen), ("escalate", []))
@@ -185,11 +185,11 @@ class PromptScopeTest(unittest.TestCase):
     def test_earlier_prompt_never_decides(self):
         allowed = CODEX_SCREEN.format(cmd="git add docs/a.md")
         denied = CODEX_SCREEN.format(cmd="git push origin agent")
-        edit = "Would you like to make the following edits?\nDestination: docs/a.md\n› 1. Yes\n"
+        edit = "  Would you like to make the following edits?\n  Destination: docs/a.md\n› 1. Yes\n"
         read = CLAUDE_READ_SCREEN.format(path=f"{CWD}/a.py")
         for name, earlier, current, kind, expected in (
             ("command", indent(allowed, "    "), denied, "codex", ("rejected", [("p9", "esc")])),
-            ("edit", edit, denied, "codex", ("rejected", [("p9", "esc")])),
+            ("edit", indent(edit, "    "), denied, "codex", ("rejected", [("p9", "esc")])),
             ("edit question", "    12 +Would you like to make the following edits?\n", allowed, "codex",
              ("approved", [("p9", "y")])),
             ("command question", "    12 +Would you like to run the following command?\n", edit, "codex",
@@ -233,7 +233,7 @@ class PromptScopeTest(unittest.TestCase):
         for screen, key, value in (
             (PROMPT.format(command="git status"), "command", "git status"),
             (CLAUDE_READ_SCREEN.format(path="/etc/hostname"), "path", "/etc/hostname"),
-            ("Would you like to make the following edits?\nDestination: docs/a.md\n› 1. Yes\n",
+            ("  Would you like to make the following edits?\n  Destination: docs/a.md\n› 1. Yes\n",
              "paths", ["docs/a.md"]),
         ):
             with self.subTest(key=key):
