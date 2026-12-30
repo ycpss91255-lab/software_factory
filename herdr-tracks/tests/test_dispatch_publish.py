@@ -1,3 +1,4 @@
+import re
 import unittest
 
 import _paths
@@ -18,6 +19,16 @@ class DispatchPublishTest(unittest.TestCase):
                 ban = r"(?:不要|不得|禁止|不可|請勿)自行(?:發[布佈]|送出|提交)"
                 self.assertNotRegex(msg, rf"(?:^|[。！？\n])\s*{ban}(?:[。！？\n]|$)")
                 self.assertRegex(msg, rf"(?=[^。]*留言)(?=[^。]*review)[^。]*{ban}")
+
+    def test_each_publication_ban_clause_names_its_object(self):
+        ban = r"(?:不要|不得|禁止|不可|請勿)(?:自行)?(?:發[布佈]|送出|提交)"
+        for role in ("builder", "test-writer", "tester", "review-spec", "review-standards", "review-final"):
+            with self.subTest(role=role):
+                clauses = [c for c in re.split(r"[。！？；，\n]", dispatch(role)) if re.search(ban, c)]
+                self.assertTrue(clauses)
+                for clause in clauses:
+                    self.assertIn("留言", clause)
+                    self.assertRegex(clause, r"(?<![-\w])review(?![-\w])")
 
     def test_push_permission_depends_on_role(self):
         grant = r"(?<![不未])(?:授權|允許|可(?:以)?|必須|須依|應依)[^。，]*(?:推送|push\b)"
