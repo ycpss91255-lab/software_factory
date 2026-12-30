@@ -1,7 +1,9 @@
 import io
 import json
+import os
 import subprocess
 import sys
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -10,71 +12,88 @@ from unittest import mock
 import _paths
 import herdr_drive as hd
 
+FALLBACK = {"agent": "agy", "state": "idle", "matched_rule": None,
+            "fallback_reason": "default_known_agent_idle_fallback"}
+MATCHED = {"agent": "agy", "state": "idle", "fallback_reason": None,
+           "matched_rule": {"id": "live_prompt_box", "priority": 100, "region": "whole_recent", "state": "idle"}}
+
 
 class IdleFallbackTest(unittest.TestCase):
-    def drive(self, fallback, finish=True, status="done"):
+    def git(self, *args):
+        stamp = f"{int(self.now)} +0000"
+        env = {**os.environ, "GIT_AUTHOR_DATE": stamp, "GIT_COMMITTER_DATE": stamp}
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", *args],
+                       cwd=self.tree, env=env, check=True, capture_output=True)
+
+    def commit(self):
+        self.git("commit", "--allow-empty", "-m", "progress")
+
+    def edit(self, text="edited"):
+        path = self.tree / "draft.txt"
+        path.write_text(text)
+        os.utime(path, (self.now, self.now))
+
+    def write_result(self, text='{"ok":true}'):
+        digest = json.loads(self.state.read_text())["hash"]
+        (self.box / f"worker.{digest}.result.json").write_text(text)
+
+    def drive(self, explain, events=(), status="done", timeout_s=10, poll_s=30, calls=1):
         root = Path(_paths.tmpdir())
-        box = root / "box"
+        self.start = self.now = int(time.time())
+        self.box = root / "box"
+        self.state = self.box / "worker.state.json"
         task = root / "task.md"
         task.write_text("task")
         schema = root / "schema.json"
         schema.write_text('{"type":"object","required":["ok"]}')
-        tree = root / "work"
-        tree.mkdir()
-
-        def git(*args):
-            subprocess.run(["git", *args], cwd=tree, check=True, capture_output=True)
-
-        def commit(label):
-            git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
-                "commit", "--allow-empty", "-m", label)
-
-        git("init")
-        commit("initial")
+        self.tree = root / "work"
+        self.tree.mkdir()
+        self.git("init")
+        self.commit()
+        self.edit("draft")
         argv = ["drive", "--kind", "agy", "--name", "worker", "--use-pane", "p",
-                "--box", str(box), "--task-file", str(task), "--schema-file", str(schema),
-                "--worktree", str(tree), "--cwd", str(tree), "--timeout-s", "10", "--poll-s", "30"]
+                "--box", str(self.box), "--task-file", str(task), "--schema-file", str(schema),
+                "--cwd", str(self.tree), "--timeout-s", str(timeout_s), "--poll-s", str(poll_s)]
         prompts = []
-        waits = 0
-        state = box / "worker.state.json"
+        pending = list(events)
+        real_run = hd.bounded_run.run
 
-        def herdr(*args, **kwargs):
-            nonlocal waits
-            if args[:2] == ("agent", "prompt"):
-                prompts.append(args[3])
-            if args[:2] == ("agent", "explain"):
-                return {"result": {"state": "idle", "matched_rule": None if fallback else "prompt",
-                                   "fallback_reason": "default_known_agent_idle_fallback" if fallback else None}}
-            if args[:2] == ("agent", "wait"):
-                waits += 1
-                if finish and waits == 1:
-                    commit("progress")
-                if finish and waits == 2:
-                    h = json.loads(state.read_text())["hash"]
-                    (box / f"worker.{h}.result.json").write_text('{"ok":true}')
-                return {"result": {"agent": {"agent_status": status}}}
-            return {}
-
-        clock = mock.Mock()
-        clock.time.return_value = 1000
+        def run(args, **kwargs):
+            if args[0] != "herdr":
+                return real_run(args, **kwargs)
+            out = "{}"
+            if args[1:3] == ["agent", "prompt"]:
+                prompts.append(args[4])
+            elif args[1:3] == ["agent", "read"]:
+                out = ""
+            elif args[1:3] == ["agent", "explain"]:
+                out = json.dumps(explain) if "json" in args or "--json" in args else "state: idle"
+            elif args[1:3] in (["agent", "get"], ["agent", "wait"]):
+                if args[2] == "wait" and pending and self.now - self.start >= pending[0][0]:
+                    pending.pop(0)[1]()
+                out = json.dumps({"result": {"agent": {"agent_status": status}}})
+            return subprocess.CompletedProcess(args, 0, out, "")
 
         def advance(seconds):
-            clock.time.return_value += seconds
+            self.now += seconds
 
+        clock = mock.Mock()
+        clock.time.side_effect = clock.monotonic.side_effect = lambda: self.now
         clock.sleep.side_effect = advance
-        out = io.StringIO()
         with mock.patch.object(sys, "argv", argv), mock.patch.object(hd, "time", clock), \
                 mock.patch.object(hd, "ensure_agent", return_value=False), \
-                mock.patch.object(hd, "agent_status", return_value=status), \
-                mock.patch.object(hd, "screen", return_value=""), \
-                mock.patch.object(hd, "herdr", side_effect=herdr), \
-                redirect_stdout(out), self.assertRaises(SystemExit) as stop:
-            hd.main()
-        self.elapsed = clock.time.return_value - 1000
-        return stop.exception.code, json.loads(out.getvalue()), prompts, json.loads(state.read_text())["fixes"]
+                mock.patch.object(hd.bounded_run, "run", side_effect=run):
+            for _ in range(calls):
+                out = io.StringIO()
+                with redirect_stdout(out), self.assertRaises(SystemExit) as stop:
+                    hd.main()
+                if stop.exception.code != 5:
+                    break
+        self.elapsed = self.now - self.start
+        return stop.exception.code, json.loads(out.getvalue()), prompts, json.loads(self.state.read_text())["fixes"]
 
     def test_matched_idle_retries_missing_result(self):
-        code, output, prompts, fixes = self.drive(False, status="idle")
+        code, output, prompts, fixes = self.drive(MATCHED, [(2, self.commit), (4, self.write_result)], status="idle")
         self.assertEqual(code, 0)
         self.assertEqual(output["result"], {"ok": True})
         self.assertEqual((len(prompts), fixes), (2, 1))
@@ -83,13 +102,14 @@ class IdleFallbackTest(unittest.TestCase):
     def test_fallback_waits_for_result_after_commit(self):
         for status in ("done", "idle"):
             with self.subTest(status=status):
-                code, output, prompts, fixes = self.drive(True, status=status)
+                code, output, prompts, fixes = self.drive(
+                    FALLBACK, [(2, self.commit), (4, self.write_result)], status=status)
                 self.assertEqual(code, 0)
                 self.assertEqual(output["result"], {"ok": True})
                 self.assertEqual((len(prompts), fixes), (1, 0))
 
     def test_fallback_without_progress_stops_at_timeout(self):
-        code, output, prompts, fixes = self.drive(True, finish=False)
+        code, output, prompts, fixes = self.drive(FALLBACK)
         self.assertNotIn(code, (0, 5))
         self.assertIn("無法判斷狀態", json.dumps(output, ensure_ascii=False))
         self.assertGreaterEqual(self.elapsed, 10)
