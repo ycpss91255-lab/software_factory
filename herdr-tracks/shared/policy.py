@@ -942,7 +942,8 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
             return "deny", r["reason"]
     htoks = _canon_tokens(body)
     if role in {"builder", "test_writer"} and _local_suite(htoks):
-        return "deny", "完整測試由最後把關執行，請只跑相關的單一測試檔，discover 用 -p 指定檔名。"
+        return "deny", ("完整測試由最後把關執行，請只跑相關的單一測試檔，discover 用 -p 指定檔名。"
+                        "測試指令政策見 herdr-tracks/policy.default.toml，單檔限制見 shared/policy.py（#850）。")
     redirected = _redirect(pol, seg, ctx, cwd)
     if redirected:
         return redirected
