@@ -126,8 +126,8 @@ class CloseDecisionAuditTest(HookCase):
         self.assertNotIn("cleanup", io.log)
 
     def test_legacy_strings_do_not_disable_object_checks(self):
-        body = handoff.render("交接", block("已確認", dec()))
-        self.assert_stopped(DecisionAuditIO(body), "d1", reported=False)
+        body = handoff.render("交接", block("已確認", dec(id="object-81")))
+        self.assert_stopped(DecisionAuditIO(body), "object-81", reported=False)
 
     def test_legacy_strings_allow_close_with_valid_object(self):
         io = DecisionAuditIO(handoff.render("交接", block("已確認", dec())), comment_for(dec()))
@@ -136,10 +136,10 @@ class CloseDecisionAuditTest(HookCase):
         self.assertIn("cleanup", io.log)
 
     def test_malformed_decision_comment_cannot_pass_with_marker_alone(self):
-        for body in ("[decision:d1]", "supervisor 決定（2026-12-03）\n\n[decision:d1]"):
+        for body in ("[decision:marker-82]", "supervisor 決定（2026-12-03）\n\n[decision:marker-82]"):
             with self.subTest(body=body):
-                io = DecisionAuditIO(handoff.render("交接", block(dec())), body)
-                self.assert_stopped(io, "d1|格式|invalid", reported=False)
+                io = DecisionAuditIO(handoff.render("交接", block(dec(id="marker-82"))), body)
+                self.assert_stopped(io, "marker-82", reported=False)
 
     def test_matching_decision_allows_normal_close(self):
         io = DecisionAuditIO(handoff.render("交接", block(dec())), comment_for(dec()))
