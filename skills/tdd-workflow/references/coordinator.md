@@ -41,6 +41,8 @@ python3 -I .herdr-tracks/app/use/coordinator.py watch --all --stuck --state .box
 
 每輪刷新 forge、lead 狀態與停滯判定，等待 30 秒再查。正常時保持靜默，需要處理時印出 issue、狀態與可用的交接連結，同一上報連結只通知一次，持續卡住時每 5 分鐘重報。可加 `--stuck-after review=300` 等參數調整角色時限。前景單輪診斷可加 `--once`。
 
+偵測到目前 PR head 的完整測試行程時，首次顯示「等待完整測試」與已執行秒數，持續等待時每 5 分鐘更新一次。等待期間暫停一般畫面停滯判定，行程達 1800 秒仍未結束就通知「疑似卡住」。核准提示超過 120 秒時，無論完整測試是否超時，都優先通知「疑似卡住（核准提示）」。行程結束後恢復一般判定。
+
 Monitor 與背景 Bash 允許單獨執行上方產品監看指令，其他含 `coordinator.py status` 或 `coordinator.py watch` 的命令都會被拒絕。hook 會比對整段命令，包含引號內的文字。若 `while`、`until`、`for` 或 `watch` 後接空白，且前方沒有文字、點、斜線或連字號，就會觸發輪詢限制。含 `lead_run.py` 的命令豁免這項輪詢限制。一般文字中的 `for` 也可能被攔截。hook 不處理以變數組字等刻意規避方式，也不讀取外部腳本內容。
 
 - init 建議以工作區名稱 `<name>_ws` 作為 herdr space。使用者選定後，`coordinator.py dispatch` 和 `lead_run.py` 在預檢時依名稱查出唯一的 workspace ID，優先使用它開啟 `i<n>` 分頁。查詢失敗、名稱不存在或重複時，預檢以結束碼 6 阻擋派工，請使用者檢查 space 並重跑 init。未設定或空白時，`use_check.py` 的 `warnings` 會列出警告，派工沿用 `--workspace` 或 `HERDR_WORKSPACE_ID`，兩者皆無時用 `w1`。
