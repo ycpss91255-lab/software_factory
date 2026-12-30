@@ -103,6 +103,7 @@ help_home = "home directory that holds the agent settings (used when checking it
 help_json = "without a TTY, print the pending list as JSON"
 
 [items]
+snapshot_question = "Record the origin branch tips as the commit lint starting point?"
 code_prompt = "Workspace code for agent names"
 code_help = "Use 1–5 lowercase ASCII letters or digits."
 space_prompt = "Herdr space for issue tabs"

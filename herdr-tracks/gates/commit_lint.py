@@ -23,6 +23,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pr_gates import PRIVACY  # noqa: E402
 import red_message  # noqa: E402
 
+COMMIT_LINT_SINCE_VERSION = 1
+FULL_SHA = re.compile(r"[0-9a-fA-F]{40}")
 SHA_LINE = r"[0-9a-f]{7,40}"
 RED_SUBJECT = re.compile(r"^test\([^)]+\): red\s+[—-]\s+\S")
 PREMISE_SUBJECT = re.compile(r"^test\([^)]+\): premise\s+[—-]\s+\S")
