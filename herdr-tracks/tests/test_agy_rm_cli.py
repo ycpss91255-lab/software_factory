@@ -442,6 +442,10 @@ class AgyRelativeRmTest(unittest.TestCase):
                 output = self.invoke(command, cwd=str(self.repo))
                 self.assertEqual(self.assertDenied(output), self.unsupported_reason)
 
+    def test_pipeline_with_rm_before_dot_requires_rewrite(self):
+        output = self.invoke("cat rm.txt | cat", cwd=str(self.repo))
+        self.assertEqual(self.assertDenied(output), self.unsupported_reason)
+
     def test_complex_commands_without_rm_are_ignored(self):
         for command in (
             "if true; then echo ok; fi",
@@ -450,7 +454,6 @@ class AgyRelativeRmTest(unittest.TestCase):
             "sudo ls | cat",
             "echo 'ok",
             "docker run --rm image | cat",
-            "cat rm.txt | cat",
             "echo 'ok' | cat",
         ):
             with self.subTest(command=command):
