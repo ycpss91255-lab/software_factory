@@ -211,6 +211,10 @@ class DriveFailed(RuntimeError):
         super().__init__(*(herdr_drive.redact(a) if isinstance(a, str) else a for a in args))
 
 
+REVIEW_SETTINGS = {"tester": "acceptance", "reviewer-spec": "code_review",
+                   "reviewer-standards": "code_review", "reviewer-final": "final_review"}
+
+
 class StartFailed(DriveFailed):
     reason = "start_failed"
 
@@ -688,6 +692,8 @@ class Runner:
         self.ignore_prs = {int(x) for x in ignore_prs}
         self.wt_path = wtlayout.locate(ws, self.branch, issue)
         self.roles, self.acct = resolved["roles"], resolved["accounts"]
+        self.review_kinds = round_restart.read_state(box, issue).get("review_kinds", {})
+        self.review_kinds.update(resolved.get("review_retries", {}))
         self.settings = resolved.get("agent_settings") or {}
         self.remote_roles = {}
         self.ctx = {"pr": None, "built": False, "round": 0, "pending_feedback": None, "blocker": None, "blocker_reason": None}
@@ -704,9 +710,12 @@ class Runner:
         if self.code:
             role = "tester" if axis == "tester" else f"review-{axis}"
             return herdr_space.agent_name(self.code, self.n, role, rnd)
-        return round_restart.agent_name(self.n, self.kind_of(axis), axis, rnd)
+        return round_restart.agent_name(self.n, self.kind_of(axis, rnd), axis, rnd)
 
-    def kind_of(self, axis):
+    def kind_of(self, axis, rnd=None):
+        saved = self.review_kinds.get(round_restart.layout_role(axis))
+        if saved and saved["round"] == (rnd or self.ctx["round"]) and saved["pr"] == self.ctx["pr"]:
+            return saved["kind"]
         if axis == "tester" and self.chain_on() and (self.R.get("chain") or {}).get("acceptance"):
             return self.R["chain"]["acceptance"]
         if axis == round_restart.FINAL and (self.R.get("chain") or {}).get("final_review"):
@@ -762,11 +771,11 @@ class Runner:
             if axis == "tester" and not self.account_of(axis):
                 continue
             user = self.account_of(axis)
-            out.append({"name": self.reviewer_name(axis, rnd), "kind": self.kind_of(axis), "gh_user": user,
+            out.append({"name": self.reviewer_name(axis, rnd), "kind": self.kind_of(axis, rnd), "gh_user": user,
                         "role": "tester" if axis == "tester" else "review", "axis": axis})
         if self.two_stage():
             fin = round_restart.FINAL
-            out.append({"name": self.reviewer_name(fin, rnd), "kind": self.kind_of(fin), "gh_user": self.account_of(fin),
+            out.append({"name": self.reviewer_name(fin, rnd), "kind": self.kind_of(fin, rnd), "gh_user": self.account_of(fin),
                         "role": "final_review", "axis": fin})
         return out
 
@@ -903,8 +912,9 @@ class Runner:
         prior = failures.get(slot, {})
         if prior.get("task") != task_id:
             prior = {}
-        if role == "tester" and self.R.get("retry_acceptance") and not prior:
-            raise DriveFailed("驗收任務已變更，請恢復原設定再派工")
+        retry = self.R.get("review_retries", {}).get(slot)
+        if retry and (not prior or retry["kind"] != kind):
+            raise DriveFailed(f"{slot} 任務已變更，請恢復原設定再派工")
         attempts = prior.get("attempts", 0)
         pending = round_restart.read_state(self.box, self.n).get("prompt_waits", {})
         saved = pending.get(name, {})
@@ -1002,8 +1012,10 @@ class Runner:
                 del pending[name]
                 round_restart.update_state(self.box, self.n, prompt_waits=pending)
             self._screen_seen(name, None)
-        if rc == 0 and role == "tester" and self.R.get("retry_acceptance"):
-            self.R["chain"]["acceptance"] = self.R.pop("retry_acceptance")
+        if rc == 0 and retry:
+            completed = round_restart.read_state(self.box, self.n).get("review_kinds", {})
+            completed[slot] = self.R["review_retries"].pop(slot)
+            round_restart.update_state(self.box, self.n, review_kinds=completed)
         if rc == 0 and slot in failures:
             del failures[slot]
             round_restart.update_state(self.box, self.n, start_failures=failures)
@@ -1064,12 +1076,23 @@ class Runner:
         quota = "額度已用完" in error or "額度耗盡" in error or data.get("code") == "quota_exhausted"
         if quota:
             exhausted.add(kind)
-        alternatives = sorted((configured & set(roles.AGENTS)) - exhausted - {kind})
+        candidates = (configured & set(roles.AGENTS)) - exhausted - {kind}
+        if role == "test_writer":
+            candidates.clear()
+        if self.two_stage() and self.R.get("same_vendor_override") is None:
+            if slot == "builder":
+                candidates.discard(self.kind_of(round_restart.FINAL))
+                if len(chain.get("test_writers", [])) == 1:
+                    candidates.difference_update(chain["test_writers"])
+            elif slot == "reviewer-final":
+                candidates.discard(self.roles["coding"])
+        alternatives = sorted(candidates)
         attempts += retries + 1
         reason = handoff._AGENT_NAME.sub(slot, herdr_drive.redact(error))
         reasons = list(dict.fromkeys([*prior.get("reasons", []), reason]))
         failures[slot] = dict(task=task_id, attempts=attempts, reasons=reasons, exhausted=sorted(exhausted),
-                              alternatives=alternatives)
+                              alternatives=alternatives, original=chain.get(REVIEW_SETTINGS.get(slot)),
+                              round=self.ctx["round"], pr=self.ctx["pr"])
         round_restart.update_state(self.box, self.n, start_failures=failures)
         detail = f"{slot} 已試 {attempts} 次：{'；'.join(reasons)}"
         if quota and not alternatives:
@@ -4060,15 +4083,16 @@ def main(argv=None, run=None, home=None):
         with open(a.config, "rb") as f:
             cfg = tomllib.load(f)
         box = a.box or herdr_drive.default_box(a.ws)
-        pending = round_restart.read_state(box, a.issue).get("start_failures", {}).get("tester", {})
-        requested = cfg.get("roles", {}).get("acceptance")
-        if requested in roles.AGENTS and requested in pending.get("alternatives", []):
-            del cfg["roles"]["acceptance"]
-            resolved = roles.resolve_all(cfg, a.ws)
-            resolved["retry_acceptance"] = resolved["chain"]["acceptance"]
-            resolved["chain"]["acceptance"] = requested
-        else:
-            resolved = roles.resolve_all(cfg, a.ws)
+        pending = round_restart.read_state(box, a.issue).get("start_failures", {})
+        retries = {}
+        for slot, key in REVIEW_SETTINGS.items():
+            failure = pending.get(slot, {})
+            requested = cfg.get("roles", {}).get(key)
+            if requested in roles.AGENTS and requested in failure.get("alternatives", []) and failure.get("original"):
+                cfg["roles"][key] = failure["original"]
+                retries[slot] = dict(kind=requested, round=failure["round"], pr=failure["pr"])
+        resolved = roles.resolve_all(cfg, a.ws)
+        resolved["review_retries"] = retries
         if not isinstance(cfg.get("merge", {}), dict):
             raise ValueError("[merge] 必須是表格")
     except (OSError, ValueError, tomllib.TOMLDecodeError) as e:
