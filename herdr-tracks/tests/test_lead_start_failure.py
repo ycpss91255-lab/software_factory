@@ -320,6 +320,14 @@ class LeadCommandStartFailureTest(ApprovalCase):
         self.assertEqual(rc, 0, out)
         self.assertNotIn(("tester", "claude"), calls)
 
+    def test_cli_switches_failed_final_reviewer_with_init_record(self):
+        self.start_failure("review-final", final_review="claude")
+        rc, out, calls = self.rerun(final_review="agy")
+        self.assertEqual(rc, 0, out)
+        self.assertIn(("review-final", "agy"), calls)
+        self.assertNotIn(("review-final", "claude"), calls)
+        self.assertLessEqual(set(calls) - {("review-final", "agy")}, set(self.calls[:-len(calls)]))
+
     def test_cli_switches_failed_reviewer_with_init_record(self):
         tmp = self.scenario({})
         ws = Path(tmp, "p_ws")
