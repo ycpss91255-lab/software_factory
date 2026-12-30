@@ -820,7 +820,7 @@ def pause_commands(state, rows, run):
             if layout:
                 h = team_layout.Herdr(run, None, layout.get("workspace"))
                 agents.extend(h.agents(layout["tab_id"]))
-            if agents and all(agent.get("agent_status") == "idle" for agent in agents):
+            if agents and all(agent.get("agent_status") in ("idle", "done") for agent in agents):
                 commands.append(shlex.join(["python3", "-I", str(Path(__file__).resolve()), "pause",
                                             "--state", str(state), "--issue", str(n), "--reason", "釋放記憶體"]))
         except (team_layout.TeamLayoutError, OSError, RuntimeError, ValueError, KeyError):
