@@ -39,6 +39,6 @@ class AgyRmCliTest(unittest.TestCase):
                     output = invoke(*targets)
                     self.assertTrue(output.strip(), "樹內 rm 未收到保護決定")
                     response = json.loads(output)
-                    self.assertIn(response["decision"], ("ask", "deny"))
-                    if response["decision"] == "deny":
-                        self.assertTrue(response["reason"].strip())
+                    self.assertEqual(response["decision"], "deny")
+                    self.assertIn(str(repo), response["reason"])
+                    self.assertIn("git rm", response["reason"])
