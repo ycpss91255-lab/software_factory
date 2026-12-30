@@ -15,6 +15,13 @@ def sample(total, free):
 
 
 class SwapAdmissionTest(unittest.TestCase):
+    def test_restart_does_not_require_new_team_capacity(self):
+        for limits in (dict(cpu_busy_pct=95), dict(recommended_parallel=0)):
+            with self.subTest(limits=limits):
+                host = dict(sample(8192, 1024), **limits)
+                ok, reason = resources.wait_until_admit(lambda: host, {}, timeout=0)
+                self.assertTrue(ok, reason)
+
     def test_unreadable_swap(self):
         for total, free in ((8192, None), (None, None)):
             with self.subTest(total=total):
