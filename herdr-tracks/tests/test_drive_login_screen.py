@@ -188,6 +188,21 @@ class LoginScreenTest(unittest.TestCase):
                 code, data, _ = self.drive("agy", frame, initial_screen=frame)
                 self.assertEqual((code, data["status"], data["reason"], self.inputs), (3, "blocked", "unknown", []))
 
+    def test_agy_submits_only_after_the_composer_is_drawn(self):
+        screens = iter(["Loading A", "Loading B"])
+        before_input = []
+
+        def read():
+            frame = next(screens, AGY_IDLE)
+            if not self.inputs:
+                before_input.append(frame)
+                self.assertLess(len(before_input), 12)
+            return frame
+
+        code, data, _ = self.drive("agy", finish=True, initial_screen=read)
+        self.assertEqual((code, data["status"], self.inputs), (0, "ok", ["prompt"]), data)
+        self.assertIn(AGY_IDLE, before_input)
+
     def test_project_trust_before_dispatch(self):
         title = "Quick safety check: Is this a project you created or one you trust?"
         numbered = "❯ 1. Yes, I trust this folder\n  2. No, exit"
