@@ -221,6 +221,93 @@ class WriterConflictTest(Repo):
             "base replacement": self.common + self.ours + self.theirs,
         }, updated + self.ours + self.theirs)
 
+    def command_lists(self):
+        self.common = ("class Commands(unittest.TestCase):\n"
+                       "    def test_commands(self):\n"
+                       "        self.assertTrue(actual)\n"
+                       "        self.assertEqual(actual, ['init'])\n")
+        feature = self.common.replace("]", ", 'commit-lint-since']")
+        base = self.common.replace("]", ", 'status-line']")
+        return feature, base, feature.replace("]", ", 'status-line']")
+
+    def test_writer_combines_list_additions_without_losing_checks(self):
+        feature, base, both = self.command_lists()
+        self.check_choice(feature, base, {
+            "message": base.replace("])", "], msg='commit-lint-since')"),
+            "method": both.replace("assertEqual", "assertIn"),
+            "original": both.replace("'init', ", ""),
+            "independent": both.replace("        self.assertTrue(actual)\n", ""),
+        }, both)
+
+    def test_writer_combines_additions_after_uncontested_deletion(self):
+        self.common = "def test_commands(self):\n    self.assertEqual(actual, ['init', 'old'])\n"
+        feature = self.common.replace("'old'", "'feature'")
+        base = self.common.replace("]", ", 'base']")
+        self.check_replacement(feature, base, feature.replace("]", ", 'base']"))
+
+    def reject_partial_list(self, content):
+        feature, base, _ = self.command_lists()
+        self.start(RED_MSG, base, feature)
+        self.expect(3, "red_conflict")
+        self.as_writer()
+        self.stage(content)
+        self.expect(2, "refused")
+
+    def test_writer_cannot_drop_feature_item(self):
+        _, base, _ = self.command_lists()
+        self.reject_partial_list(base)
+
+    def test_writer_cannot_drop_base_item(self):
+        feature, _, _ = self.command_lists()
+        self.reject_partial_list(feature)
+
+    def test_writer_cannot_supply_missing_item_in_comment(self):
+        feature, _, _ = self.command_lists()
+        self.reject_partial_list(feature.rstrip() + "  # status-line\n")
+
+    def test_writer_refusal_identifies_uncomparable_assertion(self):
+        self.common = ("def test_total(self):\n"
+                       "    self.assertTrue(actual)\n"
+                       "    self.assertEqual(actual, count)\n")
+        feature = self.common.replace("count", "count + left")
+        base = self.common.replace("count", "count + right")
+        self.start(RED_MSG, base, feature)
+        self.expect(3, "red_conflict")
+        self.as_writer()
+        self.stage(self.common.replace("count", "count + left + right"))
+        reason = self.expect(2, "refused")["reason"]
+        self.assertIn("test_total", reason)
+        self.assertRegex(reason, r"(?<!\d)3(?!\d)")
+
+    def test_writer_combines_each_list_separately(self):
+        def content(names, steps):
+            return ("def test_lists(self):\n"
+                    f"    self.assertEqual(names, {names})\n"
+                    f"    self.assertEqual(steps, {steps})\n")
+
+        self.common = content("['init']", "['run']")
+        feature = content("['init', 'left']", "['run', 'run']")
+        base = content("['init', 'right']", "['run', 'stop']")
+        both = content("['init', 'left', 'right']", "['run', 'run', 'stop']")
+        self.check_choice(feature, base, {
+            "other list": content("['init', 'left', 'stop']", "['run', 'run', 'right']"),
+            "positional message": content("['init', 'left'], 'right'", "['run', 'run', 'stop']"),
+            "repeated item": content("['init', 'left', 'right']", "['run', 'stop']"),
+            "subject": both.replace("(names,", "(['init', 'left', 'right'],"),
+        }, both)
+
+    def test_writer_refusal_identifies_list_missing_an_item(self):
+        feature, base, both = self.command_lists()
+        self.start(RED_MSG, base, feature)
+        self.expect(3, "red_conflict")
+        self.as_writer()
+        for name, content in {"original item": both.replace("'init', ", ""), "base item": feature}.items():
+            with self.subTest(missing=name):
+                self.stage(content)
+                reason = self.expect(2, "refused")["reason"]
+                self.assertIn("test_commands", reason)
+                self.assertRegex(reason, r"(?<!\d)4(?!\d)")
+
     def test_clean_base_edit_of_a_premise_test_still_merges(self):
         self.common = "import sys\n" + "\n" * 6 + self.common
         base = self.common.replace("import sys", "import os")
