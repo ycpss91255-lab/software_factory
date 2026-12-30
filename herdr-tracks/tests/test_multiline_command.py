@@ -158,6 +158,11 @@ class RereadScreenTest(unittest.TestCase):
         result, keys = self.handle(prompt, prompt)
         self.assertEqual((result["action"], keys), ("escalate", []))
 
+    def test_unchanged_break_escalates_when_joined_command_needs_escalation(self):
+        prompt = "cp notes.txt\ntest/../../../../../../../../etc/long-name"
+        result, keys = self.handle(prompt, prompt)
+        self.assertEqual((result["action"], keys), ("escalate", []))
+
     def test_line_break_kept_while_a_later_fold_moves(self):
         result, keys = self.handle("git status\ngit log --oneline -5 --\nherdr-tracks/use\nsudo ls",
                                    "git status\ngit log --oneline -5 -- herdr-tracks/use\nsudo ls")
