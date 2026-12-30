@@ -187,6 +187,25 @@ class OwnerProofTest(unittest.TestCase):
                                            explanation or self.text], decide_io=forge)
         return result, forge.posted, output.getvalue()
 
+    def test_quote_must_match_whole_user_message_even_when_explanation_matches(self):
+        rows = [{"type": "user", "message": {"role": "user", "content": self.text}}]
+        for quote in (None, "  ", "同意", "第七項同意改用離線驗證", "同意第七項 改用離線驗證"):
+            with self.subTest(quote=quote):
+                result, posted, output = self.decide(rows, quote=quote)
+                self.assertNotEqual(result, 0)
+                self.assertEqual(posted, [])
+                self.assertIn("coordinator", output)
+
+    def test_quote_and_explanation_are_recorded_separately(self):
+        explanation = "第七項採離線驗證方案"
+        rows = [{"type": "user", "message": {"role": "user", "content": f"  {self.text}\n"}}]
+        result, posted, output = self.decide(rows, quote=f" {self.text}  ", explanation=explanation)
+        self.assertEqual(result, 0, output)
+        self.assertEqual(len(posted), 1)
+        lines = posted[0][2].splitlines()
+        self.assertIn(f"決定：{explanation}", lines)
+        self.assertTrue(any(self.text in line and explanation not in line for line in lines))
+
     def test_owner_requires_matching_user_input(self):
         for rows in ([], [{"type": "user", "message": {"role": "user", "content": "請列出選項"}}]):
             with self.subTest(rows=rows):
