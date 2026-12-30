@@ -100,3 +100,16 @@ class GitChangesTest(unittest.TestCase):
             f"git add {WT}/tests/test_demo.py",
             "grep -n 'git add .' README.md",
         ), {("allow", 0)}, roles)
+
+    def test_add_indirect_paths_denied(self):
+        roles = ("lead", "supervisor", "builder", "test_writer")
+        self.check_commands((
+            "git add ':!CLAUDE.md'",
+            "git add ':(exclude)README.md'",
+            "git add '?*'",
+            "git add '[!.]*'",
+            'git add "$PWD"',
+        ), {("deny", 2)}, roles)
+        self.check_commands((
+            "git add -- CLAUDE.md README.md",
+        ), {("allow", 0)}, roles)
