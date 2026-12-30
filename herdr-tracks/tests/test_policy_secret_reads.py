@@ -243,6 +243,25 @@ class SecretReads(unittest.TestCase):
                 result = self.check_command(command)
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
+    def test_glob_operand_locations(self):
+        (self.wt / "a.py").touch()
+        secret = self.home / ".ssh/config"
+        secret.parent.mkdir()
+        secret.touch()
+        commands = ("cat *.py", "ls *.py", "grep '[a-z]' *.py", "rg 'a$' *.py", f"cat {self.box}/*")
+        for command in commands:
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        (self.wt / "b.py").symlink_to(secret)
+        (self.box / "link").symlink_to(secret)
+        for command in commands:
+            with self.subTest(command=command, link=True):
+                self.assertDenied(command)
+        for command in ("cat ~/.ssh/*", "cat ~/.ssh/id_*", "cat notes ../../../../.s*/config"):
+            with self.subTest(command=command):
+                self.assertIn(self.check_command(command).stdout.strip(), ("deny", "uncovered"))
+
     def test_policy_list_is_the_only_source(self):
         custom = self.wt / "custom.toml"
         defaults = (ROOT / "policy.default.toml").read_text()
