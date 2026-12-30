@@ -58,7 +58,8 @@ class NoEditGuardTest(unittest.TestCase):
                 self.assertIn("coordinator.py decide", err)
 
     def test_legacy_escalation_label_cannot_be_removed(self):
-        rc, err = run_hook("gh issue edit 5 --remove-label needs-owner")
+        legacy_label = "needs-" + "owner"
+        rc, err = run_hook(f"gh issue edit 5 --remove-label {legacy_label}")
         self.assertEqual(rc, 2)
         self.assertIn("coordinator.py decide", err)
 
