@@ -1,3 +1,5 @@
+import io
+import json
 import os
 import sys
 import tempfile
@@ -66,3 +68,20 @@ class MultilineCommandTest(unittest.TestCase):
 
     def test_claude_second_command(self):
         self.check_command("git status", "sudo ls", kind="claude")
+
+    def test_two_read_only_commands(self):
+        raw = "git status\ngit status"
+        with self.subTest(source="prompt"), tempfile.TemporaryDirectory() as cwd:
+            prompt = CODEX.format(raw.replace("\n", "\n  "))
+            screen = WidthHerdr(prompt, prompt)
+            result = approvals.handle(policy.load(), "builder", "codex", AGENT, dict(CTX, worktree=cwd),
+                                      cwd, screen, os.path.join(cwd, "audit"))
+            keys = [call[-1] for call in screen.keys()]
+            self.assertIn((result["action"], keys), [("rejected", ["esc"]), ("escalate", [])])
+        with self.subTest(source="hook"), tempfile.TemporaryDirectory() as cwd:
+            env = {"HERDR_TRACKS_AGENT": "1", "HERDR_TRACKS_ROLE": "builder", "HERDR_TRACKS_WORKTREE": cwd}
+            event = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": cwd,
+                     "tool_input": {"command": raw}}
+            with patch.dict(os.environ, env), patch.object(sys, "stdin", io.StringIO(json.dumps(event))):
+                with patch.object(sys, "stdout", io.StringIO()) as out, patch.object(sys, "stderr", io.StringIO()):
+                    self.assertEqual(policy_guard.main(), 2, out.getvalue())
