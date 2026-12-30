@@ -115,7 +115,7 @@ class LoginScreenTest(unittest.TestCase):
             output = ""
             if initial_screen is not None and flags:
                 if args[2] == "read":
-                    output = initial_screen
+                    output = initial_screen() if callable(initial_screen) else initial_screen
                 if args[2] in ("send", "send-keys", "prompt", "run"):
                     self.inputs.append(args[2])
             if op == ["agent", "prompt"]:
@@ -210,6 +210,21 @@ class LoginScreenTest(unittest.TestCase):
                         partial = "\n".join(lines[:end])
                         code, data, _ = self.drive("claude", partial, initial_screen=partial)
                         self.assertEqual((code, data["status"], self.inputs), (3, "blocked", []))
+
+    def test_changing_unknown_before_dispatch_waits_for_stable_screen(self):
+        screens = iter(["Loading A", "Loading B", "Loading C"])
+        seen = []
+
+        def read():
+            seen.append(next(screens, "Loading C"))
+            self.assertLess(len(seen), 12)
+            return seen[-1]
+
+        code, data, _ = self.drive("claude", initial_screen=read)
+        self.assertEqual(self.inputs, [])
+        self.assertEqual((code, data["status"], data["reason"]), (3, "blocked", "unknown"))
+        self.assertEqual(data["screen"], "Loading C")
+        self.assertGreaterEqual(len(seen), 4)
 
     def test_working_until_result(self):
         for field in ("login", "name"):
