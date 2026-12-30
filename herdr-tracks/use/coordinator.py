@@ -359,7 +359,7 @@ def refresh(n, run, machine, table, now, forge=None, box=None, show_pending=Fals
                 rc, screen = run(_h(machine, ["agent", "read", name, "--source", "visible"]))
             except Exception:  # noqa: BLE001
                 continue
-            prompt = herdr_drive.parse_prompt(herdr_drive.strip_input_box(screen)) if not rc else None
+            prompt = herdr_drive.parse_prompt(herdr_drive.strip_input_box(screen), agent.get('kind')) if not rc else None
             if prompt and prompt.get("command"):
                 print(f"#{n} {name} 等待核准：{herdr_drive.redact(prompt['command'])}")
     mine = next((a for a in agents if a.get("name") == lead_name(n, box)), None)
