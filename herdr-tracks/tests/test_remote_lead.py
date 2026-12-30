@@ -52,6 +52,7 @@ class RemoteLead(unittest.TestCase):
         forge.posted = log.comments
         forge.add_label = log.add_label
         forge.record_decision = log.record_decision
+        forge.first_dispatch_error = lambda ws, n: None
         forge.pr_state = lambda n: dict(number=12, state="OPEN", headRefOid=head)
         forge.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_sha=head, head_ref=forge.branch)
         forge.verify = lambda n: forge._verifier(n)
