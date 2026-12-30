@@ -196,6 +196,20 @@ class PilotHistoryTest(Base):
         self.assertLessEqual(panes, self.live())
         self.assertIn("working", self.log())
 
+    def test_blocked_finished_reviewers_are_kept_and_logged(self):
+        roles = ("reviewer-spec", "reviewer-final")
+        self.history(("builder",) + roles, height=80)
+        before = dict(self.table()["slots"])
+        for agent in self.fh.agents:
+            if agent["pane_id"] in (before[role] for role in roles):
+                agent["agent_status"] = "blocked"
+        tl.mark_finished("i7", self.box, roles, run=self.fh)
+        created = self.ens("tester")["pane_id"]
+        self.assertEqual(self.table()["slots"], {**before, "tester": created})
+        self.assertEqual(self.live(), {*before.values(), created})
+        for role in roles:
+            self.assertIn(f"{role}（pane {before[role]}）已完成但 agent 狀態為 blocked", self.log())
+
     def test_working_slots_stay_while_there_is_room(self):
         self.history(PILOT_A[:3])
         before = dict(self.table()["slots"])
