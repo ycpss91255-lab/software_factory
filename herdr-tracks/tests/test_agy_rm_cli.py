@@ -203,6 +203,11 @@ class AgyRelativeRmTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertDenied(self.invoke(command, cwd=str(self.repo)))
 
+    def test_trailing_backslash_does_not_hide_next_line_rm(self):
+        for command in ("echo ok # note \\\nrm file", "echo a\\\\\nrm file"):
+            with self.subTest(command=command):
+                self.assertDenied(self.invoke(command, cwd=str(self.repo)))
+
     def test_shell_expansion_cannot_hide_worktree_target(self):
         for command in (
             "rm */file",
