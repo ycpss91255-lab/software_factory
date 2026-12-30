@@ -68,3 +68,21 @@ class LoginScreenTest(unittest.TestCase):
                 code, data, _ = self.drive("codex", frame, frame, finish=True)
                 self.assertEqual((code, data["status"]), (0, "ok"), data)
                 self.assertEqual(data["result"], {"value": 42})
+
+    def test_prompt_and_quotation(self):
+        prompts = [(kind, frame, "login_required") for kind, frame in LOGIN.items()]
+        prompts.extend([
+            ("claude", "Quick safety check: Is this a project you created or one you trust?\n"
+             "  1. Yes, I trust this folder\n  2. No, exit", "trust_folder"),
+            ("claude", "Allow Claude to read files outside the working directory?\n"
+             "  1. Yes\n  2. No", "outside_cwd"),
+        ])
+        for kind, frame, reason in prompts:
+            with self.subTest(kind=kind, reason=reason):
+                code, data, reads = self.drive(kind, frame)
+                self.assertEqual((code, data["status"], data["reason"]), (3, "blocked", reason))
+                if reason == "login_required":
+                    self.assertEqual(reads, [frame])
+                quote = f"文件中的畫面範例：\n```text\n{frame}\n```\n以上是說明文字。"
+                code, data, _ = self.drive(kind, quote)
+                self.assertEqual((code, data["status"], data["reason"]), (3, "blocked", "unknown"))
