@@ -684,8 +684,14 @@ def _broad_add(args, cwd, worktree):
                 return True
             if os.path.normpath(arg) == ".":
                 return True
-            if worktree and _real(os.path.join(cwd or "", arg)) == _real(worktree):
-                return True
+            path = os.path.join(cwd or "", arg)
+            if not os.path.isabs(path):
+                if ".." in path.split(os.sep):
+                    return True
+            elif worktree:
+                root, target = _real(worktree), _real(path)
+                if target == root or not _under(target, root):
+                    return True
     return False
 
 
@@ -1068,7 +1074,7 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
         return "deny", "只允許 git remote -v 列出遠端"
     if creates_space(htoks):
         return "deny", SPACE_CONSENT
-    restriction = _git_restriction(htoks, cwd, ctx.get("worktree"))
+    restriction = _git_restriction(htoks, ctx.get("go_cwd", cwd), ctx.get("worktree"))
     if restriction:
         return "deny", restriction
     if htoks is None and re.match(r"^herdr\b", body):
