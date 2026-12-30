@@ -12,6 +12,33 @@ def setUpModule():
 
 
 class SwapDispatchTest(Env):
+    def test_blocked_dispatch_suggests_pause_for_idle_team_only(self):
+        import json
+
+        table = coordinator.StatusTable()
+        agents, tabs = [], []
+        for issue, status in ((81, "idle"), (82, "working")):
+            table.dispatched(issue, 1, config=self.cfg, box=self.tmp + "/p_ws/.box")
+            table.blocked(issue, 2)
+            tab = f"w1:t{issue}"
+            tabs.append(dict(tab_id=tab, label=f"i{issue}"))
+            agents.append(dict(name=f"i{issue}-claude-lead", agent_status=status,
+                               tab_id=tab, pane_id=f"{tab}:p1"))
+        table.save(self.state)
+
+        def run(argv):
+            return 0, json.dumps({"result": {"agents": agents, "tabs": tabs}})
+
+        rc, output = self.dispatch_sample(available=1024, run=run)
+        self.assertNotEqual(rc, 0, output)
+        self.assertIn("coordinator.py pause", output)
+        self.assertIn("--issue 81", output)
+        self.assertNotIn("--issue 82", output)
+        self.assertIn("--state", output)
+        self.assertIn(self.state, output)
+        self.assertIn("--reason", output)
+
+
     def dispatch_sample(self, available=15220, psi=0.0, free=77, **kwargs):
         host = dict(sample(8192, free), mem_total_mb=32054, mem_available_mb=available,
                     mem_available_pct=round(available * 100 / 32054, 1), psi_mem_some_avg10=psi)
