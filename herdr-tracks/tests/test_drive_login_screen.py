@@ -176,6 +176,18 @@ class LoginScreenTest(unittest.TestCase):
         self.assertEqual((code, data["status"], self.inputs), (0, "ok", ["prompt"]), data)
         self.assertEqual(data["result"], {"value": 42})
 
+    def test_agy_unrecognized_screens_before_dispatch(self):
+        lines = AGY_IDLE.splitlines()
+        top, bottom = (i for i, line in enumerate(lines) if line.startswith("─"))
+        frames = {"loading": "Antigravity CLI 1.6.6\nLoading",
+                  "no_rules": "\n".join(line for line in lines if not line.startswith("─")),
+                  "top_rule_only": "\n".join(lines[:bottom]),
+                  "bottom_rule_only": "\n".join(lines[:top] + lines[top + 1:])}
+        for stage, frame in frames.items():
+            with self.subTest(stage=stage):
+                code, data, _ = self.drive("agy", frame, initial_screen=frame)
+                self.assertEqual((code, data["status"], data["reason"], self.inputs), (3, "blocked", "unknown", []))
+
     def test_project_trust_before_dispatch(self):
         title = "Quick safety check: Is this a project you created or one you trust?"
         numbered = "❯ 1. Yes, I trust this folder\n  2. No, exit"
