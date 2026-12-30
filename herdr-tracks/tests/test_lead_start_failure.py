@@ -155,6 +155,27 @@ class LeadStartFailureTest(unittest.TestCase):
         team.fh.fail.clear()
         self.assertEqual(lead.run_issue(7, io)["status"], "done")
 
+    def test_reviewer_carried_over_from_an_earlier_round_is_escalated(self):
+        for case in ("session", "start time"):
+            with self.subTest(case=case):
+                team = Setup()
+                team.r.verify(7)
+                old = team.agent("i7-claude-review-spec")["agent_session"]
+                team.r.fix(7, "x")
+                changes = {"agent_session": old} if case == "session" else {"started_at": 1.0}
+
+                def carry_over(name):
+                    if name == "i7-claude-review-spec-r2":
+                        team.agent(name).update(changes)
+
+                team.drive.after_start = carry_over
+                io = LeadFakeIO([])
+                io.verify = team.r.verify
+                result = lead.run_issue(7, io)
+                self.assertEqual(result["status"], "blocked")
+                self.assertIn(("label", "needs-coordinator"), io.log, result)
+                self.assertRegex("".join(io.comments), "spec-r2.*沿用了")
+
     def test_builder_failure_during_fix_or_sync_stops_for_lead(self):
         for stage in ("fix", "sync"):
             with self.subTest(stage=stage):
