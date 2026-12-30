@@ -153,3 +153,26 @@ print("tests=1")
         self.assertIsNone(self.proc.poll())
         (self.root / "release").touch()
         self.assertEqual(self.proc.wait(timeout=4), 0, self.output.read_text())
+
+    def test_single_timeout_reports_active_and_ten_slowest_with_seconds(self):
+        tests = self.root / "tests"
+        tests.mkdir()
+        source = PROBE + "    def test_fast(self): pass\n"
+        for index in range(10):
+            source += f"    def test_done_{index}(self): time.sleep(0.12)\n"
+        (tests / "test_sample.py").write_text(source)
+        self.start("python3 -I -m unittest discover -s tests", total=15, single=1)
+        worker = self.root / "worker"
+        self.wait_for(lambda: worker.exists() and worker.read_text(), 6)
+        self.pids = [int(worker.read_text())]
+        self.wait_for(lambda: self.proc.poll() is not None, 4)
+        output = self.output.read_text()
+        self.assertNotEqual(self.proc.returncode, 0, output)
+        self.assertFalse(running(self.pids[0]), output)
+        self.assertIn("full-suite failure", output)
+        self.assertIn("test_stuck", output)
+        seconds = r"0\.\d+\s*(?:s|秒)"
+        for index in range(10):
+            name = f"test_done_{index}"
+            self.assertRegex(output, rf"{name}.*{seconds}|{seconds}.*{name}")
+        self.assertNotRegex(output, rf"test_fast.*{seconds}|{seconds}.*test_fast")
