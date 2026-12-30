@@ -152,8 +152,18 @@ def _guard_write(event, args):
     for path in paths:
         if isinstance(path, int):
             continue
-        real = os.path.realpath(os.fsdecode(path))
+        path = os.fsdecode(path)
+        if not os.path.isabs(path):
+            if event in ("os.remove", "os.rmdir") and callback is getattr(sys.modules.get("init_sandbox_image"), "apply", None):
+                continue
+            raise InitError(tr("init.direct_write", path=path))
+        real = os.path.realpath(path)
         root = os.path.realpath(ctx.ws)
+        for candidate, home in ((os.path.abspath(path), os.path.abspath(ctx.home)), (real, os.path.realpath(ctx.home))):
+            if candidate.startswith(home + os.sep) and not candidate.startswith(root + os.sep):
+                rel = os.path.relpath(candidate, home).split(os.sep)
+                if rel == [".claude", "settings.json"] or any(p in ("skills", "hooks", "hooks.json") for p in rel):
+                    raise InitError(tr("init.direct_write", path=path))
         if real.startswith(root + os.sep):
             if event in ("os.symlink", "os.remove") and callback is getattr(sys.modules.get("init_harness"), "apply", None):
                 continue
@@ -162,10 +172,6 @@ def _guard_write(event, args):
                 if len(parts) >= 2 and parts[0] == ".box" and (parts[1] == "sandbox-image" or parts[1].startswith("dl-")):
                     continue
             raise InitError(tr("init.direct_write", path=path))
-        elif real.startswith(os.path.realpath(ctx.home) + os.sep):
-            rel = os.path.relpath(real, os.path.realpath(ctx.home)).split(os.sep)
-            if rel == [".claude", "settings.json"] or any(p in ("skills", "hooks", "hooks.json") for p in rel):
-                raise InitError(tr("init.direct_write", path=path))
 
 
 sys.addaudithook(_guard_write)
