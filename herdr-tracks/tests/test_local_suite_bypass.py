@@ -70,6 +70,12 @@ class LocalSuiteBypassTest(unittest.TestCase):
             "python3 -I -m pytest 'herdr-tracks/tests/test_a.py::T::test_x[a]'",
         )
 
+    def test_pytest_addopts_through_ini_override(self):
+        self.check_rejected(
+            "python3 -I -m pytest -o addopts=herdr-tracks/tests herdr-tracks/tests/test_a.py",
+            "python3 -I -m pytest --override-ini=addopts=herdr-tracks/tests herdr-tracks/tests/test_a.py",
+        )
+
     def test_unittest_option_value_is_not_a_target(self):
         self.check_rejected(
             "python3 -I -m unittest -qk test",
