@@ -192,7 +192,9 @@ def _agy_prompt(lines):
 
 
 def _claude_command(lines):
-    rows = [line.strip() for line in lines if line.strip()]
+    rows = [line.strip() for line in lines]
+    while rows and not rows[-1]:
+        rows.pop()
     question = "Do you want to proceed?"
     title = "Bash command"
     marker = "│ Hook PreToolUse:Bash requires confirmation for this command:"
@@ -208,7 +210,7 @@ def _claude_command(lines):
         if len(body) >= 2 and re.fullmatch("╌+", body[1]) and body[1] not in body[2:-1]:
             return incomplete
         return None
-    tail = rows[q + 1:]
+    tail = list(filter(None, rows[q + 1:]))
     if tail[:2] != ["❯ 1. Yes", "2. No"]:
         return incomplete if title in rows or marker in rows or tail[:1] == ["❯ 1. Yes"] else None
     if any(not re.fullmatch(r"tab to amend .*esc to cancel|─+.*─", row) for row in tail[2:]):
@@ -216,6 +218,10 @@ def _claude_command(lines):
     if start is None or start + 2 >= q or rows[start + 1].startswith(("│", "╌")):
         return incomplete
     body = rows[start + 2:q]
+    while body and not body[-1]:
+        body.pop()
+    if "" in body:
+        return incomplete
     prompt = dict(incomplete)
     if marker in body:
         split = body.index(marker)
