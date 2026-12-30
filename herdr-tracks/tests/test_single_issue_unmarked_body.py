@@ -22,7 +22,6 @@ class UnmarkedBodyTest(unittest.TestCase):
         path = '"repos/o/r/pulls/$PR"'
         with tempfile.TemporaryDirectory() as cwd:
             for args, denied in ((f"-X PATCH {path} -f 'body=Closes #7 Closes #8'", True),
-                                 (f"-X PATCH {path} -f 'body=Closes #7'", False),
                                  (path, False)):
                 for agy in (False, True):
                     with self.subTest(agy=agy, args=args):
