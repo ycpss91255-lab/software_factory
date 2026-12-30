@@ -22,17 +22,17 @@ class EnvPrefixTest(unittest.TestCase):
         self.box = self.ws / ".box"
         self.box.mkdir()
 
-    def cli(self, command):
+    def cli(self, command, role="builder"):
         return subprocess.run(
             [sys.executable, "-I", ROOT / "shared/policy.py", "check-command", command,
-             "--role", "builder", "--worktree", self.wt, "--cwd", self.wt, "--ws", self.ws],
+             "--role", role, "--worktree", self.wt, "--cwd", self.wt, "--ws", self.ws],
             capture_output=True, text=True,
         )
 
-    def hook(self, command):
+    def hook(self, command, role="builder"):
         payload = dict(hook_event_name="PreToolUse", tool_name="Bash",
                        cwd=str(self.wt), tool_input={"command": command})
-        env = dict(PATH=os.defpath, HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ROLE="builder",
+        env = dict(PATH=os.defpath, HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ROLE=role,
                    HERDR_TRACKS_WS=str(self.ws), HERDR_TRACKS_WORKTREE=str(self.wt),
                    HERDR_TRACKS_ISSUE="7", HERDR_TRACKS_BOX=str(self.box), HERDR_TRACKS_REPO="o/r")
         return subprocess.run(
@@ -74,10 +74,27 @@ class EnvPrefixTest(unittest.TestCase):
                                   result.stdout + result.stderr)
                     self.assertIn("UNLISTED_1111", result.stderr)
 
+    def test_documented_prefixes_stay_allowed(self):
+        (self.wt / "worktree-tools/tests").mkdir(parents=True)
+        config = self.ws / "sf.toml"
+        lead_run = (f"HERDR_TRACKS_CONFIG={config} python3 -I {self.ws}/.herdr-tracks/app/use/lead_run.py "
+                    f"--config {config} --issue 7 --slug demo --ws {self.ws} --cwd {self.ws}/src")
+        cases = (
+            ("builder", "cd worktree-tools/tests && PYTHONPATH=. python3 -m unittest discover -s . -v"),
+            ("builder", f"TMPDIR={self.box}/tmp python3 -I -m unittest discover -s tests -p test_a.py"),
+            ("lead", lead_run),
+        )
+        for check in (self.cli, self.hook):
+            for role, command in cases:
+                with self.subTest(interface=check.__name__, command=command.replace(str(self.ws), "<ws>")):
+                    result = check(command, role)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_existing_decisions(self):
         cases = {
             DIFF: 0,
             "git push --force": 2,
+            "UNLISTED_1111=1 git push --force": 2,
             f"GIT_CONFIG_GLOBAL=/tmp/x {DIFF}": 2,
             f"{TOKEN} {VIEW}": 0,
             "PYTHONDONTWRITEBYTECODE=1 python3 -I -m unittest discover -s herdr-tracks/tests -q": 0,
