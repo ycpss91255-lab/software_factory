@@ -57,3 +57,12 @@ class DispatchLintTest(Env):
     def test_missing_seams_alone_blocks_launch(self):
         self.assert_blocked("## 任務目標\n新增查詢\n## 內容\n修改 app.py\n"
                             "## 驗收標準\n- [ ] 可查詢\n## 相關\n上層：#1", "Test seams")
+
+    def test_tests_only_requires_approval_before_launch(self):
+        body = ("## 任務目標\n補查詢案例\n## 內容\n只修改 tests/test_query.py\n"
+                "## Test seams\n- 介面：app.py query｜抓得到：查詢失敗｜抓不到：畫面排版\n"
+                "## 驗收標準\n- [ ] 查詢通過\n## 相關\n上層：#1\n")
+        self.assert_blocked(body, "使用者核准")
+        rc, out = self.dispatch(body + "使用者核准：https://github.com/o/r/issues/7#issuecomment-9")
+        self.assertEqual(rc, 0, out)
+        self.launch.assert_called_once()
