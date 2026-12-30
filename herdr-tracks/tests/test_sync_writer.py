@@ -22,10 +22,11 @@ INITIAL = "i7-codex-test-writer"
 class SyncWriterTest(unittest.TestCase):
     def dispatch(self, *, request=SYNC, available=True, extra="", kind="premise", replace=("", ""), earlier=None,
                  new_file=False, generator=None, branch_change=None, other_conflict=False, executable=False,
-                 premise_mode=None, binary=False, io=None, initial_tail=""):
+                 premise_mode=None, binary=False, io=None, initial_tail="", acceptance=""):
         io = self.io = io or CapIO()
         if request:
-            io.comment(7, decisions.coordinator_comment("return", "#976", request, "2026-12-30"))
+            io.comment(7, decisions.decision_comment("coordinator", "return", "#976", request, "2026-12-30",
+                                                     acceptance=acceptance))
         else:
             io.pr_state = lambda issue: None
         drive = chain_drive([ok(dict(GOOD_BUILD, status="blocked_real", blockers=["stop"]))])
@@ -103,6 +104,10 @@ class SyncWriterTest(unittest.TestCase):
         runner.resume_state(7)
         runner.verify(7)
         return names(drive)
+
+    def test_assertion_on_second_acceptance_line_keeps_confirmation(self):
+        dispatched = self.dispatch(acceptance="不變\n新增邊界斷言。")
+        self.assertEqual(dispatched, [FIRST, SECOND, BUILDER])
 
     def test_sync_preserving_executable_mode_skips_confirmation(self):
         dispatched = self.dispatch(executable=True)
