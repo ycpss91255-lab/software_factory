@@ -77,6 +77,25 @@ class ResumeBuilderTest(Env):
             with self.subTest(marker=marker):
                 self.assertTrue(marker in task, f"缺少 {marker}")
 
+    def test_resume_lists_every_branch_commit_and_modified_base_file(self):
+        settings = self.root / "settings.ini"
+        settings.write_text("tax = 5\n")
+        self.git("add", settings.name)
+        self.git("commit", "-m", "目標分支既有設定")
+        self.git("update-ref", "refs/remotes/origin/agent", "HEAD")
+        commits = []
+        for subject in ("feat(calc): 新增折扣（#7）", "feat(calc): 新增運費（#7）"):
+            self.git("commit", "--allow-empty", "-m", subject)
+            commits.append((subject, self.git("rev-parse", "HEAD")))
+        settings.write_text("tax = 8\n")
+        self.resume()
+        task = self.task()
+        for subject, head in commits:
+            with self.subTest(commit=subject):
+                self.assertTrue(head[:7] in task or subject in task, f"缺少提交 {subject}")
+        with self.subTest(modified=settings.name):
+            self.assertTrue(settings.name in task, "缺少未提交的 settings.ini")
+
     def test_resume_snapshot_stays_fixed_until_next_resume(self):
         draft = self.root / "draft.csv"
         draft.write_text("price\n")
