@@ -65,3 +65,26 @@ class FreshWatch(unittest.TestCase):
             queue.write_text(json.dumps({"issues": {"7": entry}, "options": {}}))
             self.assertEqual(self.poll(200), "")
             self.assertEqual(self.starts(), [])
+
+
+class DecisionAuthority(unittest.TestCase):
+    def test_coordinator_cannot_approve_owner_actions(self):
+        import io
+        from contextlib import redirect_stdout
+        import coordinator
+        from test_coordinator_decide import FakeIO
+
+        for action in ("花錢購買服務", "對外發布產品", "刪除他人資料", "改變產品方向", "重跑測試"):
+            with self.subTest(action=action):
+                basis = " " if action == "重跑測試" else "依 AGENTS.md:8"
+                args = ["decide", "--config", "demo.toml", "--issue", "7",
+                        "--by", "coordinator", "--kind", "approve", "--basis", basis, action]
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    rc = coordinator.main(args, decide_io=FakeIO())
+                result = json.loads(out.getvalue())
+                self.assertNotEqual(rc, 0, result)
+                self.assertIn("error", result)
+                self.assertNotIn("decided", result)
+                if basis.strip():
+                    self.assertIn("coordinator", out.getvalue())
