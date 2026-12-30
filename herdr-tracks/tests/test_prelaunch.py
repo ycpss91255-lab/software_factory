@@ -64,3 +64,18 @@ class Prelaunch(unittest.TestCase):
         self.assertFalse(self.team.effects)
         self.assertIn("dispatch", out)
 
+    def dispatch(self):
+        rc, out = self.call("lead", *self.team.args, "--dry-run")
+        self.assertEqual(rc, 0, out)
+        rc, out = self.call("dispatch", *self.team.args)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.team.effects, ["launch"])
+        self.team.effects.clear()
+
+    def test_changed_rerun_parameters(self):
+        self.dispatch()
+        rc, out = self.call("lead", *self.team.args, "--base", "other")
+        self.assertNotEqual(rc, 0, out)
+        self.assertFalse(self.team.effects)
+        self.assertRegex(out, "base|dispatch|派工")
+
