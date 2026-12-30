@@ -1,7 +1,9 @@
 import hashlib
+import io
 import socket
 import subprocess
 import threading
+from contextlib import redirect_stderr
 from pathlib import Path
 
 import _paths
@@ -123,6 +125,15 @@ class FetchTransientTest(ApprovalCase):
             self.assertEqual(self.screen.waits.count(60), 1)
             self.assertEqual(self.screen.fetches, 2)
             self.assertEqual(rc, 0, result)
+
+    def test_exhausted_retries_keep_credentials_out_of_output(self):
+        log = io.StringIO()
+        with redirect_stderr(log):
+            rc, result = self.fetch("fatal: unable to access 'https://fixture:dummy-secret@example.invalid/r/': "
+                                    "The requested URL returned error: 503", 62)
+        self.assertEqual(self.screen.waits, [60] * 61)
+        self.assertEqual(rc, 3, result)
+        self.assertNotIn("dummy-secret", str(result) + str(self.screen.comments) + log.getvalue())
 
 
 class SyncFailure(SyncLogin):
