@@ -102,6 +102,10 @@ class DispatchLintTest(Env):
             with self.subTest(change=change):
                 self.assert_blocked(current, "重新", "判斷", comments=replies, record_current=False)
 
+    def test_exempt_missing_record(self):
+        self.since(8)
+        self.assert_blocked("舊格式", "單一", "判斷", "記錄", record_current=False)
+
     def test_missing_sections_reported_before_launch(self):
         body = "## 任務目標\n新增查詢\n## 內容\n修改 app.py"
         self.since(8)
