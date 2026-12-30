@@ -11,6 +11,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
 import policy  # noqa: E402
 import single_issue  # noqa: E402
+from policy import HERDR_MANUAL, manual_herdr
 from policy import SPACE_CONSENT, _canon_tokens, _mask_data, _split, creates_space, mentions_space_creation, shell_command
 
 GIT_VALUE_OPTIONS = {
@@ -418,7 +419,7 @@ def _decide(command, depth, *, space_only=False):
         return "deny", str(error)
     for body in nested:
         verdict, reason = _decide(body, depth + 1, space_only=space_only)
-        if verdict == "deny" and (not space_only or reason == SPACE_CONSENT):
+        if verdict == "deny" and (not space_only or reason in (SPACE_CONSENT, HERDR_MANUAL)):
             return verdict, reason
     for segment in _split(outer):
         words = _canon_tokens(segment)
@@ -431,10 +432,12 @@ def _decide(command, depth, *, space_only=False):
             return "deny", "無法解析指令名稱的 Shell 展開"
         if creates_space(words):
             return "deny", SPACE_CONSENT
+        if manual_herdr(words):
+            return "deny", HERDR_MANUAL
         inner = " ".join(words[1:]) if words[0] == "eval" else shell_command(words)
         if inner:
             verdict, reason = _decide(inner, depth + 1, space_only=space_only)
-            if verdict == "deny" and (not space_only or reason == SPACE_CONSENT):
+            if verdict == "deny" and (not space_only or reason in (SPACE_CONSENT, HERDR_MANUAL)):
                 return verdict, reason
         if space_only:
             continue
@@ -464,8 +467,9 @@ def decide(command):
 
 
 def space_denial(command):
-    if _decide(command, 0, space_only=True) == ("deny", SPACE_CONSENT):
-        return SPACE_CONSENT
+    verdict, reason = _decide(command, 0, space_only=True)
+    if verdict == "deny" and reason in (SPACE_CONSENT, HERDR_MANUAL):
+        return reason
     return None
 
 

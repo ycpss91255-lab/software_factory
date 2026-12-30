@@ -451,6 +451,27 @@ def mentions_space_creation(command):
     return False
 
 
+HERDR_MANUAL = "herdr 需指定子命令，machine add 與 machine reconnect 由使用者執行"
+
+
+def manual_herdr(words, depth=0):
+    inner = shell_command(words)
+    if inner and depth < 12:
+        return any(manual_herdr(_canon_tokens(seg), depth + 1) for seg in _split(inner))
+    if not words or os.path.basename(words[0]).lower() not in ("herdr", "herdr.exe"):
+        return False
+    tokens = iter(words[1:])
+    command = []
+    for token in tokens:
+        if token in ("--machine", "--session"):
+            next(tokens, None)
+        elif not token.startswith("-"):
+            command.append(re.split(r"[<>]", token)[0])
+            if len(command) == 2:
+                break
+    return not command or not command[0] or command in (["machine", "add"], ["machine", "reconnect"])
+
+
 def creates_space(words, depth=0):
     inner = shell_command(words)
     if inner and depth < 12:
@@ -1016,6 +1037,8 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
         return "deny", "只允許 git remote -v 列出遠端"
     if creates_space(htoks):
         return "deny", SPACE_CONSENT
+    if manual_herdr(htoks):
+        return "deny", HERDR_MANUAL
     interactive = _interactive_git(htoks)
     if interactive:
         return "deny", interactive
