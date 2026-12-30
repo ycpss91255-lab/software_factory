@@ -199,20 +199,32 @@ def _claude_command(lines):
     title = "Bash command"
     marker = "│ Hook PreToolUse:Bash requires confirmation for this command:"
     incomplete = {"type": "command", "claude": True, "command": ""}
-    q = next((i for i in reversed(range(len(rows))) if rows[i] == question), None)
-    start = next((i for i in reversed(range(len(rows))) if rows[i] == title), None)
-    if q is None or (start is not None and start > q):
+    q = start = None
+    for i in reversed(range(len(rows))):
+        if rows[i] == title:
+            start = i
+            break
+        if rows[i] == question:
+            if q is not None:
+                break
+            q = i
+        elif _CLAUDE_READ_Q.fullmatch(rows[i]) or any(
+                _question(rows, i, rx) for rx in (_CODEX_Q, _CODEX_EDIT_Q, _CODEX_INPUT_Q)):
+            if q is not None:
+                break
+            return None
+    if q is None:
         if start is None:
             return None
         body = rows[start + 1:]
-        if body and body[-1].startswith("│ "):
+        if marker in body or (body and body[-1].startswith("│ ")):
             return incomplete
         if len(body) >= 2 and re.fullmatch("╌+", body[1]) and body[1] not in body[2:-1]:
             return incomplete
         return None
     tail = list(filter(None, rows[q + 1:]))
     if tail[:2] != ["❯ 1. Yes", "2. No"]:
-        return incomplete if title in rows or marker in rows or tail[:1] == ["❯ 1. Yes"] else None
+        return incomplete if start is not None or tail[:1] == ["❯ 1. Yes"] else None
     if any(not re.fullmatch(r"tab to amend .*esc to cancel|─+.*─", row) for row in tail[2:]):
         return None
     if start is None or start + 2 >= q or rows[start + 1].startswith(("│", "╌")):
