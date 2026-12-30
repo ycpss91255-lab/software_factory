@@ -201,6 +201,30 @@ class OwnerProofTest(unittest.TestCase):
                 self.assertEqual(posted, [])
                 self.assertIn("coordinator", output)
 
+    def test_bypass_delivered_message_in_user_row_is_not_owner_input(self):
+        for text, fields in (
+            (self.text, {"origin": {"kind": "peer"}}),
+            (self.text, {"origin": {"kind": "task-notification"}}),
+            (self.text, {"isMeta": True}),
+            (self.text, {"isCompactSummary": True}),
+            (f'<teammate-message teammate_id="lead">\n{self.text}\n</teammate-message>', {}),
+            (f"<task-notification>\n{self.text}\n</task-notification>", {}),
+        ):
+            with self.subTest(text=text, fields=fields):
+                result, posted, output = self.decide([
+                    {"type": "user", "message": {"role": "user", "content": text}, **fields}])
+                self.assertNotEqual(result, 0)
+                self.assertEqual(posted, [])
+                self.assertIn("coordinator", output)
+
+    def test_human_origin_input_allows_owner(self):
+        for content in (self.text, [{"type": "text", "text": self.text}]):
+            with self.subTest(content=content):
+                result, posted, output = self.decide([{"type": "user", "origin": {"kind": "human"},
+                                                       "message": {"role": "user", "content": content}}])
+                self.assertEqual(result, 0, output)
+                self.assertIn("owner 決定（", posted[0][2])
+
     def test_matching_user_input_allows_owner(self):
         result, posted, output = self.decide([{"type": "user", "message": {
             "role": "user", "content": self.text}}])
