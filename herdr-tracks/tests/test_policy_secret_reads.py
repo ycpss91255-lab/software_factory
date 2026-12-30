@@ -93,6 +93,16 @@ class SecretReads(unittest.TestCase):
                 self.assertDenied(f"diff {options} notes ~/.ssh/config")
                 self.assertDenied(f"diff {options} -X ~/.ssh/config notes notes")
 
+    def test_git_diff_pathspec(self):
+        tests = self.wt / "herdr-tracks/tests"
+        tests.mkdir(parents=True)
+        (tests / "test_example.py").touch()
+        for pattern in ("herdr-tracks/*.py", ":(glob)herdr-tracks/**/*.py", ":(exclude)herdr-tracks/tests/*"):
+            with self.subTest(pattern=pattern):
+                result = self.check_command(f"git diff HEAD -- '{pattern}'")
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        self.assertDenied("git diff -- notes ../../../../.ssh/config")
+
     def test_git_file_options(self):
         secret = "../../../../.ssh/config"
         for command in ("git blame notes", "git blame -L '/a$/,+2' --contents=notes -- notes",
