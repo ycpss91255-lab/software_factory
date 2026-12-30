@@ -24,7 +24,7 @@ class LeadFirstTest(unittest.TestCase):
             calls.append(argv[2])
             return subprocess.CompletedProcess(argv, 1, "", "")
 
-        with patch("subprocess.run", launch):
+        with patch("subprocess.run", launch), patch.object(lead_run.Runner, "autonomous", True):
             result = case.run_format(redone=local.BAD)[0] if handoff else case.run_issue()
         self.assertEqual(lead_run.exit_code(result["status"]), 2, result)
         self.outcome = result
