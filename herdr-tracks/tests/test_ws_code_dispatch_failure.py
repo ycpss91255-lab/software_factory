@@ -39,6 +39,31 @@ class DispatchFailureWithCode(DispatchCase):
         self.assertEqual(rc, 5, self.out.getvalue() + self.err.getvalue())
         return json.loads(self.out.getvalue().splitlines()[0])
 
+    def existing_team_without_lead(self):
+        tab, lead = self.herdr.add_tab("i7")
+        builder = self.split(lead, "right")
+        reviewer = self.split(lead, "down")
+        self.herdr.kill_pane(lead)
+        self.herdr.add_agent("sf-i7-builder", builder)
+        self.herdr.add_agent("sf-i7-review-spec", reviewer)
+        for agent in self.herdr.agents:
+            agent["workspace_id"] = "w7"
+        slots = {"lead": lead, "builder": builder, "reviewer-spec": reviewer}
+        self.register(tab, slots)
+        return tab, slots
+
+    def test_existing_team_tab_is_preserved(self):
+        tab, slots = self.existing_team_without_lead()
+
+        def launcher(*args, **kwargs):
+            raise RuntimeError("cannot restore lead")
+
+        result = self.fail_dispatch(launcher)
+        self.assertIn("cannot restore lead", result["error"])
+        self.assertEqual(result["closed"], [])
+        self.assertIn(tab, self.herdr.tabs)
+        self.assertCountEqual(self.herdr.rects(tab)[0], [slots["builder"], slots["reviewer-spec"]])
+
     def test_new_tab_is_closed(self):
         created = []
 
