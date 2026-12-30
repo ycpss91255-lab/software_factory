@@ -36,6 +36,12 @@ class LocalSuiteBypassTest(unittest.TestCase):
             f"{DISCOVER} -p test_a.py --pat 'test*.py'",
         )
 
+    def test_pytest_directory_with_file_argument_is_rejected(self):
+        self.check_rejected(
+            "python3 -I -m pytest --ignore=herdr-tracks/tests/test_a.py herdr-tracks/tests",
+            "python3 -I -m pytest herdr-tracks/tests/test_a.py herdr-tracks/tests",
+        )
+
     def test_wrapped_suite_is_rejected(self):
         self.check_rejected(
             f"set -o pipefail; {DISCOVER} -q 2>&1 | tail -n 5",
