@@ -322,6 +322,27 @@ class SyncWriterTest(unittest.TestCase):
         self.assertEqual(self.skip_basis(), [])
         self.assertEqual(dispatched, [FIRST, BUILDER])
 
+    def test_rejected_sync_basis_keeps_confirmation(self):
+        class RejectedIO(CapIO):
+            def __init__(self):
+                super().__init__()
+                self.rejected = []
+
+            def comment(self, issue, body):
+                if "premise" in body and "origin/main" in body:
+                    self.rejected.append(issue)
+                    return ""
+                return super().comment(issue, body)
+
+            def _pending_comments(self, issue):
+                return [{"author": self.gh_user, "body": "結論：其他待送留言。"}]
+
+        io = RejectedIO()
+        dispatched = self.dispatch(io=io)
+        self.assertEqual(io.rejected, [7])
+        self.assertEqual(self.skip_basis(), [])
+        self.assertEqual(dispatched, [FIRST, SECOND, BUILDER])
+
     def test_skipped_confirmation_records_its_basis_on_the_issue(self):
         self.dispatch(extra="    assert VERSION == 'v2'\n")
         self.assertEqual(self.skip_basis(), [])
