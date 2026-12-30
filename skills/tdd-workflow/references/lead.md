@@ -242,7 +242,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 `lead_run.py` 結束（done、blocked、needs-decision）時，stdout 第一行是結果 JSON，回報行在 `report` 欄位；上報且決策請求留言已在 issue 上時，第二行是 session message（`<標籤> #<n> <留言連結>`，#380），done 沒有第二行；不寫回報檔（#371：狀態以 forge 為準，見 `coordinator.md`「狀態來源：forge」；`--report-file` 只剩警告）。`--coordinator` 已不使用，給了只警告。
 
 ## 完成即關閉（#188、#233）
-- 審查、驗收、研究與寫測試的角色完成並保存結果後即回收位置。每輪取代關閉（#247）仍會檢查殘留位置。等待與退回修正時沿用同一個 builder，PR 合併或關閉後整組收尾，由 coordinator 關閉 lead 與 `i<n>` tab。暫停單一 issue 是例外（#939）。`pause` 遇到工作中的 agent 或 lead 鎖會延後關閉，監看與 `sweep --close` 會重試。位置記入 layout log，保留 worktree、分支、狀態與結果檔。`resume` 以原命令重建 lead，接續原進度。
+- 審查、驗收與寫測試的角色完成並保存結果後即回收位置。每輪取代關閉（#247）仍會檢查殘留位置。等待與退回修正時沿用同一個 builder，PR 合併或關閉後整組收尾，由 coordinator 關閉 lead 與 `i<n>` tab。暫停單一 issue 是例外（#939）。`pause` 遇到工作中的 agent 或 lead 鎖會延後關閉，監看與 `sweep --close` 會重試。位置記入 layout log，保留 worktree、分支、狀態與結果檔。`resume` 在 lead 執行鎖釋放後沿用或重建位置，以原命令接續。位置表無法判讀或啟動失敗時保留暫停，修復後可重試。
 - 退回修正沿用同一個 builder：任務文字帶回饋後再次呼叫 `herdr_drive`，它對仍存在的 agent 以 `herdr agent prompt` 送回新任務，agent 已不在才重新啟動；builder 的 agent 由 `herdr_drive` 啟動，`lead_run.py` 不關閉它。reviewer 與 tester **不沿用**：每一輪都是全新 agent（見下一節），第 N 輪審查的任務文字帶輪次與新識別，要求獨立檢查、不參考其他面向的結論。
 - 收尾順序：整組關閉 agent 與 pane（先關，避免占用 worktree）→ `cleanup.py` 刪 worktree 與信任記錄 → 清理留言 → 最終交接留言，由 coordinator 依 forge 判定完成後關閉 lead 與 `i<n>` tab（lead 無法關閉自己）→ 驗證 `herdr agent list`、`tab list` 無 `i<n>` 殘留。`cleanup.py` 整組關閉時不關 lead，也不關 lead 所在的 tab，清理留言有說明。
 - 只有 blocked、needs-decision、needs-info、ready-for-human 這四種情況 issue team 不關閉、保留 builder 與 tab；PR 關閉（合併或關閉未合併）一律整組關閉。放棄 issue 的做法見下方與 `cleanup.md`。

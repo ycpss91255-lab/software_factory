@@ -190,7 +190,7 @@ herdr 的狀態文字與更新時間不夠：agent 停在核准提示時 herdr �
 先讀後關：`status --refresh` 先從 forge 取得結論再關閉 lead 與 tab（見「完成即關閉」）。`status` 預設仍只讀存檔，不呼叫 herdr 與 forge；要刷新必須加 `--refresh`，遠端用 `--machine`（forge 在 coordinator 本機讀取）。與心跳（`--stale-timeout`）可同時使用。
 
 ## 完成即關閉（#188、#233）
-審查、驗收、研究與寫測試的角色完成並保存結果後即回收位置。每輪取代關閉（#247）仍會檢查殘留位置。等待與退回修正時沿用同一個 builder，PR 合併或關閉後整組收尾，由 coordinator 關閉 lead 與 `i<n>` tab。暫停單一 issue 是例外（#939）。`pause` 遇到工作中的 agent 或 lead 鎖會延後關閉，監看與 `sweep --close` 會重試。位置記入 layout log，保留 worktree、分支、狀態與結果檔。`resume` 以原命令重建 lead，接續原進度。
+審查、驗收與寫測試的角色完成並保存結果後即回收位置。每輪取代關閉（#247）仍會檢查殘留位置。等待與退回修正時沿用同一個 builder，PR 合併或關閉後整組收尾，由 coordinator 關閉 lead 與 `i<n>` tab。暫停單一 issue 是例外（#939）。`pause` 遇到工作中的 agent 或 lead 鎖會延後關閉，監看與 `sweep --close` 會重試。位置記入 layout log，保留 worktree、分支、狀態與結果檔。`resume` 在 lead 執行鎖釋放後沿用或重建位置，以原命令接續。位置表無法判讀或啟動失敗時保留暫停，修復後可重試。
 - `status --refresh` 從 forge 判定完成（見「狀態來源：forge」）：關閉該 issue 的 lead 與 `i<n>` tab（含任何殘留的 `i<n>-*` agent），再驗證無殘留（有殘留重試一次），結果寫入狀態表 `closed`（時間、已關閉項目、殘留）並印出一行；`--machine` 指定遠端（遠端的 `agent list`、`tab list` 同樣驗證）。不依賴 lead 的回傳（#371）。
 - `blocked`、`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`（含疑似卡住、疑似異常）保留 builder 與 tab，狀態表「資源」欄標示保留與原因；不會被 `status --refresh` 或 `sweep` 關閉。PR 關閉（合併或關閉未合併）不在此列：lead 自動整組關閉並留最終交接留言，coordinator 從 forge 判定完成後照常關閉 lead 與 `i<n>` tab（#243、#371）。
 - **放棄 issue（#243）：** 使用者決定放棄時，coordinator 以 `lead_run_command(..., abandon="<原因>")` 組出指令（原因經 `shlex.quote`），經 `forward_reply` 交給該 issue 的 lead 在自己的 pane 執行：`lead_run.py ... --abandon "<原因>"`。只允許 PR 已關閉未合併或尚無 PR；PR 開著或已合併時 lead_run 拒絕並說明。lead 記錄原因、整組關閉非 lead 的 agent 與 pane、清理後留最終交接留言，之後走上面同一條 `status --refresh` 的關閉流程（尚無 PR 時交接區塊 `pr` 為 null，issue 未關閉也判定完成）；coordinator 與使用者都不手動下 `gh pr close` 或 `herdr … close`（政策擋下）。

@@ -62,7 +62,7 @@ GH_TOKEN=$(gh auth token --user <admin帳號>) gh issue comment <n> -R <org>/<re
 ```
 
 ## 完成即關閉、整組一次關閉（#188、#233）
-審查、驗收、研究與寫測試的角色完成並保存結果後即回收位置。每輪取代關閉（#247）仍會檢查殘留位置。等待與退回修正時沿用同一個 builder，PR 合併或關閉後整組收尾，由 coordinator 關閉 lead 與 `i<n>` tab。暫停單一 issue 是例外（#939）。`pause` 遇到工作中的 agent 或 lead 鎖會延後關閉，監看與 `sweep --close` 會重試。位置記入 layout log，保留 worktree、分支、狀態與結果檔。`resume` 以原命令重建 lead，接續原進度。
+審查、驗收與寫測試的角色完成並保存結果後即回收位置。每輪取代關閉（#247）仍會檢查殘留位置。等待與退回修正時沿用同一個 builder，PR 合併或關閉後整組收尾，由 coordinator 關閉 lead 與 `i<n>` tab。暫停單一 issue 是例外（#939）。`pause` 遇到工作中的 agent 或 lead 鎖會延後關閉，監看與 `sweep --close` 會重試。位置記入 layout log，保留 worktree、分支、狀態與結果檔。`resume` 在 lead 執行鎖釋放後沿用或重建位置，以原命令接續。位置表無法判讀或啟動失敗時保留暫停，修復後可重試。
 
 ### 每輪取代關閉（整組一次關閉的唯一例外，#247）
 每輪取代關閉（#247）會先關閉上一輪殘留的 reviewer 與 tester。builder 沿用同一個 agent，暫停是例外。
