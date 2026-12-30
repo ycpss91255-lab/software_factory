@@ -345,6 +345,18 @@ class AgyRelativeRmTest(unittest.TestCase):
                 output = self.invoke(command, cwd=str(self.repo))
                 self.assertEqual(self.assertDenied(output), self.unsupported_reason)
 
+    def test_special_characters_with_allowed_command_require_rewrite(self):
+        for command in (
+            'rm "file"',
+            "rm 'file'",
+            r"rm f\ile",
+            "rm file # note",
+            "echo rm > log",
+        ):
+            with self.subTest(command=command):
+                output = self.invoke(command, cwd=str(self.root))
+                self.assertEqual(self.assertDenied(output), self.unsupported_reason)
+
     def test_allowed_commands_with_rm_are_silent(self):
         for command in ("git -C . rm file", f"mkdir a && rm {self.root / 'file'}"):
             with self.subTest(command=command):
