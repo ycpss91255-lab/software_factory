@@ -94,13 +94,13 @@ class LoginScreenTest(unittest.TestCase):
                 "--task-file", str(task), "--schema-file", str(schema), "--poll-s", "10"]
         reads = []
         self.pauses = []
-        submitted = False
+        result_path = None
         blocked = False
         worker = None
         flags = []
 
         def herdr(args, **kwargs):
-            nonlocal submitted, blocked, flags
+            nonlocal result_path, blocked, flags
             self.assertEqual(args[0], "herdr")
             op = args[1:3]
             if op == ["agent", "start"]:
@@ -108,17 +108,16 @@ class LoginScreenTest(unittest.TestCase):
             if op == ["pane", "process-info"] and worker:
                 info = {"foreground_processes": [{"pid": worker.pid, "name": kind}]}
                 return subprocess.CompletedProcess(args, 0, json.dumps({"result": {"process_info": info}}), "")
-            if op == ["agent", "get"] and not submitted:
+            if op == ["agent", "get"] and result_path is None:
                 return subprocess.CompletedProcess(args, 1, "", "missing")
             output = ""
             if op == ["agent", "prompt"]:
-                submitted = True
+                result_path = Path(args[4].split("JSON 寫到 ", 1)[1].split("（", 1)[0])
             if op in (["agent", "wait"], ["agent", "get"]):
                 blocked = True
                 done = finish and len(reads) >= len(frames)
                 if done:
-                    state = json.loads((box / "n.state.json").read_text())
-                    (box / f"n.{state['hash']}.result.json").write_text('{"value":42}')
+                    result_path.write_text('{"value":42}')
                 output = json.dumps({"result": {"agent": {"agent_status": "done" if done else "blocked", "pane_id": "p"}}})
             if blocked:
                 self.assertNotIn(args[2], ("send", "send-keys", "prompt", "run"))
