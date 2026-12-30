@@ -1742,7 +1742,7 @@ class Runner:
                                 or git("--literal-pathspecs", "diff", "--raw", base, commit, "--", path)):
                             pending.append((commit, path.decode(), meta.split()[1]))
                         continue
-                    if not meta.startswith(b":100644 100644 ") or not meta.endswith(b" M"):
+                    if not meta.startswith((b":100644 100644 ", b":100755 100755 ")) or not meta.endswith(b" M"):
                         return False
                     if not matches_base(parent, commit, path):
                         pending.append((commit, path.decode(), meta.split()[1]))
