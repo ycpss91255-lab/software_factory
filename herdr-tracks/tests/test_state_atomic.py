@@ -195,6 +195,19 @@ class OutboxAtomicTest(unittest.TestCase):
         self.assertEqual(["valid message"], bodies)
         self.assertIn(partial.name, warnings.getvalue())
 
+    def test_flush_preserves_complete_unpublished_message_without_sending(self):
+        with redirect_stderr(io.StringIO()):
+            self.forge.client.comment(840, "unpublished message")
+        pending, = self.forge.pending()
+        original = pending.read_bytes()
+        unpublished = pending.rename(pending.with_name("unpublished"))
+        self.forge.online = True
+        with redirect_stderr(io.StringIO()) as warnings:
+            self.forge.connect().flush()
+        self.assertEqual([], self.forge.sent)
+        self.assertIn(unpublished.name, warnings.getvalue())
+        self.assertEqual(original, (self.forge.box / "failed-outbox" / unpublished.name).read_bytes())
+
     def test_pending_message_synced_before_publication(self):
         synced = []
         sync = os.fsync
