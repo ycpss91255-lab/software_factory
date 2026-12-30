@@ -87,6 +87,18 @@ class FetchTransientTest(ApprovalCase):
                 if reason.endswith(("401", "403")):
                     self.assertIn("ready-for-human", result["report"])
 
+    def test_forbidden_redacts_password_with_apostrophe(self):
+        reason = "The requested URL returned error: 403"
+        url = "https://fixture:dummy'private-tail@example.invalid/r/"
+        rc, result = self.fetch(f"fatal: unable to access '{url}': {reason}")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(self.screen.waits, [])
+        self.assertIn("ready-for-human", result["report"])
+        comments = "\n".join(self.screen.comments)
+        self.assertIn(reason, comments)
+        for fragment in ("dummy", "private-tail", "example.invalid"):
+            self.assertNotIn(fragment, comments + str(result))
+
     def test_plain_forbidden_includes_git_reason(self):
         reason = "The requested URL returned error: 403"
         rc, result = self.fetch(f"fatal: {reason}")
