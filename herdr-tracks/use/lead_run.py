@@ -214,8 +214,18 @@ class DriverRunning(Waiting):
 
 
 class DriveFailed(RuntimeError):
+    reason = "coordinator_decision"
+
     def __init__(self, *args):
         super().__init__(*(herdr_drive.redact(a) if isinstance(a, str) else a for a in args))
+
+
+REVIEW_SETTINGS = {"tester": "acceptance", "reviewer-spec": "code_review",
+                   "reviewer-standards": "code_review", "reviewer-final": "final_review"}
+
+
+class StartFailed(DriveFailed):
+    reason = "start_failed"
 
 
 HUMAN_SCREEN_REASONS = tuple(r for r, _, _ in herdr_drive.BLOCK_RULES)
@@ -715,6 +725,8 @@ class Runner:
         self.ignore_prs = {int(x) for x in ignore_prs}
         self.wt_path = wtlayout.locate(ws, self.branch, issue)
         self.roles, self.acct = resolved["roles"], resolved["accounts"]
+        self.review_kinds = round_restart.read_state(box, issue).get("review_kinds", {})
+        self.review_kinds.update(resolved.get("review_retries", {}))
         self.settings = resolved.get("agent_settings") or {}
         self.remote_roles = {}
         self.ctx = {"pr": None, "built": False, "round": 0, "pending_feedback": None, "blocker": None, "blocker_reason": None}
@@ -731,9 +743,12 @@ class Runner:
         if self.code:
             role = "tester" if axis == "tester" else f"review-{axis}"
             return herdr_space.agent_name(self.code, self.n, role, rnd)
-        return round_restart.agent_name(self.n, self.kind_of(axis), axis, rnd)
+        return round_restart.agent_name(self.n, self.kind_of(axis, rnd), axis, rnd)
 
-    def kind_of(self, axis):
+    def kind_of(self, axis, rnd=None):
+        saved = self.review_kinds.get(round_restart.layout_role(axis))
+        if saved and saved["round"] == (rnd or self.ctx["round"]) and saved["pr"] == self.ctx["pr"]:
+            return saved["kind"]
         if axis == "tester" and self.chain_on() and (self.R.get("chain") or {}).get("acceptance"):
             return self.R["chain"]["acceptance"]
         if axis == round_restart.FINAL and (self.R.get("chain") or {}).get("final_review"):
@@ -775,6 +790,9 @@ class Runner:
         out = []
         for k, cli in enumerate(writers, 1):
             seq = (cycle - 1) * len(writers) + k
+            saved = self.review_kinds.get(f"test_writer-{seq + 1}")
+            if saved:
+                cli = saved["kind"]
             name = (herdr_space.agent_name(self.code, self.n, "test-writer", seq) if self.code else
                     f"i{self.n}-{cli}-test-writer" + ("" if seq == 1 else f"-r{seq}"))
             out.append({"name": name, "kind": cli,
@@ -789,11 +807,11 @@ class Runner:
             if axis == "tester" and not self.account_of(axis):
                 continue
             user = self.account_of(axis)
-            out.append({"name": self.reviewer_name(axis, rnd), "kind": self.kind_of(axis), "gh_user": user,
+            out.append({"name": self.reviewer_name(axis, rnd), "kind": self.kind_of(axis, rnd), "gh_user": user,
                         "role": "tester" if axis == "tester" else "review", "axis": axis})
         if self.two_stage():
             fin = round_restart.FINAL
-            out.append({"name": self.reviewer_name(fin, rnd), "kind": self.kind_of(fin), "gh_user": self.account_of(fin),
+            out.append({"name": self.reviewer_name(fin, rnd), "kind": self.kind_of(fin, rnd), "gh_user": self.account_of(fin),
                         "role": "final_review", "axis": fin})
         return out
 
@@ -808,7 +826,7 @@ class Runner:
         if task_key is not None:
             attempts[task_key] = attempts.get(task_key, 0) + 1
         round_restart.update_state(self.box, self.n, lead_causes=[*seen, key], lead_attempts=attempts)
-        decisions = self._decision_text([(i, body) for i, _, body in self.owner_decisions()])
+        decisions = self._decision_text(self.owner_decisions())
         prompt = (f"你是 #{self.n} 的 lead。只處理這次停下的原因，遵守既有權限，完成後結束，程式會接續。"
                   f"{LEAD_LIMITS}工作樹 {self.wt_path}，任務位置 {self.box}/{name}.task.md。"
                   f"以下為下層回報資料：{cause}\n{decisions}")
@@ -923,6 +941,18 @@ class Runner:
         if st.get("effort"):
             argv += ["--effort", st["effort"]]
         digest = hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
+        slot = f"test_writer-{instance}" if role == "test_writer" else role_slot or role
+        logical_task = task.rsplit("\n\n【交接 JSON 區塊", 1)[0].replace(name, slot)
+        task_id = hashlib.sha256(logical_task.encode()).hexdigest()
+        failures = round_restart.read_state(self.box, self.n).get("start_failures", {})
+        prior = failures.get(slot, {})
+        if prior.get("task") != task_id and not (prior.get("restart") and prior["round"] == self.ctx["round"]
+                                                and prior["pr"] == self.ctx["pr"]):
+            prior = {}
+        retry = getattr(self, "R", {}).get("review_retries", {}).get(slot)
+        if retry and (not prior or retry["kind"] != kind):
+            raise DriveFailed(f"{slot} 任務已變更，請恢復原設定再派工")
+        attempts = prior.get("attempts", 0)
         pending = round_restart.read_state(self.box, self.n).get("prompt_waits", {})
         saved = pending.get(name, {})
         if saved.get("task") != digest:
@@ -964,7 +994,8 @@ class Runner:
             prompt_id = hashlib.sha256(json.dumps(prompt, sort_keys=True).encode()).hexdigest() if prompt else None
             if self.autonomous and (data.get("reason") in ("login_required", "trust_folder")
                                     or (prompt and prompt["type"] == "trust")):
-                raise PolicyEscalation(f"{name} 需要人處理登入或信任提示：{data.get('reason') or 'trust_folder'}")
+                raise PolicyEscalation(f"{slot} 已試 {attempts + retries + 1} 次，需要人處理登入或信任提示："
+                                       f"{data.get('reason') or 'trust_folder'}")
             if prompt is None:
                 pending_screen = None
                 code = "unknown" if data.get("reason") in (None, "unknown") else "worker_blocked"
@@ -1022,6 +1053,13 @@ class Runner:
                 del pending[name]
                 round_restart.update_state(self.box, self.n, prompt_waits=pending)
             self._screen_seen(name, None)
+        if rc == 0 and retry:
+            completed = round_restart.read_state(self.box, self.n).get("review_kinds", {})
+            completed[slot] = self.R["review_retries"].pop(slot)
+            round_restart.update_state(self.box, self.n, review_kinds=completed)
+        if rc == 0 and slot in failures:
+            del failures[slot]
+            round_restart.update_state(self.box, self.n, start_failures=failures)
         if rc in (0, 5) and round_restart.read_state(self.box, self.n).get("stalled_worker") == name:
             if "needs-coordinator" in self.clear_escalation("needs-coordinator"):
                 round_restart.update_state(self.box, self.n, remove=("stalled_worker",))
@@ -1071,7 +1109,52 @@ class Runner:
             if self.autonomous:
                 self._deliver_major_escalations()
             raise DriverRunning("running", data.get("agent_status") or "")
-        raise DriveFailed(data.get("error") or f"herdr_drive 結束碼 {rc}")
+        error = data.get("error") or f"herdr_drive 結束碼 {rc}"
+        if rc != 4 or error.startswith("結果檔仍不合格"):
+            raise DriveFailed(error)
+        exhausted = set(prior.get("exhausted", []))
+        quota = "額度已用完" in error or "額度耗盡" in error or data.get("code") == "quota_exhausted"
+        if quota:
+            exhausted.add(kind)
+        options = self._start_options(slot, kind, exhausted, instance)
+        alternatives = options["alternatives"]
+        attempts += retries + 1
+        reason = handoff._AGENT_NAME.sub(slot, herdr_drive.redact(error))
+        reasons = list(dict.fromkeys([*prior.get("reasons", []), reason]))
+        failures[slot] = dict(options, task=task_id, attempts=attempts, reasons=reasons, exhausted=sorted(exhausted))
+        round_restart.update_state(self.box, self.n, start_failures=failures)
+        label = f"第 {options['index'] + 1} 位 test_writer" if role == "test_writer" else slot
+        detail = f"{label} 已試 {attempts} 次：{'；'.join(reasons)}"
+        if quota and not alternatives:
+            raise DriveFailed(detail)
+        switch = f"或換用設定中的 {'、'.join(alternatives)}" if alternatives else ""
+        raise StartFailed(f"{detail}。請 lead 以同一任務重跑{switch}")
+
+    def _start_options(self, slot, kind, exhausted=(), instance=None):
+        chain = self.R.get("chain") or {}
+        writers = chain.get("test_writers", [])
+        configured = set(self.roles.values()) | set(writers)
+        configured.update(chain.get(k) for k in REVIEW_SETTINGS.values())
+        candidates = (configured & set(roles.AGENTS)) - set(exhausted) - {kind}
+        original = chain.get(REVIEW_SETTINGS.get(slot))
+        index = None
+        if slot.startswith("test_writer-"):
+            original = writers
+            index = (instance - 2) % len(writers)
+            cycle = (instance - 2) // len(writers) + 1
+            others = {s["kind"] for s in self.writer_steps(cycle) if s["instance"] != instance}
+            candidates -= others
+            if others <= {self.roles["coding"]} and self.R.get("same_vendor_override") is None:
+                candidates.discard(self.roles["coding"])
+        if self.two_stage() and self.R.get("same_vendor_override") is None:
+            if slot == "builder":
+                candidates.discard(self.kind_of(round_restart.FINAL))
+                if len(writers) == 1:
+                    candidates.difference_update(writers)
+            elif slot == "reviewer-final":
+                candidates.discard(self.roles["coding"])
+        return dict(kind=kind, alternatives=sorted(candidates), original=original, index=index,
+                    round=self.ctx["round"], pr=self.ctx["pr"])
 
     def _screen_seen(self, name, screen):
         st = round_restart.read_state(self.box, self.n)
@@ -2215,7 +2298,7 @@ class Runner:
 
     @staticmethod
     def _stop(text, reason):
-        if reason not in report.STOP_REASONS:
+        if reason != "start_failed" and reason not in report.STOP_REASONS:
             raise ValueError(f"停止點的原因不合法：{reason!r}（可用：{', '.join(report.STOP_REASONS)}）")
         return {"blocker": text, "reason": reason}
 
@@ -2891,9 +2974,23 @@ class Runner:
             return self._verdict_result(o["ok"], o["feedback"], o["suggestions"], o["pre_existing"], binding, previous,
                                         o["review_items"])
         except DriveFailed as e:
-            return self._stop(f"驅動 agent 失敗：{e}", "coordinator_decision")
+            return self._stop(f"驅動 agent 失敗：{e}", e.reason)
+        except round_restart.RestartUnavailable as e:
+            detail = f"每輪重啟失敗：{e}。請 lead 確認舊角色已關閉後重跑"
+            if e.slot in REVIEW_SETTINGS:
+                axis = e.slot.removeprefix("reviewer-")
+                failures = round_restart.read_state(self.box, self.n).get("start_failures", {})
+                prior = failures.get(e.slot, {})
+                if prior.get("round") != self.ctx["round"] or prior.get("pr") != self.ctx["pr"]:
+                    prior = {}
+                options = self._start_options(e.slot, self.kind_of(axis), prior.get("exhausted", []))
+                failures[e.slot] = dict(prior, **options, restart="task" not in prior)
+                round_restart.update_state(self.box, self.n, start_failures=failures)
+                if options["alternatives"]:
+                    detail += "或換用設定中的 " + "、".join(options["alternatives"])
+            return self._stop(detail, "start_failed")
         except RestartFailed as e:
-            return self._stop(f"每輪重啟失敗：{e}", "coordinator_decision")
+            return self._stop(f"每輪重啟檢查失敗：{e}", "coordinator_decision")
 
     def _poll_steps(self, steps, tasks, done, poll_s, rnd):
         blocked = {}
@@ -3877,7 +3974,7 @@ class Runner:
             try:
                 self._run_sync(sync)
             except DriveFailed as e:
-                self._hold(f"驅動 builder 失敗：{e}", "coordinator_decision")
+                self._hold(f"驅動 builder 失敗：{e}", e.reason)
 
     def _run_sync(self, sync):
         task = sync["task"]
@@ -3940,7 +4037,7 @@ class Runner:
                     else:
                         self._redo_handoff(t)
             except DriveFailed as e:
-                self._hold(f"驅動補交接留言的 agent 失敗：{e}", "coordinator_decision")
+                self._hold(f"驅動補交接留言的 agent 失敗：{e}", e.reason)
             return
         if vr:
             cycle = self.ctx.get("writer_cycle", 1) if self.writes_red() and not rec.get("fix") else None
@@ -3951,7 +4048,7 @@ class Runner:
         try:
             self._fix_builder(vr, feedback)
         except DriveFailed as e:
-            self._hold(f"驅動 builder 失敗：{e}", "coordinator_decision")
+            self._hold(f"驅動 builder 失敗：{e}", e.reason)
 
     def begin_close(self, outcome, pr):
         self.closed_unmerged = outcome in ("closed", "abandoned")
@@ -4157,6 +4254,37 @@ def sandbox_blocked(sbx, a, repo, cfg):
     return sandbox.SANDBOX_BLOCKED_EXIT
 
 
+def resolve_retries(cfg, ws, state):
+    pending = state.get("start_failures", {})
+    completed = state.get("review_kinds", {})
+    retries = {}
+    given = cfg.get("roles", {})
+    for slot, record in [*pending.items(), *completed.items()]:
+        original = record.get("original")
+        key = "test_writers" if slot.startswith("test_writer-") else REVIEW_SETTINGS.get(slot)
+        if not original or not key or key not in given:
+            continue
+        requested = given[key]
+        index = record.get("index")
+        if index is not None:
+            if not isinstance(requested, list) or len(requested) != len(original):
+                continue
+            if any(a != b for i, (a, b) in enumerate(zip(requested, original)) if i != index):
+                continue
+            requested = requested[index]
+        if requested not in roles.AGENTS or requested in record.get("exhausted", []):
+            continue
+        if requested != record.get("kind") and requested not in record.get("alternatives", []):
+            continue
+        given[key] = original
+        if record is pending.get(slot) and requested != (original[index] if index is not None else original):
+            retries[slot] = dict(kind=requested, original=original, index=index,
+                                 round=record["round"], pr=record["pr"])
+    resolved = roles.resolve_all(cfg, ws)
+    resolved["review_retries"] = retries
+    return resolved
+
+
 def main(argv=None, run=None, home=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", required=True)
@@ -4204,7 +4332,8 @@ def main(argv=None, run=None, home=None):
     try:
         with open(a.config, "rb") as f:
             cfg = tomllib.load(f)
-        resolved = roles.resolve_all(cfg, a.ws)
+        box = a.box or herdr_drive.default_box(a.ws)
+        resolved = resolve_retries(cfg, a.ws, round_restart.read_state(box, a.issue))
         if not isinstance(cfg.get("merge", {}), dict):
             raise ValueError("[merge] 必須是表格")
     except (OSError, ValueError, tomllib.TOMLDecodeError) as e:
@@ -4277,7 +4406,6 @@ def main(argv=None, run=None, home=None):
         print(json.dumps({"error": "查不到 repo 的預設分支：請在設定檔 [workspace] default_branch 填入，或以 --base 指定"}, ensure_ascii=False))
         return 1
 
-    box = a.box or herdr_drive.default_box(a.ws)
     io = lead_io.LeadIO(repo, acct["lead"], box=box)
     io.queue_runs_tests = cfg.get("merge", {}).get("queue_runs_tests", False)
     runner = Runner(io, _default_drive, _default_sh, lambda pr: fetch_snapshot(io, repo, pr, runner.wt_path),
