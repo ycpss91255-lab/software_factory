@@ -533,6 +533,12 @@ class LeadCommandStartFailureTest(ApprovalCase):
         self.assertIn("登入", body)
         self.assertRegex(body, rf"(?<!\d){self.screen.events.count('login')}\s*次")
 
+    def test_lead_guide_names_the_setting_for_every_switchable_role(self):
+        rule = next(x for x in read("lead.md").splitlines() if x.startswith("- **角色啟動失敗"))
+        for key in ("test_writers", "coding", "acceptance", "code_review", "final_review", "research"):
+            with self.subTest(key=key):
+                self.assertIn(f"`{key}`", rule)
+
     def test_lead_guide_matches_start_failure_handling(self):
         self.screen = StartFailedScreens({})
         rc, result = self.cli(_paths.tmpdir())
