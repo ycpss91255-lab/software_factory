@@ -119,3 +119,16 @@ class HandoffSince(unittest.TestCase):
                 repeated = self.gate_bodies((old, OLD, "rev", bad), (new, NEW, "rev", bad))
                 self.assertEqual(repeated["status"], "fail")
                 self.assertIn("decisions[0]", repeated["detail"])
+
+    def test_old_handoff_skips_every_evidence_rule(self):
+        for error, body in (
+            ("blockers[0]", self.body(blockers=["等候確認"])),
+            ("next含推測字眼", self.body(next="可能要重跑")),
+            ("決定缺少可定位的根據", self.body("## 決定\n\n- 直接合併")),
+        ):
+            with self.subTest(error=error):
+                new = self.gate_bodies(("comments", NEW, "rev", body))
+                self.assertEqual(new["status"], "fail")
+                self.assertIn(error, new["detail"])
+                old = self.gate_bodies(("comments", OLD, "rev", body))
+                self.assertEqual(old["status"], "pass", old["detail"])
