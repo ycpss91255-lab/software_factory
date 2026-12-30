@@ -195,6 +195,20 @@ class OutboxAtomicTest(unittest.TestCase):
         self.assertEqual(["valid message"], bodies)
         self.assertIn(partial.name, warnings.getvalue())
 
+    def test_recorded_comments_warns_on_non_object_json_and_reads_pending(self):
+        from lead_io import recorded_comments
+
+        with redirect_stderr(io.StringIO()):
+            self.forge.client.comment(840, "valid message")
+        pending, = self.forge.pending()
+        damaged = pending.with_name("000-array.json")
+        damaged.write_bytes(b"[]")
+        self.forge.online = True
+        with redirect_stderr(io.StringIO()) as warnings:
+            bodies = recorded_comments(self.forge.connect(), 840, bodies=True)
+        self.assertEqual(["valid message"], bodies)
+        self.assertIn(damaged.name, warnings.getvalue())
+
     def test_flush_preserves_complete_unpublished_message_without_sending(self):
         with redirect_stderr(io.StringIO()):
             self.forge.client.comment(840, "unpublished message")
