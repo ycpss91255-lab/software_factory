@@ -337,6 +337,25 @@ class HandleTest(unittest.TestCase):
         self.assertEqual(h.keys(), [("p9", "1")])
         self.assertEqual(result["target"], command)
 
+    def test_hook_rejection_below_indented_quote_sends_reason(self):
+        quoted = self.hook_screen("python3 -m unittest discover -s tests", "確認測試範圍")
+        quoted = "引用畫面：\n" + "".join(f"    {line}\n" for line in quoted.splitlines()) + "\n"
+        h = FakeHerdr(quoted + self.hook_screen("rm -rf /w/demo_ws/src/vendor", "確認刪除範圍"))
+
+        def herdr(*args):
+            result = h(*args)
+            if args == ("pane", "send-keys", "p9", "esc"):
+                h.screen = quoted + "已取消指令\n"
+            return result
+
+        result = approvals.handle(self.pol, "builder", "claude", "i7-codex-builder",
+                                  CTX, CWD, herdr, self.audit)
+        self.assertEqual(result["action"], "rejected")
+        self.assertEqual(h.keys(), [("p9", "esc")])
+        sent = [c[3] for c in h.calls if c[:2] == ("agent", "prompt")]
+        self.assertEqual(len(sent), 1)
+        self.assertIn("確認刪除範圍", sent[0])
+
     def test_allowed_codex_command_sends_y_and_logs(self):
         res, h = self.run_handle(CODEX_SCREEN.format(cmd="python3 -m unittest discover -s tests"))
         self.assertEqual(res["action"], "approved")
