@@ -83,3 +83,18 @@ class OutboxAtomicTest(unittest.TestCase):
         for path in damaged:
             with self.subTest(path=path.name):
                 self.assertIn(path.name, warnings.getvalue())
+
+    def test_pending_message_synced_before_publication(self):
+        synced = []
+        sync = os.fsync
+
+        def record(fd):
+            sync(fd)
+            synced.append((os.fstat(fd), self.forge.pending()))
+
+        with mock.patch.object(os, "fsync", side_effect=record), redirect_stderr(io.StringIO()):
+            self.forge.client.comment(840, "offline message")
+        pending, = self.forge.pending()
+        self.assertIn("offline message", json.loads(pending.read_bytes())["body"])
+        self.assertTrue(any(os.path.samestat(info, pending.stat()) and info.st_size == pending.stat().st_size
+                            and pending not in visible for info, visible in synced), synced)
