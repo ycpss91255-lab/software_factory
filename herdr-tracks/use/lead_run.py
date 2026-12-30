@@ -2348,6 +2348,7 @@ class Runner:
         permanent = auth or re.search(r"repository .*not found|returned error: 4\d\d\b", diagnostic, re.I)
         temporary = rc == 124 or re.search(
             r"returned error: 5\d\d\b|failed to connect|could not connect|\bconnection\b|\bEOF\b|no route to host|"
+            r"remote end hung up unexpectedly|end of response with \d+ bytes? missing|"
             r"(?<![\w/.-])timed? ?out(?![\w/.-])|could not resolve host|network is unreachable|empty reply from server",
             diagnostic, re.I)
         if temporary and not permanent:
