@@ -120,6 +120,15 @@ class AgyRelativeRmTest(unittest.TestCase):
                 self.assertIn(str(self.repo), reason)
                 self.assertIn("git rm", reason)
 
+    def test_cd_applies_to_rm_in_longer_commands(self):
+        for tail in ("rm file && echo ok", "echo ok && rm file"):
+            with self.subTest(target="outside", tail=tail):
+                self.assertEqual(self.invoke(f"cd .. && {tail}", cwd=str(self.repo)), "")
+            with self.subTest(target="inside", tail=tail):
+                reason = self.assertDenied(self.invoke(f"cd sub && {tail}", cwd=str(self.root)))
+                self.assertIn(str(self.repo), reason)
+                self.assertIn("git rm", reason)
+
     def test_agent_flag_keeps_worktree_decision(self):
         entry = Path(__file__).resolve().parents[1] / "hooks" / "gh_explicit_account.py"
 
