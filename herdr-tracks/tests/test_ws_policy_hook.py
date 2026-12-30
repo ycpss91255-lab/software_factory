@@ -139,6 +139,18 @@ class WorkspacePolicyTest(WsCase):
         with self.subTest(command=command):
             self.assertIsNone(self.denial("Bash", command=command))
 
+    def test_github_download_options_count_as_write_targets(self):
+        folder = ".herdr-tracks/identity"
+        for command in (
+            f"gh run download 1 -D {folder}",
+            f"gh release download v1 -O {folder}/i762-builder.json",
+        ):
+            with self.subTest(command=command):
+                self.assert_protected("GH_TOKEN=$(gh auth token --user example) " + command)
+        command = "GH_TOKEN=$(gh auth token --user example) gh run download 1 -D .box/logs"
+        with self.subTest(command=command):
+            self.assertIsNone(self.denial("Bash", command=command))
+
     def test_recursive_copy_onto_parent_directory_is_denied(self):
         with self.subTest(target="."):
             self.assert_protected("cp -r stage/.herdr-tracks .")
