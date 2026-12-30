@@ -155,7 +155,7 @@ class HandleReadsRoundHashTest(unittest.TestCase):
         os.makedirs(self.wt)
         self.ctx = {"worktree": self.wt, "box": self.box, "ws": self.root}
         self.own = os.path.join(self.box, f"{AGENT}.{HASH}.result.json")
-        self.screen = f"Would you like to run the following command?\n\n  $ cp __pycache__/r.json {self.own}\n\n› 1. Yes, proceed (y)\n"
+        self.screen = f"  Would you like to run the following command?\n\n  $ cp __pycache__/r.json {self.own}\n\n› 1. Yes, proceed (y)\n"
 
     def handle(self):
         h = FakeHerdr(self.screen)
