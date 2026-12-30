@@ -111,13 +111,17 @@ class RestoredWorkerTest(unittest.TestCase):
         self.kind = "claude"
         _, start, prompt = self.poll()
         flags = start[start.index("--") + 1:]
+        author = b"worker"
         if outcome == "different":
-            flags[-1] += "-changed"
+            if empty_file == "cmdline":
+                flags[-1] += "-changed"
+            else:
+                author = b"other"
         self.pid = 12345
         root = Path("/proc") / str(self.pid)
         data = {
             root / "cmdline": "\0".join([self.kind, *flags, ""]).encode(),
-            root / "environ": (b"GH_TOKEN=dummy\0HERDR_TRACKS_AGENT=1\0GIT_AUTHOR_NAME=worker\0"
+            root / "environ": (b"GH_TOKEN=dummy\0HERDR_TRACKS_AGENT=1\0GIT_AUTHOR_NAME=" + author + b"\0"
                                b"GIT_AUTHOR_EMAIL=worker@example.invalid\0GIT_COMMITTER_NAME=worker\0"
                                b"GIT_COMMITTER_EMAIL=worker@example.invalid\0"),
         }
@@ -154,6 +158,9 @@ class RestoredWorkerTest(unittest.TestCase):
 
     def test_empty_cmdline_then_different_flags_restarts_worker(self):
         self.check_empty_read("cmdline", "different")
+
+    def test_empty_environ_then_different_identity_restarts_worker(self):
+        self.check_empty_read("environ", "different")
 
     def test_persistently_empty_cmdline_restarts_worker(self):
         self.check_empty_read("cmdline", "empty")
