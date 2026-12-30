@@ -68,6 +68,8 @@ class LaunchPathsTest(unittest.TestCase):
                 return {"result": {"tabs": []}}
             if "tab create" in j:
                 return {"result": {"tab": {"tab_id": "t1"}, "root_pane": {"pane_id": "p1"}}}
+            if "agent read" in j:
+                return {"raw": box_screen()}
             return {}
         with tempfile.TemporaryDirectory() as box:
             lead.launch(7, "cfg.toml", "ws1", "/w_ws", "acct", coordinator="coord-main", herdr=h, sleep=lambda s: None, box=box)
@@ -84,6 +86,8 @@ class LaunchPathsTest(unittest.TestCase):
                 return 0, '{"result":{"tabs":[]}}'
             if "tab create" in j:
                 return 0, '{"result":{"tab":{"tab_id":"t1"},"root_pane":{"pane_id":"p1"}}}'
+            if "agent read" in j:
+                return 0, box_screen() if kind == "claude" else "› "
             return 0, "{}"
         with tempfile.TemporaryDirectory() as box:
             coordinator.dispatch(7, run, cwd="/w_ws", kind=kind, box=box)
@@ -104,6 +108,8 @@ class LaunchPathsTest(unittest.TestCase):
                 return 0, '{"result":{"tabs":[]}}'
             if "tab create" in j:
                 return 0, '{"result":{"tab":{"tab_id":"t1"},"root_pane":{"pane_id":"p1"}}}'
+            if "agent read" in j:
+                return 0, box_screen()
             return 0, "{}"
         with tempfile.TemporaryDirectory() as box:
             coordinator.dispatch(7, run, cwd="C:/w_ws", machine="win", box=box)
