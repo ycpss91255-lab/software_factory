@@ -78,6 +78,11 @@ class AgyRelativeRmTest(unittest.TestCase):
         self.assertIn(str(self.repo), reason)
         self.assertIn("git rm", reason)
 
+    def test_relative_target_without_valid_cwd(self):
+        for data in ({}, {"cwd": 42}):
+            with self.subTest(data=data):
+                self.assertDenied(self.invoke("rm file", **data))
+
     def test_relative_target_after_cd(self):
         reason = self.assertDenied(self.invoke("cd sub && rm file", cwd=str(self.root)))
         self.assertIn(str(self.repo), reason)
