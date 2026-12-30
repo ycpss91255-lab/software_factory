@@ -108,3 +108,18 @@ class FinalOnlyRedoTest(unittest.TestCase):
     def test_resume_unstarted_final_after_slot_available(self):
         self.stop_without_slot("review-final")
         self.assert_only(self.resume_slot("return"), "review-final")
+
+    def test_resume_unstarted_role_keeps_finished_reviews(self):
+        for kind, role, expected in (("approve", "tester", ("tester", "review-final")),
+                                     ("return", "tester", ("tester", "review-final")),
+                                     ("approve", "review-final", ("review-final",))):
+            with self.subTest(kind=kind, role=role):
+                self.stop_without_slot(role)
+                self.assert_only(self.resume_slot(kind), *expected)
+
+    def test_changed_head_after_missing_slot_reviews_again(self):
+        for role in ("tester", "review-final"):
+            with self.subTest(role):
+                self.stop_without_slot(role)
+                self.io.head = "9" * 40
+                self.assertTrue([name for name in self.resume_slot("approve") if "review-spec" in name])
