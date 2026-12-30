@@ -160,6 +160,18 @@ class SecretReads(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertDenied(command)
 
+    def test_unlisted_option_forms(self):
+        secret = self.home / ".ssh/config"
+        for prefix in ("diff -l notes", "diff --paginate notes", "diff -3u notes", "grep -3n TDD",
+                       "grep -n3e TDD", "grep -rn3 'a$'", "head -5c"):
+            with self.subTest(prefix=prefix):
+                self.assertDenied(f"{prefix} {secret}")
+                result = self.check_command(f"{prefix} notes")
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        for command in ('diff -u3 "$UNKNOWN/file" notes', 'diff --paginate notes "$UNKNOWN/file"'):
+            with self.subTest(command=command):
+                self.assertIn(self.check_command(command).stdout.strip(), ("deny", "uncovered"))
+
     def test_less_common_reader_flags(self):
         for prefix in (
             "rg --no-pre --no-crlf --no-auto-hybrid-regex --pcre2-unicode --unicode TDD",
