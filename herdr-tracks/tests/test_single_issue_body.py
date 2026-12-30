@@ -14,7 +14,8 @@ class BodyTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as cwd:
             env = dict(PATH=os.defpath, HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ISSUE="7")
             for body in ("Closes #7\nFixes #8", "無", None, b"\xff",
-                         "Single-issue-exempt: batch\nCloses #7\nCloses #8", "Closes #7"):
+                         "Single-issue-exempt: batch\nCloses #7\nCloses #8",
+                         "Single-issue-exempt: batch\nCloses #7", "Closes #7"):
                 path = Path(cwd, "body.md")
                 if body is None:
                     path.unlink()
