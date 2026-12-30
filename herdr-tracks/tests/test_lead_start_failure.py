@@ -389,6 +389,17 @@ class LeadCommandStartFailureTest(ApprovalCase):
         self.assertEqual(rc, 0, out)
         self.assertNotIn(("tester", "claude"), calls)
 
+    def test_cli_same_command_retries_a_switched_vendor_that_also_failed(self):
+        self.start_failure("tester", acceptance="claude")
+        self.failing.add("tester")
+        rc, out, calls = self.rerun(acceptance="agy")
+        self.assertEqual((rc, calls[-1]), (2, ("tester", "agy")), out)
+        self.assertIn("重跑", out)
+        rc, out, calls = self.rerun(acceptance="agy")
+        self.assertEqual(rc, 0, out)
+        self.assertIn(("tester", "agy"), calls)
+        self.assertNotIn(("tester", "claude"), calls)
+
     def test_cli_switches_failed_final_reviewer_with_init_record(self):
         self.start_failure("review-final", final_review="claude")
         rc, out, calls = self.rerun(final_review="agy")
