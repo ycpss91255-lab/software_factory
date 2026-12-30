@@ -21,6 +21,16 @@ def run_hook(command, tool="Bash", raw=None, agent=False):
 
 
 class NoEditGuardTest(unittest.TestCase):
+    def test_edit_cannot_remove_escalation_labels(self):
+        for cmd in ("gh issue edit 5 --remove-label needs-decision",
+                    "gh pr edit 5 --remove-label=needs-info",
+                    "gh issue edit 5 --remove-label 'bug,ready-for-human'",
+                    "bash -c 'gh issue edit 5 --remove-label bug --remove-label needs-coordinator'"):
+            with self.subTest(cmd=cmd):
+                rc, err = run_hook(cmd)
+                self.assertEqual(rc, 2)
+                self.assertIn("coordinator.py decide", err)
+
     def test_edits_blocked_with_reason_in_and_out_of_agent_pane(self):
         for agent in (True, False):
             for cmd in DENIED:
