@@ -49,3 +49,33 @@ class InstallGuards(WsCase):
         self.assertNotEqual(init.exit_code(install("second", 2)), 0)
         self.assertNotEqual(init.exit_code(install("second", 1)), 0)
         self.assertEqual(init.exit_code(install("second", 3)), 0)
+
+    def check_warning(self, rel, content):
+        import subprocess
+
+        repo = Path(self.ws, "project")
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        record = Path(self.ws, ".herdr-tracks/settings/target_dir.json")
+        record.parent.mkdir(parents=True)
+        record.write_text('{"key":"target_dir","value":"project"}', encoding="utf-8")
+
+        def preview():
+            plan = init.run(self.ws, home=self.home, only=["ws-harness", "issue-pr-templates"])
+            return init.render(plan)
+
+        path = repo / rel
+        path.parent.mkdir(parents=True)
+        path.write_text("{}", encoding="utf-8")
+        before = preview()
+        path.write_text(content, encoding="utf-8")
+        after = preview()
+        self.assertNotEqual(after, before)
+        self.assertRegex(after, r"(?i)warn|警告|⚠")
+        self.assertEqual(path.read_text(encoding="utf-8"), content)
+
+    def test_target_hook_warning(self):
+        import json
+
+        command = f"python3 -I {self.ws}/.herdr-tracks/app/hooks/gh_explicit_account.py"
+        group = {"matcher": "Bash", "hooks": [{"type": "command", "command": command}]}
+        self.check_warning(".claude/settings.json", json.dumps({"hooks": {"PreToolUse": [group]}}))
