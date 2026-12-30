@@ -933,6 +933,11 @@ class Runner:
             blocked = self.autonomous and result.get("status") == "blocked_real"
             if not blocked and result.get("status") != "stalled":
                 return result
+            if role == "test_writer" and result["status"] == "stalled" and attempt == 0:
+                attempts = round_restart.read_state(self.box, self.n).get("lead_attempts", {})
+                attempts[task_key] = 1
+                round_restart.update_state(self.box, self.n, lead_attempts=attempts)
+                continue
             code = result.get("reason_code") or result["status"]
             cause = "；".join(result["blockers"]) or result["summary"] or code
             if blocked and role == "test_writer" and self.ctx.get("tests_written"):
