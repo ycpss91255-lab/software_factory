@@ -86,3 +86,16 @@ class LoginScreenTest(unittest.TestCase):
                 quote = f"文件中的畫面範例：\n```text\n{frame}\n```\n以上是說明文字。"
                 code, data, _ = self.drive(kind, quote)
                 self.assertEqual((code, data["status"], data["reason"]), (3, "blocked", "unknown"))
+
+    def test_reread_until_stable_or_complete(self):
+        partial = "Would you like to run the following command?\n\n  $ python3 -m unittest"
+        complete = (partial + "\n\n› 1. Yes, proceed (y)\n"
+                    "  2. Yes, and don't ask again for commands that start with `python3` (p)\n"
+                    "  3. No, and tell Codex what to do differently (esc)")
+        for final, reason in ((partial, "unknown"), (complete, "approval_prompt")):
+            with self.subTest(reason=reason):
+                frames = ["Would you like", partial, final]
+                code, data, reads = self.drive("codex", *frames)
+                self.assertEqual((code, data["status"], data["reason"]), (3, "blocked", reason))
+                self.assertEqual(reads[:3], frames)
+                self.assertEqual(data["screen"].strip(), final)
