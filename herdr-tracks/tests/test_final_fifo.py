@@ -6,7 +6,9 @@ import os
 from pathlib import Path
 import re
 import signal
+import time
 import unittest
+from unittest.mock import patch
 
 import _paths
 import coordinator
@@ -53,8 +55,17 @@ def retry_worker(ws, n, channel):
         if event not in ("spec", "502"):
             channel.recv()
 
+    def sleep(delay):
+        if not forge.failing and "retry" not in forge.events:
+            channel.send(("delay", delay))
+            time.sleep(0.01)
+        else:
+            time.sleep(delay)
+
     forge.observe = observe
-    code, result = gate.execute(ws, forge, observe, locked=True)
+    with patch.object(gate.lead_run, "time", wraps=time) as clock:
+        clock.sleep.side_effect = sleep
+        code, result = gate.execute(ws, forge, observe, locked=True)
     channel.send((code, result, forge.events))
 
 
@@ -254,6 +265,7 @@ class FinalFIFO(unittest.TestCase):
         channel.send("continue")
         self.assertEqual(self.receive(channel), "502")
         self.assertEqual(self.receive(successor), "final")
+        self.assertEqual(self.receive(channel), ("delay", 60))
         self.assertTrue(channel.poll(90), "#56 未重試")
         self.assertEqual(channel.recv(), "retry")
         channel.send("continue")
