@@ -298,6 +298,21 @@ class HandleTest(unittest.TestCase):
                 entry = self.entries()[-1]
                 self.assertEqual((entry["target"], entry["verdict"]), (res["target"], "allow"))
 
+    def test_claude_command_with_git_range_follows_policy(self):
+        command = "git diff --name-only origin/agent...HEAD"
+        screen = f""" Bash command
+ List changed files
+ │ {command}
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+"""
+        res, h = self.run_handle(screen, kind="claude")
+        self.assertEqual(res["action"], "approved")
+        self.assertEqual(res["target"], command)
+        self.assertEqual(h.keys(), [("p9", "1")])
+        self.assertEqual([e["verdict"] for e in self.entries()], ["allow"])
+
     def test_claude_command_rejects_policy_violation(self):
         screen = """ Bash command
  Push changes
