@@ -158,6 +158,14 @@ class HandleTest(unittest.TestCase):
         with open(self.audit, encoding="utf-8") as f:
             return [json.loads(x) for x in f if x.strip()]
 
+    def test_codex_command_after_partial_claude_quote(self):
+        quote = "先前的畫面片段：\n Bash command\n │ rm -rf .box/tmp/demo\n\n"
+        command = "python3 -m unittest discover -s tests"
+        res, h = self.run_handle(quote + CODEX_SCREEN.format(cmd=command))
+        self.assertEqual(res["action"], "approved")
+        self.assertEqual(res["target"], command)
+        self.assertEqual(h.keys(), [("p9", "y")])
+
     def test_claude_hook_rejects_with_reason_and_alternative(self):
         for folder in (".box/tmp/demo", "/w/demo_ws/.box/tmp/test-repo"):
             with self.subTest(folder=folder):
