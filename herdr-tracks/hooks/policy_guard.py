@@ -281,8 +281,16 @@ def pr_denial(command, cwd=None, depth=0):
     if depth > MAX_SHELL_DEPTH:
         return single_issue.RULE
     try:
-        for segment in _split(command):
-            words = _unwrap(_canon_tokens(segment))
+        outer, nested, _ = _substitutions(_mask_data(command), split_groups=True)
+        for body in nested:
+            reason = pr_denial(body, cwd, depth + 1)
+            if reason:
+                return reason
+        for segment in _split(outer):
+            words = _canon_tokens(segment)
+            while words and words[0] in SHELL_PREFIXES:
+                words = _canon_tokens(shlex.join(words[1:]))
+            words = _unwrap(words)
             if not words:
                 continue
             inner = shell_command(words)
