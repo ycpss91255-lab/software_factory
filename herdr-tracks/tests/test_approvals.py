@@ -257,6 +257,31 @@ class HandleTest(unittest.TestCase):
                     if target:
                         self.assertEqual(logged[0]["target"], target)
 
+    def test_hook_reason_waits_for_the_prompt_to_close(self):
+        for stale_reads, notices in ((3, 1), (None, 0)):
+            with self.subTest(stale_reads=stale_reads):
+                h = FakeHerdr(self.hook_screen("rm -rf /w/demo_ws/src/vendor", "確認刪除範圍"))
+                left, sent = stale_reads, []
+
+                def herdr(*args):
+                    nonlocal left
+                    if args[:2] == ("pane", "read") and h.keys() and left is not None:
+                        if left == 0:
+                            h.screen = "已取消指令\n"
+                        else:
+                            left -= 1
+                    if args[:2] == ("agent", "prompt"):
+                        sent.append((h.screen, args[3]))
+                    return h(*args)
+
+                result = approvals.handle(self.pol, "builder", "claude", "i7-codex-builder",
+                                          CTX, CWD, herdr, self.audit)
+                self.assertEqual(result["action"], "rejected")
+                self.assertEqual(h.keys(), [("p9", "esc")])
+                self.assertEqual([screen for screen, _ in sent], ["已取消指令\n"] * notices)
+                for _, text in sent:
+                    self.assertIn("確認刪除範圍", text)
+
     def test_allowed_codex_command_sends_y_and_logs(self):
         res, h = self.run_handle(CODEX_SCREEN.format(cmd="python3 -m unittest discover -s tests"))
         self.assertEqual(res["action"], "approved")
