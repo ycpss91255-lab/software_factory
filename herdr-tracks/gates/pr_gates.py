@@ -604,7 +604,7 @@ def gate_decision_records(pr, cfg):
         return _res("decision_records", "gate", "skip", "PR 早於升級")
     records = list(_records(pr, cfg))
     paths = set(_paths(pr.get("files", [])))
-    for commit in _own_commits(pr):
+    for commit in reversed(_own_commits(pr)):
         for change in commit.get("files", []):
             if change["path"] in paths and change.get("previous_filename"):
                 paths.add(change["previous_filename"])
