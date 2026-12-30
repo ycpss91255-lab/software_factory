@@ -4,66 +4,107 @@ import _paths
 import decisions
 import lead
 import lead_run
-from test_cap_decision import BUILDER, CapIO
-from test_lead_needs_decision import FIRST
+from test_base_return import install_suite, suite_row
+from test_cap_decision import BUILDER
 from test_lead_run import finding, make, ok
+from test_lead_run_sync_limit import BehindIO
 from test_red_by_tester_chain import chain_drive, names, val
+from test_stale_verdict import SPEC_FAIL, CachingDrive
 from test_two_stage_review import FINAL_PASS, TWO
+
+NOT_RUN = "決定不允許執行完整測試，完整測試未執行"
+NO_RESULT = dict(suite_row(1), state="error", description="test --all (exit 1) tests=0")
+NO_SLOT = (4, {"status": "failed", "reason": "unexpected_error", "code": None,
+               "error": "TeamLayoutError：i7 tab 寬 184、高 54 行，每欄最多 3 個 16 行的 pane；位置未建立"})
+
+
+def returned(*fixes):
+    return ok(dict(verdict="fixes", summary="尚不能合併", return_reasons=[reason for _, reason in fixes],
+                   fixes=[dict(issue=issue, needs_decision="permission") for issue, _ in fixes]))
 
 
 class FinalOnlyRedoTest(unittest.TestCase):
-    def resume(self, reason, changed=False, defect=False):
-        tmp = _paths.tmpdir()
-        io = CapIO()
-        first = chain_drive()
-        first.on("review-spec", ok(FIRST), ok(finding("spec")))
-        fixes = [dict(issue=reason, needs_decision="permission")]
-        if defect:
-            fixes.append(dict(issue="缺少空值檢查", needs_decision="none"))
-        final = dict(verdict="fixes", summary=reason, fixes=fixes)
-        if reason == "分頁沒有空位":
-            first.on("review-final", (1, {"status": "error", "error": reason}))
-        else:
-            first.on("review-final", ok(final))
+    def start(self):
+        self.tmp = _paths.tmpdir()
+        self.io = BehindIO()
+        self.io.conflicts = 0
+        self.heads = iter("bcdef0123456789")
+        self.drive = CachingDrive(chain_drive())
+        self.drive.on("review-final", ok(dict(FINAL_PASS, return_reasons=[])))
+        self.rows, self.exits, self.during_final = {}, {}, None
+
+    def run_lead(self, limit=1):
+        before = len(self.drive.calls)
 
         def dispatch(argv):
-            if val(argv, "--name") == BUILDER and BUILDER in first.tasks:
-                io.head = "b" * 40
-            return first(argv)
+            if "review-final" in val(argv, "--name") and self.during_final is not None:
+                self.rows[self.io.head] = self.during_final
+            response = self.drive(argv)
+            if val(argv, "--name") == BUILDER:
+                self.io.head = next(self.heads) * 40
+            return response
 
-        initial, _, _ = make(tmp, drive=dispatch, io=io, resolved=TWO, patch_id_fn=lambda: io.head)
-        initial.bind(io)
-        lead.run_issue(7, io, max_failures=1)
-        self.assertIn(reason, io.issue_comments(7)[-1])
-        if changed:
-            io.head = "e" * 40
-        decision = "允許最後審查者執行完整測試，確認通過後再合併。"
-        if reason == "分頁沒有空位":
-            decision = "已釋出分頁空位，請接續尚未完成的最後審查。"
-        io.comment(7, decisions.coordinator_comment("return", "#1091", decision, "2026-12-31"))
-        self.assertIsNone(lead_run.apply_decision(io, 7, decision))
-        drive = chain_drive()
-        drive.on("review-final", ok(FINAL_PASS))
-        runner, _, _ = make(tmp, drive=drive, io=io, resolved=TWO,
-                            patch_id_fn=lambda: io.head)
-        runner.bind(io)
-        lead.run_issue(7, io, max_failures=1)
-        return names(drive)
+        runner, _, _ = make(self.tmp, drive=dispatch, io=self.io, resolved=TWO, patch_id_fn=lambda: self.io.head)
+        install_suite(runner, self.io, self.exits, self.rows)
+        runner.bind(self.io)
+        result = lead.run_issue(7, self.io, max_failures=limit)
+        return result, names(self.drive)[before:]
+
+    def decide(self, kind, text):
+        self.io.comment(7, decisions.coordinator_comment(kind, "#1091", text, "2026-12-31"))
+        self.assertIsNone(lead_run.apply_decision(self.io, 7, text))
+
+    def stop_at_final(self, *fixes, status):
+        self.start()
+        self.drive.on("review-spec", ok(SPEC_FAIL), ok(finding("spec")))
+        self.drive.on("review-final", returned(*fixes))
+        self.during_final = status
+        result, roles = self.run_lead()
+        self.assertEqual((result["status"], roles[-1]), ("blocked", "i7-claude-review-final-r2"), result)
+        self.assertIn(fixes[0][0], self.io.records[-1]["body"])
+        self.during_final = None
+        self.drive.on("review-final", ok(dict(FINAL_PASS, return_reasons=[])))
+
+    def redo(self, limit=1):
+        self.decide("return", "允許最後審查者執行完整測試，確認通過後再合併。")
+        return self.run_lead(limit)[1]
+
+    def stop_without_slot(self, role):
+        self.start()
+        self.drive.on(role, NO_SLOT)
+        result, roles = self.run_lead()
+        self.assertEqual(result["status"], "blocked", result)
+        self.assertIn(role, roles[-1])
+        self.drive.on(role, ok(dict(FINAL_PASS, return_reasons=[]) if role == "review-final" else finding(role)))
+
+    def resume_slot(self, kind):
+        self.decide(kind, "已釋出分頁空位，請接續尚未完成的審查。")
+        return self.run_lead()[1]
+
+    def assert_only(self, roles, *expected):
+        self.assertEqual(len(roles), len(expected), roles)
+        for name, role in zip(roles, expected):
+            self.assertIn(role, name)
 
     def test_only_final_restarts_for_missing_suite(self):
-        for reason in ("決定不允許執行完整測試，完整測試未執行", "本 head 沒有完整測試結果"):
-            with self.subTest(reason=reason):
-                roles = self.resume(reason)
-                self.assertEqual(len(roles), 1, roles)
-                self.assertIn("review-final", roles[0])
+        for name, status in (("沒有執行", {}), ("沒有結果", NO_RESULT)):
+            with self.subTest(name):
+                self.stop_at_final((NOT_RUN, "full_suite"), status=status)
+                self.assert_only(self.redo(), "review-final")
 
     def test_changed_head_or_content_fix_restarts_writing(self):
-        for flag in ("changed", "defect"):
-            with self.subTest(flag=flag):
-                roles = self.resume("完整測試未執行", **{flag: True})
-                self.assertIn("test-writer", roles[0])
+        missing = (NOT_RUN, "full_suite")
+        for name, fixes, status, changed in (
+                ("head 已改變", [missing], {}, True),
+                ("另有內容缺陷", [missing, ("缺少空值檢查", "defect")], {}, False),
+                ("缺陷的說明提到完整測試", [(NOT_RUN, "defect")], suite_row(0), False),
+                ("完整測試失敗", [("full-suite 失敗 (exit 1)", "full_suite")], suite_row(1), False)):
+            with self.subTest(name):
+                self.stop_at_final(*fixes, status=status)
+                if changed:
+                    self.io.head = "9" * 40
+                self.assertIn("test-writer", self.redo()[0])
 
     def test_resume_unstarted_final_after_slot_available(self):
-        roles = self.resume("分頁沒有空位")
-        self.assertEqual(len(roles), 1, roles)
-        self.assertIn("review-final", roles[0])
+        self.stop_without_slot("review-final")
+        self.assert_only(self.resume_slot("return"), "review-final")
