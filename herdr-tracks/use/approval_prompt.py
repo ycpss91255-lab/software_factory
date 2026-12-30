@@ -197,6 +197,7 @@ def parse_prompt(screen, kind=None):
     if lines:
         lines[0] = re.sub(r"^[\w-]+：", "", lines[0])
     start = boundary = 0
+    command_start = None
     questions = []
     for i, ln in enumerate(lines):
         if _TRUST_Q.match(ln):
@@ -211,12 +212,22 @@ def parse_prompt(screen, kind=None):
             if boundary > start:
                 start = boundary
                 questions.clear()
+                command_start = None
             if question == "standard" and kind != "agy" and all(q in ("agy", "trust") for q in questions):
                 questions.clear()
             if question == "agy" and kind == "agy" and all(q == "standard" for q in questions):
                 questions.clear()
             questions.append(question)
-        if re.match(r"^\s*[›❯>]\s*\d+[.)]\s+(?:Yes|No)\b", ln):
+            if command_start is None and _question(lines, i, _CODEX_Q):
+                command_start = i
+        if command_start is not None:
+            if (ln.strip() == "3. No, and tell Codex what to do differently (esc)"
+                    and i >= command_start + 3
+                    and lines[i - 2].strip() == "› 1. Yes, proceed (y)"
+                    and lines[i - 1].strip().startswith("2. Yes, and don't ask again")):
+                boundary = i + 1
+                command_start = None
+        elif re.match(r"^\s*[›❯>]\s*\d+[.)]\s+(?:Yes|No)\b", ln):
             boundary = i + 1
     lines = lines[start:]
     if "trust" in questions:
