@@ -133,3 +133,16 @@ class GitChangesTest(unittest.TestCase):
         self.check_commands((
             "git add 'docs/plan a.md' README.md",
         ), {("allow", 0)}, roles)
+
+    def test_add_parent_after_unchained_or_nested_cd_denied(self):
+        roles = ("lead", "supervisor", "builder", "test_writer")
+        self.check_commands((
+            "cd tests; git add ..",
+            "cd tests\ngit add ..",
+            "cd tests/unit && git add ../..",
+            "cd tests && cd unit && git add ../..",
+            "sh -c 'cd tests && git add ..'",
+        ), {("deny", 2)}, roles)
+        self.check_commands((
+            "cd tests && git add ../docs/a.md",
+        ), {("allow", 0)}, roles)
