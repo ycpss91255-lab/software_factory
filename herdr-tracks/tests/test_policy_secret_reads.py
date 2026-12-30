@@ -112,6 +112,10 @@ class SecretReads(unittest.TestCase):
             with self.subTest(option=option):
                 self.assertDenied(f"git blame {option}../../../../.ssh/config -- notes")
 
+    def test_git_grep_attached_pattern(self):
+        result = self.check_command("git grep -n -e'self):$' -- notes")
+        self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+
     def test_git_file_options(self):
         secret = "../../../../.ssh/config"
         for command in ("git blame notes", "git blame -L '/a$/,+2' --contents=notes -- notes",
