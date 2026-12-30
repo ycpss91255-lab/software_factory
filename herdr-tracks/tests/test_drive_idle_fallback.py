@@ -11,6 +11,7 @@ from unittest import mock
 
 import _paths
 import herdr_drive as hd
+import lead_run
 from test_no_prompt_suggestion import box_screen
 
 FALLBACK = {"agent": "agy", "state": "idle", "matched_rule": None,
@@ -39,7 +40,7 @@ class IdleFallbackTest(unittest.TestCase):
         (self.box / f"worker.{digest}.result.json").write_text(text)
 
     def drive(self, explain, events=(), status="done", timeout_s=10, poll_s=30, calls=1,
-              working=(0, 0)):
+              working=(0, 0), result_schema='{"type":"object","required":["ok"]}'):
         root = Path(_paths.tmpdir())
         self.start = self.now = int(time.time())
         self.box = root / "box"
@@ -47,7 +48,7 @@ class IdleFallbackTest(unittest.TestCase):
         task = root / "task.md"
         task.write_text("task")
         schema = root / "schema.json"
-        schema.write_text('{"type":"object","required":["ok"]}')
+        schema.write_text(result_schema)
         self.tree = root / "work"
         self.tree.mkdir()
         self.git("init")
@@ -130,6 +131,18 @@ class IdleFallbackTest(unittest.TestCase):
         self.assertEqual((len(prompts), fixes), (1, 0))
         self.assertEqual(code, 0)
         self.assertEqual(output["result"], {"ok": True})
+
+    def test_fallback_waits_for_matching_return_reasons(self):
+        items = [{"issue": issue, "needs_decision": "none"} for issue in ("落後", "測試失敗")]
+        draft = {"verdict": "fixes", "summary": "退回", "fixes": items, "return_reasons": ["behind_base"]}
+        final = {**draft, "return_reasons": ["behind_base", "full_suite"]}
+        code, output, prompts, fixes = self.drive(
+            FALLBACK, [(2, lambda: self.write_result(json.dumps(draft))),
+                       (8, lambda: self.write_result(json.dumps(final)))],
+            result_schema=json.dumps(lead_run.FINAL_SCHEMA))
+        self.assertEqual((len(prompts), fixes), (1, 0))
+        self.assertEqual(code, 0)
+        self.assertEqual(output["result"], final)
 
     def test_fallback_keeps_running_when_only_poll_slice_ends(self):
         code, output, prompts, fixes = self.drive(FALLBACK, poll_s=4)
