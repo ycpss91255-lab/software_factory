@@ -272,9 +272,9 @@ def _pr_check(words, cwd, command):
         args = _pr_args(words[2:])
         if args[:1] == ["merge"]:
             return _merge_check(args[1:], cwd, command, repo, issue)
-        if args[:1] in (["create"], ["edit"]):
+        if args[:1] in (["create"], ["new"], ["edit"]):
             body = _body(args[1:], cwd)
-            if body is not None or args[0] == "create":
+            if body is not None or args[0] != "edit":
                 return single_issue.validate({"body": body}, issue, repo)
     return ""
 
