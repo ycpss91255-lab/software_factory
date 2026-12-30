@@ -251,8 +251,12 @@ class Merge:
         if "resolved" not in state and state.get("initial") == self.red_index():
             raise RedConflict(sorted(self.red_conflicts))
         if state.get("resolved") != self.resolution():
-            raise Refused("紅燈測試檔與 tester 交接版本不符")
+            self.abort_test_edit("紅燈測試檔與 tester 交接版本不符", sorted(self.red_conflicts))
         return None
+
+    def abort_test_edit(self, reason, files):
+        self.out("merge", "--abort")
+        raise Refused(reason + "：" + "、".join(files) + "；已執行 git merge --abort 還原，請交由寫測試的 tester 處理")
 
     def check_tests(self, file):
         if self.markers(file) or not self.rev(":" + file):
@@ -359,8 +363,7 @@ class Merge:
             changed = self.names("diff", "--cached", "--name-only", "--no-renames", tree)
             hit = sorted(merge_test_paths(changed + left, self.red_locked(), self.cfg) - self.red_conflicts)
             if hit:
-                raise Refused("暫存內容改了紅燈 commit 的測試檔，與自動合併結果不符：" + "、".join(hit)
-                              + "；以 git merge --abort 還原並回報 blocked_real")
+                self.abort_test_edit("暫存內容改了紅燈 commit 的測試檔，與自動合併結果不符", hit)
         if left:
             raise Conflicted(left)
         mb = self.out("merge-base", "HEAD", "MERGE_HEAD").strip()
