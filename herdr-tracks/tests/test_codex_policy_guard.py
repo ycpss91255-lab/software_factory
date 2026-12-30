@@ -7,6 +7,19 @@ import unittest
 
 
 class CodexPolicyTest(unittest.TestCase):
+    def test_allowed_status_leaves_approval_to_codex(self):
+        result = self.guard("git status")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        response = json.loads(result.stdout) if result.stdout.strip() else {}
+        self.assertNotIn("permissionDecision", response.get("hookSpecificOutput", {}))
+
+    def test_denied_and_escalated_commands_exit_with_reason(self):
+        for command in ("git push --force origin x", "sudo ls"):
+            with self.subTest(command=command):
+                result = self.guard(command)
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertTrue(result.stderr.strip())
+
     def test_without_role_skips_command_policy_but_keeps_edit_and_delete_bans(self):
         prefix = "GH_TOKEN=$(gh auth token --user example-agent) gh issue "
         for command in ("curl https://example.invalid", prefix + "view 790"):
