@@ -331,6 +331,20 @@ class AgyRelativeRmTest(unittest.TestCase):
                 output = self.invoke(command, cwd=str(self.repo))
                 self.assertEqual(self.assertDenied(output), self.unsupported_reason)
 
+    def test_rm_argument_of_other_commands_requires_rewrite(self):
+        for command in (
+            "git log -- rm",
+            "git -c a.b=c rm file",
+            "git --no-pager rm file",
+            "mkdir rm",
+            "touch rm",
+            "test -f rm",
+            "true rm",
+        ):
+            with self.subTest(command=command):
+                output = self.invoke(command, cwd=str(self.repo))
+                self.assertEqual(self.assertDenied(output), self.unsupported_reason)
+
     def test_allowed_commands_with_rm_are_silent(self):
         for command in ("git -C . rm file", f"mkdir a && rm {self.root / 'file'}"):
             with self.subTest(command=command):
