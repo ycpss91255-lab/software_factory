@@ -6,7 +6,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
 from test_lead_io import issue_views
-from test_session_message import BASE_CFG, CMT, _paths, session_message
+from test_session_message import BASE_CFG, CMT, FakeIO, _paths, session_message
 from test_ws_code_names import configure_code
 import lead_io
 
@@ -30,6 +30,30 @@ class ForgeRead:
 
 
 class VerifyTest(unittest.TestCase):
+    def test_unlisted_reports_redirect_to_issue_comments(self):
+        cfg = os.path.join(_paths.tmpdir(), "config.toml")
+        with open(cfg, "w", encoding="utf-8") as config:
+            config.write(BASE_CFG % '[coordinator]\nname="main"\n')
+        for kind, content in (("cross-issue", ["--text", "已收到"]),
+                              ("cross-issue", ["--comment-url", CMT]),
+                              ("progress", ["--text", "測試進行中"])):
+            with self.subTest(kind=kind, content=content):
+                forge = FakeIO()
+                out, err = io.StringIO(), io.StringIO()
+                with redirect_stdout(out), redirect_stderr(err):
+                    try:
+                        rc = session_message.main(["--config", cfg, "--issue", "7", "--to", "main",
+                                                   "--type", kind, *content], io=forge)
+                    except SystemExit as exc:
+                        rc = exc.code
+                self.assertNotEqual(rc, 0)
+                self.assertEqual(forge.log, [])
+                self.assertNotIn(f"{kind} #7 ", out.getvalue())
+                self.assertIn("留言", out.getvalue() + err.getvalue())
+
+    def test_verify_rejects_cross_issue_to_coordinator(self):
+        self.assertEqual(self.verify(f"cross-issue #7 {CMT}", recipient="main"), 1)
+
     def test_workspace_recipients_round_trip_with_old_config_name(self):
         ws = _paths.tmpdir()
         configure_code(ws, "sf")
