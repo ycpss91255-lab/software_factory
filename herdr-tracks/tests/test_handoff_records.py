@@ -27,6 +27,20 @@ class HandoffRecordsTest(unittest.TestCase):
                 check(dict(snapshot, comments=[fixed, current]), 1)
                 check(dict(snapshot, comments=[report(role, phase, G, blockers), fixed]), 0)
 
+    def test_return_decision_with_target_counts_as_record(self):
+        url = "https://example.org/issues/7"
+        block = dict(phase="fix", role="builder", issue=7, pr=8, head_sha=G, status="ok", next="",
+                     task_hash="", blockers=[], decisions=[f"退回修正輸入檢查 {url}"])
+        handoff = dict(author="lead", body=f"結論：交接見 {url}\n\n```json\n{json.dumps(block)}\n```")
+        record = (f"結論：退回修正輸入檢查\n\ncoordinator 決定（2026-12-31）\n\n決定：退回修正輸入檢查\n"
+                  f"類型：return\n依據：{url}\n驗收條件：不變\n\n[decision:coordinator-0123456789]\n")
+        snapshot = dict(pr(), createdAt=NEW)
+        check(dict(snapshot, comments=[handoff]), 1)
+        for name, target in (("no target", ""), ("no open pr", "退回對象：尚無開啟的 PR\n"),
+                             ("open pr", f"退回對象：PR #8 @ {G}\n")):
+            with self.subTest(name=name):
+                check(dict(snapshot, comments=[handoff, dict(author="lead", body=record + target)]), 0)
+
     def test_each_item_requires_its_own_record(self):
         url = "https://example.org/issues/7"
         items = [("b1", "return", "blocker 輸入錯誤"),
