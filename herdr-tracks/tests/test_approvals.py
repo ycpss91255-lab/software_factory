@@ -217,6 +217,18 @@ class HandleTest(unittest.TestCase):
                 self.assertEqual(h.keys(), [])
                 self.assertEqual(result["action"], "escalate")
 
+    def test_hook_allows_deleting_own_box_folder_once(self):
+        home = "/w/demo_ws/.box/tmp/i926-r2-home-codex"
+        trust = "/w/demo_ws/.box/tmp/i926-r2-trust-codex"
+        reason = f"rm 目標 {home} 涉及 Git 工作樹\n │ {home}/.codex/.tmp/plugins"
+        for prefix in ("", "│ "):
+            with self.subTest(prefix=prefix):
+                screen = self.hook_screen(f"{prefix}rm -rf {home}\n │  {trust}", reason)
+                result, h = self.run_handle(screen, kind="claude", role="test_writer")
+                self.assertEqual(result["action"], "approved")
+                self.assertEqual(h.keys(), [("p9", "1")])
+                self.assertEqual(result["target"], f"rm -rf {home} {trust}")
+
     def test_allowed_codex_command_sends_y_and_logs(self):
         res, h = self.run_handle(CODEX_SCREEN.format(cmd="python3 -m unittest discover -s tests"))
         self.assertEqual(res["action"], "approved")
