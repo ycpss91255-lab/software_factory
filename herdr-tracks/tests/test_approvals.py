@@ -40,6 +40,30 @@ CLAUDE_TRUST_SCREEN = """Quick safety check: Is this a project you created or on
 ❯ 1. Yes, I trust this folder
   2. No, exit
 """
+CLAUDE_HOOK_SCREEN = """  ⎿  Waiting…
+
+{rule}
+ Bash command
+ Remove my throwaway probe directory
+{dash}
+ {command}
+{dash}
+ │ Hook PreToolUse:Bash requires confirmation for this command:
+ │ rm 目標 {folder} 涉及 Git 工作樹
+ │ {tree} [settings]
+ settings.json to update hooks
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel
+{rule} i7-test-writer ─
+"""
+
+
+def claude_hook_screen(command, folder, tree):
+    return CLAUDE_HOOK_SCREEN.format(rule="─" * 80, dash="╌" * 80, command=command, folder=folder, tree=tree)
 
 
 class FakeHerdr:
@@ -155,6 +179,24 @@ class HandleTest(unittest.TestCase):
                 self.assertRegex(res["basis"].replace(reason, ""), r"改用|改以|改成|保留|略過|跳過|替代|不要刪|避免刪|留待|不要自行刪|留給")
                 entry = self.entries()[-1]
                 self.assertEqual((entry["target"], entry["verdict"]), (res["target"], "deny"))
+
+    def test_claude_hook_actual_screen_rejects_with_full_reason(self):
+        probe = "/w/demo_ws/.box/tmp/i1000-tw2"
+        home = "/w/demo_ws/.box/tmp/i926-r2-home-codex"
+        trust = "/w/demo_ws/.box/tmp/i926-r2-trust-codex"
+        for command, target, folder, tree in (
+                (f"rm -rf {probe}", f"rm -rf {probe}", probe, f"{probe}/probe"),
+                (f"rm -rf {home}\n │  {trust}", f"rm -rf {home} {trust}", home, f"{home}/.codex/.tmp/plugins")):
+            with self.subTest(target=target):
+                res, h = self.run_handle(claude_hook_screen(command, folder, tree), kind="claude", role="test_writer")
+                self.assertEqual(res["action"], "rejected")
+                self.assertEqual(h.keys(), [("p9", "esc")])
+                self.assertEqual(res["target"], target)
+                reason = f"rm 目標 {folder} 涉及 Git 工作樹 {tree}"
+                self.assertIn(reason, res["basis"])
+                self.assertRegex(res["basis"].replace(reason, ""), r"改用|改以|改成|保留|略過|跳過|替代|不要刪|避免刪|留待|不要自行刪|留給")
+                entry = self.entries()[-1]
+                self.assertEqual((entry["target"], entry["verdict"]), (target, "deny"))
 
     def test_claude_hook_overrides_allowed_command(self):
         screen = """ Bash command
