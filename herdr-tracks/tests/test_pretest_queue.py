@@ -12,22 +12,25 @@ SCRIPT = Path(__file__).resolve().parents[1] / "use" / "full_suite.py"
 GH = """#!/usr/bin/env python3
 import json
 from pathlib import Path
+import re
 import sys
 
 args = sys.argv[1:]
 head, base = Path(__file__).with_name("refs").read_text().split()
-log = Path(__file__).with_name(head + ".json")
+match = re.search(r"repos/o/r/(?:statuses|commits)/([0-9a-f]{40})", " ".join(args))
+sha = match[1] if match else head
+log = Path(__file__).with_name(sha + ".json")
 rows = json.loads(log.read_text()) if log.exists() else []
 if args[:3] == ["pr", "view", "12"]:
     print(json.dumps(dict(url="https://github.com/o/r/pull/12", state="OPEN",
                           headRefOid=head, baseRefOid=base, baseRefName="agent")))
 elif args[:2] == ["api", "user"]:
     print("fin")
-elif "repos/o/r/statuses/" + head in args and "POST" in args:
+elif "repos/o/r/statuses/" + sha in args and "POST" in args:
     fields = dict(arg.split("=", 1) for arg in args if "=" in arg)
-    rows.insert(0, dict(fields, creator={"login": "fin"}, sha=head))
+    rows.insert(0, dict(fields, creator={"login": "fin"}, sha=sha))
     log.write_text(json.dumps(rows))
-elif any(arg.split("?")[0] == "repos/o/r/commits/" + head + "/statuses" for arg in args):
+elif any(arg.split("?")[0] == "repos/o/r/commits/" + sha + "/statuses" for arg in args):
     print(json.dumps([rows]))
 else:
     sys.exit(str(args))
