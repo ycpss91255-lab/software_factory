@@ -373,6 +373,17 @@ class PermissionTest(unittest.TestCase):
         self.assertRegex(row[2] + row[3], "(?i)a2")
         self.assertNotRegex(row[2], "未確認|無法判定")
 
+    def test_ruleset_bypass_agent_listed_directly(self):
+        cfg = {"forge": dict(CFG["forge"], accounts={"admin": "a1", "builder": "a2", "reviewer": "a3"})}
+        for actor_id, login in ((102, "a2"), (103, "a3")):
+            with self.subTest(login=login):
+                actors = [{"actor_type": "User", "actor_id": i, "bypass_mode": "pull_request"} for i in (101, actor_id)]
+                rows = self._local(cfg, rulesets=[{"id": 1, "bypass_actors": actors}])
+                row = next(r for r in rows if r[1] == "ruleset bypass 名單")
+                self.assertIs(row[0], False)
+                self.assertIn(login, row[2] + row[3])
+                self.assertNotRegex(row[2], "未確認|無法判定")
+
     def test_ruleset_bypass_unknown(self):
         team = {"actor_type": "Team", "actor_id": 9}
         for rulesets, fail in (
