@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import time
+import tomllib
 from datetime import datetime
 from urllib.parse import quote
 
@@ -317,12 +318,14 @@ class LeadIO:
                  verifier=None, fixer=None, cleaner=None, box=None):
         self.repo, self.gh_user = repo, gh_user
         self._run = run or _default_run
+        self._requires_config = self._run is _default_run
         self._sleep = sleep or time.sleep
         self.set_quota_until = None
         self._clock = clock or time.monotonic
         self.merge_timeout, self.poll_s = merge_timeout, poll_s
         self._verifier, self._fixer, self._cleaner = verifier, fixer, cleaner
         self.box = box
+        self.privacy_config = None
         self.stale = False
         self.github_waits = {}
         self.failed_operation = None
@@ -652,6 +655,22 @@ class LeadIO:
                 path.unlink()
             return result
 
+    def _check_public_body(self, body):
+        if not self.privacy_config:
+            if self._requires_config:
+                raise ValueError("缺少工作區設定來源，停止送出留言")
+            return
+        with open(self.privacy_config, "rb") as f:
+            privacy = tomllib.load(f).get("privacy", {})
+        if not isinstance(privacy, dict) or not isinstance(privacy.get("blocked_words", []), list):
+            raise ValueError("privacy.blocked_words 必須是字串陣列")
+        folded = body.casefold()
+        for index, word in enumerate(privacy.get("blocked_words", [])):
+            if not isinstance(word, str) or not word:
+                raise ValueError(f"privacy.blocked_words[{index}] 必須是非空字串")
+            if word.casefold() in folded:
+                raise ValueError(f"留言符合 privacy.blocked_words[{index}]，停止送出")
+
     def _deliver(self, row, replay):
         kind, n, body = row["action"], row["target"], row["body"]
         if kind == "add":
@@ -692,6 +711,7 @@ class LeadIO:
                 body = body[:end] + "\n\n" + marker + "\n\n" + body[end:].lstrip("\r\n")
             else:
                 body = body.rstrip() + "\n\n" + marker + "\n"
+        self._check_public_body(body)
         if row.get("worker") or row.get("author") or kind == "review":
             workspace = Path(self.box).resolve().parent if self.box else Path.cwd()
             repo = Path(target.path(workspace))
