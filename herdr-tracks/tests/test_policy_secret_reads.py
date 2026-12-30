@@ -65,6 +65,13 @@ class SecretReads(unittest.TestCase):
         result = self.check_command("git diff --stat HEAD~2 -- '../herdr-tracks/*.py'", extra=extra)
         self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
+    def test_git_grep_external_pager(self):
+        result = self.check_command("git grep -n x")
+        self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        for option in ("-O", "-nO", "--open-files-in-pager="):
+            with self.subTest(option=option):
+                self.assertDenied(f"git grep {option}'cat ../../../../.ssh/config' x")
+
     def test_git_diff_no_index(self):
         (self.wt / "linked").symlink_to(self.home / ".ssh/config")
         for target in ("notes", "../../../.box/report"):
