@@ -420,6 +420,19 @@ class ReplayRedReasonTest(unittest.TestCase):
                     self.assertIn("紅燈原因：符合（test_demo）", out)
                     self.assertNotRegex(out, r"紅燈原因：.*test_inner")
 
+    def test_unittest_single_error_progress_matches_on_replay(self):
+        r = ReplayRepo(self)
+        test = TEST_CALC.format(a=1, b=2, want=3).replace("calc.add", "calc.sum_pair")
+        r.write("tests/test_calc.py", test, r.wt)
+        summary = f"E\n  {'=' * 70}\n  ERROR: test_add (test_calc.CalcTest.test_add)"
+        red = r.commit(red_message(DISCOVER, summary), r.wt)
+        r.green(red, body="def sum_pair(a, b):\n    return a + b\n")
+        status, out = r.replay()
+        self.assertIn("紅 退出碼 1", out)
+        self.assertIn("綠 退出碼 0", out)
+        self.assertEqual(status, 0, out)
+        self.assertIn("紅燈原因：符合（test_add）", out)
+
     def test_pytest_space_in_path_matches_on_replay(self):
         r = ReplayRepo(self)
         path = "tests/unit tests/test_calc.py"
