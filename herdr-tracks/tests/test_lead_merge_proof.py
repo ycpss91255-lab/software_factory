@@ -615,6 +615,32 @@ class LeadMergeProofTest(unittest.TestCase):
         self.add_unknown_commit_before_result(restore=True, below=True)
         self.assertEqual(self.verify_twice(), ["coordinator_decision"] * 2)
 
+    def check_unknown_commit_before_timeout(self, restore, below):
+        self.add_unknown_commit_before_result(restore, below)
+        cached, late = self.dispatch, []
+
+        def timeout(argv):
+            reply = cached(argv)
+            if late:
+                return reply
+            late.append(argv)
+            return 5, json.dumps({"agent_status": "running"})
+
+        self.dispatch = timeout
+        self.assertEqual(self.verify_twice()[-1], "coordinator_decision")
+
+    def test_unknown_commit_over_confirmation_before_timeout_is_reported(self):
+        self.check_unknown_commit_before_timeout(restore=False, below=False)
+
+    def test_unknown_commit_under_confirmation_before_timeout_is_reported(self):
+        self.check_unknown_commit_before_timeout(restore=False, below=True)
+
+    def test_unknown_commit_over_restored_red_before_timeout_is_reported(self):
+        self.check_unknown_commit_before_timeout(restore=True, below=False)
+
+    def test_unknown_commit_under_restored_red_before_timeout_is_reported(self):
+        self.check_unknown_commit_before_timeout(restore=True, below=True)
+
     def test_unknown_commit_over_confirmation_after_timeout_is_reported(self):
         self.check_unknown_commit_after_timeout()
 
