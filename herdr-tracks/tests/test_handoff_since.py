@@ -68,3 +68,30 @@ class HandoffSince(unittest.TestCase):
                 self.assertEqual(result["status"], "fail")
                 self.assertIn(key, result["detail"])
                 self.assertNotIn("decisions[0]", result["detail"])
+
+    def test_unusable_time_explains_why_evidence_is_required(self):
+        future = "2999-01-01T00:00:00Z"
+        missing = "缺|沒有|找不到|未設定|不存在|missing|無法|未記錄"
+        invalid = "格式|解析|無效|錯誤|損毀|invalid|malformed|損壞"
+        later = "未來|晚於|超前|超過|future"
+        for setting, when, reason in (
+            (None, OLD, missing),
+            ("{", OLD, invalid + "|讀取|JSON"),
+            ({"version": 1, "shas": [HEAD]}, OLD, missing + "|舊版|版本|更新"),
+            (dict(SETTING, since="broken"), OLD, invalid),
+            (dict(SETTING, since=future), OLD, later),
+            (SETTING, None, missing),
+            (SETTING, "broken", invalid),
+            (SETTING, future, later),
+        ):
+            with self.subTest(setting=setting, when=when):
+                if setting is None:
+                    self.path.unlink()
+                elif isinstance(setting, str):
+                    self.path.write_text(setting)
+                else:
+                    self.path.write_text(json.dumps(setting))
+                result = self.gate(when)
+                self.assertEqual(result["status"], "fail")
+                self.assertIn("decisions[0]", result["detail"])
+                self.assertRegex(result["detail"].replace("缺少可定位的根據", ""), reason)
