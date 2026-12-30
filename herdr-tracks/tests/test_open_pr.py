@@ -17,7 +17,7 @@ TITLE = "驗證 session message 的收件來源與狀態（#395）"
 GOOD_BODY = """Closes #395
 
 ## 事件
-依 lead-789c8d501f 與 coordinator-789c8d501f 驗證 session message 的收件來源。
+依 lead-789c8d501f4b725d 與 coordinator-789c8d501f 驗證 session message 的收件來源。
 
 ## Commit 對照表
 | 行為 | 紅 | 綠 | 整理 |
@@ -32,6 +32,29 @@ GOOD_BODY = """Closes #395
 
 ## 檢查結果
 全部測試通過。
+"""
+RED_MESSAGE = """test(source): red — {behavior}（#395）
+
+指令：
+  python3 -I -m unittest discover -s tests -p test_source.py
+
+失敗輸出摘要：
+  FAIL: test_source
+
+為何因預期原因失敗：
+  尚未實作
+
+對應 seam：source.py
+"""
+GREEN_MESSAGE = """feat(source): 驗證來源（#395）
+
+指令：
+  python3 -I -m unittest discover -s tests -p test_source.py
+
+通過輸出：
+  OK
+
+Red: {red}
 """
 
 
@@ -82,8 +105,8 @@ class Base(unittest.TestCase):
         self.base = self.commit("README.md", "docs: 起點（#395）")
         for base in ("agent", "milestone/v2.0.0"):
             self.git("update-ref", "refs/remotes/origin/" + base, self.base)
-        self.red = self.commit("test_source.py", "test(source): red — 驗證來源（#395）")
-        self.green = self.commit("source.py", f"feat(source): 驗證來源（#395）\n\nRed: {self.red}")
+        self.red = self.commit("test_source.py", RED_MESSAGE.format(behavior="驗證來源"))
+        self.green = self.commit("source.py", GREEN_MESSAGE.format(red=self.red))
         self.description = GOOD_BODY.format(red=self.red[:8], green=self.green[:8])
         self.title = self.write("i395-title.txt", TITLE + "\n")
         self.body = self.write("i395-codex-builder.0123456789abcdef.comment.md", self.description)
@@ -120,7 +143,7 @@ class LocalPrecheckTest(Base):
         return result["reason"]
 
     def test_suggests_prefixes_for_bare_decision_id(self):
-        body = self.description.replace("lead-789c8d501f 與 coordinator-789c8d501f", "決定 789c8d501f")
+        body = self.description.replace("lead-789c8d501f4b725d 與 coordinator-789c8d501f", "決定 789c8d501f")
         reason = self.rejected(body)
         self.assertIn("789c8d501f", reason)
         self.assertIn("coordinator-", reason)
@@ -131,7 +154,7 @@ class LocalPrecheckTest(Base):
         self.assertIn(self.base, reason)
 
     def test_lists_all_local_errors_before_creation(self):
-        orphan = self.commit("test_extra.py", "test(source): red — 其他來源（#395）")
+        orphan = self.commit("test_extra.py", RED_MESSAGE.format(behavior="其他來源"))
         body = self.description.replace(self.green[:8], self.base)
         reason = self.rejected(body + f"\n補充測試 {orphan}\n")
         for token in (self.base, self.green[:7], orphan[:7]):
@@ -144,7 +167,7 @@ class LocalPrecheckTest(Base):
         self.assertIn(self.green[:7], reason)
 
     def test_rejects_unpaired_red_even_when_listed(self):
-        orphan = self.commit("test_extra.py", "test(source): red — 其他來源（#395）")
+        orphan = self.commit("test_extra.py", RED_MESSAGE.format(behavior="其他來源"))
         reason = self.rejected(self.description.replace("## Test seams", f"| 其他 | {orphan} | | |\n\n## Test seams"))
         self.assertIn(orphan[:7], reason)
 
