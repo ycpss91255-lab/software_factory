@@ -44,3 +44,24 @@ class PolicyRecordTest(unittest.TestCase):
         for comments in ([], [{"author": "owner", "body": "已同意修改政策檔"}]):
             with self.subTest(comments=comments):
                 check(dict(snapshot, comments=comments), 1)
+
+    def test_policy_record_cannot_be_bypassed(self):
+        policy = "herdr-tracks/policy.default.toml"
+        edited = dict(path=policy, additions=1, deletions=1)
+        renamed = dict(path="herdr-tracks/rules.toml", previous_filename=policy, additions=0, deletions=0)
+        approved = decision("d1", "同意修改政策檔 policy.default.toml")
+        for name, change, comment, created in (
+            ("unrelated", edited, decision("d2", "批准安裝相依"), NEW),
+            ("untrusted", edited, dict(approved, author="guest"), NEW),
+            ("marker only", edited, {"author": "owner", "body": "修改 policy.default.toml [decision:d1]"}, NEW),
+            ("renamed", renamed, None, NEW),
+            ("no created time", edited, None, None),
+        ):
+            with self.subTest(name=name):
+                snapshot = dict(pr(), createdAt=created)
+                if created is None:
+                    del snapshot["createdAt"]
+                snapshot["files"].append(change)
+                snapshot["commits"][-1]["files"].append(change)
+                check(dict(snapshot, comments=[approved]), 0)
+                check(dict(snapshot, comments=[comment] if comment else []), 1)
