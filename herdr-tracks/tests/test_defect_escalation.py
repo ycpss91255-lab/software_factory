@@ -21,3 +21,9 @@ class DefectEscalationTest(unittest.TestCase):
         self.assertEqual(report.validate_escalation(release_request(is_defect=False)), [])
         errors = report.validate_escalation(release_request())
         self.assertRegex(" ".join(errors), "缺陷|is_defect")
+
+    def test_defect_requires_tracking_issue(self):
+        complete = release_request(is_defect=True, defect_issue=42)
+        self.assertEqual(report.validate_escalation(complete), [])
+        errors = report.validate_escalation(release_request(is_defect=True))
+        self.assertRegex(" ".join(errors), "(?i)issue|編號")
