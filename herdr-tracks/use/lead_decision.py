@@ -138,8 +138,10 @@ def local_imports(method, scope=()):
             yield from local_imports(node, scope)
 
 
-def plain_definition(node):
-    if node.decorator_list or getattr(node, "type_params", ()):
+def plain_definition(node, decorators=()):
+    if getattr(node, "type_params", ()) or any(
+        not isinstance(item, ast.Name) or item.id not in decorators for item in node.decorator_list
+    ):
         return False
     for value in (*node.args.defaults, *node.args.kw_defaults):
         if value is not None:
@@ -171,13 +173,22 @@ def fixed_structure(source, methods, classes, imports, bound, keep_bodies=False,
             reserved_names = bound | set(dir(unittest.IsolatedAsyncioTestCase)) if additions else set()
             if additions:
                 reserved_names.update(inherited.get(node.name, ()))
+            new_class = additions and node.name not in classes
+            decorators = {"classmethod", "staticmethod"} - bound if new_class else set()
             for member in node.body:
+                if new_class and isinstance(member, ast.Assign) and all(
+                    isinstance(target, ast.Name) and not target.id.startswith("__") for target in member.targets
+                ):
+                    ast.literal_eval(member.value)
+                    decorators.difference_update(target.id for target in member.targets)
+                    continue
                 if additions and isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     if (node.name not in classes or
                             (node.name in inherited and member.name not in reserved_names
                              and not member.name.startswith("__"))):
-                        if not plain_definition(member):
+                        if not plain_definition(member, decorators):
                             raise ValueError
+                        decorators.discard(member.name)
                         reserved_names.add(member.name)
                         if not member.name.startswith("test"):
                             continue
