@@ -299,7 +299,7 @@ class LeadCommandStartFailureTest(ApprovalCase):
     def test_login_report_includes_attempts_and_reason(self):
         self.screen = LoginScreens([])
         rc, result = self.cli(_paths.tmpdir())
-        self.assertEqual(rc, lead_run.exit_code("blocked"), result)
+        self.assertEqual(rc, 2, result)
         self.assertEqual(self.screen.labels, ["ready-for-human"])
         body = next((b for b in self.screen.comments if "決策請求" in b), "")
         self.assertIn("登入", body)
