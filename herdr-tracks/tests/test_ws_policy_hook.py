@@ -139,6 +139,10 @@ class WorkspacePolicyTest(WsCase):
         with self.subTest(command=command):
             self.assertIsNone(self.denial("Bash", command=command))
 
+    def test_tree_output_cannot_overwrite_workspace_identity(self):
+        self.assertIsNone(self.denial("Bash", command="tree .herdr-tracks/identity"))
+        self.assert_protected("tree -o .herdr-tracks/identity/i762-builder.json .")
+
     def test_github_download_options_count_as_write_targets(self):
         folder = ".herdr-tracks/identity"
         for command in (
