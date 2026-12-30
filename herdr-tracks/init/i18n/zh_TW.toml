@@ -103,6 +103,7 @@ help_home = "放 agent 設定的家目錄（檢查項目時使用）"
 help_json = "沒有 TTY 時，以 JSON 輸出待回答清單"
 
 [items]
+snapshot_question = "要記錄 origin 各分支的最新提交作為提交訊息檢查的起算點嗎？"
 status_invalid = "{path} 的 JSON 設定與 statusLine 都必須是物件"
 status_same = "工作區與個人設定指向同一檔案，無法寫入 {path}"
 status_plan = "目前每 {seconds} 秒更新狀態列。保留指令，將 {path} 的更新間隔改為 86400 秒。"
