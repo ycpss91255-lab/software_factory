@@ -165,6 +165,16 @@ class FinalFIFO(unittest.TestCase):
         restarted = self.enqueue(41)
         self.check_order(owner, {41: restarted, 42: later})
 
+    def test_same_head_keeps_position_after_killed_owner(self):
+        original, active = self.start(53, "sync")
+        self.assertEqual(self.receive(active), "sync")
+        _, successor = self.enqueue(54)
+        later = self.enqueue(55)
+        self.stop(original)
+        self.assertEqual(self.receive(successor), "final")
+        restarted = self.enqueue(53)
+        self.check_order(successor, {53: restarted, 55: later})
+
     def test_fixed_return_joins_tail(self):
         returned = self.hold("return")
         _, owner = self.enqueue(51)
