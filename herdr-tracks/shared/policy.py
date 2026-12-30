@@ -953,9 +953,13 @@ def _reader_targets(cmd, args):
         normalized.append(arg)
     options, paths = getopt.gnu_getopt(normalized, short, [flag.rstrip("?") for flag in flags])
     recursive = cmd in ("rg", "tree")
+    follow = False
     pattern = cmd in ("grep", "rg", "sed")
     inputs = []
     for option, value in options:
+        if (cmd, option) in {("grep", "-R"), ("grep", "--dereference-recursive"),
+                             ("rg", "-L"), ("rg", "--follow"), ("tree", "-l")}:
+            follow = True
         if option in _FILE_OPTIONS.get(cmd, "").split():
             inputs.extend(value.split(":") if cmd == "file" and option in ("-m", "--magic-file") else [value])
         if option in ("-e", "--regexp", "--expression", "-f", "--file", "--files"):
@@ -970,7 +974,30 @@ def _reader_targets(cmd, args):
         paths = paths[1:]
     if cmd == "date":
         paths = [path for path in paths if not path.startswith("+")]
-    return inputs, paths or (["."] if recursive else []), recursive
+    return inputs, paths or (["."] if recursive else []), recursive, follow
+
+
+def _unsafe_links(directory, roots):
+    pending = [directory]
+    seen = set()
+    try:
+        while pending:
+            current = pending.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    target = entry.path
+                    if entry.is_symlink():
+                        target = _real(target)
+                        if any(_under(target, root) or _under(root, target) for root in roots):
+                            return True
+                    if entry.is_dir():
+                        pending.append(target)
+    except OSError:
+        return True
+    return False
 
 
 def _read_guard(pol, body, ctx, cwd):
@@ -997,10 +1024,11 @@ def _read_guard(pol, body, ctx, cwd):
             args.append(word)
     cmd = args.pop(0) if args else ""
     recursive = False
+    follow = False
     paths = []
     if cmd in _READERS:
         try:
-            files, paths, recursive = _reader_targets(cmd, args)
+            files, paths, recursive, follow = _reader_targets(cmd, args)
         except getopt.GetoptError:
             return "deny", "無法解析選項與讀取目標"
         inputs.extend(files)
@@ -1029,6 +1057,8 @@ def _read_guard(pol, body, ctx, cwd):
             real = _real(match)
             if any(_under(real, root) or recursive and _under(root, real) for root in roots):
                 return "deny", "讀取範圍含禁止存取的位置（金鑰、CLI 登入與設定檔）"
+            if follow and os.path.isdir(real) and _unsafe_links(real, roots):
+                return "deny", "遞迴跟隨連結時命中禁止位置或無法確認目標"
     return None
 
 
