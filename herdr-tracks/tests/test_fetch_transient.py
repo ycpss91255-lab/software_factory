@@ -1,7 +1,5 @@
-import hashlib
 import io
 import json
-import socket
 import subprocess
 import threading
 from contextlib import redirect_stderr
@@ -176,38 +174,50 @@ class BaseFetchTest(ApprovalCase):
 class SyncFailure(SyncLogin):
     updates = 0
 
-    def gate_owner(self):
-        key = hashlib.sha256(f"{self.repo.lower()}:agent".encode()).hexdigest()
-        with socket.socket(socket.AF_UNIX) as probe:
-            probe.settimeout(2)
-            address = b"\0herdr-final-" + key.encode()
-            if probe.connect_ex(address) == 0:
-                return probe.recv(32)
-        return None
-
     def run(self, argv, **kw):
         if argv[:4] == ["gh", "api", "-X", "PUT"] and argv[4].endswith("/update-branch"):
             self.updates += 1
             if self.updates == 1:
-                self.before = self.gate_owner()
                 return subprocess.CompletedProcess(argv, 1, "", "HTTP 503")
         return super().run(argv, **kw)
+
+
+class GateWaiting(BaseException):
+    pass
+
+
+class Contender(ApprovalCase):
+    def wait(self, seconds):
+        if seconds == 0.2:
+            raise GateWaiting
+        super().wait(seconds)
 
 
 class SyncWaitTest(ApprovalCase):
     def wait(self, seconds):
         if self.screen.updates == 1 and seconds == 60:
             threading.Event().wait(0.3)
-            self.owners.append(self.screen.gate_owner())
+            contender = Contender()
+            contender.repo = self.screen.repo
+            contender.screen = SyncLogin()
+            with self.assertRaises(GateWaiting):
+                contender.cli(_paths.tmpdir())
+            self.contentions += 1
         super().wait(seconds)
 
     def test_update_wait_keeps_final_gate(self):
         tmp = self.scenario({})
         self.screen = SyncFailure()
-        self.owners = []
+        self.contentions = 0
         rc, result = self.cli(tmp)
-        self.assertEqual(self.screen.before, b"12")
-        self.assertEqual(self.owners, [b"12"])
+        self.assertEqual(self.contentions, 1)
         self.assertEqual(self.screen.updates, 2)
+        self.assertEqual(rc, 2, result)
+        self.assertIn("ready-for-human", result["report"])
+        threading.Event().wait(0.3)
+        contender = Contender()
+        contender.repo = self.screen.repo
+        contender.screen = SyncLogin()
+        rc, result = contender.cli(_paths.tmpdir())
         self.assertEqual(rc, 2, result)
         self.assertIn("ready-for-human", result["report"])
