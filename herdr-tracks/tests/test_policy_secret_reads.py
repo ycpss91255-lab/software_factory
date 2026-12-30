@@ -38,6 +38,15 @@ class SecretReads(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertTrue(result.stderr.strip())
 
+    def test_diff_paginate_ignore_pattern(self):
+        for target in ("notes", "../../../.box/report"):
+            with self.subTest(target=target):
+                result = self.check_command(f"diff -l -I 'a$' notes {target}")
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        for target in ("../../../../.ssh/config", "$UNKNOWN"):
+            with self.subTest(target=target):
+                self.assertDenied(f"diff -l -I 'a$' notes {target}")
+
     def test_literal_less_than(self):
         for literal in ("'<'", '"<"', r"\<"):
             for prefix, safe, forbidden in (("grep", "notes", "~/.ssh/config"),
