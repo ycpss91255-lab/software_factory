@@ -289,7 +289,7 @@ def _find_redirects(body, toks):
     return redirects
 
 
-def _targets(toks, prog, strict=True, redirects=frozenset()):
+def _targets(toks, prog, strict=True, redirects=frozenset(), *, explicit_redirects=False):
     reads, writes, pos, raw_args = [], [], [], []
     i = 0
     while i < len(toks):
@@ -299,6 +299,10 @@ def _targets(toks, prog, strict=True, redirects=frozenset()):
             return reads, writes, "子 shell 或行程替換"
         if prog == "find" and i not in redirects:
             raw_args.append(t)
+            i += 1
+            continue
+        if explicit_redirects and i not in redirects and t in _REDIR_W | _REDIR_R | _DATA:
+            pos.append(t)
             i += 1
             continue
         if t in _DATA:
