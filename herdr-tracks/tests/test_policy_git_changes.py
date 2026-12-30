@@ -82,3 +82,21 @@ class GitChangesTest(unittest.TestCase):
             "git -C . add -- .",
         ), {("deny", 2)})
         self.check_commands(("git add ./tests/test_demo.py",), {("allow", 0)})
+
+    def test_add_whole_tree_paths_denied_for_writing_roles(self):
+        roles = ("lead", "supervisor", "builder", "test_writer")
+        self.check_commands((
+            "git add .",
+            "git add ./.",
+            "git add tests/..",
+            "git add :/",
+            "git add '*'",
+            f"git add {WT}",
+            "sh -c 'git add .'",
+        ), {("deny", 2)}, roles)
+        self.check_commands((
+            "git add .github",
+            "git add .gitignore tests/test_demo.py",
+            f"git add {WT}/tests/test_demo.py",
+            "grep -n 'git add .' README.md",
+        ), {("allow", 0)}, roles)
