@@ -62,7 +62,7 @@ def prompt(issue, config_path, cmd=None, coordinator=None):
                 f"指令；有 approve_cmds 就逐一執行其中全部指令（每位停在核准畫面的角色各一個，已含 approve_cmd）（approvals.py，依政策判定後才回應核准提示並留稽核紀錄；結束碼 0 已批准、2 已拒絕、3 上報、4 沒有提示），"
                 f"不要自己手動送按鍵；blocked 但沒有 approve_cmd（下層畫面暫時無法辨識）就稍候再以相同指令重跑，同一畫面持續太久 lead_run 會自己上報；approvals 結束碼 3 就依 references/lead.md 上報：重大清單標 ready-for-human 交給人，信任等下層需要人介入的提示標 needs-coordinator，不請使用者操作下層 pane；running 就直接重跑），"
                 f"處理後以相同指令重跑即可接續，不會重複交派；"
-                f"2 或 3 = 已完成上報，送出 session message 後結束；1 = 參數或設定錯誤，回報給使用者；"
+                f"2 且 reason 為 start_failed 時由 lead 依 detail 重跑或換家，不送訊息。其餘 2 或 3 = 已完成上報，送出 session message 後結束；1 = 參數或設定錯誤，回報給使用者；"
                 f"6 = use 預檢未過（init 未完成，沒有啟動任何 agent）：把 stdout 的缺項與修正指令回報給使用者，由使用者執行 init，結束；"
                 f"8 = herdr 名稱衝突或查詢失敗，停止派工並回報衝突資訊。"
                 f"7 = 沙箱預檢擋下（沒有啟動任何 agent）：把 stdout JSON 的 report 欄位（blocked #<n> <issue 連結>）以 session message 原樣送給 coordinator，結束。"
@@ -144,6 +144,8 @@ def root_cause_report(feedback):
 def judge(result, failures, max_failures=MAX_FAILURES):
     if result.get("blocker"):
         kind = result.get("reason") or "unrecoverable"
+        if kind == "start_failed":
+            return {"action": "start_failed", "detail": result["blocker"]}
         if kind not in report.STOP_REASONS:
             raise ValueError(f"停止點的原因不合法：{kind!r}（可用：{', '.join(report.STOP_REASONS)}）")
         return {"action": "escalate", "escalation": {"kind": kind, "question": result["blocker"]}}
@@ -257,6 +259,8 @@ def _run_issue(issue, io, max_failures):
         act = judge(res, failures, max_failures)
         if act["action"] != "merge":
             _hook(io, "release_final", None)
+        if act["action"] == "start_failed":
+            return {"status": "blocked", "reason": "start_failed", "detail": act["detail"]}
         if "cap_feedback" in act:
             if _hook(io, "local_fix", False, act["cap_feedback"]):
                 act = judge(res, 0, 1)
