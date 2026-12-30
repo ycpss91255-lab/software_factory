@@ -1,6 +1,6 @@
 import unittest
 
-from test_merge_base import BLD, BLD_EMAIL, Repo, commit_tdd
+from test_merge_base import BLD, BLD_EMAIL, RED_MSG, Repo, commit_tdd
 
 
 class WriterConflictTest(Repo):
@@ -35,6 +35,33 @@ class WriterConflictTest(Repo):
     def stage(self, content):
         self.put(self.wt, self.path, content)
         self.git(self.wt, "add", self.path)
+
+    def test_clean_replacement_needs_writer_confirmation_of_both_sides(self):
+        self.common += "    assert 4 == 4\n"
+        base = self.theirs + self.common.replace("1 == 1", "5 == 5")
+        self.start(RED_MSG, base)
+        self.assert_builder_stopped(self.path, self.before)
+        both = base + self.ours
+        self.assertEqual(self.git(self.wt, "show", ":" + self.path), both.strip())
+        rc, _, text = self.main()
+        self.assertNotEqual(rc, 0, text)
+        self.assertTrue(self.merging())
+        self.assertEqual(self.head(), self.before)
+        self.as_writer()
+        for incomplete in (base, both.replace(self.theirs, ""), both.replace("5 == 5", "1 == 1")):
+            self.stage(incomplete)
+            self.expect(2, "refused")
+        self.stage(both)
+        self.expect(0, "resolved")
+        self.assertEqual(self.head(), self.before)
+        self.as_builder()
+        self.stage(base)
+        self.expect(2, "refused")
+        self.assertEqual(self.head(), self.before)
+        self.stage(both)
+        self.expect(0, "merged")
+        self.assertEqual(self.parents(), [self.before, self.target])
+        self.assertEqual(self.git(self.wt, "show", "HEAD:" + self.path), both.strip())
 
     def check_flow(self, message):
         self.start(message, self.common + self.theirs)
