@@ -340,13 +340,15 @@ def strip_pipefail(cmd):
 _GH_GLOBAL = re.compile(r"^(?:-R|--repo)$|^(?:-R|--repo)=")
 
 
-def _canon_tokens(seg):
+def _canon_tokens(seg, env_names=None):
     try:
         toks = shlex.split(seg)
     except ValueError:
         return None
     i = 0
     while i < len(toks) and (toks[i] == "env" or re.match(r"^[A-Za-z_]\w*=", toks[i])):
+        if env_names is not None and toks[i] != "env":
+            env_names.append(toks[i].partition("=")[0])
         i += 1
     toks = toks[i:]
     if toks and os.path.basename(toks[0]) == "gh":
@@ -834,7 +836,7 @@ def _configured_go_command():
         return None
 
 
-def _go_shell_expansion(body):
+def _shell_expansion(body, *, allow_redirects=False):
     quote = None
     chars = iter(body)
     for ch in chars:
@@ -849,7 +851,7 @@ def _go_shell_expansion(body):
         elif not quote:
             if ch in "'\"":
                 quote = ch
-            elif ch in "{}*?[<>":
+            elif ch in "{}*?[" or (not allow_redirects and ch in "<>"):
                 return True
     return False
 
@@ -875,7 +877,7 @@ def _go_test_decision(role, names, body, cwd, worktree):
         return "deny", f"角色 {role} 不可執行 Go 測試或設定的 Go 包裝指令"
     if names:
         return "deny", "Go 測試與包裝指令不得帶環境變數前綴"
-    if _go_shell_expansion(body):
+    if _shell_expansion(body):
         return "deny", "Go 測試與包裝指令不得使用 shell 展開，正規表示式請用單引號"
     if HERE not in sys.path:
         sys.path.insert(0, HERE)
@@ -894,7 +896,7 @@ def _go_test_decision(role, names, body, cwd, worktree):
 
 
 def _unittest_suite(args):
-    discover = args[:1] == ["discover"]
+    discover = bool(args) and args[0].lower() == "discover"
     parser = argparse.ArgumentParser(add_help=False, exit_on_error=False)
     for flag, long in (("-q", "--quiet"), ("-v", "--verbose"), ("-f", "--failfast"),
                        ("-b", "--buffer"), ("-c", "--catch")):
@@ -928,13 +930,18 @@ def _pytest_suite(args):
         if arg == "--":
             targets.extend(tokens)
             break
-        if arg in {"-k", "-m", "-c", "-o", "-p", "-n", "-r", "-W", "--ignore", "--ignore-glob",
+        if arg in {"-o", "--override-ini"}:
+            if next(tokens, "").partition("=")[0].strip() == "addopts":
+                return True
+        elif re.match(r"^(?:-[qvxsl]*o=?|--override-ini=)\s*addopts\s*=", arg):
+            return True
+        elif arg in {"-k", "-m", "-c", "-p", "-n", "-r", "-W", "--ignore", "--ignore-glob",
                    "--deselect", "--maxfail", "--rootdir", "--confcutdir", "--basetemp", "--junitxml",
-                   "--junit-xml", "--durations", "--tb", "--capture", "--override-ini", "--log-file"}:
+                   "--junit-xml", "--durations", "--tb", "--capture", "--log-file"}:
             next(tokens, None)
         elif not arg.startswith("-"):
             targets.append(arg)
-        elif "=" not in arg and not re.fullmatch(r"-[qvxs]+", arg) and arg not in {
+        elif "=" not in arg and not re.fullmatch(r"-[qvxsl]+", arg) and arg not in {
             "--quiet", "--verbose", "--collect-only", "--co", "--disable-warnings", "--lf",
             "--last-failed", "--ff", "--failed-first", "--exitfirst", "--showlocals", "--strict-markers",
         }:
@@ -942,7 +949,7 @@ def _pytest_suite(args):
     return not targets or any(not re.fullmatch(r"[^*?\[]+\.py(?:::.+)?", t) for t in targets)
 
 
-def _local_suite(words):
+def _local_suite(words, body, pytest_addopts):
     if not words:
         return False
     program, args = os.path.basename(words[0]), words[1:]
@@ -961,6 +968,10 @@ def _local_suite(words):
                 return os.path.basename(arg) == "test-all"
         else:
             return False
+    if program not in {"pytest", "unittest"}:
+        return False
+    if _shell_expansion(body, allow_redirects=True):
+        return True
     tokens = iter(args)
     args = []
     for token in tokens:
@@ -969,8 +980,8 @@ def _local_suite(words):
         elif not re.match(r"^(?:\d*|&)>", token):
             args.append(token)
     if program == "pytest":
-        return _pytest_suite(args)
-    return program == "unittest" and _unittest_suite(args)
+        return pytest_addopts or _pytest_suite(args)
+    return _unittest_suite(args)
 
 
 def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
@@ -986,8 +997,11 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
             continue
         if _deny_hit(r, plain, canon, ctx, cwd) or (names and _deny_hit(r, normalized, body, ctx, cwd)):
             return "deny", r["reason"]
-    htoks = _canon_tokens(body)
-    if role in {"builder", "test_writer"} and _local_suite(htoks):
+    env_names = names.copy()
+    htoks = _canon_tokens(body, env_names)
+    if "PYTEST_ADDOPTS" in env_names:
+        ctx = dict(ctx, pytest_addopts=True)
+    if role in {"builder", "test_writer"} and _local_suite(htoks, body, ctx.get("pytest_addopts", False)):
         return "deny", ("完整測試由最後把關執行，請只跑相關的單一測試檔，discover 用 -p 指定檔名。"
                         "測試指令政策見 herdr-tracks/policy.default.toml，單檔限制見 shared/policy.py（#850）。")
     redirected = _redirect(pol, seg, ctx, cwd)
