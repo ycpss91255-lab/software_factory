@@ -345,6 +345,21 @@ class HandleTest(unittest.TestCase):
         self.assertEqual(h.keys(), [("p9", "1")])
         self.assertEqual([e["verdict"] for e in self.entries()], ["allow"])
 
+    def test_claude_command_after_blank_line_is_not_approved(self):
+        rule, dash = "─" * 80, "╌" * 80
+        options = " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n"
+        for layout, screen in (
+                ("bar", " Bash command\n List files\n │ ls\n\n │ rm -rf /w/other\n" + options),
+                ("frame", f"{rule}\n Bash command\n List files\n{dash}\n ls\n\n rm -rf /w/other\n{dash}\n\n" + options)):
+            with self.subTest(layout=layout):
+                before = len(self.entries()) if os.path.exists(self.audit) else 0
+                res, h = self.run_handle(screen, kind="claude")
+                self.assertIn(h.keys(), ([], [("p9", "esc")]))
+                self.assertIn(res["action"], ("rejected", "escalate"))
+                added = self.entries()[before:]
+                self.assertEqual([e["action"] for e in added], [res["action"]])
+                self.assertIn(added[0]["verdict"], ("deny", "uncovered"))
+
     def test_claude_command_rejects_policy_violation(self):
         screen = """ Bash command
  Push changes
