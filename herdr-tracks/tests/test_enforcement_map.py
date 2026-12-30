@@ -272,6 +272,11 @@ class RepoMapTest(unittest.TestCase):
             "目錄名.*分支名一致|目錄名必須是分支名",
         )
 
+    def test_classified_docker_tests(self):
+        self.assert_classified(
+            "preflight.md", "測試.*docker|假 docker",
+        )
+
     def test_requires_receiver_docs(self):
         docs = doc_paths(ROOT)
         for name in ("coordinator.md", "lead.md"):
