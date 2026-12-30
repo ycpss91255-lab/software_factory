@@ -91,6 +91,24 @@ class FetchTransientTest(ApprovalCase):
                 self.assertIn(reason, "\n".join(self.screen.comments))
                 self.assertIn("ready-for-human", result["report"])
 
+    def test_fetch_command_timeout_recovers(self):
+        tmp = _paths.tmpdir()
+        Path(tmp, "p_ws", "worktree", "7", "demo").mkdir(parents=True)
+        self.screen = GitFailures("", 0)
+        run = self.screen.run
+
+        def expire_once(argv, **kw):
+            result = run(argv, **kw)
+            if argv[0] == "git" and "fetch" in argv and self.screen.fetches == 1:
+                raise subprocess.TimeoutExpired(argv, kw["timeout"])
+            return result
+
+        self.screen.run = expire_once
+        rc, result = self.cli(tmp)
+        self.assertEqual(self.screen.waits.count(60), 1)
+        self.assertEqual(self.screen.fetches, 2)
+        self.assertEqual(rc, 0, result)
+
 
 class SyncFailure(SyncLogin):
     updates = 0
