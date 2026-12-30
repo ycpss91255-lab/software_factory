@@ -61,7 +61,10 @@ def transfer_allowed(prog, args, sources, destinations, cwd, writable):
 
 def output_allowed(prog, args, cwd, writable):
     if prog == "git":
-        while args[:1] == ["-C"]:
+        while args and args[0] in ("-C", "--no-pager", "-P"):
+            if args[0] != "-C":
+                args = args[1:]
+                continue
             if len(args) < 3:
                 return False
             paths = uncovered._resolve(args[1], str(cwd))
