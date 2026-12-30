@@ -215,6 +215,20 @@ class GitChangesTest(unittest.TestCase):
             "git add --pathspec-from=paths.txt",
         ), {("deny", 2)}, roles)
 
+    def test_add_pathspec_from_file_wrapped_or_shortest_forms(self):
+        roles = ("lead", "supervisor", "builder", "test_writer")
+        self.check_commands((
+            "git add --pathspec-fr=paths.txt",
+            "git add --pathspec-fr paths.txt",
+            "git add -v --pathspec-from-file=paths.txt",
+            "git add '--pathspec-from-file=paths.txt'",
+            "git add --pathspec-from-file=- < paths.txt",
+            "sh -c 'git add --pathspec-from-file=paths.txt'",
+        ), {("deny", 2)}, roles)
+        self.check_commands((
+            "git add -- --pathspec-from-file=paths.txt",
+        ), {("allow", 0)}, roles)
+
     def test_add_indirect_paths_denied(self):
         roles = ("lead", "supervisor", "builder", "test_writer")
         self.check_commands((
