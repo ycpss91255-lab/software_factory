@@ -48,6 +48,16 @@ class PacketUpgradeTest(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--head") + 1], shared.G)
         self.assertEqual(replay["exit_code"], 0)
 
+    def test_upgrade_sends_no_new_task_to_completed_reviewers(self):
+        tasks = self.review.s.drive.tasks
+        completed = {name: list(sent) for name, sent in tasks.items()
+                     if any(role in name for role in ("review-spec", "review-standards", "tester"))}
+        self.assertEqual(len(completed), 3, completed.keys())
+        result = self.review.s.r.verify(7)
+        self.assertEqual(self.round_data().get("verdict", {}).get("review"), "pass", result)
+        for name, sent in completed.items():
+            self.assertEqual(set(tasks[name]), set(sent), f"{name} 收到不同的任務，會重新審查")
+
     def test_upgrade_returns_failed_replay_for_correction(self):
         self.review.failed = "replay"
         result = self.review.s.r.verify(7)
