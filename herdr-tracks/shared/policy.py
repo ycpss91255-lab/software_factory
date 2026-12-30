@@ -246,48 +246,9 @@ def _scan(cmd):
 
 def _scan_seps(cmd):
     segs, seps, buf, q, i, subst = [], [], [], None, 0, False
-    parameters = []
     while i < len(cmd):
         ch = cmd[i]
-        if q in (None, '"') and cmd.startswith("\\\n", i):
-            i += 2
-            continue
-        if q in (None, '"') and ch == "$":
-            j = i + 1
-            while cmd.startswith("\\\n", j):
-                j += 2
-            if j < len(cmd) and (cmd[j] in ("$", "{") or (q is None and cmd[j] == "'" and '"' not in parameters)):
-                buf.append("$" + cmd[j])
-                if cmd[j] == "{":
-                    parameters.append(q)
-                    q = None
-                elif cmd[j] == "'":
-                    q = "$'"
-                i = j + 1
-                continue
-        if ch == "'" and '"' in parameters:
-            subst = True
-            buf.append(ch)
-            i += 1
-            continue
-        if parameters and q is None and ch == "}":
-            q = parameters.pop()
-            buf.append(ch)
-            i += 1
-            continue
-        if q is None and ch == "#" and (not buf or buf[-1] in (" ", "\t", "(", ")", "<", ">")):
-            if parameters or subst:
-                subst = True
-                buf.append(ch)
-                i += 1
-                continue
-            i = cmd.find("\n", i)
-            if i < 0:
-                break
-            continue
-        if q is None and cmd.startswith(("<(", ">("), i):
-            subst = True
-        if q in (None, '"') and (cmd.startswith("$(", i) or ch == "`"):
+        if q != "'" and (cmd.startswith("$(", i) or ch == "`"):
             subst = True
         if ch == "\\" and q != "'" and i + 1 < len(cmd):
             buf.append(ch + cmd[i + 1])
@@ -295,12 +256,10 @@ def _scan_seps(cmd):
             continue
         if q:
             buf.append(ch)
-            if ch == q[-1]:
+            if ch == q:
                 q = None
         elif ch in "'\"":
             q = ch
-            buf.append(ch)
-        elif parameters:
             buf.append(ch)
         elif ch == "\n" or ch == ";":
             segs.append("".join(buf)); buf = []
@@ -317,7 +276,7 @@ def _scan_seps(cmd):
             buf.append(ch)
         i += 1
     segs.append("".join(buf))
-    return segs, seps, q is None and not parameters and not subst
+    return segs, seps, q is None and not subst
 
 
 _HEREDOC = re.compile(
@@ -1184,68 +1143,57 @@ def _read_only_init(args):
     return True
 
 
-def _upgrade_denial(role, cmd, ctx, words):
+def _init_denial(words, delegated):
     if _SCRIPT_EXPANSION.search(words[0]):
         return "Python 腳本路徑不得使用 shell 展開"
     if os.path.basename(words[0]) != "init.py":
         if any(_SCRIPT_EXPANSION.search(word) for word in words[1:]):
             return "init 參數不得使用 shell 展開"
         return None
-    if _read_only_init(words[1:]):
+    if delegated or _read_only_init(words[1:]):
         return None
-    if "--delegated-upgrade" not in words:
-        return "agent 只可使用已知唯讀參數。請使用者在終端機執行互動模式 python3 -I <clone>/herdr-tracks/init/init.py --ws <ws>"
+    return "agent 只可使用已知唯讀參數。請使用者在終端機執行互動模式 python3 -I <clone>/herdr-tracks/init/init.py --ws <ws>"
+
+
+def _fixed_upgrade(role, cmd, ctx):
     ws = ctx.get("ws")
+    if role != "coordinator" or not ws:
+        return False
     clone = ctx.get("skill")
     if not clone:
         import tool_paths
         source = tool_paths.source_root()
-        clone = os.path.dirname(source) if source else None
-    if role == "coordinator" and clone and ws:
-        entry = os.path.join(clone, "herdr-tracks", "init", "init.py")
-        if cmd == shlex.join(["python3", "-I", entry, "--ws", ws, "--delegated-upgrade"]):
-            return None
-    return "委託升級只允許 coordinator 使用固定指令 python3 -I <clone>/herdr-tracks/init/init.py --ws <ws> --delegated-upgrade"
-
-
-def _unsafe_upgrade_syntax(cmd):
-    quote = None
-    chars = iter(cmd)
-    for char in chars:
-        if quote == "'":
-            if char == "'":
-                quote = None
-        elif char == "\\":
-            if next(chars, "") == "\n":
-                return True
-        elif char in "$`" or (char == "#" and quote is None):
-            return True
-        elif char == '"':
-            quote = None if quote else '"'
-        elif char == "'" and quote is None:
-            quote = "'"
-    return False
+        if not source:
+            return False
+        clone = os.path.dirname(source)
+    entry = os.path.join(clone, "herdr-tracks", "init", "init.py")
+    return cmd == shlex.join(["python3", "-I", entry, "--ws", ws, "--delegated-upgrade"])
 
 
 def _mentions_upgrade(cmd):
-    plain = re.sub(r"""['"\\]""", "", _join_shell_lines(cmd))
-    return "init.py" in plain and re.search(r"--(?:delegated|grant|revoke|restore)-upgrade", plain)
+    plain = cmd.translate(str.maketrans("", "", "'\"\\\r\n"))
+    return re.search(r"(?:delegated|grant|revoke|restore)-upgrade", plain)
+
+
+_LITERAL_QUERY = re.compile(
+    r"""(?:grep|git)(?:[ \t]+(?:[\w./:@%+=,-]+|'[^'\r\n]*'|"[^"$`\\\r\n]*"))+[ \t]*"""
+)
 
 
 def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_error=None):
     if role not in ROLES:
         raise ValueError(f"未知角色：{role!r}（可用：{', '.join(ROLES)}）")
+    delegated = False
+    if _mentions_upgrade(cmd):
+        delegated = _fixed_upgrade(role, cmd, ctx)
+        if not delegated and not _LITERAL_QUERY.fullmatch(cmd):
+            return "deny", "委託升級只允許 coordinator 使用固定指令，建立、撤回與還原限使用者在終端機操作"
     cmd = strip_pipefail(cmd)
     worst = ("allow", "")
     rank = {"allow": 0, "uncovered": 1, "deny": 2}
     masked = _mask_data(cmd)
-    upgrade = _mentions_upgrade(cmd)
-    if upgrade and _unsafe_upgrade_syntax(cmd):
-        return "deny", "委託指令必須使用固定入口，不可含註解、展開或續行"
     parts, seps, balanced = _scan_seps(masked)
     segs = [s.strip() for s in parts if s.strip()]
-    if upgrade and (not balanced or "<<" in masked):
-        return "deny", "無法確認委託指令的執行範圍，請移除指令或程序替換並使用固定入口"
     if not balanced:
         worst = ("uncovered", "指令的引號不平衡、含指令展開（$( ) 或反引號）或 heredoc 未結束，無法逐段判斷；視為禁止，請上報")
     if "<<" in masked:
@@ -1263,7 +1211,7 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
         for words, expanded_redirect in _init_invocations(seg):
             if expanded_redirect:
                 return "deny", "init 重導向目標必須為固定文字，不得含 shell 展開"
-            denial = _upgrade_denial(role, cmd, ctx, words)
+            denial = _init_denial(words, delegated)
             if denial:
                 return "deny", denial
         if re.match(r"^cd\s", _assignments(seg)[1]):
