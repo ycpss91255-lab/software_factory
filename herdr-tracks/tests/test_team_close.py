@@ -168,6 +168,16 @@ class CloseDecisionAuditTest(HookCase):
         audit = decisions.audit([block(d)], [body])
         self.assertTrue(audit["complete"], audit)
 
+    def test_bypass_lead_record_does_not_prove_other_deciders(self):
+        sender = lead_io.LeadIO("org/repo", "lead")
+        with patch.object(sender, "comment") as post:
+            sender.record_decision(7, dec(id="lead-93"))
+        body = post.call_args.args[1]
+        for by in ("admin", "coordinator"):
+            with self.subTest(by=by):
+                io = DecisionAuditIO(handoff.render("交接", block(dec(id="lead-93", by=by))), body)
+                self.assert_stopped(io, "lead-93", reported=False)
+
     def test_matching_decision_allows_normal_close(self):
         io = DecisionAuditIO(handoff.render("交接", block(dec())), comment_for(dec()))
         result = lead.close_team(7, io, "merged", 12, "abc1234", False)
