@@ -679,6 +679,14 @@ _GIT_REDIRECT = re.compile(
 
 
 def _git_arguments(body):
+    def join_lines(match):
+        token = match[0]
+        if token.startswith("'"):
+            return token
+        return re.sub(r"\\.", lambda pair: "" if pair[0] == "\\\n" else pair[0], token, flags=re.S)
+
+    if "\\\n" in body:
+        body = re.sub(_SHELL_QUOTED, join_lines, body, flags=re.S)
     body = _GIT_REDIRECT.sub(lambda m: m[1] or " ", body)
     return _canon_tokens(body)
 
