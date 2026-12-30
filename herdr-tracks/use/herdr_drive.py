@@ -390,6 +390,8 @@ def _input_spans(lines, prompt=_INPUT):
 def codex_composer_start(lines):
     prompt = re.compile(r"^\s*›(?!\s*\d+\.)")
     spans = _input_spans(lines, prompt)
+    separator = False
+    list_item = re.compile(r"^  [-*+]\s+")
     for i in reversed(range(len(lines))):
         if spans and i == spans[-1][1]:
             return spans[-1][0]
@@ -397,7 +399,11 @@ def codex_composer_start(lines):
             if i == len(lines) - 1 or not lines[i + 1].strip():
                 return i
             return None
-        if lines[i].strip() and not lines[i].startswith("  "):
+        if not lines[i].strip():
+            separator = True
+        elif separator or not lines[i].startswith("  "):
+            break
+        elif list_item.match(lines[i]) and i and list_item.match(lines[i - 1]):
             break
     return None
 
