@@ -463,6 +463,8 @@ def manual_herdr(words, depth=0):
     tokens = iter(words[1:])
     command = []
     for token in tokens:
+        if token in ("--help", "--version"):
+            return False
         if token in ("--machine", "--session", "--remote", "--remote-keybindings"):
             next(tokens, None)
         elif not token.startswith("-"):
