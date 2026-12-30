@@ -285,8 +285,11 @@ def _supplement_errors(body, kind, source):
     return errors
 
 
-def send_generated(io, issue, body, kind="decision", *, pr=False, recover=None, source=None):
-    errors = body_lint.check_comment(body, kind) if source is None else _supplement_errors(body, kind, source)
+def send_generated(io, issue, body, kind="decision", *, pr=False, recover=None, source=None, narrative=None):
+    if narrative is not None:
+        errors = body_lint.check_comment(narrative, kind) + body_lint._privacy(body)
+    else:
+        errors = body_lint.check_comment(body, kind) if source is None else _supplement_errors(body, kind, source)
     if errors and recover:
         body = recover("；".join(errors))
         errors = body_lint.check_comment(body, kind)

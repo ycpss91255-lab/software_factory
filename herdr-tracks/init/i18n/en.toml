@@ -103,6 +103,11 @@ help_home = "home directory that holds the agent settings (used when checking it
 help_json = "without a TTY, print the pending list as JSON"
 
 [items]
+snapshot_question = "Record the origin branch tips as the commit lint starting point?"
+status_invalid = "The JSON settings and statusLine in {path} must be objects"
+status_same = "Workspace and personal settings share the same file. Cannot write {path}"
+status_plan = "The status line refreshes every {seconds} seconds. Keep the command and set the interval in {path} to 86400 seconds."
+status_question = "Refresh the workspace status line once a day? Choose n and confirm to stop asking."
 code_prompt = "Workspace code for agent names"
 code_help = "Use 1–5 lowercase ASCII letters or digits."
 space_prompt = "Herdr space for issue tabs"
