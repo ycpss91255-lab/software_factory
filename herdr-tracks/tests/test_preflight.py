@@ -35,7 +35,7 @@ def api_path(args):
     return next((a for a in args if "/" in a), "").lstrip("/").split("?")[0]
 
 
-def fake_accounts(args, teams, org_admins):
+def fake_accounts(args, teams, org_admins, hidden_admins):
     parts = api_path(args).split("/")
     infos = [{"id": tid, "slug": slug, "name": slug} for tid, (slug, _) in teams.items()]
 
@@ -67,16 +67,22 @@ def fake_accounts(args, teams, org_admins):
     if parts[0] in ("user", "users") and len(parts) == 2:
         hit = [(u, i) for u, i in USER_IDS.items() if parts[1].lower() in (u, str(i))]
         return ok({"login": hit[0][0], "id": hit[0][1]}) if hit else NOT_FOUND
+    if parts[:3] == ["orgs", "o", "memberships"] and hidden_admins:
+        return 1, "", "gh: You must be a member of o to see membership information (HTTP 403)"
+    if parts == ["user", "memberships", "orgs", "o"] and not hidden_admins:
+        return ok({"state": "active", "role": "admin" if "a1" in org_admins else "member"})
+    if parts[:3] == ["orgs", "o", "members"] and len(parts) == 4 and not hidden_admins:
+        return (0, "", "") if parts[3].lower() in USER_IDS else NOT_FOUND
     if parts[:3] == ["orgs", "o", "memberships"] and parts[3].lower() in USER_IDS:
         return ok({"state": "active", "role": "admin" if parts[3].lower() in org_admins else "member"})
     if parts == ["orgs", "o", "members"]:
-        return ok([{"login": u, "id": USER_IDS[u]} for u in org_admins])
+        return ok([{"login": u, "id": USER_IDS[u]} for u in org_admins if u not in hidden_admins])
     return NOT_FOUND if parts[0] in ("orgs", "organizations", "user", "users", "teams") else None
 
 
 def fake_run(fail=(), machines=None, perms=None, rulesets=None, scopes="repo, read:org",
              remote_perms=None, calls=None, remote_logged_out=(), panes=None, remote_status="",
-             teams=None, org_admins=("a1",)):
+             teams=None, org_admins=("a1",), hidden_admins=()):
     perms = {"a1": "ADMIN", "a2": "WRITE", "a3": "TRIAGE", **(perms or {})}
     rulesets = [] if rulesets is None else rulesets
     rperms = {**perms, **(remote_perms or {})}
@@ -91,7 +97,7 @@ def fake_run(fail=(), machines=None, perms=None, rulesets=None, scopes="repo, re
         if args[:2] == ["repo", "view"]:
             return 0, json.dumps({"viewerPermission": pm.get(acct, "READ")}), ""
         if args[:1] == ["api"] and args[1:2] != ["-i"]:
-            found = fake_accounts(args, teams or {}, org_admins)
+            found = fake_accounts(args, teams or {}, org_admins, hidden_admins)
             if found is not None:
                 return found
             if args[1].endswith("/rulesets"):
@@ -446,6 +452,11 @@ class PermissionTest(unittest.TestCase):
         report = self._bypass_report(False, accounts='builder="a2"', rulesets=[{"id": 1, "bypass_actors": [agent]}])
         self.assertIn("未確認", report)
         self.assertRegex(report, r"gh api|Settings|/rulesets|設定頁")
+
+    def test_ruleset_bypass_hidden_org_admin_is_not_passed(self):
+        actor = {"actor_type": "OrganizationAdmin", "actor_id": 1}
+        self._bypass_report(False, rulesets=[{"id": 1, "bypass_actors": [actor]}],
+                            org_admins=("outsider", "a2"), hidden_admins=("a2",))
 
     def test_missing_repo_scope_fails(self):
         rows = self._local(scopes="gist")
