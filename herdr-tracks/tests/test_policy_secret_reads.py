@@ -83,6 +83,21 @@ class SecretReads(unittest.TestCase):
             with self.subTest(options=options):
                 self.assertDenied(f"git diff {options} {secret} notes")
 
+    def test_git_diff_parent_pathspec_scope(self):
+        cwd = self.wt / "herdr-tracks"
+        (cwd / "shared").mkdir(parents=True)
+        (cwd / "shared/policy.py").touch()
+        (self.home / ".ssh").mkdir()
+        (self.home / ".ssh/config").touch()
+        extra = ("--cwd", cwd)
+        for target in ("../../../../../.ssh/conf*", "../herdr-tracks/../../../../../.ssh/conf*"):
+            with self.subTest(target=target):
+                self.assertDenied(f"git diff -- /dev/null {target}", extra=extra)
+        for pathspec in ("':(glob)../herdr-tracks/**/*.py'", "'../*.py' ':(exclude)../herdr-tracks/shared/*'"):
+            with self.subTest(pathspec=pathspec):
+                result = self.check_command(f"git diff --stat HEAD~2 -- {pathspec}", extra=extra)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+
     def test_git_diff_no_index(self):
         (self.wt / "linked").symlink_to(self.home / ".ssh/config")
         for target in ("notes", "../../../.box/report"):
