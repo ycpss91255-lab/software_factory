@@ -197,6 +197,26 @@ class HandleTest(unittest.TestCase):
                 self.assertEqual(len(sent), 1)
                 self.assertIn(f"{reason} {tree}", sent[0])
 
+    def test_hook_ambiguous_escalates_without_keys(self):
+        command = "python3 -m unittest discover -s tests"
+        screen = self.hook_screen(command, "確認測試範圍")
+        for case, ambiguous in {
+            "missing title": screen.split(" Bash command\n")[1],
+            "missing option": screen.split("   2. No")[0],
+            "wrong column": screen.replace("   2. No", "  2. No"),
+            "blank line": screen.replace(command, command + "\n\n git push origin agent"),
+            "uncertain wrap": screen.replace(command, command + "\n │  git push"),
+            "embedded question": screen.replace(command, "echo 'Do you want to proceed?'"),
+            "embedded option": screen.replace(command, "echo '❯ 1. Yes'"),
+            "duplicate question": screen.replace(" ❯", " Do you want to proceed?\n ❯"),
+            "broken marker": screen.replace("this command:", "this\n command:"),
+            "quoted prompt": "引用完整畫面\n" + screen + "以上為引用\n" + screen.split(" Bash command\n")[1],
+        }.items():
+            with self.subTest(case=case):
+                result, h = self.run_handle(ambiguous, kind="claude")
+                self.assertEqual(h.keys(), [])
+                self.assertEqual(result["action"], "escalate")
+
     def test_allowed_codex_command_sends_y_and_logs(self):
         res, h = self.run_handle(CODEX_SCREEN.format(cmd="python3 -m unittest discover -s tests"))
         self.assertEqual(res["action"], "approved")
