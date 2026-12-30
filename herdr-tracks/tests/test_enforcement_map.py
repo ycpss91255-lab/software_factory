@@ -374,7 +374,7 @@ class RepoMapTest(unittest.TestCase):
         self.assert_no_claim("init 與 agent 都不寫")
 
     def test_single_claim_sandbox_report(self):
-        self.assert_no_claim("^(?!.*(?:不得|禁止|不可|不能|不以|不經|不用)).*blocked #.*SendMessage")
+        self.assert_no_claim("blocked #[^；。]*(?<!不)(?<!不得)(?<!禁止)以 SendMessage")
 
     def test_requires_receiver_docs(self):
         docs = doc_paths(ROOT)
