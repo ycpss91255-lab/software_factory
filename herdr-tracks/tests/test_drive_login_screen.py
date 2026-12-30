@@ -1,0 +1,70 @@
+import io
+import json
+import subprocess
+import sys
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+import _paths  # noqa: F401
+import herdr_drive as drive
+
+LOGIN = {
+    "claude": "Select login method:\n❯ 1. Claude account with subscription\n  2. Anthropic Console account",
+    "codex": "Welcome to Codex [v1]\n› 1. Sign in with ChatGPT\n  2. Sign in with Device Code\n  3. Provide your own API key",
+    "agy": "Sign in to your account\n  Log in with your Google account\n  Sign in with SSO",
+}
+
+
+class LoginScreenTest(unittest.TestCase):
+    def drive(self, kind, *frames, finish=False):
+        box = Path(_paths.tmpdir())
+        task = box / "task.md"
+        schema = box / "schema.json"
+        task.write_text("task")
+        schema.write_text('{"type":"object"}')
+        argv = ["herdr_drive.py", "--name", "n", "--kind", kind, "--use-pane", "p",
+                "--gh-user", "u", "--cwd", str(box), "--box", str(box),
+                "--task-file", str(task), "--schema-file", str(schema), "--poll-s", "10"]
+        reads = []
+        submitted = False
+        blocked = False
+
+        def herdr(args, **kwargs):
+            nonlocal submitted, blocked
+            self.assertEqual(args[0], "herdr")
+            op = args[1:3]
+            if op == ["agent", "get"] and not submitted:
+                return subprocess.CompletedProcess(args, 1, "", "missing")
+            output = ""
+            if op == ["agent", "prompt"]:
+                submitted = True
+            if op in (["agent", "wait"], ["agent", "get"]):
+                blocked = True
+                done = finish and len(reads) >= len(frames)
+                if done:
+                    state = json.loads((box / "n.state.json").read_text())
+                    (box / f"n.{state['hash']}.result.json").write_text('{"value":42}')
+                output = json.dumps({"result": {"agent": {"agent_status": "done" if done else "blocked"}}})
+            if blocked:
+                self.assertNotIn(args[2], ("send", "send-keys", "prompt", "run"))
+                if args[2] == "read":
+                    output = frames[min(len(reads), len(frames) - 1)]
+                    reads.append(output)
+                    self.assertLess(len(reads), 12)
+            return subprocess.CompletedProcess(args, 0, output, "")
+
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(drive.bounded_run, "run", side_effect=herdr), \
+                mock.patch.object(drive.time, "sleep"), redirect_stdout(out), self.assertRaises(SystemExit) as exit_info:
+            drive.main()
+        return exit_info.exception.code, json.loads(out.getvalue()), reads
+
+    def test_working_until_result(self):
+        for field in ("login", "name"):
+            with self.subTest(field=field):
+                frame = f'115 - if c.get("{field}") == user\n• Working (1m 34s • esc to interrupt)'
+                code, data, _ = self.drive("codex", frame, frame, finish=True)
+                self.assertEqual((code, data["status"]), (0, "ok"), data)
+                self.assertEqual(data["result"], {"value": 42})
