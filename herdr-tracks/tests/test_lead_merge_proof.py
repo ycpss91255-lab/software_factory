@@ -496,6 +496,13 @@ class LeadMergeProofTest(unittest.TestCase):
         self.assertNotEqual(self.h.commit("tw-acct", message), self.pending)
         self.check_reported_then_pushed(lambda: self.h.git("reset", "--hard", self.pending))
 
+    def test_resume_rejects_a_recorded_confirmation_diverged_from_the_pr(self):
+        self.interrupt_push()
+        self.h.git("checkout", "-b", "other", self.merged)
+        self.remote = self.h.commit("bld-acct", "更新功能分支")
+        self.h.git("checkout", "feature")
+        self.check_reported_then_pushed(lambda: setattr(self, "remote", self.merged))
+
     def test_confirmation_is_pushed_to_the_pr_before_review(self):
         self.check_push()
 
