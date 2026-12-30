@@ -135,6 +135,10 @@ class WorkspacePolicyTest(WsCase):
         with self.subTest(command=command):
             self.assertIsNone(self.denial("Bash", command=command))
 
+    def test_recursive_copy_onto_parent_directory_is_denied(self):
+        self.assert_protected("cp -r stage/.herdr-tracks .")
+        self.assertIsNone(self.denial("Bash", command="cp -r stage/notes .box"))
+
     def test_claude_file_tools_are_judged_by_real_target(self):
         (self.root / ".herdr-tracks/identity").mkdir(exist_ok=True)
         (self.root / ".box").mkdir(exist_ok=True)
