@@ -697,6 +697,43 @@ class LeadMergeProofTest(unittest.TestCase):
         self.assertIn("綠燈", result["feedback"])
         self.assertEqual(names(self.drive)[1:], ["i7-codex-builder"])
 
+    def test_dirty_builder_timeout_resumes_original_red_task(self):
+        self.interrupt_push(restore=True)
+        path = self.h.repo / "src" / "partial.py"
+        builder = "i7-codex-builder"
+
+        def timeout(argv):
+            self.drive(argv)
+            if len(self.drive.tasks[builder]) == 1:
+                path.write_text("a = 9\n")
+            return 5, json.dumps({"agent_status": "running"})
+
+        self.dispatch = timeout
+        with self.assertRaises(lead_run.Waiting):
+            self.push_runner().verify(7)
+        task = self.drive.tasks[builder][-1]
+        self.assertIn(self.pending, task)
+        runner = self.push_runner()
+        run = runner.sh
+
+        def sh(argv, timeout=None):
+            if argv[0] == "git" and "status" in argv:
+                result = subprocess.run(argv, capture_output=True, text=True)
+                return result.returncode, result.stdout
+            return run(argv, timeout=timeout)
+
+        runner.sh = sh
+        try:
+            result = runner.verify(7)
+        except lead_run.Waiting:
+            result = None
+        self.assertEqual(names(self.drive)[1:], [builder, builder], result)
+        self.assertIsNone(result)
+        self.assertEqual(self.drive.tasks[builder], [task, task])
+        self.assertEqual(path.read_text(), "a = 9\n")
+        self.assertIn("src/partial.py", self.h.git("status", "--porcelain"))
+
+
     def test_resume_hands_restored_red_to_builder(self):
         self.interrupt_push(restore=True)
 
