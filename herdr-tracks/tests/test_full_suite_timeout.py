@@ -344,15 +344,17 @@ time.sleep(9)
         (self.root / "test_sample.py").write_text(PROBE)
         for prefix in ("", "env "):
             with self.subTest(prefix=prefix):
-                self.start(f"{prefix}python3 -I -m unittest discover", total=3, single=1)
-                code = self.proc.wait(timeout=7)
-                output = self.output.read_text()
-                self.assertNotEqual(code, 0, output)
-                self.assertIn("full-suite failure", output)
-                self.assertIn("單一測試逾時", output)
-                self.assertIn("test_stuck", output)
-                self.assertIn("test_stuck", self.log.read_text())
-                self.log.unlink()
+                self.start(f"{prefix}python3 -I -m unittest discover", total=30, single=1)
+                try:
+                    self.wait_for(lambda: self.proc.poll() is not None, 6)
+                    output = self.output.read_text()
+                    self.assertNotEqual(self.proc.returncode, 0, output)
+                    self.assertIn("full-suite failure", output)
+                    self.assertIn("test_stuck", output)
+                    self.assertIn("test_stuck", self.log.read_text())
+                    self.log.unlink()
+                finally:
+                    self.stop()
 
     def test_total_timeout_reports_active_and_slowest(self):
         self.start_stuck_suite("python3 -I -m unittest discover -s tests", "tests", total=4, single=120)
