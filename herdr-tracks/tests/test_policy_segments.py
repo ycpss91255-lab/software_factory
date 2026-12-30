@@ -44,6 +44,19 @@ class SegmentTest(unittest.TestCase):
         self.check("bash -c 'echo a &>/dev/null unknown_demo_tool x'", "allow")
         self.check("echo a &>/dev/null", "allow")
 
+    def test_non_bash_redirect_invocations(self):
+        for command in (
+            "/bin/sh -c 'echo a &>/dev/null unknown_demo_tool x'",
+            "FOO=1 sh -c 'echo a &>/dev/null unknown_demo_tool x'",
+            "sh -ec 'echo a &>/dev/null unknown_demo_tool x'",
+            "bash -c \"sh -c 'echo a &>/dev/null unknown_demo_tool x'\"",
+            "sh -c 'echo a &>>/dev/null unknown_demo_tool x'",
+            "dash -c 'echo a &>>/dev/null unknown_demo_tool x'",
+        ):
+            self.check(command, "uncovered")
+        self.check("sh -c 'echo ok' && echo a &>/dev/null", "allow")
+        self.check("sh -c 'echo a >/dev/null 2>&1'", "allow")
+
     def test_comment_ending_in_backslash(self):
         self.check("echo x #\\\nunknown_demo_tool x", "uncovered")
         self.check("echo x # text\\\ngit push --force", "uncovered", "deny")
