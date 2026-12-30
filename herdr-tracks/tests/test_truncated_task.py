@@ -1,6 +1,8 @@
 import os
+import textwrap
 import unittest
 
+from test_no_prompt_suggestion import box_screen
 from test_state_before_submit import STALLED, SentDrive
 
 
@@ -41,7 +43,20 @@ class TruncatedDrive(SentDrive):
         return super().herdr(*a, check=check)
 
 
+class WrappedTruncatedDrive(TruncatedDrive):
+    def screen(self, name, lines=80):
+        return box_screen(*textwrap.wrap(self.draft, 28))
+
+
 class TruncatedTaskTest(unittest.TestCase):
+    def test_wrapped_truncated_draft_is_resent_once_for_each_kind(self):
+        for kind in ("agy", "claude"):
+            with self.subTest(kind=kind):
+                drive = WrappedTruncatedDrive()
+                code, data = drive.run(kind)
+                self.assertEqual(drive.executed, [drive.prompts[0]])
+                self.assertEqual((code, data["status"]), (5, "running"))
+
     def test_resend_executes_complete_task_once(self):
         drive = TruncatedDrive()
         code, data = drive.run("agy")
