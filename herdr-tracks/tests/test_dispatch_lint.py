@@ -77,6 +77,18 @@ class DispatchLintTest(Env):
         self.topic_record(body, single=False)
         self.assert_blocked(body, "拆分", record_current=False)
 
+    def test_stale_topic_record(self):
+        body = self.NO_SEAMS + self.SEAMS
+        comments = [("adm", "查詢名稱")]
+        self.topic_record(body, comments)
+        for change, current, replies in (
+            ("內文", body.replace("新增查詢", "新增進階查詢"), comments),
+            ("編輯留言", body, [("adm", "查詢編號")]),
+            ("新增留言", body, comments + [("outsider", "另加排序")]),
+        ):
+            with self.subTest(change=change):
+                self.assert_blocked(current, "重新", "判斷", comments=replies, record_current=False)
+
     def test_missing_sections_reported_before_launch(self):
         body = "## 任務目標\n新增查詢\n## 內容\n修改 app.py"
         self.since(8)
