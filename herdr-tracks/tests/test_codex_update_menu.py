@@ -11,7 +11,8 @@ NO_UPDATE = "check_for_update_on_startup=false"
 ROLES = (("coding", "i7-codex-builder"), ("test_writer", "i7-codex-test-writer"),
          ("review", "i7-codex-review-spec-r1"), ("final_review", "i7-codex-review-final-r1"),
          ("tester", "i7-codex-tester-r1"))
-REMOTE = ["--machine", "Win", "--ssh-target", "u@h.invalid", "--remote-home", "C:/r"]
+REMOTE = ["--machine", "Win", "--ssh-target", "u@h.invalid", "--remote-home", "C:/r",
+          "--cwd", "C:/r/work", "--remote-box", "work/.box"]
 
 
 class Started(Exception):
@@ -55,8 +56,9 @@ class CodexUpdateMenuTest(unittest.TestCase):
                 self.assertEqual(configs(started_args(role, name)), [hd.CODEX_MARKERS, NO_UPDATE])
 
     def test_every_remote_role_starts_codex_without_the_update_check(self):
+        probe = mock.Mock(returncode=128, stdout="", stderr="fatal: not a git repository")
         for role, name in ROLES:
-            with self.subTest(role=role):
+            with self.subTest(role=role), mock.patch.object(hd, "ssh_run", return_value=probe):
                 self.assertEqual(configs(started_args(role, name, extra=REMOTE)), [NO_UPDATE])
 
     def test_other_clis_do_not_get_the_codex_setting(self):
