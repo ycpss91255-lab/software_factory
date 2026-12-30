@@ -55,6 +55,7 @@ class SyncWriterTest(unittest.TestCase):
         self.config = config
         runner, _, _ = make(tmp, drive=dispatch_writer, io=io, resolved=CHAIN, base="main", config=config)
         runner.bind(io)
+        self.worktree = runner.wt_path
         path = Path(runner.wt_path) / "tests/test_demo.py"
         path.parent.mkdir(parents=True, exist_ok=True)
         git("init", "-q")
@@ -105,6 +106,22 @@ class SyncWriterTest(unittest.TestCase):
         self.assertEqual(self.dispatch(replace=change, generator=generator + "raise SystemExit(1)"), both)
         self.assertEqual(self.dispatch(replace=change, generator=generator, extra="    assert False\n"), both)
         self.assertEqual(self.dispatch(replace=change, generator=generator), [FIRST, BUILDER])
+
+    def test_regeneration_leaves_worktree_untouched(self):
+        generator = (
+            "from pathlib import Path\n"
+            "p = Path('tests/test_demo.py')\n"
+            "p.write_text(p.read_text().replace('v3', 'v4').replace('v1', 'v3'))\n"
+        )
+        for ending, expected in (("raise SystemExit(1)", [FIRST, SECOND, BUILDER]), ("", [FIRST, BUILDER])):
+            with self.subTest(ending=ending):
+                dispatched = self.dispatch(replace=("v2", "v3"), generator=generator + ending)
+                status = subprocess.run(["git", "-C", self.worktree, "status", "--porcelain"], check=True,
+                                        capture_output=True, text=True).stdout
+                self.assertEqual(status, "")
+                self.assertEqual((Path(self.worktree) / "tests/test_demo.py").read_text(encoding="utf-8"),
+                                 'VERSION = "v3"\ndef test_demo():\n    assert 1 == 1\n')
+                self.assertEqual(dispatched, expected)
 
     def test_sync_only_config_preserves_unittest_discovery(self):
         dispatched = self.dispatch(
