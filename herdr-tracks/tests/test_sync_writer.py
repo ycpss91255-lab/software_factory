@@ -50,7 +50,7 @@ class SyncWriterTest(unittest.TestCase):
             script.write_text(generator, encoding="utf-8")
             config = str(Path(tmp) / "project.toml")
             command = json.dumps(["python3", "-I", str(script)])
-            Path(config).write_text(f"[test]\nsync_command = {command}\n", encoding="utf-8")
+            Path(config).write_text(f"[sync]\ncommand = {command}\n", encoding="utf-8")
         runner, _, _ = make(tmp, drive=dispatch_writer, io=io, resolved=CHAIN, base="main", config=config)
         runner.bind(io)
         path = Path(runner.wt_path) / "tests/test_demo.py"
