@@ -525,7 +525,7 @@ class LeadCommandStartFailureTest(ApprovalCase):
         self.assertNotIn(("review-spec", "claude"), calls[before:])
         self.assertLessEqual({kind for role, kind in calls[before:] if role == "builder"}, {"codex"})
         self.assertEqual(record.read_text(), original)
-        self.assertNotIn("決策請求", "".join(self.screen.comments))
+        self.assertNotIn("\n選項\n", "".join(self.screen.comments))
         self.assertNotIn("needs-coordinator", self.screen.issue_labels)
 
     def test_cli_switches_failed_acceptance_with_init_record(self):
@@ -559,14 +559,14 @@ class LeadCommandStartFailureTest(ApprovalCase):
         self.assertEqual(rc, 0, out.getvalue())
         self.assertEqual(vendors, ["claude", "agy"])
         self.assertEqual(record.read_text(), original)
-        self.assertNotIn("決策請求", "".join(self.screen.comments))
+        self.assertNotIn("\n選項\n", "".join(self.screen.comments))
 
     def test_login_report_includes_attempts_and_reason(self):
         self.screen = LoginScreens([])
         rc, result = self.cli(_paths.tmpdir())
         self.assertEqual(rc, 2, result)
         self.assertEqual(self.screen.labels, ["ready-for-human"])
-        body = next((b for b in self.screen.comments if "決策請求" in b), "")
+        body = next((b for b in self.screen.comments if "\n選項\n" in b), "")
         self.assertIn("登入", body)
         self.assertRegex(body, rf"(?<!\d){self.screen.events.count('login')}\s*次")
 
@@ -593,5 +593,5 @@ class LeadCommandStartFailureTest(ApprovalCase):
         with self.subTest("command"):
             self.assertNotEqual(rc, 0)
             self.assertEqual(self.screen.issue_labels, set())
-            self.assertNotIn("決策請求", "".join(self.screen.comments))
+            self.assertNotIn("\n選項\n", "".join(self.screen.comments))
             self.assertIn(GONE[1]["error"], json.dumps(result, ensure_ascii=False))
