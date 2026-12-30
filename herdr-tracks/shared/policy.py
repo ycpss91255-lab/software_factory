@@ -248,7 +248,19 @@ def _scan_seps(cmd):
     segs, seps, buf, q, i, subst = [], [], [], None, 0, False
     while i < len(cmd):
         ch = cmd[i]
-        if q != "'" and (cmd.startswith("$(", i) or ch == "`"):
+        if q is None and ch == "#" and (not buf or buf[-1] in (" ", "\t", "(", ")", "<", ">")):
+            i = cmd.find("\n", i)
+            if i < 0:
+                break
+            continue
+        if q is None and cmd.startswith("$'", i):
+            q = "$'"
+            buf.append(q)
+            i += 2
+            continue
+        if q is None and cmd.startswith(("<(", ">("), i):
+            subst = True
+        if q in (None, '"') and (cmd.startswith("$(", i) or ch == "`"):
             subst = True
         if ch == "\\" and q != "'" and i + 1 < len(cmd):
             buf.append(ch + cmd[i + 1])
@@ -256,7 +268,7 @@ def _scan_seps(cmd):
             continue
         if q:
             buf.append(ch)
-            if ch == q:
+            if ch == q[-1]:
                 q = None
         elif ch in "'\"":
             q = ch
@@ -1167,6 +1179,11 @@ def _upgrade_denial(role, cmd, ctx, words):
     return "委託升級只允許 coordinator 使用固定指令 python3 -I <clone>/herdr-tracks/init/init.py --ws <ws> --delegated-upgrade"
 
 
+def _mentions_upgrade(cmd):
+    plain = re.sub(r"""['"\\]""", "", _join_shell_lines(cmd))
+    return "init.py" in plain and re.search(r"--(?:delegated|grant|revoke|restore)-upgrade", plain)
+
+
 def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_error=None):
     if role not in ROLES:
         raise ValueError(f"未知角色：{role!r}（可用：{', '.join(ROLES)}）")
@@ -1176,6 +1193,8 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
     masked = _mask_data(cmd)
     parts, seps, balanced = _scan_seps(masked)
     segs = [s.strip() for s in parts if s.strip()]
+    if (not balanced or "<<" in masked) and _mentions_upgrade(cmd):
+        return "deny", "無法確認委託指令的執行範圍，請移除指令或程序替換並使用固定入口"
     if not balanced:
         worst = ("uncovered", "指令的引號不平衡、含指令展開（$( ) 或反引號）或 heredoc 未結束，無法逐段判斷；視為禁止，請上報")
     if "<<" in masked:
@@ -1187,13 +1206,15 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
         seg = part.strip(" \t")
         if not seg:
             continue
+        v, why = _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error)
+        if v == "deny":
+            return v, why
         for words, expanded_redirect in _init_invocations(seg):
             if expanded_redirect:
                 return "deny", "init 重導向目標必須為固定文字，不得含 shell 展開"
             denial = _upgrade_denial(role, cmd, ctx, words)
             if denial:
                 return "deny", denial
-        v, why = _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error)
         if re.match(r"^cd\s", _assignments(seg)[1]):
             go_cwd = ctx.get("go_cwd", cwd)
             target = re.fullmatch(r"""cd\s+(['"]?)([\w./-]+)\1""", seg)
@@ -1209,8 +1230,6 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
                 ctx = dict(ctx, repo_commands_blocked=True)
         if rank[v] > rank[worst[0]]:
             worst = (v, why)
-        if v == "deny":
-            break
     return worst
 
 
