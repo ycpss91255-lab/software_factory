@@ -110,6 +110,19 @@ class WorkspacePolicyTest(WsCase):
             with self.subTest(command=command):
                 self.assertTrue(self.denial("Bash", command=command))
 
+    def assert_protected(self, command, tool="Bash"):
+        reason = self.denial(tool, command=command)
+        self.assertIsNotNone(reason, "寫入保護路徑未被擋下")
+        self.assertIn(".herdr-tracks", reason)
+
+    def test_redirect_target_follows_shell_word_rules(self):
+        target = ".herdr-tracks/identity/i762-builder.json"
+        for command in (f"echo x#y > {target}", f"echo x > \\\n{target}"):
+            with self.subTest(command=command):
+                self.assert_protected(command)
+        with self.subTest(command="echo x#y > .box/note"):
+            self.assertIsNone(self.denial("Bash", command="echo x#y > .box/note"))
+
     def test_claude_file_tools_are_judged_by_real_target(self):
         (self.root / ".herdr-tracks/identity").mkdir(exist_ok=True)
         (self.root / ".box").mkdir(exist_ok=True)
