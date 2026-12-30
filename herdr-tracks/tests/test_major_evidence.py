@@ -36,6 +36,12 @@ class EvidenceTest(unittest.TestCase):
         for target in targets:
             self.assertIn(target, saved)
 
+    def test_courtesy_words_in_commands_preserve_both_records(self):
+        targets = ["ls build", "grep 謝謝 notes.md"]
+        body, _ = self.report("結束碼 127", targets)
+        for target in targets:
+            self.assertIn(target, body)
+
     def test_private_command_is_hidden_and_located(self):
         address, token = "10" + ".0.0.7", "gh" + "p_" + "B" * 36
         targets = ["ls build", f"curl {address} {token}"]
