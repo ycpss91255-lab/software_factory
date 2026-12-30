@@ -170,6 +170,14 @@ class OfflineLead(unittest.TestCase):
                 self.assertIn(ending, self.sent[0])
                 self.assertEqual(check_comment(self.sent[0], "handoff"), [])
 
+    def test_outbox_places_marker_after_first_nonblank_line_for_json(self):
+        self.online = True
+        body = "\n" + self.handoff_body("## 決定\n- 採用 https://example.org/issues/788")
+        self.client.comment(788, body)
+        self.assertEqual(len(self.sent), 1)
+        self.assertRegex(self.sent[0].lstrip("\n"),
+                         r"^結論：[^\n]+\n\n<!-- outbox:[0-9a-f]+ -->\n\n## 決定\n")
+
     def pending(self):
         return [p for p in (self.box / "outbox").rglob("*") if p.is_file()]
 
