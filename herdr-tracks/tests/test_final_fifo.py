@@ -10,7 +10,6 @@ import unittest
 
 import _paths
 import coordinator
-import lead
 import test_final_gate_queue as gate
 
 
@@ -34,8 +33,13 @@ class UnstableMerge(gate.Forge):
     failing = True
 
     def reply(self, cmd, env=None):
+        if not self.failing and cmd[1:3] == ["issue", "view"] and "retry" not in self.events:
+            self.events.append("retry")
+            self.observe("retry")
         if cmd[1:3] == ["pr", "merge"]:
             if self.failing:
+                self.failing = False
+                self.observe("502")
                 return 1, "gh: Bad Gateway (HTTP 502)"
             self.observe("final")
         return super().reply(cmd, env)
@@ -46,18 +50,11 @@ def retry_worker(ws, n, channel):
 
     def observe(event):
         channel.send(event)
-        if event != "spec":
+        if event not in ("spec", "502"):
             channel.recv()
 
-    def run_twice(issue, io, max_failures):
-        io.wait_for_github = lambda detail: True
-        first = lead.run_issue_safe(issue, io, max_failures)
-        observe(first["status"])
-        forge.failing = False
-        return lead.run_issue_safe(issue, io, max_failures)
-
     forge.observe = observe
-    code, result = gate.execute(ws, forge, observe, run_issue=run_twice)
+    code, result = gate.execute(ws, forge, observe, locked=True)
     channel.send((code, result, forge.events))
 
 
@@ -220,8 +217,10 @@ class FinalFIFO(unittest.TestCase):
         _, successor = self.enqueue(57)
         later = self.enqueue(58)
         channel.send("continue")
-        self.assertEqual(self.receive(channel), "waiting")
+        self.assertEqual(self.receive(channel), "502")
         self.assertEqual(self.receive(successor), "final")
+        self.assertTrue(channel.poll(90), "#56 未重試")
+        self.assertEqual(channel.recv(), "retry")
         channel.send("continue")
         self.assertFalse(channel.poll(0.35), "#56 提前取得名額")
         self.check_order(successor, {56: (proc, channel), 58: later})

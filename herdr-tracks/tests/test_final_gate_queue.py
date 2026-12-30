@@ -2,6 +2,7 @@ import json
 import multiprocessing
 import shlex
 import subprocess
+from types import SimpleNamespace
 from pathlib import Path
 import unittest
 
@@ -121,7 +122,7 @@ class GitForge(Forge):
 
 
 def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="agent", patch_id_fn=None,
-            real_patch_id=False, repo_ws=None, run_issue=lead.run_issue):
+            real_patch_id=False, repo_ws=None, run_issue=lead.run_issue, locked=False):
     n = forge.issue
     io, _ = mk(forge)
     io.repo = forge.repo = f"org/repo-{Path(repo_ws or ws).name}"
@@ -182,6 +183,12 @@ def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="
                              "herdr_drive.py", "w1", base=base, herdr_run=FakeHerdr(),
                              add="worktree-add.sh", prune="worktree-prune.sh",
                              patch_id_fn=None if real_patch_id else patch_id_fn or (lambda: forge.head))
+    if locked:
+        args = SimpleNamespace(issue=n, test_host=None, ignore_pr=[], decision=None,
+                               abandon=None, max_failures=1)
+        code = lead_run.run_locked(runner, io, args, str(Path(ws, ".box")), TWO,
+                                   None, None, None, io.repo)
+        return code, forge.events
     runner.bind(io)
     result = run_issue(n, io, max_failures=1)
     return lead_run.exit_code(result["status"]), result
