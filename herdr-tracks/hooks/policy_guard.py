@@ -601,8 +601,6 @@ def main():
             except (ImportError, OSError, ValueError, TypeError, KeyError, RuntimeError):
                 verdict, reason = "deny", "無法載入或判定指令政策"
             if verdict == "approve":
-                print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                                                        "permissionDecision": "allow"}}))
                 return 0
             reason = reason or "政策禁止此指令"
     if reason:
