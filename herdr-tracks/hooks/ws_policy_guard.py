@@ -82,6 +82,10 @@ def output_allowed(prog, args, cwd, writable):
         if args[:1] == ["config"] and any(arg.lower().startswith("alias.") for arg in args[1:]):
             if not any(arg in ("--get", "--get-all", "--get-regexp", "get") for arg in args[1:]):
                 return False
+        if args[:2] == ["bundle", "create"]:
+            output = next((arg for arg in args[2:] if not arg.startswith("-") or arg == "-"), None)
+            if not writable(output, cwd):
+                return False
         if args[:1] in (["clone"], ["mv"], ["worktree"], ["init"]):
             if not all(writable(arg, cwd) for arg in args[1:] if not arg.startswith("-")):
                 return False
