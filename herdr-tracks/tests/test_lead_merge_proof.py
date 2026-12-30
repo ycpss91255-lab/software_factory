@@ -27,6 +27,7 @@ class LeadMergeProofTest(unittest.TestCase):
         return dict(snap, body=self.pr_body)
 
     pr_body = GOOD_BODY
+    records = ()
 
     def runner(self, io=None):
         io = io or FakeIO()
@@ -420,6 +421,7 @@ class LeadMergeProofTest(unittest.TestCase):
                                [_comment(dict(_block("builder", "fix"), head_sha=self.merged))])
         runner = self.runner(io)
         io.github_waits = {}
+        io.issue_comment_records = lambda issue: self.records
         io.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_ref=runner.branch,
                                         head_sha=self.remote)
         runner.snapshot = lambda pr: self.before_push if self.remote == self.merged else self.snapshot(pr)
@@ -737,16 +739,41 @@ class LeadMergeProofTest(unittest.TestCase):
         self.assertIn("src/partial.py", self.h.git("status", "--porcelain", "--untracked-files=all"))
 
     def test_completed_return_resumes_pending_push_then_reviews(self):
-        self.interrupt_push()
-        cap = dict(pr=12, head=self.h.git("rev-parse", "HEAD^^"), decision="return-1",
-                   feedback="類型：return\n修正後再驗收", done=True)
-        lead_run.round_restart.update_state(self.runner().box, 7, cap=cap, writer_cycle=2, writers_done=2)
-        result = self.push_runner().verify(7)
-        self.assertEqual(self.remote, self.pending)
-        self.assertEqual(names(self.drive)[1], "i7-codex-builder")
-        self.assertEqual(names(self.drive).count("i7-codex-builder"), 1)
-        self.assertEqual(result.get("review"), "pass", result)
+        self.remote = self.h.git("rev-parse", "HEAD")
+        self.records = [{"author": "lead-acct", "body": "coordinator 決定（2026-12-30）\n\n決定：修正後再驗收\n"
+                         "類型：return\n\n[decision:coordinator-0123456789]\n"}]
+        confirm, builder = self.dispatch, "i7-codex-builder"
 
+        def interrupt(argv):
+            if val(argv, "--name") != builder:
+                return confirm(argv)
+            if self.merged:
+                raise lead_run.Waiting("推送前中斷")
+            reply = self.drive(argv)
+            self.merged = self.remote = self.h.merge("a = 5\n")
+            self.before_push = self.snapshot(12)
+            return reply
+
+        self.dispatch = interrupt
+        with self.assertRaises(lead_run.Waiting):
+            self.push_runner().verify(7)
+        self.assertIn("修正後再驗收", self.drive.tasks[builder][0])
+        pending = self.h.git("rev-parse", "HEAD")
+        self.assertEqual(self.h.git("rev-parse", "HEAD^"), self.remote)
+        before = len(self.drive.calls)
+
+        def push(argv):
+            reply = confirm(argv)
+            if val(argv, "--name") == builder:
+                self.remote = self.h.git("rev-parse", "HEAD")
+            return reply
+
+        self.dispatch = push
+        result = self.push_runner().verify(7)
+        self.assertEqual(self.remote, pending, result)
+        self.assertEqual(names(self.drive)[before], builder)
+        self.assertEqual(names(self.drive)[before:].count(builder), 1)
+        self.assertEqual(result.get("review"), "pass", result)
 
     def test_resume_hands_restored_red_to_builder(self):
         self.interrupt_push(restore=True)
