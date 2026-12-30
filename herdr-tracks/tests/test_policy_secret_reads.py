@@ -141,6 +141,25 @@ class SecretReads(unittest.TestCase):
                 result = self.check_command(f"{search} directory")
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
+    def test_numeric_short_options(self):
+        report = self.box / "report"
+        secret = self.home / ".ssh/config"
+        for command in ("diff -u3 notes", "grep -rn3 TDD", "head -2q"):
+            for path in ("notes", report):
+                with self.subTest(command=command, path=path):
+                    result = self.check_command(f"{command} {path}")
+                    self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+            with self.subTest(command=command, path=secret):
+                self.assertDenied(f"{command} {secret}")
+        for command in (
+            f"diff -u3X{secret} notes {report}",
+            f"grep -rn3f{secret} notes",
+            "diff -ru3 . ~",
+            "grep -rn3 TDD ~",
+        ):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+
     def test_less_common_reader_flags(self):
         for prefix in (
             "rg --no-pre --no-crlf --no-auto-hybrid-regex --pcre2-unicode --unicode TDD",
