@@ -17,6 +17,12 @@ class SwapAdmissionTest(unittest.TestCase):
                 self.assertFalse(ok)
                 self.assertIn("swap", reason.lower())
 
+    def test_probe_without_swap_is_refused(self):
+        metrics = resources.parse_probe("cpu_cores=8\nmem_total_kb=16777216\nmem_available_kb=8388608\nprobe_ok=1\n")
+        ok, reason = resources.can_admit(dict(metrics, reachable=True, recommended_parallel=2), {}, running=0)
+        self.assertFalse(ok)
+        self.assertIn("swap", reason.lower())
+
     def test_swap_threshold(self):
         cfg = {"resources": {"swap_free_low_mb": 512}}
         self.assertEqual(resources.can_admit(sample(0, 0), cfg), (True, "ok"))
