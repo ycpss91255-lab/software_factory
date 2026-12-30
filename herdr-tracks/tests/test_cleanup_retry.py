@@ -123,6 +123,21 @@ esac""",
         self.env["OLD_STATE"] = "OPEN"
         self.check_retained("OPEN|未關閉|開啟|未關聯|仍開")
 
+    def test_rerun_removes_old_tree_once_it_is_clean(self):
+        self.retry()
+        draft = self.old / "draft"
+        draft.write_text("work")
+        rc, results = self.cleanup()
+        self.assertEqual(rc, 1, results)
+        self.assertFalse(self.new.exists())
+        rc, results = self.cleanup()
+        self.assertEqual(rc, 1, results)
+        self.assertEqual(draft.read_text(), "work")
+        draft.unlink()
+        rc, results = self.cleanup()
+        self.assertEqual(rc, 0, results)
+        self.assertFalse(self.old.exists())
+
     def test_retry_only_succeeds_when_branch_is_also_gone(self):
         self.git("branch", NEW)
         rc, results = self.cleanup()
