@@ -1,3 +1,4 @@
+import os
 import unittest
 
 from test_accept_replay import DISCOVER, ReplayRepo, TEST_CALC, red_message
@@ -40,3 +41,40 @@ class BodyDiffReplayTest(unittest.TestCase):
                     self.assertIn("FAIL: test_add", output)
                     if label == "valid":
                         self.assertIn("diff", output.lower())
+
+
+def diff_of(name, hunk):
+    return f"--- a/{name}.py\n+++ b/{name}.py\n{hunk}"
+
+
+class BodyDiffPairTest(unittest.TestCase):
+    def pair(self, repo, name, patch, *, body, command=DISCOVER, extra_test="", fixed=None):
+        repo.write(f"{name}.py", body, repo.wt)
+        repo.commit("chore: 準備既有程式（#1）", repo.wt)
+        test = TEST_CALC.format(a=1, b=2, want=3).replace("calc", name)
+        repo.write(f"tests/test_{name}.py", test + extra_test, repo.wt)
+        message = red_message(command.replace("test_calc.py", f"test_{name}.py"), "FAIL: test_add")
+        red = repo.commit(message + (f"\n```diff\n{patch}```\n" if patch else ""), repo.wt)
+        rel = f"{name}.py" if fixed else f"{name}.txt"
+        return red, repo.green(red, rel=rel, body=fixed or "done\n")
+
+    def section(self, output, pair):
+        red, green = pair
+        head = f"紅 {red[:12]} 綠 {green[:12]}"
+        self.assertIn(head, output)
+        return output.split(head, 1)[1].split("\n紅 ", 1)[0]
+
+    def test_replay_applies_zero_context_hunks_in_the_middle_of_a_file(self):
+        body = "def add(a, b):\n    total = a\n    total += b\n    return total\n"
+        for label, hunk in (
+            ("change", "@@ -3 +3 @@\n-    total += b\n+    total -= b\n"),
+            ("delete", "@@ -3 +2,0 @@\n-    total += b\n"),
+        ):
+            with self.subTest(case=label):
+                repo = ReplayRepo(self)
+                self.pair(repo, "calc", diff_of("calc", hunk), body=body)
+                before = repo.state()
+                status, output = repo.replay()
+                self.assertEqual(status, 0, output)
+                self.assertEqual(repo.state(), before)
+                self.assertEqual(os.listdir(repo.box), [])
