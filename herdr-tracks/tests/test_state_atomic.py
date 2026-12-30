@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import os
@@ -9,6 +10,8 @@ from unittest import mock
 
 import _paths
 import herdr_drive as drive
+
+TASK_HASH = hashlib.sha256(b"dispatch{}").hexdigest()[:16]
 
 
 class StateAtomicTest(unittest.TestCase):
@@ -55,6 +58,12 @@ class StateAtomicTest(unittest.TestCase):
             with self.assertRaises(KeyboardInterrupt):
                 self.dispatch(box)
         self.assertEqual(json.loads(state.read_bytes()), previous)
+
+    def test_empty_state_with_existing_result_is_not_treated_as_done(self):
+        box = Path(_paths.tmpdir())
+        (box / "i840-claude-tester.state.json").write_bytes(b"")
+        (box / f"i840-claude-tester.{TASK_HASH}.result.json").write_text("{}")
+        self.dispatch(box)
 
 
 class OutboxAtomicTest(unittest.TestCase):
