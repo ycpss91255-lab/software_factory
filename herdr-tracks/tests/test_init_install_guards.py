@@ -21,6 +21,17 @@ class InstallGuards(WsCase):
                 self.apply(item)
                 self.assertEqual(path.read_bytes(), b"{}")
 
+    def test_new_global_hook_or_skill_is_refused(self):
+        for rel in ("hooks/new.py", "skills/new/SKILL.md"):
+            with self.subTest(rel=rel):
+                path = Path(self.home, ".claude", rel)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                item = FakeItem("outside").item()
+                item.apply = lambda ctx: path.write_bytes(b"new")
+                plan = self.apply(item)
+                self.assertFalse(path.exists())
+                self.assertTrue(plan["failed"])
+
     def test_direct_workspace_write_fails(self):
         item = FakeItem("direct").item()
 
