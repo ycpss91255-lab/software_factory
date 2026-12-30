@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 
-from test_gates import R, pr
+from test_gates import F, R, REFACTOR_MSG, commit, pr
 
 OLD = "2020-01-01T00:00:00Z"
 SINCE = "2020-01-02T00:00:00Z"
@@ -36,6 +36,18 @@ def decision(key, summary):
 
 
 class PolicyRecordTest(unittest.TestCase):
+    def test_policy_renamed_in_two_commits_requires_record(self):
+        snapshot = dict(pr(), createdAt=NEW)
+        first = dict(path="herdr-tracks/rules.toml", previous_filename="herdr-tracks/policy.default.toml",
+                     additions=0, deletions=0)
+        second = dict(path="herdr-tracks/config.toml", previous_filename=first["path"], additions=0, deletions=0)
+        snapshot["files"].append(dict(path=second["path"], additions=0, deletions=0))
+        snapshot["commits"][-1]["files"].append(first)
+        snapshot["commits"].append(commit("refactor(x): （REFACTOR）整理（#7）", [second], F, REFACTOR_MSG))
+        snapshot["body"] = snapshot["body"].replace("\n\n## Test seams", f"\n| 整理 | {F} | |\n\n## Test seams")
+        check(dict(snapshot, comments=[decision("d1", "同意修改政策檔 policy.default.toml")]), 0)
+        check(snapshot, 1)
+
     def test_open_policy_pr_predates_decision_gate_only(self):
         snapshot = dict(pr(), state="OPEN")
         change = dict(path="herdr-tracks/policy.default.toml", additions=1, deletions=1)
