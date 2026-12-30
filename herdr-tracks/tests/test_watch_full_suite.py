@@ -1,0 +1,109 @@
+import io
+import os
+import subprocess
+import time
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+import _paths
+import coordinator
+from test_coordinator_stuck import FakeHerdr, WORK, running
+
+
+GH = """#!/usr/bin/env python3
+import json
+import sys
+
+args = sys.argv[1:]
+pr = dict(number=13, headRefOid="a"*40, headRefName="fix/7-x", state="OPEN",
+          head=dict(sha="a"*40, ref="fix/7-x"))
+if args[0] == "auth" or args[:2] == ["api", "user"]:
+    print("lead")
+elif "-i" in args:
+    print("HTTP/2 200 OK\\n")
+    print(json.dumps([dict(number=7, updated_at="2026-12-23T12:00:00Z",
+                           state="open", labels=[], comments=0)]))
+elif "list" in args or any("/pulls?" in a for a in args):
+    print(json.dumps([pr]))
+elif "view" in args or any("/pulls/" in a for a in args):
+    if "14" in args or any(a.endswith("/pulls/14") for a in args):
+        pr.update(number=14, headRefName="fix/8-y")
+        pr["head"]["ref"] = "fix/8-y"
+    print(json.dumps(pr))
+else:
+    print("[]")
+"""
+
+
+class WatchSuiteTest(unittest.TestCase):
+    def setUp(self):
+        ws = Path(_paths.tmpdir())
+        box = ws / ".box"
+        box.mkdir(exist_ok=True)
+        (box / "lead-7.state.json").write_text('{"branch":"fix/7-x"}')
+        config = ws / "config.toml"
+        config.write_text('[forge]\nrepo="o/r"\n[forge.accounts]\nlead="lead"\n')
+        gh = ws / "gh"
+        gh.write_text(GH)
+        gh.chmod(0o755)
+        self.enterContext(patch.dict(os.environ, PATH=str(ws) + os.pathsep + os.environ["PATH"]))
+        state = ws / "state.json"
+        running().save(state)
+        self.argv = ["watch", "--all", "--stuck", "--once", "--stuck-after", "review=420",
+                     "--stuck-after", "lead=420", "--ws", str(ws), "--state", str(state),
+                     "--config", str(config)]
+        self.herdr = FakeHerdr({"i7-claude-lead": WORK, "i7-claude-review-final-r1": WORK})
+        suite = ws / ".herdr-tracks/app/use/full_suite.py"
+        suite.parent.mkdir(parents=True)
+        suite.write_text("import time\ntime.sleep(60)\n")
+        wt = ws / "worktree/7/x"
+        wt.mkdir(parents=True)
+        self.cmd = ["python3", "-I", str(suite), "--pr", "13", "--head", "a" * 40,
+                    "--worktree", str(wt), "--config", str(config)]
+
+    def start_suite(self, pr="13", head="a" * 40):
+        cmd = self.cmd.copy()
+        cmd[4], cmd[6] = pr, head
+        proc = self.enterContext(subprocess.Popen(cmd))
+        self.addCleanup(proc.terminate)
+        self.start = time.time()
+        return proc
+
+    def watch(self, elapsed):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = coordinator.main(self.argv, run=self.herdr, now=self.start + elapsed)
+        self.assertEqual(rc, 0)
+        return out.getvalue()
+
+    def test_current_suite_waits_only_until_timeout(self):
+        proc = self.start_suite()
+        self.watch(0)
+        waiting = self.watch(562)
+        expired = self.watch(1805)
+        self.assertIsNone(proc.poll())
+        self.assertIn("#7 疑似卡住", expired)
+        self.assertNotIn("疑似卡住", waiting)
+        self.assertRegex(waiting, r"等待完整測試.*(?:56[1-3]|9\s*(?:分|m|:)\s*2[1-3])")
+
+    def test_other_pr_cannot_hide_stall(self):
+        proc = self.start_suite(pr="14")
+        self.watch(0)
+        self.assertIn("#7 疑似卡住", self.watch(562))
+        self.assertIsNone(proc.poll())
+
+    def test_old_head_cannot_hide_stall(self):
+        proc = self.start_suite(head="b" * 40)
+        self.watch(0)
+        self.assertIn("#7 疑似卡住", self.watch(562))
+        self.assertIsNone(proc.poll())
+
+    def test_finished_suite_cannot_hide_stall(self):
+        proc = self.start_suite()
+        self.watch(0)
+        proc.terminate()
+        proc.wait(timeout=5)
+        self.watch(10)
+        self.assertIn("#7 疑似卡住", self.watch(572))
