@@ -27,6 +27,23 @@ class HandoffRecordsTest(unittest.TestCase):
                 check(dict(snapshot, comments=[fixed, current]), 1)
                 check(dict(snapshot, comments=[report(role, phase, G, blockers), fixed]), 0)
 
+    def test_new_head_does_not_waive_other_records(self):
+        url = "https://example.org/issues/7"
+        snapshot = dict(pr(), createdAt=NEW, number=8, head_sha=F)
+        snapshot["commits"].append(commit("refactor(x): （REFACTOR）整理（#7）", None, F, REFACTOR_MSG))
+        snapshot["body"] = snapshot["body"].replace("\n\n## Test seams", f"\n| 整理 | {F} | |\n\n## Test seams")
+        for name, role, phase, head, field, text in (
+            ("approval before new push", "builder", "fix", G, "decisions", "批准安裝相依"),
+            ("current head abbreviated", "reviewer", "review", F[:7], "blockers", "blocker 輸入錯誤"),
+        ):
+            with self.subTest(name=name):
+                block = dict(phase=phase, role=role, issue=7, pr=8, head_sha=head, status="ok", next="",
+                             task_hash="", blockers=[], decisions=[])
+                block[field] = [f"{text} {url}"]
+                handoff = dict(author="lead", body=f"結論：交接見 {url}\n\n```json\n{json.dumps(block)}\n```")
+                check(dict(snapshot, comments=[handoff, decision("a1", text)]), 0)
+                check(dict(snapshot, comments=[handoff]), 1)
+
     def test_return_decision_with_target_counts_as_record(self):
         url = "https://example.org/issues/7"
         block = dict(phase="fix", role="builder", issue=7, pr=8, head_sha=G, status="ok", next="",
