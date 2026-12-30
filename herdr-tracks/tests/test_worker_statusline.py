@@ -15,7 +15,8 @@ import herdr_drive
 class WorkerStatusLineTest(unittest.TestCase):
     def setUp(self):
         home = Path(_paths.tmpdir())
-        self.enterContext(patch.dict(os.environ, HOME=str(home), USERPROFILE=str(home)))
+        self.enterContext(patch.dict(os.environ, HOME=str(home), USERPROFILE=str(home),
+                                     CLAUDE_CONFIG_DIR=str(home / ".claude")))
         self.personal = home / ".claude" / "settings.json"
         self.personal.parent.mkdir()
         self.ws = Path(_paths.tmpdir())
