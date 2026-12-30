@@ -11,6 +11,7 @@ from unittest import mock
 
 import _paths
 import herdr_drive as hd
+from test_no_prompt_suggestion import box_screen
 
 FALLBACK = {"agent": "agy", "state": "idle", "matched_rule": None,
             "fallback_reason": "default_known_agent_idle_fallback"}
@@ -69,7 +70,7 @@ class IdleFallbackTest(unittest.TestCase):
             if args[1:3] == ["agent", "prompt"]:
                 prompts.append(args[4])
             elif args[1:3] == ["agent", "read"]:
-                out = ""
+                out = box_screen()
             elif args[1:3] == ["agent", "explain"]:
                 out = json.dumps(explain) if "json" in args or "--json" in args else "state: idle"
             elif args[1:5] == ["pane", "process-info", "--pane", "p"]:
