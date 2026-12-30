@@ -2311,6 +2311,7 @@ class Runner:
                 return result
             except lead_io.StaleBaseError as stale:
                 self._poll_while_locked(self.io.update_branch, stale, self.ctx["head"])
+                self._poll_while_locked(self.io.wait_for_updated_head, stale.pr, self.ctx["head"])
             except FetchFailed as exc:
                 detail, reason = exc.args
                 return self._stop(detail, reason)

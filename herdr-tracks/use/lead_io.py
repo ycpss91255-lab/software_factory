@@ -1028,6 +1028,8 @@ class LeadIO:
             if "HTTP 409" in str(exc) or "conflict" in str(exc).lower():
                 raise MergeConflictError(n, stale.base, str(exc)) from exc
             raise
+
+    def wait_for_updated_head(self, n, head):
         for _ in range(10):
             synced = self.pr_binding(n)["head_sha"]
             if synced != head:
