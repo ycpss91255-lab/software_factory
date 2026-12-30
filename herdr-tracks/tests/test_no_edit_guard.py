@@ -21,6 +21,16 @@ def run_hook(command, tool="Bash", raw=None, agent=False):
 
 
 class NoEditGuardTest(unittest.TestCase):
+    def test_api_escalation_removal_directs_to_decide(self):
+        path = "repos/o/r/issues/5/labels"
+        for cmd in (f"gh api -X DELETE {path}/needs-coordinator",
+                    f"gh api {path}/needs-decision --method=DELETE",
+                    f"gh api -XDELETE {path}"):
+            with self.subTest(cmd=cmd):
+                rc, err = run_hook(cmd)
+                self.assertEqual(rc, 2)
+                self.assertIn("coordinator.py decide", err)
+
     def test_edit_cannot_remove_escalation_labels(self):
         for cmd in ("gh issue edit 5 --remove-label needs-decision",
                     "gh pr edit 5 --remove-label=needs-info",
