@@ -241,6 +241,11 @@ class RepoMapTest(unittest.TestCase):
             "rules.md", "pipefail|(?:退出|結束)碼.*測試|測試.*(?:退出|結束)碼",
         )
 
+    def test_classified_forwarding(self):
+        self.assert_classified(
+            "coordinator.md", "轉傳|轉發",
+        )
+
     def test_requires_receiver_docs(self):
         docs = doc_paths(ROOT)
         for name in ("coordinator.md", "lead.md"):
