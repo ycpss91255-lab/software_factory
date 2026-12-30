@@ -383,7 +383,7 @@ class OverlapAndCapacityTest(Env):
 
 def host(name, rp, local=False, reachable=True, **kw):
     return {"name": name, "local": local, "reachable": reachable, "reason": None if reachable else "timeout",
-            "recommended_parallel": rp, **kw}
+            "swap_total_mb": 0, "swap_free_mb": 0, "recommended_parallel": rp, **kw}
 
 
 class CapacityAdapterTest(unittest.TestCase):

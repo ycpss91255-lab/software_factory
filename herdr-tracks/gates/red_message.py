@@ -12,7 +12,13 @@ from go_runner import go_build_failures, go_failure_names, go_red_markers, valid
 COMMAND = "指令"
 SUMMARY = "失敗輸出摘要"
 HEADER = re.compile(rf"^(?:{COMMAND}|{SUMMARY}|為何因預期原因失敗|對應 seam)[:：]")
-SUMMARY_NAME = re.compile(r"\b(test_\w+)\b(?!\.)", re.ASCII)
+LEGACY_NAME = re.compile(r"\btest_\w+\b(?!\.)", re.ASCII)
+PYTHON_FAILURE = re.compile(
+    r"(?:(?:FAIL|ERROR):[ \t]+(?:[a-zA-Z_]\w*\.)*|"
+    r"(?:FAILED|ERROR)[ \t]+(?P<path>(?:[^:]|:(?!:))+)::(?:[^\s:\[]+::)*)"
+    r"(?P<name>test_\w+)\b(?!\.)",
+    re.ASCII,
+)
 BATS_FAILURE = re.compile(r"^[ \t]*not ok[ \t]+\d+[ \t]+(\S.*)$", re.M)
 BATS_PATH = re.compile(r"test/bats/(?:[\w-][\w.-]*/)*[\w-][\w.-]*\.bats")
 REPLAY_ENV = {"PYTHONDONTWRITEBYTECODE"}
@@ -107,6 +113,18 @@ def bats_failure_names(text):
     return list(dict.fromkeys(names))
 
 
+def has_legacy_python_name(message):
+    summary = BATS_FAILURE.sub("", section(message, SUMMARY))
+    return LEGACY_NAME.search(summary) is not None
+
+
+def python_failure_names(text, *, allow_indent=False, valid_path=None):
+    names = (match["name"] for line in text.splitlines()
+             if (match := PYTHON_FAILURE.match(line.lstrip() if allow_indent else line))
+             if not match["path"] or valid_path is None or valid_path(match["path"]))
+    return list(dict.fromkeys(names))
+
+
 def summary_failure_details(message):
     summary = section(message, SUMMARY)
     if section(message, COMMAND):
@@ -131,7 +149,7 @@ def summary_failure_details(message):
         return kind, bats_failure_names(summary)
     if kind == "go":
         return kind, go_red_markers(summary)
-    return kind, list(dict.fromkeys(SUMMARY_NAME.findall(BATS_FAILURE.sub("", summary))))
+    return kind, python_failure_names(summary, allow_indent=True)
 
 
 def summary_failures(message):

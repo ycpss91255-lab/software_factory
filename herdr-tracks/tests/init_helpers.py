@@ -93,7 +93,7 @@ def trust_home(home, ws):
     trust_codex_hooks(home, ws)
 
 
-def complete_marker(ws, skill_version=None, drop=(), states=None, versions=None, home=None):
+def complete_marker(ws, skill_version=None, drop=(), states=None, versions=None, home=None, lint_since=1000000):
     import json
     os.makedirs(os.path.join(ws, ".herdr-tracks"), exist_ok=True)
     if "ws-harness" not in drop and (states or {}).get("ws-harness", "done") == "done":
@@ -115,6 +115,11 @@ def complete_marker(ws, skill_version=None, drop=(), states=None, versions=None,
             "updated_at": "2026-01-01T00:00:00+00:00"}
     with open(init.marker_path(ws), "w", encoding="utf-8") as f:
         json.dump(body, f, ensure_ascii=False, indent=2)
+    setting = os.path.join(ws, ".herdr-tracks", "settings", "issue_lint_since.json")
+    if lint_since is not None and not os.path.exists(setting):
+        os.makedirs(os.path.dirname(setting), exist_ok=True)
+        with open(setting, "w", encoding="utf-8") as f:
+            json.dump({"key": "issue_lint_since", "value": str(lint_since)}, f)
     return init.marker_path(ws)
 
 
@@ -122,6 +127,15 @@ CHAIN_ACCOUNTS = {"lead": "lead-acct", "builder": "bld", "test_writer": "tw", "a
 CHAIN_CFG = {"forge": {"accounts": dict(CHAIN_ACCOUNTS)}}
 CHAIN_TOML = "[forge.accounts]\n" + "".join(f'{k} = "{v}"\n' for k, v in CHAIN_ACCOUNTS.items())
 FAKE_GH = '#!/bin/sh\nif [ "$1 $2" = "auth token" ]; then echo fake-token; exit 0; fi\nexit 1\n'
+EMPTY_GH = """#!/bin/sh
+case "$1 $2" in
+"auth token") echo "$4" ;;
+"api user") echo "$GH_TOKEN" ;;
+"issue view") echo '{"body":"","labels":[],"comments":[]}' ;;
+"pr list") echo '[]' ;;
+*) exit 1 ;;
+esac
+"""
 
 
 def fake_gh_env(root, script=FAKE_GH):
@@ -138,6 +152,8 @@ INDEPENDENT_ISSUE_GH = '''#!/bin/sh
 case "$1 $2" in
 "auth token") printf 'fake-%s\\n' "$4"; exit 0 ;;
 "api user") printf '%s\\n' "${GH_TOKEN#fake-}"; exit 0 ;;
+"issue view") echo '{"body":"","labels":[],"comments":[]}'; exit 0 ;;
+"pr list") echo '[]'; exit 0 ;;
 "api graphql")
   for arg in "$@"; do
     case "$arg" in number=*) number=${arg#number=} ;; esac
