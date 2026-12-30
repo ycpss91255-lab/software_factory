@@ -83,7 +83,7 @@ def conversation(kind, frame, activity=""):
 
 
 class LoginScreenTest(unittest.TestCase):
-    def drive(self, kind, *frames, finish=False):
+    def drive(self, kind, *frames, finish=False, resume=False):
         box = Path(_paths.tmpdir())
         task = box / "task.md"
         schema = box / "schema.json"
@@ -96,11 +96,18 @@ class LoginScreenTest(unittest.TestCase):
         self.pauses = []
         submitted = False
         blocked = False
+        worker = None
+        flags = []
 
         def herdr(args, **kwargs):
-            nonlocal submitted, blocked
+            nonlocal submitted, blocked, flags
             self.assertEqual(args[0], "herdr")
             op = args[1:3]
+            if op == ["agent", "start"]:
+                flags = args[args.index("--") + 1:]
+            if op == ["pane", "process-info"] and worker:
+                info = {"foreground_processes": [{"pid": worker.pid, "name": kind}]}
+                return subprocess.CompletedProcess(args, 0, json.dumps({"result": {"process_info": info}}), "")
             if op == ["agent", "get"] and not submitted:
                 return subprocess.CompletedProcess(args, 1, "", "missing")
             output = ""
@@ -112,7 +119,7 @@ class LoginScreenTest(unittest.TestCase):
                 if done:
                     state = json.loads((box / "n.state.json").read_text())
                     (box / f"n.{state['hash']}.result.json").write_text('{"value":42}')
-                output = json.dumps({"result": {"agent": {"agent_status": "done" if done else "blocked"}}})
+                output = json.dumps({"result": {"agent": {"agent_status": "done" if done else "blocked", "pane_id": "p"}}})
             if blocked:
                 self.assertNotIn(args[2], ("send", "send-keys", "prompt", "run"))
                 if args[2] == "read":
@@ -121,12 +128,22 @@ class LoginScreenTest(unittest.TestCase):
                     self.assertLess(len(reads), 12)
             return subprocess.CompletedProcess(args, 0, output, "")
 
-        out = io.StringIO()
-        with mock.patch.object(sys, "argv", argv), mock.patch.object(drive.bounded_run, "run", side_effect=herdr), \
-                mock.patch.object(drive.time, "sleep", side_effect=lambda s: self.pauses.append((len(reads), s))), \
-                redirect_stdout(out), self.assertRaises(SystemExit) as exit_info:
-            drive.main()
-        return exit_info.exception.code, json.loads(out.getvalue()), reads
+        def call(argv):
+            out = io.StringIO()
+            with mock.patch.object(sys, "argv", argv), \
+                    mock.patch.object(drive.bounded_run, "run", side_effect=herdr), \
+                    mock.patch.object(drive.time, "sleep", side_effect=lambda s: self.pauses.append((len(reads), s))), \
+                    redirect_stdout(out), self.assertRaises(SystemExit) as exit_info:
+                drive.main()
+            return exit_info.exception.code, json.loads(out.getvalue()), reads
+
+        if not resume:
+            return call(argv)
+        code, data, _ = call([*argv[:-1], "0"])
+        self.assertEqual((code, data["status"]), (5, "running"), data)
+        with subprocess.Popen([kind, "-c", "import sys; sys.stdin.read()", *flags], executable=sys.executable,
+                              stdin=subprocess.PIPE, env={"GH_TOKEN": "dummy", "HERDR_TRACKS_AGENT": "1"}) as worker:
+            return call(argv)
 
     def test_working_until_result(self):
         for field in ("login", "name"):
@@ -135,6 +152,11 @@ class LoginScreenTest(unittest.TestCase):
                 code, data, _ = self.drive("codex", frame, frame, finish=True)
                 self.assertEqual((code, data["status"]), (0, "ok"), data)
                 self.assertEqual(data["result"], {"value": 42})
+
+    def test_resumed_drive_waits_while_working(self):
+        frame = '115 - if c.get("login") == user\n• Working (1m 34s • esc to interrupt)'
+        code, data, _ = self.drive("codex", frame, frame, finish=True, resume=True)
+        self.assertEqual((code, data["status"]), (0, "ok"), data)
 
     def test_working_below_a_quoted_prompt_until_result(self):
         activity = {"claude": "✻ Thinking… (32s · esc to interrupt)\n\n",
