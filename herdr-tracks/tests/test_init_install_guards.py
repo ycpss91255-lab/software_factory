@@ -123,6 +123,11 @@ class InstallGuards(WsCase):
         name = "pull_request_template.md"
         self.check_warning(".github/" + name, (source / name).read_text(encoding="utf-8"))
 
+    def test_target_issue_form_warning(self):
+        source = Path(__file__).resolve().parents[2] / "skills/tdd-workflow-init/templates/github"
+        name = "ISSUE_TEMPLATE/01-feature.yml"
+        self.check_warning(".github/" + name, (source / name).read_text(encoding="utf-8"))
+
     def model_effort_prompts(self):
         output, prompts = io.StringIO(), []
 
