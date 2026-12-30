@@ -139,6 +139,12 @@ class WorkspacePolicyTest(WsCase):
         self.assert_protected("cp -r stage/.herdr-tracks .")
         self.assertIsNone(self.denial("Bash", command="cp -r stage/notes .box"))
 
+    def test_link_created_in_same_command_is_followed(self):
+        (self.root / ".herdr-tracks/identity").mkdir(exist_ok=True)
+        (self.root / ".box").mkdir(exist_ok=True)
+        self.assert_protected("ln -s ../.herdr-tracks/identity .box/l && cp a.json .box/l/i762-builder.json")
+        self.assertIsNone(self.denial("Bash", command="ln -s ../a.json .box/a.json"))
+
     def test_claude_file_tools_are_judged_by_real_target(self):
         (self.root / ".herdr-tracks/identity").mkdir(exist_ok=True)
         (self.root / ".box").mkdir(exist_ok=True)
