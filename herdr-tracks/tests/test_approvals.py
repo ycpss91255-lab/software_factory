@@ -281,6 +281,15 @@ class HandleTest(unittest.TestCase):
         self.assertEqual(res["action"], "escalate")
         self.assertEqual(self.entries()[-1]["action"], "escalate")
 
+    def test_hook_truncated_at_settings_line_escalates(self):
+        folder = ".box/tmp/demo"
+        screen = claude_hook_screen(f"rm -rf {folder}", folder, f"{folder}/plugins")
+        truncated = screen.split(" Do you want to proceed?")[0].rstrip()
+        res, h = self.run_handle(truncated, kind="claude", role="test_writer")
+        self.assertEqual(h.keys(), [])
+        self.assertEqual(res["action"], "escalate")
+        self.assertEqual([e["action"] for e in self.entries()], ["escalate"])
+
     def test_claude_framed_screen_without_question_escalates(self):
         rule, dash = "─" * 80, "╌" * 80
         screen = f"{rule}\n Bash command\n Run tests\n{dash}\n python3 -m unittest discover -s tests\n{dash}\n"
