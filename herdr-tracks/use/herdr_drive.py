@@ -400,23 +400,23 @@ def matches_draft(scr, message):
 
 
 def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_stall=None,
-                 require_input_box=False, partial_draft=None, resending=False):
+                 include_screen=False, partial_draft=None, resending=False):
     def send_key(value):
         call(["agent", "send-keys", target, value])
 
     key = CLEAR_INPUT_KEY.get(kind)
-    if key or kind == "agy" or (require_input_box and kind == "codex"):
+    if key or kind in ("agy", "codex"):
         sleep = sleep or time.sleep
         n = 0
         previous = None
         while True:
             scr = read() or ""
             if kind == "agy" and parse_prompt(scr, kind):
-                return {"waiting": "approval_prompt", "screen": scr} if require_input_box else {"waiting": "approval_prompt"}
+                return {"waiting": "approval_prompt", "screen": scr} if include_screen else {"waiting": "approval_prompt"}
             reason = classify_block(scr, kind=kind)["reason"]
             if reason != "unknown":
                 waiting = "approval_prompt" if reason == "outside_cwd" else reason
-                return {"waiting": waiting, "screen": scr} if require_input_box else {"waiting": waiting}
+                return {"waiting": waiting, "screen": scr} if include_screen else {"waiting": waiting}
             if kind == "codex":
                 lines = scr.rstrip().splitlines()
                 if lines and (lines[-1].strip() == "›" or codex_composer_start(lines) is not None):
@@ -426,14 +426,14 @@ def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_
             if kind == "agy":
                 if resending:
                     key = "ctrl+u"
-                elif not require_input_box or agy_composer(scr):
+                elif agy_composer(scr):
                     break
             box = input_box(scr) if key else None
             if resending and (box is None or (not n and not box) or (box and not partial_draft(scr))):
                 return {"waiting": "input_not_cleared"}
-            if require_input_box and (kind == "agy" or scr or previous is not None) and box is None:
+            if box is None:
                 if previous == scr:
-                    return {"waiting": reason, "screen": scr}
+                    return {"waiting": reason, "screen": scr} if include_screen else {"waiting": reason}
                 previous = scr
                 sleep(RETRY_INTERVAL_S)
                 continue
@@ -449,7 +449,8 @@ def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_
     if on_stall and "agent_prompt_stalled" in json.dumps(result):
         if on_stall(lambda: send_key("enter"), resending):
             return prompt_agent(call, read, target, text, *opts, kind=kind, sleep=sleep,
-                                on_stall=on_stall, partial_draft=partial_draft, resending=True)
+                                on_stall=on_stall, include_screen=include_screen,
+                                partial_draft=partial_draft, resending=True)
     return {"result": result}
 
 
@@ -1259,7 +1260,7 @@ def run():
         sent = prompt_agent(lambda argv: herdr(*argv, check=False),
                             lambda: read_text(herdr("agent", "read", a.name, "--source", "visible", check=False)),
                             a.name, msg, "--wait", *PROMPT_UNTIL, "--timeout", "600000", kind=a.kind,
-                            on_stall=on_stall, require_input_box=True, partial_draft=partial_draft)
+                            on_stall=on_stall, include_screen=True, partial_draft=partial_draft)
         if "waiting" in sent:
             unsent()
             scr = redact(sent["screen"] if "screen" in sent else screen(a.name))
