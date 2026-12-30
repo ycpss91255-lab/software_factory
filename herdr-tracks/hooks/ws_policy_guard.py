@@ -40,8 +40,10 @@ def installed(args, cwd):
 def transfer_allowed(prog, args, sources, destinations, cwd, writable):
     direct = any(a == "--no-target-directory" or (
         a.startswith("-") and not a.startswith("--") and "T" in a) for a in args)
-    symbolic = prog == "ln" and any(a == "--symbolic" or (
+    symbolic = any(a in ("--symbolic", "--symbolic-link") or (
         a.startswith("-") and not a.startswith("--") and "s" in a) for a in args)
+    linked = prog == "ln" or symbolic or any(a == "--link" or (
+        a.startswith("-") and not a.startswith("--") and "l" in a) for a in args)
     for dest in destinations:
         paths = uncovered._resolve(dest, str(cwd))
         if not paths or len(paths) != 1:
@@ -52,9 +54,9 @@ def transfer_allowed(prog, args, sources, destinations, cwd, writable):
             if out.is_dir():
                 contents = direct or source.rstrip("/").split("/")[-1] in ("", ".", "..")
                 name = "." if contents else Path(source).name
-                if not writable(name, out, tree=prog == "cp" and contents):
+                if not writable(name, out, tree=prog == "cp"):
                     return False
-            if prog == "ln" and not writable(source, link_base if symbolic else cwd):
+            if linked and not writable(source, link_base if symbolic else cwd, tree=True):
                 return False
     return True
 
