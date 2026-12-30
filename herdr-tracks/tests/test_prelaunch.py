@@ -108,3 +108,12 @@ class Prelaunch(unittest.TestCase):
         self.assertIn("2824", out)
         self.assertRegex(out, "--ignore-pr|--slug")
 
+    def test_legacy_resume_still_requires_preflight(self):
+        self.team.in_src("worktree", "add", "-q", "-b", self.team.branch,
+                         str(self.team.ws / "worktree/7/demo"))
+        self.team.handoff("tester", "test", None)
+        self.rows.append((False, "herdr", "offline", "restart herdr"))
+        rc, out = self.call("lead", *self.team.args)
+        self.assertNotEqual(rc, 0, out)
+        self.assertFalse(self.team.effects)
+        self.assertRegex(out, "herdr|preflight|預檢")
