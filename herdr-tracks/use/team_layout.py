@@ -409,7 +409,7 @@ def _retire_finished(h, t, box, n, tab_id, names=(), only=None, *, target=None, 
     available = []
     for k in keys:
         pane = t["slots"][k]
-        if pane in busy and not (busy[pane] == BLOCKED and k.startswith("tester#")):
+        if pane in busy and not (busy[pane] == BLOCKED and k.partition("#")[0] == "tester"):
             record(box, n, f"{k}（pane {pane}）已完成但 agent 狀態為 {busy[pane]}（等待處理），不收")
             continue
         available.append(k)
