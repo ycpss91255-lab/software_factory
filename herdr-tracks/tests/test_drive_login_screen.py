@@ -226,6 +226,20 @@ class LoginScreenTest(unittest.TestCase):
         self.assertEqual(data["screen"], "Loading C")
         self.assertGreaterEqual(len(seen), 4)
 
+    def test_changing_screen_before_dispatch_is_reread_after_a_pause(self):
+        screens = iter(["Loading A", "Loading B", "Loading C"])
+        paused = []
+
+        def read():
+            paused.append(sum(s for _, s in self.pauses))
+            self.assertLess(len(paused), 12)
+            return next(screens, "Loading C")
+
+        code, data, _ = self.drive("claude", initial_screen=read)
+        self.assertEqual((code, data["status"], self.inputs), (3, "blocked", []))
+        self.assertGreater(paused[1], paused[0])
+        self.assertGreater(paused[2], paused[1])
+
     def test_codex_working_above_unruled_composer_until_result(self):
         tip = "\n  └ Tip: Press ^o to copy the latest agent response as Markdown."
         for elapsed, used, left, extra, path in (
