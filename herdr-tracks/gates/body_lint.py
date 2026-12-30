@@ -274,6 +274,7 @@ def _has_file_evidence(prose):
 
 def check_comment(text, kind):
     errors = _privacy(text)
+    text = re.sub(r"^<!-- outbox:(?:[0-9a-f]{32}){1,2} -->\r?$", "", text, flags=re.M)
     first = next((line for line in text.splitlines() if line.strip()), "")
     if not first.startswith("結論："):
         errors.append(f"{kind} 第一個非空白行須以「結論：」開頭")

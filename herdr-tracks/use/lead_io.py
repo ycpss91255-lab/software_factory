@@ -558,6 +558,8 @@ class LeadIO:
     def _record(self, action, n, body, head=None, issue=None, author=None, key=None):
         item = dict(action=action, target=n, issue=issue or n, body=body, head=head,
                     author=author, key=key or uuid.uuid4().hex)
+        if issue is not None:
+            item["worker"] = True
         if not self.box:
             return self._deliver(item, False)
         return self.flush(item)
@@ -653,12 +655,16 @@ class LeadIO:
             if any(marker in c for c in existing):
                 return ""
         if self.box:
-            if body.startswith("結論："):
+            if body.lstrip("\r\n").startswith("結論："):
                 prose, fence, block = body.rpartition("```json")
                 body = (prose + marker + "\n\n" + fence + block if fence
                         else body.rstrip() + "\n\n" + marker + "\n")
             else:
                 body = marker + "\n" + body
+        if row.get("worker") or row.get("author") or kind == "review":
+            errors = body_lint.check_comment(body, "review" if kind == "review" else "handoff")
+            if errors:
+                raise ValueError("；".join(errors))
         if kind == "review":
             if self._pr_view(n).get("headRefOid") != row["head"]:
                 raise StaleVerificationError(f"PR #{n} 審查對象已變更")
