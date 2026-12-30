@@ -158,6 +158,21 @@ class HandleTest(unittest.TestCase):
         with open(self.audit, encoding="utf-8") as f:
             return [json.loads(x) for x in f if x.strip()]
 
+    def test_live_prompt_after_quoted_claude_question(self):
+        quote = "引用片段：\n Bash command\n Run tests\n │ ls\n Do you want to proceed?\n"
+        command = "python3 -m unittest discover -s tests"
+        path = "/w/demo_ws/src/README.md"
+        for kind, live, target, key in (
+            ("codex", CODEX_SCREEN.format(cmd=command), command, "y"),
+            ("claude", CLAUDE_READ_SCREEN.format(path=path), path, "4"),
+        ):
+            for options in ("", " ❯ 1. Yes\n", " ❯ 1. Yes\n   2. Other\n"):
+                with self.subTest(kind=kind, options=options):
+                    res, h = self.run_handle(quote + options + "\n" + live, kind=kind)
+                    self.assertEqual(res["action"], "approved")
+                    self.assertEqual(res["target"], target)
+                    self.assertEqual(h.keys(), [("p9", key)])
+
     def test_codex_command_after_partial_claude_quote(self):
         quote = "先前的畫面片段：\n Bash command\n │ rm -rf .box/tmp/demo\n\n"
         command = "python3 -m unittest discover -s tests"
