@@ -42,3 +42,17 @@ class Prelaunch(unittest.TestCase):
         self.assertNotEqual(rc, 0, out)
         self.assertFalse(self.team.effects)
         self.assertRegex(out, "herdr|preflight|預檢")
+
+    def test_dispatch_requires_matching_preview(self):
+        rc, preview = self.call("lead", *self.team.args, "--base", "other", "--dry-run")
+        self.assertEqual(rc, 0, preview)
+        self.assertIn("other", preview)
+        rc, out = self.call("dispatch", *self.team.args, "--base", "agent")
+        if rc == 0:
+            self.assertIn("fix/7-demo", out)
+            self.assertRegex(out, r'"base"\s*:\s*"agent"')
+            self.assertIn("dry_run", out)
+        else:
+            self.assertFalse(self.team.effects)
+            self.assertIn("--dry-run", out)
+
