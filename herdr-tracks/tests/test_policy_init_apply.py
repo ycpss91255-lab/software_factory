@@ -139,6 +139,9 @@ class UpgradePolicyTest(unittest.TestCase):
     def test_parameter_hash_preserves_upgrade_denial(self):
         self.assert_upgrade_context_denied("echo ${{x:- #}} ; {}", ("sh", "bash"))
 
+    def test_continued_comment_preserves_upgrade_denial(self):
+        self.assert_upgrade_context_denied("ls \\\n# it's\n{} #'", ("sh", "bash"))
+
     def test_quote_in_comment_cannot_hide_next_upgrade_command(self):
         for suffix in ("", " #'"):
             self.assert_upgrade_context_denied("ls # it's\n{}" + suffix, ("sh", "bash"))
