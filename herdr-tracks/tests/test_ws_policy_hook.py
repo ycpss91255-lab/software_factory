@@ -178,6 +178,11 @@ class WorkspacePolicyTest(WsCase):
             with self.subTest(command=command):
                 self.assertIsNone(self.denial("Bash", command=command))
 
+    def test_copying_same_named_directory_over_workspace_is_denied(self):
+        name = self.root.name
+        (self.root / "stage" / name / ".herdr-tracks/identity").mkdir(parents=True)
+        self.assert_protected(f"cp -r stage/{name} ..")
+
     def test_link_created_in_same_command_is_followed(self):
         (self.root / ".herdr-tracks/identity").mkdir(exist_ok=True)
         (self.root / ".box").mkdir(exist_ok=True)
