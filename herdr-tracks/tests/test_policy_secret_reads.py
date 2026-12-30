@@ -125,6 +125,17 @@ class SecretReads(unittest.TestCase):
                 self.assertEqual(self.check_command(f"grep {options}notes .").stdout.strip(), "allow")
                 self.assertDenied(f"grep {options}{secret} .")
 
+    def test_separate_option_values(self):
+        (self.wt / "tree").mkdir()
+        for command in ("grep -f ~/.ssh/config notes", "grep --file ~/.ssh/config notes",
+                        "grep --exclude-from ~/.ssh/config x notes", "rg --ignore-file ~/.ssh/config x tree",
+                        "rg --max-depth 2 x ~/.ssh", "grep --include '*.py' -r x ~/.ssh"):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+        for command in ("rg --max-depth 2 'a$' tree", "grep --include '*.py' -rn x tree"):
+            with self.subTest(command=command):
+                self.assertEqual(self.check_command(command).stdout.strip(), "allow")
+
     def test_policy_list_is_the_only_source(self):
         custom = self.wt / "custom.toml"
         defaults = (ROOT / "policy.default.toml").read_text()
