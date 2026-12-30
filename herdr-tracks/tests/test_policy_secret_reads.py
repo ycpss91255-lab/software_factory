@@ -126,14 +126,17 @@ class SecretReads(unittest.TestCase):
         for name, target in (("clean", self.wt / "notes"), ("directory", secret), ("file", secret / "config")):
             (self.wt / name / "nested").mkdir(parents=True)
             (self.wt / name / "nested/link").symlink_to(target)
-        for search in ("grep -R x", "grep -Rn x", "grep --dereference-recursive x", "rg -L x", "rg --follow x"):
+        for search in (
+            "grep -R x", "grep -Rn x", "grep --dereference-recursive x", "rg -L x", "rg --follow x",
+            "diff -r clean", "diff -rN clean", "diff --recursive clean", "ls -RL", "ls -R --dereference",
+        ):
             with self.subTest(search=search):
                 result = self.check_command(f"{search} clean")
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
             for name in ("directory", "file"):
                 with self.subTest(search=search, name=name):
                     self.assertDenied(f"{search} {name}")
-        for search in ("grep -r x", "rg x"):
+        for search in ("grep -r x", "rg x", "diff -r --no-dereference clean"):
             with self.subTest(search=search):
                 result = self.check_command(f"{search} directory")
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
