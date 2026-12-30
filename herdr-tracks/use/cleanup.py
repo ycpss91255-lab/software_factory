@@ -26,6 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import handoff  # noqa: E402
 import herdr_drive  # noqa: E402
+import lead_io  # noqa: E402
 import target  # noqa: E402
 import team_layout  # noqa: E402
 import herdr_space  # noqa: E402
@@ -444,6 +445,49 @@ def _step_run(cmd):
     return _run(cmd, timeout=300 if cmd and cmd[0] == "bash" else 120)
 
 
+def add_retry_cleanup(p, a, comments, env):
+    current = next((it for it in p["items"] if it["kind"] == "worktree"), None)
+    if not current or not current["command"] or "--issue" not in current["command"]:
+        return
+    cmd = current["command"]
+    if local_branch_gone(a.ws, a.branch, _step_run):
+        cmd.append("--allow-empty")
+    seen = {a.branch}
+    for number in sorted(lead_io.ignored_prs(c["body"] for c in comments), reverse=True):
+        rc, out = _json_run(["gh", "pr", "view", str(number), "-R", a.repo, "--json",
+                             "state,headRefName,baseRefName,isCrossRepository"], env=env)
+        if rc:
+            continue
+        old = json.loads(out)
+        branch = old.get("headRefName")
+        parsed = wtlayout.parse_branch(branch)
+        if not parsed or parsed[0] != str(a.issue) or branch in seen or old.get("isCrossRepository"):
+            continue
+        seen.add(branch)
+        if local_branch_gone(a.ws, branch, _step_run):
+            continue
+        cmd.extend(["--exclude-branch", branch])
+        wt = wtlayout.locate(a.ws, branch)
+        item = {"kind": "worktree", "id": branch, "name": branch, "command": None}
+        if old.get("state") != "CLOSED":
+            problems = [f"PR #{number} 狀態為 {old.get('state')}，未確認關閉未合併"]
+        else:
+            problems = check_closed_unmerged(a.ws, branch, _step_run, base=old.get("baseRefName"))
+        if not problems:
+            rc, head = _step_run(["git", "-C", wt, "symbolic-ref", "-q", "HEAD"])
+            if rc or head.strip() != f"refs/heads/{branch}":
+                problems = [f"找不到分支 {branch} 的 worktree"]
+        if problems:
+            item["blocked"] = f"{wt}：" + "；".join(problems)
+        else:
+            item["command"] = ["bash", a.prune, a.ws, "--branch", branch, "--closed-unmerged"]
+        p["items"].insert(p["items"].index(current), item)
+        if a.trust_script and not problems:
+            p["items"].insert(p["items"].index(current), {
+                "kind": "trust", "id": wt, "name": _rel(wt, a.ws),
+                "command": ["python3", a.trust_script, "--path", wt, "--role", "lead", "--ws", a.ws, "--remove", "--apply"]})
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--issue", type=int, required=True)
@@ -470,8 +514,9 @@ def main(argv=None):
         pr = json.loads(out) if rc == 0 else {"state": "UNKNOWN", "headRefOid": ""}
     else:
         pr = {"state": "NONE", "headRefOid": ""}
-    rc, out = _run(["gh", "issue", "view", str(a.issue), "-R", a.repo, "--json", "state"], env=env, stdout_only=True)
-    closed = rc == 0 and json.loads(out).get("state") == "CLOSED"
+    rc, out = _run(["gh", "issue", "view", str(a.issue), "-R", a.repo, "--json", "state,comments"], env=env, stdout_only=True)
+    issue = json.loads(out) if rc == 0 else {}
+    closed = issue.get("state") == "CLOSED"
     closing = a.closed_unmerged and pr["state"] in ("CLOSED", "NONE")
     problems = (check_closed_unmerged(a.ws, a.branch, _step_run, no_pr=pr["state"] == "NONE", base=pr.get("baseRefName"))
                 if closing else ())
@@ -492,6 +537,8 @@ def main(argv=None):
     if not p["allowed"]:
         print(json.dumps(p, ensure_ascii=False))
         return 1
+    if pr["state"] == "MERGED" and a.phase != "agents":
+        add_retry_cleanup(p, a, issue.get("comments", []), env)
     result = execute(p, _step_run, dry_run=not a.execute)
     if list_error and a.phase != "rest":
         result["results"].append({"kind": "herdr_list", "id": "herdr", "name": "agent／tab 清單", "status": "failed",
