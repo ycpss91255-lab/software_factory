@@ -31,6 +31,9 @@ elif "repos/o/r/statuses/" + sha in args and "POST" in args:
     rows.insert(0, dict(fields, creator={"login": "fin"}, sha=sha))
     log.write_text(json.dumps(rows))
 elif any(arg.split("?")[0] == "repos/o/r/commits/" + sha + "/statuses" for arg in args):
+    change = log.with_suffix(".refs")
+    if change.exists():
+        log.with_name("refs").write_text(change.read_text())
     print(json.dumps([rows]))
 else:
     sys.exit(str(args))
@@ -92,6 +95,38 @@ class PretestQueueTest(unittest.TestCase):
         report = self.suite()
         self.assertEqual(self.calls.read_text(), "x")
         self.assertIn(self.source, report)
+
+    def test_other_publisher_requires_fresh_run(self):
+        self.suite()
+        status = self.root / (self.source + ".json")
+        rows = json.loads(status.read_text())
+        self.assertEqual(rows[0]["state"], "success")
+        rows[0]["creator"]["login"] = "other"
+        status.write_text(json.dumps(rows))
+        self.commit("actual")
+        self.suite()
+        self.assertEqual(self.calls.read_text(), "xx")
+
+    def test_refs_changed_during_reuse_prevent_success(self):
+        self.suite()
+        env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"],
+                   GH_TOKEN="fixture")
+        for ref in ("head", "base"):
+            with self.subTest(ref=ref):
+                head = self.commit("actual " + ref)
+                refs = self.root / "refs"
+                refs.write_text(head + " " + self.base)
+                changed = self.source + " " + self.base if ref == "head" else head + " " + self.source
+                (self.root / (self.source + ".refs")).write_text(changed)
+                result = subprocess.run(
+                    [sys.executable, "-I", str(SCRIPT), "--pr", "12", "--head", head,
+                     "--worktree", str(self.repo), "--config", str(self.config)],
+                    env=env, text=True, capture_output=True)
+                self.assertEqual(refs.read_text(), changed)
+                self.assertEqual(self.calls.read_text(), "x")
+                rows = json.loads((self.root / (head + ".json")).read_text())
+                self.assertNotIn("success", [row["state"] for row in rows])
+                self.assertNotEqual(result.returncode, 0)
 
     def advance_base(self, value):
         self.git("checkout", "-q", "agent")
