@@ -106,3 +106,15 @@ class CommitLintSince(unittest.TestCase):
                     self.assertIn(error, detail)
                     detail = detail.replace(error, "")
                 self.assertRegex(detail, reason)
+
+    def test_missing_tip_does_not_invalidate_known_history(self):
+        ancestor = self.commit()
+        tip = self.commit()
+        local = self.commit()
+        self.snapshot("f" * 40, tip["sha"])
+        new = self.gate(local)
+        self.assertEqual(new["status"], "fail")
+        for error in commit_lint.check(RED):
+            self.assertIn(error, new["detail"])
+        old = self.gate(ancestor, tip)
+        self.assertEqual(old["status"], "pass", old["detail"])
