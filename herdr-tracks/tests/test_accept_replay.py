@@ -626,7 +626,7 @@ class ReplayRedReasonTest(unittest.TestCase):
 
     def test_name_followed_directly_by_chinese_text_is_still_matched(self):
         r = ReplayRepo(self)
-        self.red_with_summary(r, "test_add失敗：add 回傳 0")
+        self.red_with_summary(r, "FAIL: test_add失敗：add 回傳 0")
 
         status, out = r.replay()
 
