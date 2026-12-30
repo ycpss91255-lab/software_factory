@@ -244,7 +244,7 @@ def _scan(cmd):
     return [s.strip() for s in segs if s.strip()], balanced
 
 
-def _scan_seps(cmd):
+def _scan_seps(cmd, continued=None):
     segs, seps, buf, q, i, subst = [], [], [], None, 0, False
     while i < len(cmd):
         ch = cmd[i]
@@ -253,6 +253,8 @@ def _scan_seps(cmd):
         if ch == "\\" and q != "'" and i + 1 < len(cmd):
             if cmd[i + 1] != "\n":
                 buf.append(ch + cmd[i + 1])
+            elif continued is not None:
+                continued.add(len(segs))
             i += 2
             continue
         if q:
@@ -1171,7 +1173,8 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
     worst = ("allow", "")
     rank = {"allow": 0, "uncovered": 1, "deny": 2}
     masked = _mask_data(cmd)
-    parts, seps, balanced = _scan_seps(masked)
+    continued = set()
+    parts, seps, balanced = _scan_seps(masked, continued)
     segs = [s.strip() for s in parts if s.strip()]
     if not balanced:
         worst = ("uncovered", "指令的引號不平衡、含指令展開（$( ) 或反引號）或 heredoc 未結束，無法逐段判斷；視為禁止，請上報")
@@ -1184,7 +1187,8 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
         seg = part.strip(" \t")
         if not seg:
             continue
-        v, why = _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error)
+        error = "git 指令不可使用續行，請寫成一行" if i in continued else outer_error
+        v, why = _segment(pol, role, seg, ctx, cwd, env_has_token, error)
         if re.match(r"^cd\s", _assignments(seg)[1]):
             go_cwd = ctx.get("go_cwd", cwd)
             target = re.fullmatch(r"""cd\s+(['"]?)([\w./-]+)\1""", seg)
