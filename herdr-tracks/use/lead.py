@@ -490,7 +490,7 @@ def _review_blockers(items, escalation):
 
 
 class WorkerReport(str):
-    def __new__(cls, text, narrative, count=0):
+    def __new__(cls, text, narrative, count=1):
         value = super().__new__(cls, text)
         value.narrative = narrative
         value.record_count = count

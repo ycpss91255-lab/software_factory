@@ -985,7 +985,7 @@ class Runner:
                         verdict, why, _, _ = approvals.classify_prompt(rules, self.approval_role(role), prompt, ctx, cwd)
                         if verdict == "escalate":
                             detail = f"{prompt['command']}：{why}。可退回改寫指令或上報權限需求。"
-                            raise Waiting("blocked", lead.WorkerReport(detail, f"{why}。可退回改寫指令或上報權限需求。"),
+                            raise Waiting("blocked", lead.WorkerReport(detail, "可退回改寫指令或上報權限需求。"),
                                           self.approve_cmd(name, kind, role))
                     result = approvals.handle(rules, self.approval_role(role), kind,
                                               name, ctx, cwd, self._approval_herdr, self.audit_file, expected_screen=scr,
@@ -996,7 +996,7 @@ class Runner:
                 else:
                     if result["action"] == "escalate":
                         raise PolicyEscalation(lead.WorkerReport(f"{name}：$ {result['target']}（{result['basis']}）",
-                                                                 f"{name}（{result['basis']}）"))
+                                                                 name))
                     if result["action"] in ("approved", "rejected"):
                         previous, previous_action, waited = prompt_id, result["action"], 0
                         pending_screen, consecutive = current_screen, count
@@ -2940,7 +2940,9 @@ class Runner:
         blocked = [blocked[s["name"]] for s in pending if s["name"] in blocked]
         detail = "\n\n".join(w.detail for w in blocked)
         if any(isinstance(w.detail, lead.WorkerReport) for w in blocked):
-            detail = lead.WorkerReport(detail, "\n\n".join(getattr(w.detail, "narrative", w.detail) for w in blocked))
+            narrative = "\n\n".join(getattr(w.detail, "narrative", w.detail) for w in blocked)
+            count = sum(w.detail.record_count for w in blocked if isinstance(w.detail, lead.WorkerReport))
+            detail = lead.WorkerReport(detail, narrative, count)
         if any(w.reason == "policy" for w in blocked):
             raise PolicyEscalation(detail)
         cmds = [c for w in blocked for c in w.approve_cmds]
