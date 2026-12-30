@@ -1088,6 +1088,12 @@ _GIT_READ_OPTIONS = {
     "grep": ("fO", "ABCem", ""),
 }
 _GIT_BLOCKED_LONG = ("--no-index", "--contents", "--ext-diff", "--output", "--open-files-in-pager")
+_GIT_DIFF_REQUIRED = frozenset((
+    "--ignore-matching-lines", "--anchored", "--line-prefix", "--src-prefix", "--dst-prefix",
+    "--word-diff-regex", "--diff-algorithm", "--find-object", "--diff-filter", "--rotate-to",
+    "--skip-to", "--output-indicator-new", "--output-indicator-old", "--output-indicator-context",
+    "--inter-hunk-context", "--stat-width", "--stat-name-width", "--stat-graph-width", "--stat-count",
+))
 
 
 def _git_blocked_option(verb, args):
@@ -1100,6 +1106,8 @@ def _git_blocked_option(verb, args):
             name = arg.partition("=")[0]
             if any(option.startswith(name) for option in _GIT_BLOCKED_LONG):
                 return True
+            if verb == "diff" and arg in _GIT_DIFF_REQUIRED:
+                next(tokens, None)
         elif arg.startswith("-"):
             for index, flag in enumerate(arg[1:], 2):
                 if flag in blocked:
@@ -1111,6 +1119,19 @@ def _git_blocked_option(verb, args):
                         next(tokens, None)
                     break
     return False
+
+
+def _mark_git_home(body):
+    home = r"\$(?:HOME(?!\w)|\{HOME\})"
+    syntax = r"""'[^']*'|"(?:\\.|[^"\\])*"|\\.|(?<!\S)~(?=/|\s|$)|""" + home
+
+    def mark(match):
+        token = match[0]
+        if token.startswith('"'):
+            return re.sub(r"\\.|" + home, lambda m: m[0] if m[0].startswith("\\") else "\x01", token)
+        return "\x01" if token.startswith(("~", "$")) else token
+
+    return re.sub(syntax, mark, body)
 
 
 def _git_read_guard(pol, args, ctx, cwd):
@@ -1125,8 +1146,7 @@ def _git_read_guard(pol, args, ctx, cwd):
     roots = _roots(pol["paths"]["deny"], ctx)
     for arg in operands:
         target = arg.partition("=")[2] if arg.startswith("--") and "=" in arg else arg
-        target = re.sub(r"^\$(?:HOME\b|\{HOME\})", lambda _: os.path.expanduser("~"), target)
-        path = os.path.join(cwd or "", os.path.expanduser(target))
+        path = os.path.join(cwd or "", target)
         if not target or not os.path.exists(path):
             continue
         real = _real(path)
@@ -1139,6 +1159,8 @@ def _read_guard(pol, body, ctx, cwd):
     prefix = re.match(r"^(\w+)\b", body)
     if "<" not in body and (not prefix or prefix[1] not in _READERS and prefix[1] != "git"):
         return None
+    if prefix and prefix[1] == "git":
+        body = _mark_git_home(body)
     syntax = r"""'(?:[^']*)'|"(?:\\.|[^"\\])*"|\\.|<"""
     marked = re.sub(syntax, lambda m: "\0" if m[0] == "<" else m[0], body)
     lexer = shlex.shlex(marked, posix=True, punctuation_chars="\0>")
@@ -1148,6 +1170,9 @@ def _read_guard(pol, body, ctx, cwd):
         words = list(lexer)
     except ValueError:
         return "deny", "無法解析讀取目標"
+    if prefix and prefix[1] == "git":
+        home = os.path.expanduser("~")
+        words = [word.replace("\x01", home) for word in words]
     args, inputs = [], []
     tokens = iter(words)
     for word in tokens:
