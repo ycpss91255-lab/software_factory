@@ -65,6 +65,7 @@ import tool_paths  # noqa: E402
 import pr_gates  # noqa: E402
 import full_suite  # noqa: E402
 import roles  # noqa: E402
+import resources  # noqa: E402
 import round_restart  # noqa: E402
 import final_queue  # noqa: E402
 import sandbox  # noqa: E402
@@ -695,12 +696,13 @@ class Runner:
     def __init__(self, io, drive, sh, snapshot, resolved, issue, slug, repo, ws, cwd, box, driver, workspace,
                  base="main", prune=None, add=None, no_behavior=False, branch_type="feat", config=None,
                  ignore_prs=(), issue_lint_since=None, skip_issue_lint=False, herdr_run=None, clock=None, policy_file=None,
-                 patch_id_fn=None):
+                 patch_id_fn=None, resource_cfg=None):
         self.io, self.drive, self.sh, self.snapshot = io, drive, sh, snapshot
         self.herdr_run = herdr_run or team_layout.subprocess_run
         self.clock = clock or time.time
         self.expired_prompts = set()
         self.patch_id_fn = patch_id_fn
+        self.resource_cfg = resource_cfg or {}
         self.R, self.n, self.repo = resolved, issue, repo
         self.ws, self.cwd, self.box, self.driver, self.workspace = ws, cwd, box, driver, workspace
         self.base, self.prune, self.add, self.no_behavior = base, prune, add, no_behavior
@@ -919,6 +921,16 @@ class Runner:
         if st.get("effort"):
             argv += ["--effort", st["effort"]]
         digest = hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
+        if role == "test_writer" or role in REPLAY_ROLES:
+            state = herdr_drive.load_state(Path(self.box) / f"{name}.state.json")
+            if state.get("hash") != digest:
+                try:
+                    ready, reason = resources.wait_until_admit(
+                        lambda: resources.local_sample(self.resource_cfg), self.resource_cfg)
+                except resources.ConfigError as exc:
+                    raise DriveFailed(str(exc)) from exc
+                if not ready:
+                    raise DriveFailed(f"{name} 等待 swap 恢復逾時：{reason}")
         pending = round_restart.read_state(self.box, self.n).get("prompt_waits", {})
         saved = pending.get(name, {})
         if saved.get("task") != digest:
@@ -4224,7 +4236,7 @@ def main(argv=None, run=None, home=None):
                     base=base, prune=a.prune, add=a.add,
                     no_behavior=a.no_behavior, branch_type=a.branch_type, config=a.config,
                     ignore_prs=a.ignore_pr, issue_lint_since=lint_since, skip_issue_lint=skip_reason is not None,
-                    policy_file=policy.config_file(cfg))
+                    policy_file=policy.config_file(cfg), resource_cfg=cfg)
     if a.dry_run:
         runner._research = False
         out = plan(runner, acct["lead"])
