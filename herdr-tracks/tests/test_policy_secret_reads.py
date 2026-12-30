@@ -262,6 +262,14 @@ class SecretReads(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertIn(self.check_command(command).stdout.strip(), ("deny", "uncovered"))
 
+    def test_read_write_redirect_forms(self):
+        secret = self.home / ".ssh/config"
+        secret.parent.mkdir()
+        secret.touch()
+        for command in (f"cat 0<>{secret}", f"head -n1 <>{secret}", f"wc -l <> {secret}"):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+
     def test_policy_list_is_the_only_source(self):
         custom = self.wt / "custom.toml"
         defaults = (ROOT / "policy.default.toml").read_text()
