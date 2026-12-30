@@ -13,7 +13,7 @@ import approvals  # noqa: E402
 import lead_run  # noqa: E402
 import test_lead_run  # noqa: E402
 
-SCREEN = "Would you like to run the following command?\n\n  $ python3 -m unittest\n\n› 1. Yes, proceed (y)\n"
+SCREEN = "  Would you like to run the following command?\n\n  $ python3 -m unittest\n\n› 1. Yes, proceed (y)\n"
 
 
 def approvals_accepts_kind(kind):
@@ -26,6 +26,9 @@ def approvals_accepts_kind(kind):
 
 
 class ApproveKindTest(unittest.TestCase):
+    def test_handle_accepts_agy(self):
+        self.assertTrue(approvals_accepts_kind("agy"))
+
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -37,10 +40,10 @@ class ApproveKindTest(unittest.TestCase):
         r._step(r.reviewer_name("spec"), kind, "rev", "review", "t", lead_run.FIND_SCHEMA)
 
     def test_kind_approvals_rejects_escalates_instead_of_approve_cmd(self):
-        self.assertFalse(approvals_accepts_kind("agy"))
+        self.assertFalse(approvals_accepts_kind("unknown"))
         with self.assertRaises(lead_run.WorkerNeedsHuman) as cm:
-            self.step("agy")
-        self.assertIn("agy", str(cm.exception))
+            self.step("unknown")
+        self.assertIn("unknown", str(cm.exception))
         self.assertIn("approvals", str(cm.exception))
 
     def test_supported_kinds_get_an_approve_cmd_approvals_accepts(self):
