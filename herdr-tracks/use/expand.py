@@ -217,8 +217,8 @@ def capacity(cfg=None, running=0, machine=None, collect=None, admit=None, mod=_A
         return _estimate(running, cores, mem_total)
     try:
         hosts = collect(cfg)["hosts"]
-    except Exception:  # noqa: BLE001
-        if tests:
+    except Exception as exc:  # noqa: BLE001
+        if tests or isinstance(exc, getattr(mod, "ConfigError", ())):
             raise
         return _estimate(running, cores, mem_total)
     out, total = [], 0
