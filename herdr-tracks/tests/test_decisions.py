@@ -117,6 +117,16 @@ class CliTest(unittest.TestCase):
                                capture_output=True, text=True)
         return r.returncode, json.loads(r.stdout)
 
+    def test_legacy_strings_are_counted_without_skipping_objects(self):
+        comments = [handoff.render("交接", block("已核准", dec())), handoff.render("覆核", block("已退回"))]
+        for extra, missing in (([], ["d1"]), ([comment_for(dec())], [])):
+            with self.subTest(missing=missing):
+                rc, out = self.run_cli(comments + extra)
+                self.assertEqual(out["invalid"], [])
+                self.assertEqual(out["missing"], missing)
+                self.assertEqual(out.get("string_count"), 2)
+                self.assertEqual((rc, out["complete"]), (int(bool(missing)), not missing))
+
     def test_cli_exit_codes(self):
         b = block(dec())
         rc, out = self.run_cli([handoff.render("交接", b), comment_for(dec())])
