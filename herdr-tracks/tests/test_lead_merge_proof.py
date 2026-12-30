@@ -564,12 +564,16 @@ class LeadMergeProofTest(unittest.TestCase):
         self.assertEqual(names(self.drive), self.writers())
         self.assertEqual(reasons, ["coordinator_decision"] * 2)
 
-    def add_unknown_commit_before_result(self, restore, below):
+    def add_unknown_commit_before_result(self, restore, below, unreported=False):
         self.merged = self.remote = self.h.merge("a = 5\n")
         self.before_push = self.snapshot(12)
         confirm = self.dispatch
 
         def unknown():
+            if unreported:
+                self.h.put("a = 9\n", "tests/test_unreported.py")
+                self.h.commit("tw-acct", "test(x): red — 未回報的測試（#7）")
+                return
             self.h.put("a = 9\n", "src/unknown.py")
             self.h.commit("other-acct", "fix(x): 來源不明的修改（#7）")
 
@@ -613,6 +617,10 @@ class LeadMergeProofTest(unittest.TestCase):
 
     def test_unknown_commit_under_restored_red_is_reported(self):
         self.add_unknown_commit_before_result(restore=True, below=True)
+        self.assertEqual(self.verify_twice(), ["coordinator_decision"] * 2)
+
+    def test_unreported_red_under_restored_red_is_reported(self):
+        self.add_unknown_commit_before_result(restore=True, below=True, unreported=True)
         self.assertEqual(self.verify_twice(), ["coordinator_decision"] * 2)
 
     def check_unknown_commit_before_timeout(self, restore, below):
