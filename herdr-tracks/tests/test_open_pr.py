@@ -102,6 +102,7 @@ class Base(unittest.TestCase):
         self.git("init", "-q", "-b", BRANCH)
         self.git("config", "user.name", "Test")
         self.git("config", "user.email", "test@example.invalid")
+        self.git("remote", "add", "origin", f"https://github.com/{REPO}.git")
         self.base = self.commit("README.md", "docs: 起點（#395）")
         for base in ("agent", "milestone/v2.0.0"):
             self.git("update-ref", "refs/remotes/origin/" + base, self.base)
