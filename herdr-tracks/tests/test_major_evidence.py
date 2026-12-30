@@ -22,3 +22,15 @@ class EvidenceTest(unittest.TestCase):
         body, _ = self.report("claude 啟動失敗", targets)
         for target in targets:
             self.assertIn(target, body)
+
+    def test_compact_report_locates_omitted_records(self):
+        reason = "可能是設定錯誤"
+        targets = ["ls build", "ls dist"]
+        body, box = self.report(reason, targets)
+        self.assertNotIn(reason, body)
+        self.assertNotIn(str(box), body)
+        self.assertIn(".box/escalation-7.jsonl", body)
+        self.assertRegex(body, r"(?:2|兩|二)\s*筆")
+        saved = (box / "escalation-7.jsonl").read_text(encoding="utf-8")
+        for target in targets:
+            self.assertIn(target, saved)
