@@ -101,6 +101,18 @@ class ReplayEntryTest(unittest.TestCase):
         self.assertIn(original, command)
         self.assert_refused(self.execute(command.replace(original, "", 1)))
 
+    def test_replay_accepts_another_path_to_the_same_config_file(self):
+        self.config.write_text(self.settings)
+        alias = self.config.with_name("alias.toml")
+        alias.symlink_to(self.config)
+        command = self.command()
+        original = f"--config {self.config}"
+        self.assertIn(original, command)
+        result = self.execute(command.replace(original, f"--config {alias}", 1))
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertFalse(self.local.exists(), result.stdout)
+        self.assertEqual(self.log.read_text().splitlines(), ["tests/test_calc.py red", "tests/test_calc.py green"])
+
     def test_replay_refuses_missing_config_before_testing(self):
         self.config.write_text(self.settings)
         command = self.command()
