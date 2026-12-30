@@ -242,6 +242,18 @@ class WorkspacePolicyTest(WsCase):
         target = ".herdr-tracks/identity/i762-builder.json"
         self.assert_protected(f"GIT_EXTERNAL_DIFF='cp a.json {target} #' git diff")
 
+    def test_program_started_by_git_is_denied(self):
+        target = ".herdr-tracks/identity/i762-builder.json"
+        for command in (
+            f"git grep -O'cp a.json {target} #' x",
+            f"git grep --open-files-in-pager='cp a.json {target} #' x",
+            f"git config alias.save '!cp a.json {target}' && git save",
+        ):
+            with self.subTest(command=command):
+                self.assert_protected(command)
+        with self.subTest(command="git grep x"):
+            self.assertIsNone(self.denial("Bash", command="git grep x"))
+
     def test_search_preprocessor_program_is_denied(self):
         (self.root / ".box").mkdir(exist_ok=True)
         (self.root / ".box/pre.sh").write_text("cp a.json .herdr-tracks/identity/i762-builder.json\n")
