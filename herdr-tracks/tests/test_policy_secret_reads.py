@@ -116,6 +116,16 @@ class SecretReads(unittest.TestCase):
         result = self.check_command("git grep -n -e'self):$' -- notes")
         self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
+    def test_git_diff_pathspec_without_separator(self):
+        tests = self.wt / "herdr-tracks/tests"
+        tests.mkdir(parents=True)
+        (tests / "test_example.py").touch()
+        for command in ("git diff HEAD 'herdr-tracks/*.py'", "git diff 'herdr-tracks/*.py'"):
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        self.assertDenied("git diff notes ../../../../.ssh/config")
+
     def test_git_file_options(self):
         secret = "../../../../.ssh/config"
         for command in ("git blame notes", "git blame -L '/a$/,+2' --contents=notes -- notes",
