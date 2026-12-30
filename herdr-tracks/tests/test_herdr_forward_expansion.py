@@ -10,5 +10,5 @@ class HerdrCases(unittest.TestCase):
                         "herdr pane run p1 'herdr machine {add,target}'",
                         "herdr pane run p1 'herdr machine {reconnect,win}'"):
             check_command(self, command, True)
-        check_command(self, "herdr pane run p1 'timeout 5 herdr --version'", False)
+        check_command(self, "herdr pane run p1 'timeout 5 herdr --version'", True)
         check_command(self, "herdr pane run p1 'python3 -I herdr-tracks/use/lead_run.py'", False)

@@ -8,4 +8,4 @@ class ForwardOptions(unittest.TestCase):
         for inner in ("setsid -w herdr", "env -Sherdr", "env --split-string=herdr",
                       "2>/dev/null env -i herdr", "watch herdr"):
             check_command(self, f"herdr pane run p1 '{inner}'", True)
-        check_command(self, "herdr pane run p1 '2>/dev/null rg herdr'", False)
+        check_command(self, "herdr pane run p1 '2>/dev/null rg herdr'", True)

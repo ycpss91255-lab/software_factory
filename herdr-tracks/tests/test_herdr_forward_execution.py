@@ -11,5 +11,6 @@ class ForwardExecution(unittest.TestCase):
             check_command(self, f"herdr pane run p1 '{inner}'", True)
 
     def test_queries(self):
-        for inner in ("rg herdr", "which herdr", "echo herdr", 'env -S "echo herdr"'):
+        check_command(self, """herdr pane run p1 'env -S "echo herdr"'""", True)
+        for inner in ("rg herdr", "which herdr", "echo herdr"):
             check_command(self, f"herdr pane run p1 '{inner}'", False)

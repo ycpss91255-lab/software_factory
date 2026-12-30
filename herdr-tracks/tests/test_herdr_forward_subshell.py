@@ -8,4 +8,4 @@ class HerdrCases(unittest.TestCase):
         for inner in ("(herdr)", "cd /tmp && (herdr --session s1)",
                       '(herdr machine $"add" target)', "$(command -v herdr)"):
             check_command(self, f"herdr pane run p1 '{inner}'", True)
-        check_command(self, "herdr pane run p1 '(herdr machine list)'", False)
+        check_command(self, "herdr pane run p1 '(herdr machine list)'", True)

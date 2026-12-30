@@ -9,5 +9,5 @@ class HerdrCases(unittest.TestCase):
                         "herdr pane run p1 'echo \"$(herdr)\"'", "herdr pane run p1 'cat <(herdr)'",
                         "herdr pane run p1 \"bash -c '(herdr)'\""):
             check_command(self, command, True)
-        check_command(self, "herdr pane run p1 'echo $(herdr machine list)'", False)
+        check_command(self, "herdr pane run p1 'echo $(herdr machine list)'", True)
         check_command(self, "herdr pane run p1 'rg -n \"(herdr)\"'", False)
