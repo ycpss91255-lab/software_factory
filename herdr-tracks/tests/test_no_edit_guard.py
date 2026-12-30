@@ -41,6 +41,14 @@ class NoEditGuardTest(unittest.TestCase):
                 self.assertEqual(rc, 2)
                 self.assertIn("coordinator.py decide", err)
 
+    def test_escalation_label_case_variants_cannot_be_removed(self):
+        for cmd in ("gh issue edit 5 --remove-label Needs-Decision",
+                    "gh pr edit 5 --remove-label=READY-FOR-HUMAN"):
+            with self.subTest(cmd=cmd):
+                rc, err = run_hook(cmd)
+                self.assertEqual(rc, 2)
+                self.assertIn("coordinator.py decide", err)
+
     def test_edits_blocked_with_reason_in_and_out_of_agent_pane(self):
         for agent in (True, False):
             for cmd in DENIED:
