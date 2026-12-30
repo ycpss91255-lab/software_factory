@@ -251,6 +251,11 @@ class RepoMapTest(unittest.TestCase):
             "decisions.md", "冗長|精簡|長篇|篇幅|簡短",
         )
 
+    def test_classified_sandbox_report(self):
+        self.assert_classified(
+            "lead.md", "(?:7|沙箱).*report|report.*(?:7|沙箱)",
+        )
+
     def test_requires_receiver_docs(self):
         docs = doc_paths(ROOT)
         for name in ("coordinator.md", "lead.md"):
