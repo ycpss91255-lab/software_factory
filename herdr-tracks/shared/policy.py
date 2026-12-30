@@ -256,7 +256,7 @@ def _scan_seps(cmd):
             j = i + 1
             while cmd.startswith("\\\n", j):
                 j += 2
-            if j < len(cmd) and (cmd[j] in ("$", "{") or (q is None and cmd[j] == "'")):
+            if j < len(cmd) and (cmd[j] in ("$", "{") or (q is None and cmd[j] == "'" and '"' not in parameters)):
                 buf.append("$" + cmd[j])
                 if cmd[j] == "{":
                     parameters.append(q)
@@ -265,6 +265,11 @@ def _scan_seps(cmd):
                     q = "$'"
                 i = j + 1
                 continue
+        if ch == "'" and '"' in parameters:
+            subst = True
+            buf.append(ch)
+            i += 1
+            continue
         if parameters and q is None and ch == "}":
             q = parameters.pop()
             buf.append(ch)
@@ -1203,7 +1208,23 @@ def _upgrade_denial(role, cmd, ctx, words):
     return "委託升級只允許 coordinator 使用固定指令 python3 -I <clone>/herdr-tracks/init/init.py --ws <ws> --delegated-upgrade"
 
 
-_UPGRADE_SYNTAX = re.compile(rf"(?:{_SHELL_LITERAL})|(?P<unsafe>[#$]|\\\n)")
+def _unsafe_upgrade_syntax(cmd):
+    quote = None
+    chars = iter(cmd)
+    for char in chars:
+        if quote == "'":
+            if char == "'":
+                quote = None
+        elif char == "\\":
+            if next(chars, "") == "\n":
+                return True
+        elif char in "$`" or (char == "#" and quote is None):
+            return True
+        elif char == '"':
+            quote = None if quote else '"'
+        elif char == "'" and quote is None:
+            quote = "'"
+    return False
 
 
 def _mentions_upgrade(cmd):
@@ -1219,8 +1240,8 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
     rank = {"allow": 0, "uncovered": 1, "deny": 2}
     masked = _mask_data(cmd)
     upgrade = _mentions_upgrade(cmd)
-    if upgrade and any(m["unsafe"] for m in _UPGRADE_SYNTAX.finditer(cmd)):
-        return "deny", "委託指令必須使用固定入口，不可含引號外的註解、展開或續行"
+    if upgrade and _unsafe_upgrade_syntax(cmd):
+        return "deny", "委託指令必須使用固定入口，不可含註解、展開或續行"
     parts, seps, balanced = _scan_seps(masked)
     segs = [s.strip() for s in parts if s.strip()]
     if upgrade and (not balanced or "<<" in masked):
