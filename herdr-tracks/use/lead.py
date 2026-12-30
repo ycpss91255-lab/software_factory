@@ -544,10 +544,7 @@ def _escalate(issue, io, escalation, *, url=None, review_items=None, cause="othe
             return lead_io.send_generated(io, issue, body, "handoff")
         checked = handoff.render(prose.replace(question, narrative, 1),
                                  dict(block, blockers=[f"{narrative}（{url}）"]))
-        errors = lead_io.body_lint.check_comment(checked, "handoff") + lead_io.body_lint._privacy(body)
-        if errors:
-            raise ValueError("；".join(errors))
-        return io.comment(issue, body)
+        return lead_io.send_generated(io, issue, body, "handoff", narrative=checked)
 
     if not _already(io, "has_comment", False, issue, thash):
         curl = _step("comment", send, incomplete)
