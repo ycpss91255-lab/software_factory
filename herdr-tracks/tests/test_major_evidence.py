@@ -64,6 +64,19 @@ class DeliveryEvidenceTest(ApprovalCase):
         self.assertEqual((rc, result["status"]), (2, "blocked"), result)
         self.assertIn(command, "".join(self.screen.comments))
 
+    def test_located_batch_is_delivered_once(self):
+        tmp = self.scenario({})
+        self.screen = Delivery(self.audit, 127)
+        self.screen.entries.append(record("curl " + "10" + ".0.0.7"))
+        _, result = self.cli(tmp)
+        body = "".join(self.screen.comments)
+        self.assertIn("escalation-7.jsonl", body)
+        self.assertNotIn(tmp, body)
+        self.assertTrue(Path(tmp, "box", "escalation-7.jsonl").is_file())
+        self.assertEqual(result.get("escalations", []), [])
+        self.completed(tmp)
+        self.assertEqual(len(self.screen.launches), 1)
+
     def test_notification_alone_keeps_batch_pending(self):
         tmp = self.scenario({})
         self.screen = Delivery(self.audit, 127)
