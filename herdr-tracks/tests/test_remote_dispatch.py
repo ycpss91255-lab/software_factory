@@ -14,6 +14,9 @@ def setUpModule():
     fake_gh_login()
 
 
+NO_SWAP = dict(swap_total_mb=0, swap_free_mb=0)
+
+
 class RemoteDispatchTest(test_expand.Env):
     def setUp(self):
         super().setUp()
@@ -26,9 +29,9 @@ class RemoteDispatchTest(test_expand.Env):
                         f'ssh_target="{name}.invalid"\nssh_key="private-fixture"\n')
 
     def resources(self, cfg, **kwargs):
-        hosts = [dict(name="local", local=True, reachable=True, recommended_parallel=5)]
+        hosts = [dict(NO_SWAP, name="local", local=True, reachable=True, recommended_parallel=5)]
         for h in cfg["resources"]["hosts"]:
-            hosts.append(dict(name=h["name"], local=False, reachable=True,
+            hosts.append(dict(NO_SWAP, name=h["name"], local=False, reachable=True,
                               recommended_parallel=self.available if h["name"] == "build-b" else 0))
         return expand.capacity(cfg, collect=lambda c: {"hosts": hosts}, **kwargs)
 
@@ -74,8 +77,8 @@ class RemoteDispatchTest(test_expand.Env):
 
     def test_single_dispatch_refuses_exhausted_local_host(self):
         def full_local(cfg, **kwargs):
-            hosts = [dict(name="local", local=True, reachable=True, recommended_parallel=0)]
-            hosts += [dict(name=h["name"], local=False, reachable=True, recommended_parallel=4)
+            hosts = [dict(NO_SWAP, name="local", local=True, reachable=True, recommended_parallel=0)]
+            hosts += [dict(NO_SWAP, name=h["name"], local=False, reachable=True, recommended_parallel=4)
                       for h in cfg["resources"]["hosts"]]
             return expand.capacity(cfg, collect=lambda c: {"hosts": hosts}, **kwargs)
 
