@@ -38,3 +38,7 @@ class SingleDispatchTest(Env):
             "nodes": [{"number": 782, "state": "CLOSED", "merged": False, "mergedAt": None}]}
         self.gh = FakeGh({2: issue(2, body="Blocked by #781"), 781: prior})
         self.assertRegex(self.blocked_output(), r"確認|(?i:confirm)")
+
+    def test_unreadable_dependency_prevents_launch(self):
+        self.gh = FakeGh({2: issue(2, body="Blocked by #781")}, fail=[781])
+        self.blocked_output()
