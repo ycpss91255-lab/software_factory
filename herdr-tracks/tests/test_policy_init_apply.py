@@ -92,6 +92,21 @@ class UpgradePolicyTest(unittest.TestCase):
                 for cmd in self.variants(option):
                     self.assert_decision(role, cmd, "deny")
 
+    def test_delegation_management_is_denied_from_any_entry(self):
+        for cmd in (
+            "python3 -I herdr-tracks/init/init.py --ws /w/demo_ws --grant-upgrade",
+            "python3 -I /other/herdr-tracks/init/init.py --ws /w/demo_ws --revoke-upgrade",
+            "python3 -I /w/demo_ws/.herdr-tracks/app/init/init.py --ws /w/demo_ws --grant-upgrade",
+            "/usr/bin/python3 -I /w/skill/herdr-tracks/init/init.py --ws /w/demo_ws --grant-upgrade",
+            "timeout 60 python3 -I /w/skill/herdr-tracks/init/init.py --ws /w/demo_ws --revoke-upgrade",
+            "bash -c 'python3 -I herdr-tracks/init/init.py --ws /w/demo_ws --grant-upgrade'",
+            "python3 -I /w/skill/herdr-tracks/init/init.py --ws /w/demo_ws '--grant-upgrade'",
+            "python3 -I /w/skill/herdr-tracks/init/init.py --ws /w/demo_ws --restore-upgrade=backup",
+            "python3 -I /w/skill/herdr-tracks/init/init.py --ws /w/demo_ws --delegated-upgrade --grant-upgrade",
+        ):
+            for role in policy.ROLES:
+                self.assert_decision(role, cmd, "deny")
+
 
 class DenyTest(unittest.TestCase):
     def setUp(self):
