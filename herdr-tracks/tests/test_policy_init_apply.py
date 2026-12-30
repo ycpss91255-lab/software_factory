@@ -165,6 +165,15 @@ class UpgradePolicyTest(unittest.TestCase):
             for role in policy.ROLES:
                 self.assert_decision(role, f"sh -c {shlex.quote(script)}", "deny")
 
+    def test_sh_ampersand_redirect_preserves_denial_with_glob_entry(self):
+        entry = self.entry.replace("init.py", "ini?.py")
+        for option in ("--delegated-upgrade", "--grant-upgrade", "--revoke-upgrade", "--restore-upgrade backup"):
+            script = f"echo a &>/dev/null {entry} {self.workspace} {option}"
+            for role in policy.ROLES:
+                self.assert_decision(role, f"sh -c {shlex.quote(script)}", "deny")
+        for role in policy.ROLES:
+            self.assert_decision(role, f"sh -c '{self.entry} {self.workspace} &>/dev/null'", "allow")
+
     def sh_quoted_parameter_command(self, command):
         script = f"""echo "${{x:-'}}"; {command}; echo "'}}" """
         return f"sh -c {shlex.quote(script)}"
