@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import unittest
 from unittest import mock
@@ -59,7 +60,34 @@ class EvidenceTest(unittest.TestCase):
         self.assertNotIn(token, saved)
 
 
+class RepeatedScreens(prompts.Screens):
+    def drive(self, argv):
+        rc, out = super().drive(argv)
+        if rc != 3:
+            return rc, out
+        data = json.loads(out)
+        screen = data["screen"].replace("Environment: local", f"Environment: local-{self.polls}")
+        name = argv[argv.index("--name") + 1]
+        next(a for a in self.agents if a["name"] == name)["screen"] = screen
+        return rc, json.dumps(dict(data, screen=screen))
+
+
 class DeliveryEvidenceTest(ApprovalCase):
+    def test_repeated_private_command_at_limit_is_located(self):
+        address = "10" + ".0.0.7"
+        command = f"git log --grep={address}"
+        tmp = self.scenario({})
+        self.screen = RepeatedScreens({"builder": [command] * 10})
+        rc, result = self.cli(tmp)
+        self.assertEqual((rc, result["status"]), (2, "blocked"), result)
+        self.assertEqual(self.screen.keys, [("i7-codex-builder", "y")] * 3)
+        saved = Path(tmp, "box", "escalation-7.jsonl").read_text(encoding="utf-8")
+        self.assertIn(command, saved)
+        body = "".join(self.screen.comments)
+        self.assertNotIn(address, body)
+        self.assertIn("box/escalation-7.jsonl", body)
+        self.assertRegex(body, r"(?:1|一)\s*筆")
+
     def test_agy_reason_words_keep_the_major_command(self):
         command = "sudo ls"
         tmp = self.scenario({"builder": [command]})
