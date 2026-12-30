@@ -222,6 +222,12 @@ class LocalPrecheckTest(Base):
         self.assertEqual(rc, 0, result)
         self.assertEqual(len(gh.creates()), 1)
 
+    def test_accepts_branch_sha_after_decision_word(self):
+        for word in ("決定", "決策"):
+            for length in (10, 16):
+                with self.subTest(word=word, length=length):
+                    self.created(self.description + f"\n依{word} {self.green[:length]} 修正\n")
+
     def test_accepts_numbers_and_words_that_are_not_shas(self):
         self.created(self.description + "\n日期 20261231，用語 defaced\n")
 
