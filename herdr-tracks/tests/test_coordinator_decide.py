@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -160,17 +161,17 @@ class OwnerProofTest(unittest.TestCase):
     def decide(self, rows, by="owner", target="--issue"):
         forge = FakeIO()
         output = io.StringIO()
-        with tempfile.TemporaryDirectory() as home:
+        with tempfile.TemporaryDirectory() as home, contextlib.chdir(home):
             session = "71046abc-1234-4321-8123-000000000007"
             root = Path(home) / ".claude"
-            folder = root / "projects" / str(Path.cwd()).replace("/", "-").replace("_", "-")
+            folder = root / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(Path.cwd()))
             folder.mkdir(parents=True)
             records = [{"type": "custom-title", "customTitle": "demo-coordinator"}, *rows]
             (folder / f"{session}.jsonl").write_text("".join(
                 json.dumps({"sessionId": session, "cwd": str(Path.cwd()), **row}) + "\n"
                 for row in records), encoding="utf-8")
             config = Path(home) / "demo.toml"
-            config.write_text('[coordinator]\nname = "demo"\n', encoding="utf-8")
+            config.write_text('[coordinator]\nname = "demo-coordinator"\n', encoding="utf-8")
             env = {"HOME": home, "CLAUDE_CONFIG_DIR": str(root), "CLAUDE_CODE_SESSION_ID": session}
             with patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(output):
                 result = coordinator.main(["decide", "--config", str(config), target, "7",
