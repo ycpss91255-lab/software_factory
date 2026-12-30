@@ -2790,6 +2790,21 @@ class Runner:
             rc, out = self.sh(cmd, timeout=2100)
             self._check_review_head(head)
             row = self._suite_result(head, account)
+            if row.get("state") == "error" and rc in (full_suite.REMOTE_RETRY, full_suite.REMOTE_ERROR):
+                detail = out.strip()[-1500:]
+                if rc == full_suite.REMOTE_RETRY:
+                    now = self.clock()
+                    wait = round_restart.read_state(self.box, self.n).get("remote_wait") or {}
+                    if wait.get("round") != rnd or wait.get("head") != head:
+                        wait = dict(round=rnd, head=head, start=now)
+                        round_restart.update_state(self.box, self.n, remote_wait=wait)
+                    if now - wait["start"] < ROUND_POLL_S:
+                        raise Waiting("running", f"等待遠端測試機恢復：{detail}")
+                    detail = f"等待遠端測試機逾時：{detail}"
+                else:
+                    detail = f"遠端測試環境異常：{detail}"
+                round_restart.update_state(self.box, self.n, remove=("remote_wait",))
+                raise DriveFailed(detail)
         if (row.get("state") == "pending" and rc in (0, 124)) or (ci and not row):
             raise Waiting("running", "等待完整測試狀態")
         if "suite" not in data:

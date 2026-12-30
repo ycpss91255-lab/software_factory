@@ -15,6 +15,8 @@ def item(plan, name):
 
 class TrustItemTest(WsCase):
     def run_init(self, **kw):
+        if kw.get("consent") is True:
+            kw.update(apply_only={"trust"}, options={"interactive": True})
         return init.run(self.ws, home=self.home, only=["trust"], **kw)
 
     def test_trust_is_registered_in_the_builtin_registry(self):

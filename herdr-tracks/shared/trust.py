@@ -3,6 +3,7 @@ import argparse
 import datetime
 import json
 import os
+import re
 import sys
 import tempfile
 
@@ -48,9 +49,9 @@ def _wt_pattern(rec, ws):
     return len(rest) == 2 and all(rest)
 
 
-def stray(kind, home, ws):
+def stray(kind, home, ws, *, repo=None):
     _, text = _read(home, kind)
-    src = target.path(ws)
+    src = repo or target.path(ws)
     out = []
     for r in _trusted_paths(kind, text):
         if not _covers(ws, r) or _same(r, ws) or _same(r, src):
@@ -154,6 +155,39 @@ def _atomic_write(p, text):
 
 def _backup(bdir, p, stamp, text):
     _atomic_write(os.path.join(bdir, os.path.basename(p) + ".bak-" + stamp), text)
+
+
+def apply_hooks(home, changes, backup_dir):
+    if not changes:
+        return
+    path, original = _read(home, "codex")
+    text = original or ""
+    expected = tomllib.loads(text)
+    state = expected.setdefault("hooks", {}).setdefault("state", {})
+    for key, digest in changes.items():
+        header = f"[hooks.state.{_toml_str(key)}]"
+        value = f'trusted_hash = "{digest}"'
+        if key not in state:
+            text += f"\n{header}\n{value}\n"
+        else:
+            literal = f"[hooks.state.'{key}']"
+            pattern = r"(?m)^[ \t]*(?:" + re.escape(header) + "|" + re.escape(literal) + r")[ \t]*(?:#.*)?$"
+            match = re.search(pattern, text)
+            if not match:
+                raise ValueError(header)
+            tail = text[match.end():]
+            if "trusted_hash" in state[key]:
+                tail = re.sub(r'''(?m)^([ \t]*trusted_hash\s*=\s*)["'][^"'\n]*["']''',
+                              lambda m: m[1] + _toml_str(digest), tail, count=1)
+            else:
+                tail = "\n" + value + tail
+            text = text[:match.end()] + tail
+        state.setdefault(key, {})["trusted_hash"] = digest
+    if tomllib.loads(text) != expected:
+        raise ValueError(path)
+    if original is not None:
+        _backup(backup_dir, path, datetime.datetime.now().strftime("%Y%m%d%H%M%S%f"), original)
+    _atomic_write(path, text)
 
 
 def apply(home, changes, stamp=None, *, backup_dir):
