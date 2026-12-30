@@ -245,6 +245,26 @@ class WriterConflictTest(Repo):
         base = self.common.replace("]", ", 'base']")
         self.check_replacement(feature, base, feature.replace("]", ", 'base']"))
 
+    def reject_partial_list(self, content):
+        feature, base, _ = self.command_lists()
+        self.start(RED_MSG, base, feature)
+        self.expect(3, "red_conflict")
+        self.as_writer()
+        self.stage(content)
+        self.expect(2, "refused")
+
+    def test_writer_cannot_drop_feature_item(self):
+        _, base, _ = self.command_lists()
+        self.reject_partial_list(base)
+
+    def test_writer_cannot_drop_base_item(self):
+        feature, _, _ = self.command_lists()
+        self.reject_partial_list(feature)
+
+    def test_writer_cannot_supply_missing_item_in_comment(self):
+        feature, _, _ = self.command_lists()
+        self.reject_partial_list(feature.rstrip() + "  # status-line\n")
+
     def test_clean_base_edit_of_a_premise_test_still_merges(self):
         self.common = "import sys\n" + "\n" * 6 + self.common
         base = self.common.replace("import sys", "import os")
