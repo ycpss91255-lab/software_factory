@@ -979,11 +979,14 @@ def _reader_targets(cmd, args):
         normalized.append(arg)
     options, paths = getopt.gnu_getopt(normalized, short, [flag.rstrip("?") for flag in flags])
     recursive = cmd in ("rg", "tree")
-    follow = False
+    follow = cmd == "diff"
     pattern = cmd in ("grep", "rg", "sed")
     inputs = []
     for option, value in options:
-        if (cmd, option) in {("grep", "-R"), ("grep", "--dereference-recursive"),
+        if cmd == "diff" and option == "--no-dereference":
+            follow = False
+        if (cmd, option) in {("ls", "-L"), ("ls", "--dereference"),
+                             ("grep", "-R"), ("grep", "--dereference-recursive"),
                              ("rg", "-L"), ("rg", "--follow"), ("tree", "-l")}:
             follow = True
         if option in _FILE_OPTIONS.get(cmd, "").split():
@@ -1003,7 +1006,7 @@ def _reader_targets(cmd, args):
     return inputs, paths or (["."] if recursive else []), recursive, follow
 
 
-def _unsafe_links(directory, roots):
+def _unsafe_links(directory, roots, recursive):
     pending = [directory]
     seen = set()
     try:
@@ -1019,7 +1022,7 @@ def _unsafe_links(directory, roots):
                         target = _real(target)
                         if any(_under(target, root) or _under(root, target) for root in roots):
                             return True
-                    if entry.is_dir():
+                    if recursive and entry.is_dir():
                         pending.append(target)
     except OSError:
         return True
@@ -1083,8 +1086,8 @@ def _read_guard(pol, body, ctx, cwd):
             real = _real(match)
             if any(_under(real, root) or recursive and _under(root, real) for root in roots):
                 return "deny", "讀取範圍含禁止存取的位置（金鑰、CLI 登入與設定檔）"
-            if follow and os.path.isdir(real) and _unsafe_links(real, roots):
-                return "deny", "遞迴跟隨連結時命中禁止位置或無法確認目標"
+            if follow and os.path.isdir(real) and _unsafe_links(real, roots, recursive):
+                return "deny", "跟隨連結時命中禁止位置或無法確認目標"
     return None
 
 
