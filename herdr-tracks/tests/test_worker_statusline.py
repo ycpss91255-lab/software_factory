@@ -26,11 +26,17 @@ class WorkerStatusLineTest(unittest.TestCase):
         workspace.write_text(json.dumps({"hooks": self.hooks}))
 
     def launch(self, raw):
-        self.personal.write_bytes(raw)
+        if raw is None:
+            self.personal.mkdir()
+        else:
+            self.personal.write_bytes(raw)
         warnings = io.StringIO()
         with redirect_stderr(warnings):
-            args = herdr_drive.start_args("claude", "n", worker=True, ws=str(self.ws))
-        self.assertEqual(self.personal.read_bytes(), raw)
+            args = herdr_drive.start_args("claude", "sf-i1036-builder", worker=True, ws=str(self.ws))
+        if raw is None:
+            self.assertTrue(self.personal.is_dir())
+        else:
+            self.assertEqual(self.personal.read_bytes(), raw)
         self.assertFalse(any(arg.split("=")[0] == "--setting-sources" for arg in args))
         self.assertEqual(args.count("--settings"), 1)
         settings = json.loads(args[args.index("--settings") + 1])
@@ -42,3 +48,14 @@ class WorkerStatusLineTest(unittest.TestCase):
         raw = json.dumps({"statusLine": line}, indent=2).encode() + b"\n"
         settings, _ = self.launch(raw)
         self.assertEqual(settings.get("statusLine"), dict(line, refreshInterval=86400))
+
+    def test_worker_omits_override_and_warns_on_read_or_json_error(self):
+        for raw in (b'{}', b'{"statusLine":{"type":"command","command":"status"}}',
+                    b'{"statusLine":', None):
+            with self.subTest(raw=raw):
+                if raw is None:
+                    self.personal.unlink(missing_ok=True)
+                settings, warning = self.launch(raw)
+                self.assertNotIn("statusLine", settings)
+                if raw in (None, b'{"statusLine":'):
+                    self.assertTrue(warning.strip(), "缺少設定讀取警告")
