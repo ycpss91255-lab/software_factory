@@ -41,11 +41,14 @@ class DelegatedUpgrade(WsCase):
         self.git("add", ".")
         self.git("commit", "-m", version)
 
-    def cli(self, *args, agent=True, terminal=False, success=True, command=None):
+    def cli(self, *args, agent=None, terminal=False, success=True, command=None):
         cmd = command or [sys.executable, "-I", self.app / "init/init.py", "--ws", self.ws,
                           "--config", self.config, "--home", self.home, *args]
-        env = dict(os.environ, HERDR_TRACKS_AGENT="1" if agent else "0",
-                   CODEX_HOME=str(Path(self.home) / ".codex"))
+        env = dict(os.environ, CODEX_HOME=str(Path(self.home) / ".codex"))
+        if agent is None and "--delegated-upgrade" in args:
+            env.pop("HERDR_TRACKS_AGENT", None)
+        else:
+            env["HERDR_TRACKS_AGENT"] = "0" if agent is False else "1"
         if terminal:
             master, slave = pty.openpty()
             try:
@@ -103,6 +106,12 @@ class DelegatedUpgrade(WsCase):
             "allowed": list(allowed),
         }))
         return record
+
+    def test_agent_cannot_upgrade_with_valid_delegation(self):
+        self.grant()
+        before = self.state()
+        self.cli("--delegated-upgrade", agent=True, success=False)
+        self.assertEqual(self.state(), before)
 
     def test_upgrade_records_delegated_actor_and_changes(self):
         record = self.grant()
