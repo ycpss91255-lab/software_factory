@@ -346,6 +346,26 @@ class CreateTest(Base):
                 self.assertEqual(result["status"], "refused")
                 self.assertEqual(gh.creates(), [])
 
+    def test_unverified_push_source_refused(self):
+        same = f"https://github.com/{REPO}"
+        fork = "https://github.com/fork-owner/software_factory_x.git"
+        for name, key, url, expected in (
+            ("same", "remote.origin.pushurl", same, 0),
+            ("fork_push", "remote.origin.pushurl", fork, 2),
+            ("fork_ssh_push", "remote.origin.pushurl", "git@github.com:fork-owner/software_factory_x.git", 2),
+            ("missing", None, None, 2),
+        ):
+            with self.subTest(source=name):
+                if key:
+                    self.git("config", key, url)
+                else:
+                    self.git("config", "--remove-section", "remote.origin")
+                gh = FakeGh()
+                rc, result, _ = self.run_main(self.argv(), gh)
+                self.assertEqual(rc, expected, result)
+                self.assertEqual(result["status"], "refused" if expected else "created")
+                self.assertEqual(len(gh.creates()), 0 if expected else 1)
+
     def test_existing_open_pr_is_reported_without_creating_another(self):
         gh = FakeGh(existing=[OLD_URL])
         rc, res, lines = self.run_main(self.argv(), gh)
