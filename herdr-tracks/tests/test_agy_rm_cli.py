@@ -137,6 +137,18 @@ class AgyRelativeRmTest(unittest.TestCase):
         with self.subTest(target="outside"):
             self.assertEqual(self.invoke("cd .. || exit; rm file", cwd=str(self.repo)), "")
 
+    def test_redirection_is_not_an_rm_target(self):
+        for redirection in ("2>/dev/null", ">/dev/null 2>&1", "> log"):
+            with self.subTest(target="outside", redirection=redirection):
+                self.assertEqual(self.invoke(f"rm ../file {redirection}", cwd=str(self.repo)), "")
+            with self.subTest(target="inside", redirection=redirection):
+                reason = self.assertDenied(self.invoke(f"rm file {redirection}", cwd=str(self.repo)))
+                self.assertIn(str(self.repo), reason)
+                self.assertIn("git rm", reason)
+        with self.subTest(target="outside without cwd"):
+            command = shlex.join(["rm", str(self.root / "file")]) + " 2>/dev/null"
+            self.assertEqual(self.invoke(command), "")
+
     def test_agent_flag_keeps_worktree_decision(self):
         entry = Path(__file__).resolve().parents[1] / "hooks" / "gh_explicit_account.py"
 
