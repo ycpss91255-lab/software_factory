@@ -326,6 +326,12 @@ class RepoMapTest(unittest.TestCase):
             "留言要刪除|刪除重發",
         )
 
+    def test_classified_identity(self):
+        self.assert_classified(
+            "pitfalls.md", "commit_tdd|git -c user|提交身分",
+            "必須明示作者.*git -c user|把數字字面寫進 commit",
+        )
+
     def test_requires_receiver_docs(self):
         docs = doc_paths(ROOT)
         for name in ("coordinator.md", "lead.md"):
