@@ -359,7 +359,7 @@ def refresh(n, run, machine, table, now, forge=None, box=None, show_pending=Fals
                 rc, screen = run(_h(machine, ["agent", "read", name, "--source", "visible"]))
             except Exception:  # noqa: BLE001
                 continue
-            prompt = herdr_drive.parse_prompt(herdr_drive.strip_input_box(screen)) if not rc else None
+            prompt = herdr_drive.parse_prompt(herdr_drive.strip_input_box(screen), agent.get('kind')) if not rc else None
             if prompt and prompt.get("command"):
                 print(f"#{n} {name} 等待核准：{herdr_drive.redact(prompt['command'])}")
     mine = next((a for a in agents if a.get("name") == lead_name(n, box)), None)
@@ -474,7 +474,7 @@ def _owned_label(n, label):
     return bool(parts) and parts[-1] == f"i{n}"
 
 
-def recorded_targets(n, run, machine, box):
+def recorded_targets(n, run, machine, box, keep_tabs=()):
     table, problem = team_layout.load_table(box, n)
     if problem:
         raise RuntimeError(problem)
@@ -488,7 +488,7 @@ def recorded_targets(n, run, machine, box):
     live = {p["pane_id"] for p in panes if p.get("tab_id") == tab
             and (not h.workspace or p.get("workspace_id", h.workspace) == h.workspace)}
     recorded = set(table["slots"].values())
-    if live and live <= recorded:
+    if tab not in keep_tabs and live and live <= recorded:
         return [("tab", tab)]
     return [("pane", pane) for pane in sorted(live & recorded)]
 
@@ -517,15 +517,26 @@ def _live_team(n, run, machine, box, code):
     return mine, owned
 
 
-def close_issue_resources(n, run, machine=None, box=None):
+def _dispatch_snapshot(run, machine, workspace):
+    h = team_layout.Herdr(run, machine, workspace)
+    tabs = {t["tab_id"] for t in h.call("tab", "list", *h._ws())["tabs"]}
+    panes = h.call("pane", "list", *h._ws())["panes"]
+    tabs.update(p["tab_id"] for p in panes)
+    return tabs, {p["pane_id"] for p in panes}
+
+
+def close_issue_resources(n, run, machine=None, box=None, *, keep_tabs=(), keep_panes=()):
     code = herdr_space.box_code(box)
-    targets = recorded_targets(n, run, machine, box) if code else None
+    targets = recorded_targets(n, run, machine, box, keep_tabs) if code else None
     if targets is None:
         mine, tabs = _live_team(n, run, machine, box, code)
+        tabs = [tab for tab in tabs if tab not in keep_tabs]
         targets = [("tab", tab) for tab in tabs]
         targets.extend(("pane", a["pane_id"]) for a in mine if a.get("tab_id") not in tabs)
     closed = []
     for kind, target in targets:
+        if kind == "pane" and target in keep_panes:
+            continue
         rc, _ = run(_h(machine, [kind, "close", target]))
         if rc == 0:
             closed.append(f"{kind} {target}")
@@ -849,8 +860,53 @@ def _waiting_for_final(state):
         return False
 
 
+def _running_suites(now):
+    suites = {}
+    boot = time.time() - time.clock_gettime(time.CLOCK_BOOTTIME)
+    ticks = os.sysconf("SC_CLK_TCK")
+    for path in Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            args = os.fsdecode(path.read_bytes()).split("\0")
+            if (len(args) < 9 or args[1] != "-I" or args[3:8:2] != ["--pr", "--head", "--worktree"]
+                    or not args[4].isdecimal()):
+                continue
+            wt = Path(args[8])
+            ws = wt.parent.parent.parent
+            if wt.parent.parent.name != "worktree" or Path(args[2]) != ws / ".herdr-tracks/app/use/full_suite.py":
+                continue
+            stat = path.with_name("stat").read_bytes().rsplit(b") ", 1)[-1].split()
+            if stat[0] in (b"Z", b"X"):
+                continue
+            elapsed = max(0, int(now - boot - int(stat[19]) / ticks))
+            key = (ws, wt.parent.name, args[4], args[6])
+            suites[key] = max(elapsed, suites.get(key, 0))
+        except (OSError, ValueError, IndexError):
+            continue
+    return suites
+
+
+def _suite_elapsed(suites, box, n, reader):
+    branch = current_branch(box, n)
+    if not reader or not branch:
+        return None
+    for (ws, issue, pr, head), elapsed in suites.items():
+        if ws != Path(box).resolve().parent or issue != str(n):
+            continue
+        try:
+            data = json.loads(reader._read("pr", "view", pr, "-R", reader.repo, "--json",
+                                           "state,headRefName,headRefOid"))
+        except Exception as exc:
+            print(f"#{n} 無法確認完整測試的 PR（{type(exc).__name__}）", file=sys.stderr)
+            continue
+        if (isinstance(data, dict) and data.get("state") == "OPEN"
+                and data.get("headRefName") == branch and data.get("headRefOid") == head):
+            return elapsed
+    return None
+
+
 def watch_all(a, run, now, git, forge, readers):
     import expand
+    import full_suite
     import round_restart
     import stuck
     sessions = {}
@@ -872,6 +928,7 @@ def watch_all(a, run, now, git, forge, readers):
             import watch_remote
             reports = watch_remote.poll(a.state, active, readers, sessions,
                                         lambda n: current_branch(_team_box(a, active[n]), n))
+        suites = _running_suites(ts)
         for n, row in sorted(active.items()):
             box = _team_box(a, row)
             if unresolved_team(n, run, a.machine, box):
@@ -882,25 +939,41 @@ def watch_all(a, run, now, git, forge, readers):
                     return reports.get(n)
                 return forge(*args, **kwargs) or {}
             refresh(n, run, a.machine, table, ts, forge=report, box=box)
+            waiting = None
             if original[n]["state"] in ESCALATED_STATES and row["state"] in LIVE_STATES:
                 row.pop("probe", None)
                 row["handoff_url"] = None
             elif box and _waiting_for_final(round_restart.read_state(box, n)):
                 row.pop("probe", None)
             elif row["state"] in LIVE_STATES:
+                elapsed = _suite_elapsed(suites, box, n, readers(row)) if suites and box else None
                 obs = stuck.observe(n, run, a.machine, ws=a.ws, box=box, git=git)
-                table.check_stuck(n, obs, ts, limits)
-            if row["state"] not in NOTIFY_STATES:
+                if elapsed is None:
+                    table.check_stuck(n, obs, ts, limits)
+                else:
+                    if obs["agents"] is not None:
+                        obs["agents"] = {k: v for k, v in obs["agents"].items() if v.get("approval")}
+                        if not obs["agents"]:
+                            row.pop("probe", None)
+                    row["probe"], verdict = stuck.evaluate(row.get("probe"), obs, ts, limits)
+                    if verdict == STUCK_APPROVAL:
+                        row["state"] = STUCK_APPROVAL
+                    elif elapsed >= full_suite.TIMEOUT:
+                        row["state"] = "疑似卡住"
+                    else:
+                        row["state"] = "進行中"
+                        waiting = elapsed
+            if waiting is None and row["state"] not in NOTIFY_STATES:
                 row.pop("watch_alert", None)
                 continue
-            message = _notification(n, row)
+            message = _notification(n, row) if waiting is None else f"#{n} 等待完整測試"
             last = row.get("watch_alert", {})
             if row["state"] in ESCALATED_STATES:
                 if not _new_watch_report(row, message):
                     continue
             elif last.get("message") == message and ts - last["at"] < 300:
                 continue
-            alerts[n] = message
+            alerts[n] = message if waiting is None else f"{message}（已執行 {waiting} 秒）"
             row["watch_alert"] = {"message": message, "at": ts}
         for n, row in table.rows.items():
             if row["state"] != "完成" or _cleanly_closed(row) or expand.paused(issues.get(n, {})):
@@ -1152,6 +1225,8 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
                                a.branch_type, a.no_behavior, skip_issue_lint=a.skip_issue_lint)
         if test_host:
             cmd += " --test-host=" + shlex.quote(test_host)
+        snapshot = None
+        snapshot_error = "尚未啟動 lead"
         try:
             workspace = pre.get("herdr_workspace_id", a.workspace)
             code = herdr_space.code_for(a.ws)
@@ -1173,6 +1248,10 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             if error:
                 _emit({"blocked": a.issue, "error": error})
                 return 1
+            try:
+                snapshot = _dispatch_snapshot(run or _herdr_run, a.machine, workspace if code else None)
+            except Exception as exc:  # noqa: BLE001
+                snapshot_error = f"無法確認派工前的分頁與 pane，保留資源：{exc}"
             name = launcher(a.issue, a.config, workspace, a.ws, gh_user, cmd=cmd, box=_team_box(a),
                             coordinator=coord, **({"test_host": test_host} if test_host else {}))
         except Exception as e:  # noqa: BLE001
@@ -1183,7 +1262,10 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
                 pass
             result = {"error": str(e)[:300], "blocked": a.issue, "reason": reason, "hint": hint}
             try:
-                result["closed"] = close_issue_resources(a.issue, run or _herdr_run, a.machine, _team_box(a))
+                if snapshot is None:
+                    raise RuntimeError(snapshot_error)
+                result["closed"] = close_issue_resources(a.issue, run or _herdr_run, a.machine, _team_box(a),
+                                                         keep_tabs=snapshot[0], keep_panes=snapshot[1])
             except Exception as ce:  # noqa: BLE001
                 result["closed"] = []
                 result["cleanup_error"] = str(ce)[:200]

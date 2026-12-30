@@ -73,6 +73,11 @@ class StashFixture(unittest.TestCase):
         (self.root / "test_x.py").write_text(base.replace("[1]", "[1, 2]"))
         self.git("commit", "-qm", "red", "--", "test_x.py")
 
+    def conflicting_rewrite(self):
+        StashFixture.rewrite(self)
+        (self.root / "impl.py").write_text("questions = [1, 3]\n")
+        self.git("commit", "-qam", "concurrent change")
+
     def snapshot_tree(self):
         files = ("impl.py", "new.py", "test_x.py")
         return {f: (self.root / f).read_text() if (self.root / f).exists() else None for f in files}
@@ -220,28 +225,37 @@ class ReopenedWriterStashTest(StashFixture):
 class SameFileStashTest(StashFixture):
     def build_repo(self, root):
         super().build_repo(root)
-        extra = "class Extra(unittest.TestCase):\n    def test_extra(self): self.assertTrue(True)\n"
-        (root / "test_x.py").write_text(OLD_TEST + "\n" * 8 + extra)
-        self.git("commit", "-qm", "extra", "--", "test_x.py")
+        (root / "extra.py").write_text("questions = [1]\n" + "\n" * 8 + "enabled = True\n")
+        self.git("add", "extra.py")
+        self.git("commit", "-qm", "extra")
 
     def change(self):
         super().change()
-        path = self.root / "test_x.py"
-        path.write_text(path.read_text().replace("assertTrue(True)", "assertTrue(bool(questions))"))
+        path = self.root / "extra.py"
+        path.write_text(path.read_text().replace("True", "bool(questions)"))
 
-    def test_edits_to_different_lines_of_a_test_file_both_survive_the_restore(self):
+    def rewrite(self):
+        super().rewrite()
+        path = self.root / "extra.py"
+        path.write_text(path.read_text().replace("[1]", "[1, 2]"))
+        self.git("commit", "-qam", "concurrent change")
+
+    def test_edits_to_different_lines_of_a_product_file_both_survive_the_restore(self):
         result = self.runner(chain_drive(builder=[WRONG, ok(GOOD_BUILD)])).verify(7)
         self.assertEqual(self.states, ["", ""], result)
         self.assertEqual(len(self.seen), 1, result)
         self.assert_restored(self.seen[0])
-        self.assertIn("assertTrue(bool(questions))", self.seen[0]["test_x.py"])
+        extra = (self.root / "extra.py").read_text()
+        self.assertIn("enabled = bool(questions)", extra)
+        self.assertIn("[1, 2]", extra)
         self.assertEqual(result["review"], "pass", result)
 
 class ConflictKeepsWorkTest(StashFixture):
+    rewrite = StashFixture.conflicting_rewrite
+
     def change(self):
         super().change()
-        path = self.root / "test_x.py"
-        path.write_text(path.read_text().replace("[1]", "[1, 3]"))
+        (self.root / "extra.py").write_text("values = [1, 3]\n")
 
     def test_new_decision_resumes_after_manual_restore_without_reapplying(self):
         first = self.runner(chain_drive(builder=[WRONG, ok(GOOD_BUILD)])).verify(7)
@@ -367,13 +381,7 @@ class CapReturnTest(StashFixture):
     def test_return_after_manual_restore_resumes_interrupted_builder_with_both_layers(self):
         import decisions
 
-        change = self.change
-
-        def conflicting_change():
-            change()
-            (self.root / "test_x.py").write_text(OLD_TEST.replace("[1]", "[1, 3]"))
-
-        self.change = conflicting_change
+        self.rewrite = self.conflicting_rewrite
         first = self.after_return()
         self.assertIn("還原失敗", first["blocker"])
         self.assertEqual(self.seen, [])
@@ -452,7 +460,7 @@ class CapReturnTest(StashFixture):
                 self.io.head = "c" * 40
                 self.io.snap = dict(self.io.snap, body=GOOD_BODY.replace("Closes #7", ""))
                 if len(self.seen) == 2:
-                    (self.root / "test_x.py").write_text(OLD_TEST.replace("[1]", "[1, 3]"))
+                    (self.root / "impl.py").write_text("questions = [1, 4]\n")
             return drive(argv)
 
         self.rewrite = lambda: None
@@ -460,7 +468,7 @@ class CapReturnTest(StashFixture):
         self.assertFalse(gate["gates_ok"], gate)
         self.assertIn("closes_exactly_one", gate["feedback"])
         self.rewritten = False
-        self.rewrite = super().rewrite
+        self.rewrite = self.conflicting_rewrite
         self.io.fix(7, gate["feedback"])
         self.assertEqual(len(self.seen), 2)
         self.assertIn("[1, 2]", self.git("show", "HEAD:test_x.py"))

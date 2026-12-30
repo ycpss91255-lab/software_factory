@@ -277,8 +277,8 @@ def reflow(h, t, target, rects, ratio, cwd, env):
     slots = t["slots"]
     cells = columns_of(rects, slots.values())
     if len(cells) == 1 and target[1]:
-        lead = slots[LEAD]
-        cells = [[lead], [h.split(lead, "right", ratio, cwd, env)], cells[0][1:]]
+        anchor = slots.get(LEAD, cells[0][0])
+        cells = [[anchor], [h.split(anchor, "right", ratio, cwd, env)], cells[0][1:]]
         t["ratio"] = ratio
     for col, roles in zip(cells, target):
         while len(col) < len(roles):
@@ -556,23 +556,36 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
     for k in [k for k, p in t["slots"].items() if p not in live]:
         del t["slots"][k]
     t["column"] = [k for k in t["column"] if k in t["slots"]]
-    if LEAD not in t["slots"]:
-        raise TeamLayoutError(f"i{n} 的 lead 位已消失，不自動重建（lead 是版面的根）；請人工處理")
+    restoring = LEAD not in t["slots"]
+    if restoring and (key != LEAD or not live or live != set(t["slots"].values())):
+        raise TeamLayoutError(f"i{n} 的 lead 位已消失，無法確認補位位置")
     created = key not in t["slots"]
     order = t["column"].copy()
-    if created:
+    if created and not restoring:
         order.insert(plan_insert(order, key), key)
     target = role_columns(order)
-    lead = t["slots"][LEAD]
-    if key == LEAD and herdr_space.box_code(box) and any(
+    lead = t["slots"].get(LEAD)
+    code = herdr_space.box_code(box)
+    agents = h.agents(tab_id) if key == LEAD and lead else []
+    if code and any(
             a.get("pane_id") == lead and a.get("workspace_id") == workspace
-            and a.get("name") == f"i{n}-claude-lead" for a in h.agents(tab_id)):
+            and a.get("name") == f"i{n}-claude-lead" for a in agents):
         replacement = h.split(lead, "down", DEFAULT_RATIO, cwd, env)
         h.close(lead)
         t["slots"][LEAD] = lead = replacement
         save_table(box, n, t)
         created = True
-    rects = {p["pane_id"]: p["rect"] for p in h.layout(lead)["panes"]}
+    for agent in agents:
+        if agent.get("pane_id") == lead:
+            name = agent.get("name") or ""
+            if not name.startswith(herdr_space.prefix(code, n)) or role_of_agent(name) != LEAD:
+                raise TeamLayoutError(f"i{n} 的 lead 位 {lead} 已由 {name} 使用")
+    rects = {p["pane_id"]: p["rect"] for p in h.layout(lead or next(iter(live)))["panes"]}
+    if restoring:
+        columns = columns_of(rects, live)
+        expected = [[t["slots"][k] for k in col if k != LEAD] for col in target]
+        if columns != [col for col in expected if col] or (not expected[0] and len(live) > 1):
+            raise TeamLayoutError(f"i{n} 無法安全補回左上角 lead，保留原分頁")
     tab_h = max(r["y"] + r["height"] for r in rects.values()) - min(r["y"] for r in rects.values())
     tab_w = _tab_width(rects)
     cap = tab_h // MIN_ROWS
@@ -583,7 +596,7 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
         return {"pane_id": t["slots"][key], "tab_id": tab_id, "created": False, "warnings": warnings}
     if order and tab_w < MIN_WIDTH:
         _refuse(box, n, f"i{n} tab 寬 {tab_w}，兩欄欄寬不足，至少需要 {MIN_WIDTH} 字；{key} 未建立")
-    if len(target[1]) > cap and _finished(t):
+    if not restoring and len(target[1]) > cap and _finished(t):
         retired = _retire_finished(h, t, box, n, tab_id, target=target, cap=cap)
         save_table(box, n, t)
         if retired:
