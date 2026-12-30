@@ -98,17 +98,38 @@ def screen(name, lines=80):
     return text
 
 
-TRUST_SCREEN = re.compile(r"trust this folder|do you trust|quick safety check|untrusted contents|trusted workspace|"
-                          r"adding\s+a\s+new\s+directory", re.I)
+TRUST_SCREEN = re.compile(
+    r"^Quick\s+safety\s+check:\s+[Ii]s\s+this\s+a\s+project\s+you\s+created\s+or\s+one\s+you\s+trust\?\n"
+    r"(?:1\. Yes, I trust this folder(?:\n2\. No, exit)?|No, exit\nYes, I trust this folder)\Z"
+    r"|^Folder access\n.+\nTrust this folder\? (?s:.*?)^Your trust decision will be saved\.\n"
+    r"1\. Trust and continue\n2\. Back to Agent Command Center\nenter continue · esc back · \^c quit\Z"
+    r"|^Accessing workspace:\n.+\nDo you trust the contents of this project\?\n"
+    r"Antigravity CLI requires permission to read, edit, and execute files here\.\n"
+    r"Yes, I trust this folder\nNo, exit\n↑/↓ Navigate · enter Confirm(?:\n.+ · .+)?\Z"
+    r"|^Trust this (?:folder|repository and your home folder)\?\n(?s:.*?)"
+    r"^No, exit\nYes, I trust this (?:folder|repository and my home folder)\nenter to confirm · esc to cancel\Z"
+    r"|^Adding a new\s+directory:\n(?s:.*?)^No, start without it\nYes, add it\nenter to confirm · esc to exit\Z",
+    re.M)
+LOGIN_SCREEN = re.compile(
+    r"^Select login method:\n1\. Claude account with subscription.*(?:\n(?:or )?Enterprise)?\n"
+    r"2\. Anthropic Console account.*\n3\. 3rd-party platform.*(?:\n(?:(?:Google )?Vertex )?AI)?\Z"
+    r"|^Select login method:\n1\. Continue with Google\n2\. Use enterprise SSO\n↑/↓ Navigate · enter Select\Z"
+    r"|^Choose how you want to use Codex\.\n1\. Sign in with ChatGPT\nUsage included with .*(?:\nplans)?\n"
+    r"2\. Sign in with Device Code\nSign in from another device .*\n"
+    r"3\. Sign in another way\nUse an API key .*\nPress enter to continue\Z", re.M)
+OUTSIDE_SCREEN = re.compile(
+    r"^Allow this read outside the working directories\?\n1\. Yes, allow reading from this directory \(always\)\n"
+    r"(?:2\. No, and don't ask again\n3\. No, ask again next time\n)?"
+    r"4\. Yes, but ask again next time(?:\n─{20,})?\Z", re.M)
 BLOCK_RULES = [
     ("trust_folder",
      TRUST_SCREEN,
      "資料夾尚未被該 CLI 信任：下層 pane 需要人介入屬規則或工具缺陷，以 needs-coordinator 上報，由 coordinator 修正信任設定（trust.py、[trust] auto_worktrees）；不請使用者在下層 pane 確認，driver 不會代按（#380）"),
     ("outside_cwd",
-     re.compile(r"outside (of )?(the |your )?(working|current) director|outside the cwd|read.{0,40}outside", re.I),
+     OUTSIDE_SCREEN,
      "agent 想讀取工作目錄之外的檔案：把檔案放到 agent 的 cwd 底下（例如 --remote-box）；仍需要就以 needs-coordinator 上報，不請使用者在下層 pane 批准（#380）"),
     ("login_required",
-     re.compile(r"sign in|log ?in|authenticate|not logged in|oauth|api key", re.I),
+     LOGIN_SCREEN,
      "該 CLI 尚未登入或授權：以 needs-coordinator 上報，由 coordinator 安排在該機器完成登入後重跑；不請使用者操作下層 pane（#380）"),
 ]
 INPUT_HINT = "agent 輸入框有清不掉的文字（#356），沒有交派：以相同參數重跑；仍清不掉就以 needs-coordinator 上報，不請使用者操作下層 pane（#380）"
@@ -150,7 +171,6 @@ def is_hook_review(text):
     return HOOK_REVIEW.search("\n".join(line for line in lines if line)) is not None
 
 
-CODEX_INPUT = re.compile(r"(?m)^[ \t]*›[ \t]*(?:$|[^\n]+\n+\s*(?:Context .*used|.*\? for shortcuts))")
 QUOTA = re.compile(r"(?im)^[ \t]*(?:[⚠■●]️?\s*)?You've (?:reached your Google AI \w+ quota limit|"
                    r"hit your (?:weekly|usage|session) limit)\b")
 RESET = re.compile(r"(?i)(?:resets|try again at)\s+((?:[a-z]{3} \d{1,2}, )?\d{1,2}(?::\d\d)?\s*[ap]m)"
@@ -178,7 +198,10 @@ def reset_timestamp(label, zone):
 
 def quota_block(text):
     match = QUOTA.search(text or "")
-    if not match or input_box(text[match.end():]) is not None or CODEX_INPUT.search(text, match.end()):
+    if not match:
+        return None
+    tail = text[match.end():]
+    if input_box(tail) is not None or codex_composer_start(tail.rstrip().splitlines()) is not None:
         return None
     reset = RESET.search(text, match.end())
     stamp = reset_timestamp(*reset.groups()) if reset else None
@@ -196,14 +219,14 @@ def classify_block(text, ws=None, kind=None):
         return {"reason": "codex_hook_review",
                 "hint": f"needs-coordinator：請使用者在終端機執行 {command}，選 Trust all and continue 後重跑派工"}
     text = strip_input_box(text)
+    lines = (" ".join(line.split()) for line in text.splitlines())
+    frame = "\n".join(re.sub(r"^[❯›>] ", "", line) for line in lines if line)
     p = parse_prompt(text, kind)
+    for reason, rx, hint in BLOCK_RULES:
+        if rx.search(frame) or (reason == "trust_folder" and p and p["type"] == "trust"):
+            return {"reason": reason, "hint": hint}
     if p and p["type"] in ("command", "edit", "terminal_input", "conflict"):
         return {"reason": "approval_prompt", "hint": APPROVAL_HINT}
-    if p and p["type"] == "read_outside":
-        return {"reason": "outside_cwd", "hint": dict((r, h) for r, _, h in BLOCK_RULES)["outside_cwd"]}
-    for reason, rx, hint in BLOCK_RULES:
-        if text and rx.search(text):
-            return {"reason": reason, "hint": hint}
     return {"reason": "unknown",
             "hint": "無法歸類：請讀 screen 欄位或 herdr pane read 判斷被什麼擋住；處理後以相同參數重跑"}
 
@@ -350,10 +373,10 @@ RETRY_POLLS = 10
 RETRY_INTERVAL_S = 0.5
 
 
-def _input_spans(lines):
+def _input_spans(lines, prompt=_INPUT):
     spans, i = [], 0
     while i < len(lines):
-        if (_RULE.match(lines[i]) or _NAMED_TOP.match(lines[i])) and i + 1 < len(lines) and _INPUT.match(lines[i + 1]):
+        if (_RULE.match(lines[i]) or _NAMED_TOP.match(lines[i])) and i + 1 < len(lines) and prompt.match(lines[i + 1]):
             end = next((k for k in range(i + 2, min(len(lines), i + 2 + INPUT_MAX_LINES))
                         if _RULE.match(lines[k]) or _NAMED_TOP.match(lines[k])), None)
             if end is not None and _RULE.match(lines[end]):
@@ -362,6 +385,43 @@ def _input_spans(lines):
                 continue
         i += 1
     return spans
+
+
+def codex_composer_start(lines):
+    spans = _input_spans(lines, re.compile(r"^\s*›(?!\s*\d+\.)"))
+    if spans and spans[-1][1] >= len(lines) - 3:
+        return spans[-1][0]
+    if not lines or not re.search(r"\? for shortcuts(?:\s+\d+% context left)?$", lines[-1]):
+        return None
+    for i in range(len(lines) - 3, max(-1, len(lines) - INPUT_MAX_LINES), -1):
+        if re.match(r"^\s*›(?!\s*\d+\.)", lines[i]) and not lines[i + 1].strip():
+            if " · " in lines[i + 2] or not any(line.strip() for line in lines[i + 2:-1]):
+                return i
+    return None
+
+
+def agy_composer(text):
+    lines = text.rstrip().splitlines()
+    spans = _input_spans(lines, re.compile(r"^>(?!\s*\d+\.)"))
+    if not spans:
+        return False
+    top, end = spans[-1]
+    return end == top + 2 and end >= len(lines) - 3 and bool(_RULE.match(lines[top]))
+
+
+def working_screen(text):
+    lines = text.rstrip().splitlines()
+    start = codex_composer_start(lines)
+    if start is not None:
+        lines = [line for line in lines[:start] if line.strip()]
+        if lines and lines[-1].strip().startswith("└ Tip:"):
+            lines.pop()
+    else:
+        spans = _input_spans(lines)
+        if spans and spans[-1][1] >= len(lines) - 3:
+            lines = lines[:spans[-1][0]]
+    last = next((line.strip() for line in reversed(lines) if line.strip()), "")
+    return re.fullmatch(r"• Working \([^)]*esc to interrupt\)|[✽✻✶✢✳✺*] \w+… \([^)]*\)", last)
 
 
 def input_box(text):
@@ -384,40 +444,46 @@ def matches_draft(scr, message):
 
 
 def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_stall=None,
-                 partial_draft=None, resending=False):
+                 include_screen=False, partial_draft=None, resending=False):
     def send_key(value):
         call(["agent", "send-keys", target, value])
 
     key = CLEAR_INPUT_KEY.get(kind)
-    if not key:
-        scr = read() or ""
-        if kind == "agy" and parse_prompt(scr, kind):
-            return {"waiting": "approval_prompt"}
-        if quota_block(scr) or (input_box(scr) is None and not CODEX_INPUT.search(scr)):
-            return {"waiting": classify_block(scr, kind=kind)["reason"]}
-        if kind == "agy" and (resending or (partial_draft and partial_draft(scr))):
-            key = "ctrl+u"
-            resending = True
-    if key:
+    if key or kind in ("agy", "codex"):
         sleep = sleep or time.sleep
         n = 0
+        previous = None
         while True:
             scr = read() or ""
-            if parse_prompt(strip_input_box(scr), kind):
-                return {"waiting": "approval_prompt"}
-            box = input_box(scr)
-            if quota_block(scr):
-                return {"waiting": classify_block(scr, kind=kind)["reason"]}
+            if kind == "agy" and parse_prompt(scr, kind):
+                return {"waiting": "approval_prompt", "screen": scr} if include_screen else {"waiting": "approval_prompt"}
+            reason = classify_block(scr, kind=kind)["reason"]
+            if reason != "unknown":
+                waiting = "approval_prompt" if reason == "outside_cwd" else reason
+                return {"waiting": waiting, "screen": scr} if include_screen else {"waiting": waiting}
+            if kind == "codex":
+                lines = scr.rstrip().splitlines()
+                if lines and (lines[-1].strip() == "›" or codex_composer_start(lines) is not None):
+                    break
             if partial_draft and not n and partial_draft(scr):
                 resending = True
+            if kind == "agy":
+                if resending:
+                    key = "ctrl+u"
+                elif agy_composer(scr):
+                    break
+            box = input_box(scr) if key else None
             if resending and (box is None or (not n and not box) or (box and not partial_draft(scr))):
                 return {"waiting": "input_not_cleared"}
-            if box is None and TRUST_SCREEN.search(scr):
-                return {"waiting": "trust_folder"}
-            if box is None and not CODEX_INPUT.search(scr):
-                return {"waiting": classify_block(scr, kind=kind)["reason"]}
+            if box is None:
+                if previous == scr:
+                    return {"waiting": reason, "screen": scr} if include_screen else {"waiting": reason}
+                previous = scr
+                sleep(RETRY_INTERVAL_S)
+                continue
             if not box:
                 break
+            previous = None
             if n >= CLEAR_MAX:
                 return {"waiting": "input_not_cleared"}
             send_key(key)
@@ -427,7 +493,8 @@ def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_
     if on_stall and "agent_prompt_stalled" in json.dumps(result):
         if on_stall(lambda: send_key("enter"), resending):
             return prompt_agent(call, read, target, text, *opts, kind=kind, sleep=sleep,
-                                on_stall=on_stall, partial_draft=partial_draft, resending=True)
+                                on_stall=on_stall, include_screen=include_screen,
+                                partial_draft=partial_draft, resending=True)
     return {"result": result}
 
 
@@ -1273,10 +1340,10 @@ def run():
         sent = prompt_agent(lambda argv: herdr(*argv, check=False),
                             lambda: read_text(herdr("agent", "read", a.name, "--source", "visible", check=False)),
                             a.name, msg, "--wait", *PROMPT_UNTIL, "--timeout", "600000", kind=a.kind,
-                            on_stall=on_stall, partial_draft=partial_draft)
+                            on_stall=on_stall, include_screen=True, partial_draft=partial_draft)
         if "waiting" in sent:
             unsent()
-            scr = redact(screen(a.name))
+            scr = redact(sent["screen"] if "screen" in sent else screen(a.name))
             c = ({"reason": "input_not_cleared", "hint": INPUT_HINT}
                  if sent["waiting"] == "input_not_cleared" else classify_block(scr, a.ws or a.cwd, a.kind))
             emit({"status": "blocked", **c, "screen": scr}, 3)
@@ -1297,7 +1364,8 @@ def run():
         scr = screen(a.name)
         check_screen(scr)
         fail_if_turn_not_started(scr)
-    if state.get("hash") != h or state.get("phase") == "quota" or (started is True and data is None):
+    resumed = state.get("hash") == h and state.get("phase") != "quota" and not (started is True and data is None)
+    if not resumed:
         if state.get("hash") and agent_status(a.name) == "blocked":
             issue = issue_from_tab(a.tab)
             reject_superseded_prompt(a.name, _opt(a, "audit_role"),
@@ -1311,12 +1379,30 @@ def run():
         submit(unsent=lambda: restore_state(state_path, prior))
         state["phase"] = "submitted"
         write_json_atomic(state_path, state)
-    elif observe_status(agent_status(a.name)) == "blocked":
-        scr = redact(screen(a.name))
-        emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd, a.kind), "screen": scr}, 3)
+
+    def check_block():
+        previous = None
+        while True:
+            scr = screen(a.name)
+            block = classify_block(scr, a.ws or a.cwd, a.kind)
+            if block["reason"] != "unknown":
+                break
+            if working_screen(scr):
+                return
+            if previous == scr:
+                break
+            previous = scr
+            if time.time() >= deadline:
+                return
+            time.sleep(RETRY_INTERVAL_S)
+            if agent_status(a.name) != "blocked":
+                return
+        emit({"status": "blocked", **block, "screen": redact(scr)}, 3)
 
     poll_start = time.time()
     deadline = poll_start + min(a.timeout_s, a.poll_s)
+    if resumed and observe_status(agent_status(a.name)) == "blocked":
+        check_block()
     while time.time() < deadline:
         time.sleep(2)
         was_working = a.kind == "agy" and observe_status(agent_status(a.name)) == "working"
@@ -1328,8 +1414,8 @@ def run():
         if was_working or status == "working":
             poll_start = time.time()
         if status == "blocked":
-            scr = redact(screen(a.name))
-            emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd, a.kind), "screen": scr}, 3)
+            check_block()
+            continue
         if status in ("idle", "done"):
             scr = screen(a.name) if a.kind == "agy" else None
             if scr and parse_prompt(scr, a.kind):
