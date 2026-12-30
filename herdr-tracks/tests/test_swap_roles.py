@@ -24,6 +24,7 @@ class SwapRolesTest(ApprovalCase):
         self.free = 173
         self.elapsed = 0
         self.after = 173
+        self.recovered = 820
         self.slow = None
         self.answer = self.screen.drive
         self.screen.drive = self.drive
@@ -68,7 +69,17 @@ class SwapRolesTest(ApprovalCase):
         self.assertGreater(seconds, 0)
         self.elapsed += seconds
         self.events.append("wait")
-        self.free = 820
+        self.free = self.recovered
+
+    def test_timeout_reports_swap_without_starting_reviewers(self):
+        self.recovered = 211
+        rc, result = self.cli(_paths.tmpdir())
+        self.assertEqual([e for e in self.events if e not in (173, "wait", 211)], [], self.events)
+        self.assertNotEqual(rc, 0)
+        self.assertGreater(self.elapsed, 0)
+        detail = json.dumps(result, ensure_ascii=False) + "\n".join(self.screen.comments)
+        self.assertIn("211", detail)
+        self.assertIn("512", detail)
 
     def test_each_role_waits_for_swap_before_start(self):
         self.completed(_paths.tmpdir())
