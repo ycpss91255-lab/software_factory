@@ -146,6 +146,7 @@ def main(argv=None, io=None):
             if not acct or not repo:
                 raise ValueError("設定缺少 forge.repo 或 lead 帳號")
             io = lead_io.LeadIO(repo, acct)
+            io.privacy_config = a.config
         out = compose(a.kind, a.issue, a.to, coordinator, io, text=a.text, comment_url=a.comment_url)
     except (OSError, ValueError, RuntimeError, tomllib.TOMLDecodeError) as e:
         print(json.dumps({"error": str(e)[:300]}, ensure_ascii=False))
