@@ -208,6 +208,41 @@ class ResultTests(unittest.TestCase):
                         self.assertEqual(set(checks), {latest})
                         self.assertEqual(status, 0, output)
 
+    def test_pr_scan_excludes_commits_already_in_remote_base(self):
+        root = Path(_paths.tmpdir())
+        remote, local, wt = root / "remote", root / "local", root / "wt"
+        base = "milestone/v1.0.0"
+
+        def git(repo, *args):
+            return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
+
+        def commit(email, subject):
+            git(remote, "-c", "user.name=Test", "-c", f"user.email={email}",
+                "commit", "-q", "--allow-empty", f"--author=Test <{email}>", "-m", subject)
+
+        remote.mkdir()
+        git(remote, "init", "-q", "-b", base)
+        commit("test@example.invalid", "old")
+        git(root, "clone", "-q", str(remote), str(local))
+        git(local, "worktree", "add", "-q", "--detach", str(wt))
+        commit("test@example.invalid", "merged")
+        git(remote, "switch", "-q", "-c", "topic")
+        commit("1+example@users.noreply.github.com", "topic")
+        head = git(remote, "rev-parse", "HEAD")
+        git(remote, "update-ref", "refs/pull/7/head", head)
+
+        def run(cmd):
+            if tuple(cmd) == PR_VIEW:
+                payload = json.dumps({"headRefOid": head, "baseRefName": base})
+                return subprocess.CompletedProcess(cmd, 0, payload)
+            if cmd[0] == "git":
+                return subprocess.run(cmd, cwd=wt, text=True, capture_output=True)
+            return subprocess.CompletedProcess(cmd, 0, "")
+
+        status, output = accept(["--pr", "7"], run)
+        self.assertEqual(status, 0, output)
+        self.assertEqual(git(wt, "rev-parse", "HEAD"), head)
+
     def test_pr_base_branch_sets_both_commit_ranges(self):
         self.assert_successful_scan(["--pr", "7"], {
             GIT_DIRS: LINKED_DIRS,
