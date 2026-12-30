@@ -74,14 +74,15 @@ def output_allowed(prog, args, cwd, writable):
         if args[:1] in (["clone"], ["mv"], ["worktree"], ["init"]):
             if not all(writable(arg, cwd) for arg in args[1:] if not arg.startswith("-")):
                 return False
+    short = ("-o", "-D", "-O") if prog == "gh" and "download" in args else ("-o",)
     for i, arg in enumerate(args):
-        if arg in ("-o", "--output", "--output-directory", "--dest", "--dir"):
+        if arg in (*short, "--output", "--output-directory", "--dest", "--dir"):
             if i + 1 == len(args) or not writable(args[i + 1], cwd):
                 return False
         elif arg.startswith(("--output=", "--output-directory=", "--dest=", "--dir=")):
             if not writable(arg.partition("=")[2], cwd):
                 return False
-        elif arg.startswith("-o") and not writable(arg[2:], cwd):
+        elif arg.startswith(short) and not writable(arg[2:].removeprefix("="), cwd):
             return False
     return True
 
