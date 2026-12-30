@@ -373,7 +373,7 @@ class RepoMapTest(unittest.TestCase):
     def test_single_claim_trust_writer(self):
         self.assert_no_claim("init 與 agent 都不寫")
 
-    def test_single_claim_sandbox_report(self):
+    def test_blocked_report_is_not_sent_via_sendmessage(self):
         self.assert_no_claim("blocked #[^；。]*(?<!不)(?<!不得)(?<!禁止)以 SendMessage")
 
     def test_requires_receiver_docs(self):
