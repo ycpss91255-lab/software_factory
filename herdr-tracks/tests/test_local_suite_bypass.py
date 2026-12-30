@@ -59,6 +59,17 @@ class LocalSuiteBypassTest(unittest.TestCase):
         )
         self.check_approved(f"X=1 bash -c '{single}'")
 
+    def test_variable_expanded_inside_shell_wrapper(self):
+        self.check_rejected(
+            f"P='test*.py' bash -c '{DISCOVER} -p \"$P\"'",
+            "T='discover -s herdr-tracks/tests' bash -c 'python3 -I -m unittest $T'",
+            "T='herdr-tracks/tests herdr-tracks/tests' bash -c 'python3 -I -m pytest $T/test_a.py'",
+        )
+        self.check_approved(
+            f"X=1 bash -c '{DISCOVER} -p test_a.py'",
+            "python3 -I -m pytest 'herdr-tracks/tests/test_a.py::T::test_x[a]'",
+        )
+
     def test_unittest_option_value_is_not_a_target(self):
         self.check_rejected(
             "python3 -I -m unittest -qk test",
