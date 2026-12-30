@@ -183,6 +183,18 @@ class NoEditGuardTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(run_hook(cmd)[0], 0)
 
+    def test_shell_and_csv_syntax_with_other_labels_passes(self):
+        for cmd in ("gh issue edit 5 --remove-label bug>/dev/null",
+                    "gh issue edit 5 --remove-label bug 2>&1",
+                    "gh issue edit 5 --remove-label={bug,docs}",
+                    "gh issue edit 5 --remove-label bug --add-label=needs-{decision,info}",
+                    "gh issue edit 5 \\\n--remove-label bug",
+                    "bash -o pipefail -c 'gh issue edit 5 --remove-label bug'",
+                    """gh issue edit 5 --remove-label '"bug"'""",
+                    """gh issue edit 5 --remove-label bug --add-label '"needs-decision"'"""):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(run_hook(cmd)[0], 0)
+
     def test_wrapped_and_chained_forms_blocked(self):
         for cmd in ("bash -c 'gh issue edit 5 --body x'",
                     "sh -lc \"echo hi && gh pr edit 3 --title t\"",
