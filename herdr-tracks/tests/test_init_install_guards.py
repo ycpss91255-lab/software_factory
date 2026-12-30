@@ -80,6 +80,23 @@ class InstallGuards(WsCase):
                          "Install?", lambda ctx: os.replace(source, path))
         self.assertTrue(self.apply(item)["failed"])
 
+    def test_relative_workspace_changes_fail(self):
+        folder = Path(self.ws, "data")
+        folder.mkdir()
+        kept = folder / "kept.txt"
+        kept.write_text("old", encoding="utf-8")
+        flags = os.O_WRONLY | os.O_CREAT
+        changes = {
+            "delete": lambda fd: os.unlink(kept.name, dir_fd=fd),
+            "create": lambda fd: os.close(os.open("new.txt", flags, dir_fd=fd)),
+        }
+        for name, change in changes.items():
+            with self.subTest(change=name):
+                item = FakeItem("relative").item()
+                item.apply = lambda ctx: self.in_directory(folder, change)
+                self.assertTrue(self.apply(item)["failed"])
+                self.assertEqual([p.name for p in folder.iterdir()], [kept.name])
+
     def test_changed_content_requires_higher_version(self):
         def install(content, version):
             def check(ctx):
