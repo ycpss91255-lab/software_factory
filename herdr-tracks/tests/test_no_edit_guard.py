@@ -85,6 +85,18 @@ class NoEditGuardTest(unittest.TestCase):
                 self.assertIn("coordinator.py decide", err)
                 self.assertEqual(run_hook(f"gh {group} edit 5 --remove-label bug")[0], 0)
 
+    def test_flags_before_subcommand_cannot_bypass_escalation_removal(self):
+        for form in ("gh issue --remove-label {} edit 5",
+                     "gh pr --remove-label={} edit 5",
+                     "gh -R o/r issue edit 5 --remove-label {}",
+                     "gh --repo o/r issue edit 5 --remove-label {}",
+                     "gh --repo=o/r pr edit 5 --remove-label {}"):
+            with self.subTest(form=form):
+                rc, err = run_hook(form.format("needs-decision"))
+                self.assertEqual(rc, 2)
+                self.assertIn("coordinator.py decide", err)
+                self.assertEqual(run_hook(form.format("bug"))[0], 0)
+
     def test_edits_blocked_with_reason_in_and_out_of_agent_pane(self):
         for agent in (True, False):
             for cmd in DENIED:
