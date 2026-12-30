@@ -4,8 +4,9 @@ import unittest
 import _paths  # noqa: F401
 import lead
 import lead_run
-from test_approve_in_process import ApprovalCase
+from test_approve_in_process import ApprovalCase, Screens
 from test_lead import FakeIO as LeadFakeIO
+from test_lead_exit_codes import exit_rows, read
 from test_lead_human_stop import LoginScreens
 from test_lead_run import GOOD_BUILD, finding, make, ok
 from test_lead_run_sync_limit import BehindIO
@@ -170,6 +171,13 @@ class LeadStartFailureTest(unittest.TestCase):
                 self.assertEqual(self.drive.tasks[builder][before.count(builder)], task)
 
 
+class StartFailedScreens(Screens):
+    def drive(self, argv):
+        if val(argv, "--name").endswith("-builder"):
+            return GONE[0], json.dumps(GONE[1])
+        return super().drive(argv)
+
+
 class LeadCommandStartFailureTest(ApprovalCase):
     def test_login_report_includes_attempts_and_reason(self):
         self.screen = LoginScreens([])
@@ -179,3 +187,23 @@ class LeadCommandStartFailureTest(ApprovalCase):
         body = next((b for b in self.screen.comments if "決策請求" in b), "")
         self.assertIn("登入", body)
         self.assertRegex(body, rf"(?<!\d){self.screen.events.count('login')}\s*次")
+
+    def test_lead_guide_matches_start_failure_handling(self):
+        self.screen = StartFailedScreens({})
+        rc, result = self.cli(_paths.tmpdir())
+        guide = read("lead.md")
+        with self.subTest("escalation table"):
+            row = next(x for x in guide.splitlines() if x.startswith("|") and x.endswith("| `coordinator_decision` |"))
+            self.assertNotRegex(row, "驅動 agent 失敗|換輪重啟失敗")
+        with self.subTest("round restart"):
+            check = next(x for x in guide.splitlines() if x.startswith("- **重啟檢查"))
+            self.assertNotRegex(check, "以 `coordinator_decision` 上報|issue 加 `needs-coordinator`")
+        with self.subTest("lead action"):
+            self.assertRegex(guide, r"(?m)^(?=.*啟動失敗)(?=.*(?:重跑|重試|重新啟動))(?=.*(?:另一家|其他家|換家)).*$")
+        with self.subTest("exit code"):
+            self.assertRegex(exit_rows(guide)[str(rc)], "啟動失敗")
+        with self.subTest("command"):
+            self.assertNotEqual(rc, 0)
+            self.assertEqual(self.screen.issue_labels, set())
+            self.assertNotIn("決策請求", "".join(self.screen.comments))
+            self.assertIn(GONE[1]["error"], json.dumps(result, ensure_ascii=False))
