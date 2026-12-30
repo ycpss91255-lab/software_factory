@@ -191,6 +191,20 @@ class PacketUpgradeTest(unittest.TestCase):
         renewed = [name for name, sent in finished.items() if set(tasks[name]) != sent]
         self.assertEqual(renewed, [], "已完成的審查者收到不同的任務，會重新審查")
 
+    def test_second_upgrade_in_same_round_keeps_final_review_task(self):
+        self.interrupt_after("review-final")
+        tasks = self.review.s.drive.tasks
+        finished = set(tasks["i7-claude-review-final"])
+        self.assertEqual(len(finished), 1)
+        calls = self.review.related_files(["tests/test_a.py"])
+        self.review.s.r.config = None
+        self.config.write_text(self.config.read_text() + '[test]\ncommand = ["remote-test", "--single"]\n')
+        result = self.cli()
+        self.assertEqual(self.round_data().get("verdict", {}).get("review"), "pass", result)
+        self.assertEqual(calls, [["remote-test", "--single", "tests/test_a.py"]])
+        self.assertTrue(set(tasks["i7-claude-review-final"]) == finished,
+                        "最後把關收到不同的任務，會重新審查")
+
     def assert_reviewed_again(self):
         tasks = self.review.s.drive.tasks
         before = {name: set(sent) for name, sent in tasks.items()}
