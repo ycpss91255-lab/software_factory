@@ -52,3 +52,6 @@ class CodexIdleTest(unittest.TestCase):
         for prefix in ("", f"文件中的提示如下：\n{AGY}\n\n以上為畫面說明。\n\n"):
             with self.subTest(quoted_quota=bool(prefix)):
                 self.assert_dispatch_once(prefix + screen)
+
+    def test_idle_dispatch_with_status_without_shortcut_hint(self):
+        self.assert_dispatch_once(IDLE + STATUS.split("  ← for agents")[0])
