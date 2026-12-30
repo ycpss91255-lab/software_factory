@@ -308,6 +308,12 @@ class RepoMapTest(unittest.TestCase):
             "在 .*<ws>/src.*啟動 Claude",
         )
 
+    def test_classified_create_issue(self):
+        self.assert_classified(
+            "decisions.md", "開.*issue|建立.*issue|issue.*admin",
+            "沒有相關 issue 就新開",
+        )
+
     def test_requires_receiver_docs(self):
         docs = doc_paths(ROOT)
         for name in ("coordinator.md", "lead.md"):
