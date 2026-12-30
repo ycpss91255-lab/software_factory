@@ -5,6 +5,7 @@ import sys
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from textwrap import indent
 from unittest import mock
 
 import _paths  # noqa: F401
@@ -73,6 +74,12 @@ Allow this read outside the working directories?
   4. Yes, but ask again next time"""
 PROMPTS = [*((kind, frame, "login_required") for kind, frame in LOGIN.items()),
            ("claude", TRUST, "trust_folder"), ("claude", OUTSIDE, "outside_cwd")]
+COMPOSER = {"claude": f"{RULE}\n❯ \n{RULE}\n  ⏵⏵ auto mode on",
+            "codex": f"{RULE}\n› Ask Codex to do anything\n{RULE}\n  GPT-6.3-Astra default · ~/proj"}
+
+
+def conversation(kind, frame, activity=""):
+    return f"● 停住時的畫面如下：\n\n{indent(frame, '  ')}\n\n{activity}{COMPOSER[kind]}"
 
 
 class LoginScreenTest(unittest.TestCase):
@@ -137,6 +144,13 @@ class LoginScreenTest(unittest.TestCase):
                 quote = f"文件中的畫面範例：\n```text\n{frame}\n```\n以上是說明文字。"
                 code, data, _ = self.drive(kind, quote)
                 self.assertEqual((code, data["status"], data["reason"]), (3, "blocked", "unknown"))
+
+    def test_quotation_above_the_composer(self):
+        for kind, frame, reason in PROMPTS:
+            if kind in COMPOSER:
+                with self.subTest(kind=kind, reason=reason):
+                    code, data, _ = self.drive(kind, conversation(kind, frame))
+                    self.assertEqual((code, data["status"], data["reason"]), (3, "blocked", "unknown"))
 
     def test_reread_until_stable_or_complete(self):
         partial = "Would you like to run the"
