@@ -816,8 +816,9 @@ class Runner:
                         "role": "final_review", "axis": fin})
         return out
 
-    def _contract(self):
-        text = self.issue_text(self.n)
+    def _contract(self, text=None):
+        if text is None:
+            text = self.issue_text(self.n)
         return [body_lint._section(text, title) for title in ("任務目標", "驗收標準", "Test seams")]
 
     def _baseline(self):
@@ -2722,7 +2723,8 @@ class Runner:
             retry = {"key": key, "feedback": "；".join(wording), "attempts": 1}
             round_restart.update_state(self.box, self.n, research_retry=retry)
         supplement = "\n\n".join(sections)
-        remaining = errors(body_lint.with_supplements(text, [supplement]))
+        expected = body_lint.with_supplements(text, [supplement])
+        remaining = errors(expected)
         if remaining:
             return self._stop("補件仍缺資料：" + "；".join(remaining), "coordinator_decision")
         opening = f"結論：補充 #{issue} 缺漏段落，待重新檢查。依據：https://github.com/{self.repo}/issues/{issue}"
@@ -2733,13 +2735,18 @@ class Runner:
         if retry:
             round_restart.update_state(self.box, self.n, remove=("research_retry",))
         try:
-            remaining = errors(self.issue_text(issue))
+            confirmed = self.issue_text(issue)
+            remaining = errors(confirmed)
         except (GitHubWaiting, lead_io.TemporaryGhError):
             if titles:
                 round_restart.update_state(self.box, self.n, research_pending_issue=issue)
             raise
         if remaining:
             return self._stop("補件留言未通過檢查：" + "；".join(remaining), "coordinator_decision")
+        if self.autonomous and self._contract(text) == self._baseline():
+            contract = self._contract(expected)
+            if self._contract(confirmed) == contract:
+                round_restart.update_state(self.box, self.n, issue_contract=contract)
         if titles:
             self._finish_research()
         return None
