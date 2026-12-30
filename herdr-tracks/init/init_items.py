@@ -1,5 +1,6 @@
 import json
 from datetime import datetime, timezone
+from functools import partial
 import os
 import subprocess
 import sys
@@ -109,11 +110,46 @@ def trust_apply(ctx):
         if approved != _detail(ctx, ch, hooks):
             raise init.InitError(tr("items.trust_changed"))
     backup = trust.backup_dir(ctx.ws)
-    trust.apply(ctx.home, ch, backup_dir=backup)
-    trust.apply_hooks(ctx.home, hooks, backup)
+    trust.apply(ctx.home, ch, backup_dir=backup, backup_writer=partial(ctx.write_text, overwrite=True))
+    trust.apply_hooks(ctx.home, hooks, backup, backup_writer=ctx.write_text)
 
 
 TEMPLATES = os.path.abspath(init_templates.DEFAULT_TEMPLATES)
+
+
+def _contains_hook(value):
+    if isinstance(value, list):
+        return any(_contains_hook(v) for v in value)
+    if not isinstance(value, dict):
+        return False
+    command = value.get("command")
+    if isinstance(command, str) and any("/hooks/" + name in command.replace("\\", "/")
+                                        for name in ws_harness.HOOK_DEPLOYMENTS):
+        return True
+    return any(_contains_hook(v) for v in value.values())
+
+
+def target_warnings(ws):
+    try:
+        repo = target.path(ws)
+    except (ValueError, OSError):
+        return []
+    if not os.path.isdir(repo):
+        return []
+    paths = []
+    for rel in (ws_harness.CLAUDE_SETTINGS, ws_harness.CODEX_HOOKS, ws_harness.AGY_HOOKS):
+        try:
+            with open(os.path.join(repo, rel), encoding="utf-8") as f:
+                if _contains_hook(json.load(f)):
+                    paths.append(rel)
+        except (OSError, ValueError):
+            continue
+    try:
+        paths.extend(".github/" + f["path"] for f in init_templates.classify(TEMPLATES, repo, {})
+                     if f["status"] in ("identical", "upgrade"))
+    except (OSError, ValueError):
+        pass
+    return [tr("init.target_warning", paths=", ".join(paths))] if paths else []
 
 
 def _diffs(files):

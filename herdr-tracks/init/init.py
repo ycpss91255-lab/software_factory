@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+from contextvars import ContextVar
 import dataclasses
 import datetime
 import json
@@ -9,6 +10,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import tomllib
 from typing import Callable, Optional
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -70,6 +72,7 @@ class Context:
     home: str
     consent: Optional[bool] = None
     options: dict = dataclasses.field(default_factory=dict)
+    _locked_version: Optional[int] = dataclasses.field(default=None, init=False)
 
 
 EXIT_PENDING = 3
@@ -114,16 +117,67 @@ def _write_text(self, path, text, overwrite=False, executable=False):
     ensure_outside_git(path)
     if os.path.exists(path) and not overwrite:
         raise InitError(tr("init.exists_no_overwrite", path=path))
-    _atomic_write(path, text, executable)
+    if self._locked_version is not None and os.path.isfile(path):
+        with open(path, "rb") as current:
+            if current.read() != text.encode("utf-8"):
+                raise InitError(tr("init.version_required", version=self._locked_version))
+    token = _active_item.set(None)
+    try:
+        _atomic_write(path, text, executable)
+    finally:
+        _active_item.reset(token)
     return path
 
 
 Context.write_text = _write_text
 
+_active_item = ContextVar("init_item", default=None)
+
+
+def _guard_write(event, args):
+    active = _active_item.get()
+    if active is None:
+        return
+    ctx, callback = active
+    if event == "open" and args[2] & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC):
+        paths = args[:1]
+    elif event in ("os.rename", "os.link"):
+        paths = args[:2]
+    elif event == "os.symlink":
+        paths = args[1:2]
+    elif event in ("os.remove", "os.rmdir", "os.truncate", "os.chmod"):
+        paths = args[:1]
+    else:
+        return
+    for path in paths:
+        if isinstance(path, int):
+            continue
+        real = os.path.realpath(os.fsdecode(path))
+        root = os.path.realpath(ctx.ws)
+        if real.startswith(root + os.sep):
+            if event in ("os.symlink", "os.remove") and callback is getattr(sys.modules.get("init_harness"), "apply", None):
+                continue
+            if callback is getattr(sys.modules.get("init_sandbox_image"), "apply", None):
+                parts = os.path.relpath(real, root).split(os.sep)
+                if len(parts) >= 2 and parts[0] == ".box" and (parts[1] == "sandbox-image" or parts[1].startswith("dl-")):
+                    continue
+            raise InitError(tr("init.direct_write", path=path))
+        elif real.startswith(os.path.realpath(ctx.home) + os.sep):
+            rel = os.path.relpath(real, os.path.realpath(ctx.home)).split(os.sep)
+            if rel == [".claude", "settings.json"] or any(p in ("skills", "hooks", "hooks.json") for p in rel):
+                raise InitError(tr("init.direct_write", path=path))
+
+
+sys.addaudithook(_guard_write)
+
 
 def apply_item(item, ctx):
     require_consent(ctx.consent)
-    return item.apply(ctx)
+    token = _active_item.set((ctx, item.apply))
+    try:
+        return item.apply(ctx)
+    finally:
+        _active_item.reset(token)
 
 
 def register(item, registry=None):
@@ -208,6 +262,8 @@ def _next_marker(prev, rows, now):
     items = dict(prev["items"])
     for r in rows:
         old = prev["items"].get(r["name"])
+        if r.get("version_error") or (old and old.get("fingerprint") and r["action"] in ("failed", "declined")):
+            continue
         fp = (r.get("fingerprint") or None) if r["state"] == "done" else None
         paths = list(r.get("paths") or ()) if r["state"] == "done" else []
         if r["state"] == "done":
@@ -249,7 +305,11 @@ def write_marker(ctx, marker, now=None):
 
 def evaluate(item, ctx):
     try:
-        st = item.check(ctx)
+        token = _active_item.set((ctx, item.check))
+        try:
+            st = item.check(ctx)
+        finally:
+            _active_item.reset(token)
         if not isinstance(st, Status) or st.state not in STATES:
             raise ValueError(tr("init.unknown_state", state=getattr(st, 'state', st)))
     except Exception as e:  # noqa: BLE001
@@ -270,6 +330,15 @@ def _row(item, st):
     return {"name": item.name, "version": item.version, "state": st.state, "detail": st.detail, "diff": st.diff,
             "question": item.question, "action": _action(item, st), "fingerprint": st.fingerprint,
             "paths": list(st.paths)}
+
+
+def _check_version(item, row, prev):
+    old = prev["items"].get(item.name)
+    if item.manual_only or not old or not old.get("fingerprint") or item.version > old["version"]:
+        return
+    if item.version < old["version"] or (row["state"] == "done" and row["fingerprint"] != old["fingerprint"]):
+        row.update(version_error=True, action="failed", state="conflict",
+                   detail=tr("init.version_required", version=old["version"]))
 
 
 def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, only=None, now=None, apply_only=None):
@@ -295,11 +364,16 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
     plan = {"applied": False, "ws": ws, "items": rows, "skill_version": skill_version(),
             "marker": {"path": prev["path"], "status": prev["status"], "reason": prev["reason"],
                        "problems": prev["problems"], "changed": False, "written": False}}
+    for item, row in zip(chosen, rows):
+        _check_version(item, row, prev)
+    if any(i.name in ("ws-harness", "issue-pr-templates") for i in chosen):
+        import init_items
+        plan["warnings"] = init_items.target_warnings(ws)
     if dry_run:
         plan["marker"]["changed"] = _marker_changed(prev, _next_marker(prev, rows, now))
         return plan
     require_consent(consent)
-    plan["applied"], plan["failed"] = True, False
+    plan["applied"], plan["failed"] = True, any(r.get("version_error") for r in rows)
     for item, row in sorted(zip(chosen, rows), key=lambda pair: pair[0].name == "trust"):
         if row["state"] != "missing" or item.questions or item.manual_only:
             continue
@@ -309,6 +383,9 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
         if apply_only is not None and item.name not in apply_only:
             row["action"] = "declined"
             continue
+        old = prev["items"].get(item.name)
+        if old and old.get("fingerprint") and item.version == old["version"]:
+            ctx._locked_version = item.version
         try:
             apply_item(item, ctx)
             row["action"] = "applied"
@@ -316,10 +393,15 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
             raise
         except Exception as e:  # noqa: BLE001
             row["action"], row["detail"], plan["failed"] = "failed", tr("init.write_failed", error=e), True
+        finally:
+            ctx._locked_version = None
         st = evaluate(item, ctx)
         row["state"], row["diff"], row["fingerprint"], row["paths"] = st.state, st.diff, st.fingerprint, list(st.paths)
         if row["action"] == "applied":
             row["detail"] = st.detail
+            _check_version(item, row, prev)
+            if row.get("version_error"):
+                plan["failed"] = True
     if any(r["name"] == "trust" and r["action"] == "applied" for r in rows):
         for item, row in zip(chosen, rows):
             if item.name == "ws-harness" and row["state"] == "done":
@@ -345,6 +427,7 @@ def one_line(text):
 
 def render(plan, footer=True):
     lines = [tr("init.workspace", ws=plan['ws'], version=plan['skill_version'])]
+    lines.extend(plan.get("warnings", []))
     for r in plan["items"]:
         lines.append(f"{ICON[r['state']]} {r['name']} v{r['version']}  {tr(LABEL_KEY[r['state']])}  → {tr(ACTION_KEY[r['action']])}")
         if one_line(r["detail"]):
@@ -483,6 +566,8 @@ def interact(ws, inp, out, home=None, registry=None, only=None, env=None, option
 def _plan_once(out, plan, ws, bulk, values, risky, excluded, done):
     by = {r["name"]: r for r in plan["items"]}
     out.write(tr("init.workspace", ws=plan["ws"], version=plan["skill_version"]) + "\n")
+    for warning in plan.get("warnings", []):
+        out.write(warning + "\n")
     m = plan["marker"]
     if m["status"] == "corrupt":
         out.write(tr("init.marker_corrupt", path=m["path"], reason=m["reason"]) + "\n")
@@ -503,6 +588,25 @@ def _plan_once(out, plan, ws, bulk, values, risky, excluded, done):
             out.write(f"  [{r['name']}] {label}: {r['detail']}\n")
     if done:
         out.write(tr("init.once_done", n=done) + "\n")
+
+
+def _ask_model(config, inp, out):
+    path = config or os.environ.get("HERDR_TRACKS_CONFIG")
+    if path:
+        try:
+            with open(path, "rb") as f:
+                agents = tomllib.load(f).get("agents", {})
+        except (OSError, ValueError):
+            return
+        if isinstance(agents, dict) and any(isinstance(a, dict) and (a.get("model") or a.get("effort"))
+                                            for a in agents.values()):
+            return
+    out.write(tr("init.model_choice"))
+    out.flush()
+    answer = inp.readline().strip().lower()
+    out.write("\n")
+    if answer not in ("", "y", "yes"):
+        raise InitError(tr("init.model_config"))
 
 
 def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, options=None, now=None, config=None):
@@ -527,6 +631,8 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
             bulk.append(item)
     deferred = [i for i in bulk if i.name == "trust" and values]
     _plan_once(out, plan, ws, [i for i in bulk if i not in deferred], values, risky, excluded, done)
+    if registry is None and only is None:
+        _ask_model(config, inp, out)
     approved, answers, skipped = list(bulk), [], []
     if values or risky:
         out.write("\n" + tr("init.once_answers", hint=guided.skip_once()) + "\n")
