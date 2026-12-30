@@ -312,7 +312,7 @@ def format_major_launch_failure(reason, records):
             f"- [{rec.get('id', '')}] 角色：{rec.get('role', '')}｜指令：{rec.get('target', '')}"
             f"｜依據：{rec.get('basis', '')}｜選項：{opts}"
         )
-    return "\n".join(lines)
+    return lead.WorkerReport("\n".join(lines), lines[0], len(records))
 
 
 def with_escalations(result, audit_file):
@@ -874,6 +874,50 @@ class Runner:
         identity = [agent.get(k) for k in ("pane_id", "agent_session", "started_at")]
         return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
+    def _drive_with_quota(self, argv, kind):
+        path = Path(self.box) / f"quota-{kind}.json"
+        deadline = time.time() + lead_io.RATE_LIMIT_TIMEOUT
+        while True:
+            try:
+                record = json.loads(path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                record = None
+            if record is not None:
+                reset = record["reset_at"]
+                if reset is not None and reset > deadline:
+                    raise WorkerNeedsHuman(f"{kind} 額度用完，恢復時間 {reset}，請確認後再接續")
+                delay = reset - time.time() if reset is not None else 0
+                if delay > 0:
+                    print(f"{kind} 額度用完，等待至 {reset}", file=sys.stderr, flush=True)
+                    self.set_quota_until(reset)
+                    try:
+                        time.sleep(delay)
+                    finally:
+                        self.set_quota_until(None)
+                    continue
+            rc, data = self.parse_drive(*self.drive(argv))
+            quota = rc == 3 and data.get("reason") == "quota"
+            if not quota and (not record or rc not in (0, 5) or data.get("cached")):
+                return rc, data
+            with path.with_suffix(".lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                if not quota:
+                    if path.exists() and json.loads(path.read_text(encoding="utf-8")) == record:
+                        path.unlink()
+                    return rc, data
+                screen = data.get("screen")
+                digest = hashlib.sha256(screen.encode()).hexdigest() if screen else None
+                if digest and record and digest == record.get("screen_hash") and reset is not None:
+                    raise WorkerNeedsHuman(f"{kind} 額度仍未恢復，畫面恢復時間 {reset}")
+                reset = data.get("reset_at")
+                with tempfile.NamedTemporaryFile("w", dir=self.box, delete=False) as stream:
+                    json.dump(dict(kind=kind, reset_at=reset, screen_hash=digest), stream)
+                os.replace(stream.name, path)
+            if reset is None:
+                raise WorkerNeedsHuman(f"{kind} 額度用完，恢復時間 未知，請確認後再接續")
+            if reset <= time.time():
+                raise WorkerNeedsHuman(f"{kind} 額度仍未恢復，畫面恢復時間 {reset}")
+
     def _drive_step(self, name, kind, gh_user, role, task, schema, poll_s, instance):
         if self.code:
             rnd = self.ctx.get("round") or 1
@@ -970,7 +1014,7 @@ class Runner:
                                  screen=screen, consecutive=count)
             round_restart.update_state(self.box, self.n, prompt_waits=pending)
         while True:
-            rc, data = self.parse_drive(*self.drive(argv))
+            rc, data = self._drive_with_quota(argv, kind)
             error = data.get("error") or ""
             if rc == 4 and (data.get("code") == "agent_pane_busy"
                             or "agent_pane_busy" in error or "交派後 agent 沒有開始動作" in error):
@@ -1002,7 +1046,8 @@ class Runner:
             elif prompt_id == previous and (previous_action == "rejected" or screen_key(scr) == pending_screen):
                 code = "approval_stuck" if previous_action == "approved" else "denied_stuck"
             elif prompt_id == previous and consecutive >= MAX_CONSECUTIVE_APPROVALS:
-                raise Waiting("blocked", f"{name} 相同指令已達連續核准上限 {consecutive} 次\n{herdr_drive.redact(scr)}")
+                title = f"{name} 相同指令已達連續核准上限 {consecutive} 次"
+                raise Waiting("blocked", lead.WorkerReport(f"{title}\n{herdr_drive.redact(scr)}", title))
             elif kind not in approvals.APPROVE_KEY:
                 code = "unsupported_prompt"
             else:
@@ -1015,7 +1060,8 @@ class Runner:
                         verdict, why, _, _ = approvals.classify_prompt(rules, self.approval_role(role), prompt, ctx, cwd)
                         if verdict == "escalate":
                             detail = f"{prompt['command']}：{why}。可退回改寫指令或上報權限需求。"
-                            raise Waiting("blocked", detail, self.approve_cmd(name, kind, role))
+                            raise Waiting("blocked", lead.WorkerReport(detail, "可退回改寫指令或上報權限需求。"),
+                                          self.approve_cmd(name, kind, role))
                     result = approvals.handle(rules, self.approval_role(role), kind,
                                               name, ctx, cwd, self._approval_herdr, self.audit_file, expected_screen=scr,
                                               resolve=self.autonomous,
@@ -1024,7 +1070,8 @@ class Runner:
                     code = "approval_error"
                 else:
                     if result["action"] == "escalate":
-                        raise PolicyEscalation(f"{name}：$ {result['target']}（{result['basis']}）")
+                        raise PolicyEscalation(lead.WorkerReport(f"{name}：$ {result['target']}（{result['basis']}）",
+                                                                 name))
                     if result["action"] in ("approved", "rejected"):
                         previous, previous_action, waited = prompt_id, result["action"], 0
                         pending_screen, consecutive = current_screen, count
@@ -1038,7 +1085,8 @@ class Runner:
                 waited += delay
                 save_wait(previous, previous_action, waited, pending_screen, consecutive)
                 continue
-            cause = f"{name}（{code}，已等待 {waited} 秒）：{herdr_drive.redact(scr)}"
+            title = f"{name}（{code}，已等待 {waited} 秒）"
+            cause = lead.WorkerReport(f"{title}：{herdr_drive.redact(scr)}", title)
             if code != "unknown" and self._judgment(name, cause, category=code):
                 continue
             self.expired_prompts.add(name)
@@ -1090,15 +1138,17 @@ class Runner:
                     raise WorkerNeedsHuman(f"{name} 停在核准提示，但 approvals.py 不支援 {kind} 的核准按鍵"
                                            f"（只支援 {', '.join(sorted(approvals.APPROVE_KEY))}），不產生 approve_cmd；"
                                            f"需要 coordinator 處理（#484）\n{scr[-800:]}")
-                raise Waiting("blocked", f"{name}：{herdr_drive.redact(scr)}", self.approve_cmd(name, kind, role))
+                raise Waiting("blocked", lead.WorkerReport(f"{name}：{herdr_drive.redact(scr)}", name),
+                              self.approve_cmd(name, kind, role))
             reason, hint = data.get("reason") or "unknown", data.get("hint", "")
             since = self._screen_seen(name, scr)
             if reason in HUMAN_SCREEN_REASONS or since >= UNRECOGNISED_GRACE_S:
                 raise WorkerNeedsHuman(f"{name} 停在需要人介入的畫面（{reason}"
                                        f"{'' if reason in HUMAN_SCREEN_REASONS else f'，同一畫面已持續 {int(since)} 秒'}）；"
                                        f"下層需要人介入屬規則或工具缺陷，不請使用者操作下層 pane（#380）。補法：{hint}\n{scr[-800:]}")
-            raise Waiting("blocked", f"{reason}：{hint}（畫面暫時無法辨識：稍候以相同指令重跑；同一畫面持續 {UNRECOGNISED_GRACE_S} 秒"
-                                     f"以上就以 needs-coordinator 上報，#380）\n{scr}")
+            title = (f"{reason}：{hint}（畫面暫時無法辨識：稍候以相同指令重跑；同一畫面持續 {UNRECOGNISED_GRACE_S} 秒"
+                     "以上就以 needs-coordinator 上報，#380）")
+            raise Waiting("blocked", lead.WorkerReport(f"{title}\n{scr}", title))
         if rc == 5:
             if self.autonomous:
                 self._deliver_major_escalations()
@@ -1526,6 +1576,12 @@ class Runner:
                  "--base", f"origin/{self.base}", "--box", self.box]
         if self.ctx.get("head"):
             parts += ["--head", self.ctx["head"]]
+        if self.config:
+            config = os.path.abspath(self.config)
+            round_restart.update_state(self.box, self.n, replay={
+                "worktree": os.path.realpath(self.wt_path), "config": os.path.realpath(config),
+            })
+            parts += ["--config", config]
         return parts
 
     def _replay(self):
@@ -3000,7 +3056,7 @@ class Runner:
                                                self.herdr_run, workspace=self.workspace):
                     self.finish_reviewers([s["axis"]])
             except PolicyEscalation as exc:
-                blocked[s["name"]] = Waiting("policy", str(exc))
+                blocked[s["name"]] = Waiting("policy", exc.args[0])
                 if poll_s:
                     break
             except Waiting as w:
@@ -3030,6 +3086,10 @@ class Runner:
                 blocked.update(self._poll_steps(others, tasks, done, 0, rnd))
         blocked = [blocked[s["name"]] for s in pending if s["name"] in blocked]
         detail = "\n\n".join(w.detail for w in blocked)
+        if any(isinstance(w.detail, lead.WorkerReport) for w in blocked):
+            narrative = "\n\n".join(getattr(w.detail, "narrative", w.detail) for w in blocked)
+            count = sum(w.detail.record_count for w in blocked if isinstance(w.detail, lead.WorkerReport))
+            detail = lead.WorkerReport(detail, narrative, count)
         if any(w.reason == "policy" for w in blocked):
             raise PolicyEscalation(detail)
         cmds = [c for w in blocked for c in w.approve_cmds]
@@ -4088,7 +4148,15 @@ class Runner:
             if text:
                 self.send_handoff(herdr_drive.redact(text), "清理有失敗項目" if rc else "已執行清理")
             if rc != 0:
-                raise lead_io.RequestError(f"清理有失敗項目（結束碼 {rc}）：{msg[:200]}")
+                try:
+                    failures = [f"{r['kind']} {r['name']}：{r['output']}" for r in json.loads(msg)["results"]
+                                if r["status"] == "failed"]
+                except (ValueError, KeyError, TypeError):
+                    detail = msg[:200]
+                else:
+                    detail = "；".join(failures) or "沒有失敗明細"
+                detail = detail.replace(str(self.ws).rstrip("/") + "/", "")
+                raise lead_io.RequestError(f"清理有失敗項目（結束碼 {rc}）：{herdr_drive.redact(detail)}")
             try:
                 ws = getattr(self, "ws", None)
                 if ws is None and Path(self.box).name == ".box":
@@ -4530,11 +4598,11 @@ def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reas
                 emit_result(with_escalations({**res, "detail": reason}, runner.audit_file))
                 return 3
     except PolicyEscalation as exc:
-        res = lead._escalate(a.issue, io, {"kind": "unrecoverable", "question": str(exc)})
+        res = lead._escalate(a.issue, io, {"kind": "unrecoverable", "question": exc.args[0]})
     except MajorDeliveryFailed as exc:
         detail = format_major_launch_failure(exc.reason, exc.records)
         res = lead._escalate(a.issue, io, {"kind": "coordinator_decision", "question": detail})
-        if not res.get("incomplete") and res.get("session_message"):
+        if not res.get("incomplete") and res.get("batch_delivered"):
             ack_escalations(runner.audit_file, exc.offset)
     except name_conflicts.Conflict as exc:
         res = lead._escalate(a.issue, io, {"kind": "coordinator_decision", "question": str(exc)},
