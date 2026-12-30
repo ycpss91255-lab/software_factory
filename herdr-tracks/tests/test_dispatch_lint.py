@@ -5,6 +5,7 @@ from unittest.mock import Mock
 import _paths  # noqa: F401
 from init_helpers import fake_gh_login
 from test_coordinator_cli import Env, cli
+from test_expand import FakeGh, issue as relation_issue
 
 
 def setUpModule():
@@ -29,11 +30,11 @@ class DispatchLintTest(Env):
 
     def dispatch(self, body, *extra, target=("--issue", "7", "--slug", "demo"), labels=(), comments=()):
         def gh(*args):
+            if "graphql" in args:
+                return FakeGh({7: relation_issue(7, body=body)})(*args)
             issue = {"number": 7, "body": body, "labels": [{"name": name} for name in labels],
                      "comments": [{"author": {"login": login}, "body": text} for login, text in comments],
                      "state": "OPEN"}
-            if "graphql" in args:
-                return json.dumps({"data": {"repository": {"issue": issue}}})
             return json.dumps(issue)
 
         return cli(["dispatch", "--config", self.cfg, *target,
