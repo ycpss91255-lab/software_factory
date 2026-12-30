@@ -1,5 +1,6 @@
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -47,6 +48,29 @@ class GitChangesTest(unittest.TestCase):
             "git config core.editor",
         ), {("allow", 0), ("uncovered", 3)}, roles)
         self.check_commands(("grep -n 'git config core.editor true' README.md",), {("allow", 0)}, roles)
+
+    def test_add_directory_after_cd_denied(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp).resolve()
+            wt = ws / "worktree" / "1" / "demo"
+            (wt / "tests" / "nested_cases").mkdir(parents=True)
+            (wt / "tests" / "nested_cases" / "test_demo.py").touch()
+            for role in ("builder", "test_writer"):
+                for command, expected in (
+                    ("cd tests; git add nested_cases", ("deny", 2)),
+                    ("cd tests\ngit add nested_cases", ("deny", 2)),
+                    ("sh -c 'cd tests; git add nested_cases'", ("deny", 2)),
+                    ("cd tests && git add nested_cases", ("deny", 2)),
+                    ("cd tests && git add nested_cases/test_demo.py", ("allow", 0)),
+                ):
+                    with self.subTest(role=role, command=command):
+                        result = subprocess.run(
+                            [sys.executable, "-I", str(POLICY), "check-command",
+                             "--role", role, "--cwd", wt, "--worktree", wt,
+                             "--ws", ws, "--box", ws / ".box", command],
+                            cwd=wt, capture_output=True, text=True,
+                        )
+                        self.assertEqual((result.stdout.strip(), result.returncode), expected, result.stderr)
 
     def test_add_all_denied(self):
         self.check_commands((
