@@ -166,6 +166,20 @@ class SecretReads(unittest.TestCase):
         secret.touch()
         self.assertDenied(f"cat <>{secret}")
 
+    def test_search_flags(self):
+        (self.wt / "AGENTS.md").touch()
+        (self.wt / "herdr-tracks").mkdir()
+        for search, target in (
+            ("grep --color=never TDD", "AGENTS.md"),
+            ("grep --text --label=stdin x", "AGENTS.md"),
+            ("rg --sort path x", "herdr-tracks"),
+            ("rg --no-config --encoding utf-8 x", "herdr-tracks"),
+        ):
+            with self.subTest(search=search):
+                result = self.check_command(f"{search} {target}")
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+                self.assertDenied(f"{search} ~/.ssh/config")
+
     def test_policy_list_is_the_only_source(self):
         custom = self.wt / "custom.toml"
         defaults = (ROOT / "policy.default.toml").read_text()
