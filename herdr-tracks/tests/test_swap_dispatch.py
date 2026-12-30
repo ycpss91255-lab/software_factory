@@ -177,6 +177,14 @@ class SwapDispatchTest(Env):
         self.assertIn("coordinator.py pause", output)
         self.assertIn("--issue 81", output)
 
+    def test_queue_dispatch_stops_on_invalid_swap_threshold(self):
+        with open(self.cfg, "a", encoding="utf-8") as config:
+            config.write("[resources]\nswap_free_low_mb=-1\n")
+        rc, output, launched = self.dispatch_queue()
+        self.assertFalse(launched, output)
+        self.assertNotEqual(rc, 0, output)
+        self.assertIn("swap_free_low_mb", output)
+
     def test_dispatch_still_blocks_when_only_pressure_is_unreadable(self):
         rc, output = self.dispatch_sample(psi=None)
         self.assertNotEqual(rc, 0, output)
