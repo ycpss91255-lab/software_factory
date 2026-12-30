@@ -158,6 +158,18 @@ class WorkspacePolicyTest(WsCase):
         command = "python3 -I -m unittest discover -s herdr-tracks/tests -p test_example.py"
         self.assertIsNone(self.denial("Bash", cwd=cwd, session=session, command=command))
 
+    def test_allowed_programs_do_not_cover_protected_writes(self):
+        target = ".herdr-tracks/identity/i762-builder.json"
+        for command in (
+            f"/usr/bin/cp a.json {target}",
+            f"/usr/bin/cat a.json > {target}",
+            f"git log > {target}",
+            f"git log --output={target}",
+            f"gh pr view 1 > {target}",
+        ):
+            with self.subTest(command=command):
+                self.assert_protected(command)
+
     def test_claude_file_tools_are_judged_by_real_target(self):
         (self.root / ".herdr-tracks/identity").mkdir(exist_ok=True)
         (self.root / ".box").mkdir(exist_ok=True)
