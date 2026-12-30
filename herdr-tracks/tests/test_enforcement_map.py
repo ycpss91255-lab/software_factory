@@ -358,6 +358,9 @@ class RepoMapTest(unittest.TestCase):
     def test_single_claim_templates(self):
         self.assert_no_claim("init 只寫到[^，。；]*目標 repo|init 建立到目標 repo|只有經 PR 進 repo|待以 PR 提交")
 
+    def test_single_claim_identity(self):
+        self.assert_no_claim("^(?!.*(?:不得|禁止|不可|不能)).*git -c user")
+
     def test_requires_receiver_docs(self):
         docs = doc_paths(ROOT)
         for name in ("coordinator.md", "lead.md"):
