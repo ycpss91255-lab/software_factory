@@ -46,3 +46,15 @@ class StatusLineTest(WsCase):
         self.assertEqual(init.exit_code(self.apply()), 0)
         self.assertEqual(json.loads(self.local.read_bytes()), dict(other, statusLine=self.command))
         self.assertEqual(self.personal.read_bytes(), before)
+
+    def test_workspace_interval_removed_only_once(self):
+        local_command = dict(self.command, command="local-status")
+        self.local.parent.mkdir()
+        self.local.write_text(json.dumps({"statusLine": dict(local_command, refreshInterval=83)}))
+        self.assertIn("83", self.status()["detail"])
+        self.assertEqual(init.exit_code(self.apply()), 0)
+        self.assertEqual(json.loads(self.local.read_bytes())["statusLine"], local_command)
+        before = self.local.stat().st_mtime_ns
+        self.assertEqual(self.status()["state"], "done")
+        self.assertEqual(init.exit_code(self.apply()), 0)
+        self.assertEqual(self.local.stat().st_mtime_ns, before)
