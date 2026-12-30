@@ -932,7 +932,7 @@ def _read_guard(pol, body, ctx, cwd):
     prefix = re.match(r"^(\w+)\b", body)
     if "<" not in body and (not prefix or prefix[1] not in _READERS):
         return None
-    lexer = shlex.shlex(body, posix=True, punctuation_chars="<")
+    lexer = shlex.shlex(body, posix=True, punctuation_chars="<>")
     lexer.whitespace_split = True
     lexer.commenters = ""
     try:
@@ -942,8 +942,10 @@ def _read_guard(pol, body, ctx, cwd):
     args, inputs = [], []
     tokens = iter(words)
     for word in tokens:
-        if word == "<":
+        if word in ("<", "<>"):
             inputs.append(next(tokens, ""))
+        elif word.startswith("<") and word.strip("<>") == "":
+            return "deny", "無法判定輸入重新導向"
         else:
             args.append(word)
     cmd = args.pop(0) if args else ""
