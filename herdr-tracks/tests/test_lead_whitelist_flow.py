@@ -1,5 +1,8 @@
 import json
+import os
+import shlex
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -53,6 +56,44 @@ def real_change(case, runner, scenario):
 
 
 class LeadWhitelistFlow(unittest.TestCase):
+    def test_strengthen_tests_replays_with_dispatched_config(self):
+        root = Path(_paths.tmpdir())
+        log = root / "runs"
+        script = root / "runner.py"
+        script.write_text(
+            "import subprocess, sys\n"
+            "result = subprocess.run([sys.executable, '-I', '-m', 'unittest', 'discover',\n"
+            "                         '-s', 'tests', '-p', 'test_calc.py'])\n"
+            f"with open({str(log)!r}, 'a') as output:\n"
+            "    print(sys.argv[1], result.returncode, file=output)\n"
+            "sys.exit(result.returncode)\n"
+        )
+        config = root / "settings.toml"
+        config.write_text("[test]\ncommand = " + json.dumps([sys.executable, "-I", str(script)]))
+        lead, _, _ = make(str(root), config=str(config))
+        real_change(self, lead, "valid")
+        command = [sys.executable, "-I", str(Path(_paths._ROOT) / "use" / "lead_decision.py"),
+                   "--category", "strengthen_tests", "--worktree", lead.wt_path,
+                   "--branch", lead.branch, "--base", "origin/agent", "--box", lead.box]
+        env = os.environ.copy()
+        env.pop("HERDR_TRACKS_CONFIG", None)
+        Path(lead.box).mkdir(exist_ok=True)
+        control = subprocess.run(command, capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual(control.returncode, 0, control.stdout or control.stderr)
+        self.assertFalse(log.exists())
+
+        replay = shlex.split(lead._replay().splitlines()[0].split("：", 1)[1])
+        reference = subprocess.run(replay, capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual(reference.returncode, 0, reference.stdout or reference.stderr)
+        expected = ["tests/test_calc.py 1", "tests/test_calc.py 0"]
+        self.assertEqual(log.read_text().splitlines(), expected)
+        log.unlink()
+        result = subprocess.run(command, capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout or result.stderr)
+        self.assertIs(json.loads(result.stdout)["allowed"], True)
+        self.assertTrue(log.exists())
+        self.assertEqual(log.read_text().splitlines(), expected)
+
     def exercise(self, category, passed):
         io = RecordsIO()
         comments = []
