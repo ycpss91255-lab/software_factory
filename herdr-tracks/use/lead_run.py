@@ -859,6 +859,7 @@ class Runner:
     def _drive_with_quota(self, argv, kind):
         path = Path(self.box) / f"quota-{kind}.json"
         deadline = time.time() + lead_io.RATE_LIMIT_TIMEOUT
+        previous_screen = None
         while True:
             if path.exists():
                 reset = json.loads(path.read_text(encoding="utf-8"))["reset_at"]
@@ -876,6 +877,10 @@ class Runner:
             rc, data = self.parse_drive(*self.drive(argv))
             if rc != 3 or data.get("reason") != "quota":
                 return rc, data
+            screen = data.get("screen")
+            if screen and screen == previous_screen:
+                raise WorkerNeedsHuman(f"{kind} 額度仍未恢復，畫面恢復時間 {reset}")
+            previous_screen = screen
             reset = data.get("reset_at")
             with tempfile.NamedTemporaryFile("w", dir=self.box, delete=False) as stream:
                 json.dump(dict(kind=kind, reset_at=reset), stream)
