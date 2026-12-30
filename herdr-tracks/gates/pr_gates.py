@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import evidence  # noqa: E402
 import single_issue  # noqa: E402
 from path_rules import is_test_path, merge_test_paths  # noqa: E402
-from decisions import DECIDERS  # noqa: E402
+import decisions  # noqa: E402
 import handoff  # noqa: E402
 import full_suite  # noqa: E402
 import no_comment_lint  # noqa: E402
@@ -98,7 +98,7 @@ def gate_closes(pr):
 
 
 SHA_TOKEN = re.compile(r"(?<![0-9A-Za-z])[0-9a-f]{7,40}(?![0-9A-Za-z])")
-DECISION_PREFIXES = "|".join(re.escape(prefix) for _, prefix in DECIDERS.values())
+DECISION_PREFIXES = "|".join(re.escape(prefix) for _, prefix in decisions.DECIDERS.values())
 DECISION_ID = re.compile(
     rf"(?<![0-9A-Za-z_-])(?:(?:{DECISION_PREFIXES})[0-9a-f]{{10}}|lead-[0-9a-f]{{16}})(?![0-9A-Za-z])")
 BARE_DECISION_ID = re.compile(
@@ -554,6 +554,80 @@ def gate_handoff(pr, cfg):
     return _res("handoff_schema", "gate", "fail" if errs else "pass", "；".join(errs) or f"{len(blocks)} 個區塊通過")
 
 
+def _records(pr, cfg):
+    trusted = cfg.get("decision_authors", cfg.get("trusted_authors")) or ()
+    comments = [*pr.get("comments", []), *pr.get("issue_decisions", [])]
+    for _, key, body in decisions.trusted_decisions(comments, trusted):
+        body = body.replace("\r\n", "\n")
+        title = re.search(r"(?m)^(owner|coordinator|supervisor|lead) 決定（", body)
+        summary = re.search(r"(?ms)^決定：(.*?)(?=^(?:類型|理由|依據)：)", body)
+        basis = re.search(r"(?m)^依據：(.+)$", body)
+        if not title or not summary or not basis:
+            continue
+        by = {"owner": "admin", "lead": "supervisor"}.get(title[1], title[1])
+        record = dict(id=key, by=by, summary=summary[1].strip())
+        if not decisions._matches_comment(record, body) or evidence.check_decision(record["summary"], basis[1]):
+            continue
+        kind = re.search(r"(?m)^類型：(.+)$", body)
+        if kind:
+            record["kind"] = kind[1].strip()
+            if decisions.check_decision(record):
+                continue
+        yield record
+
+
+def _matches_item(item, record):
+    if isinstance(item, dict):
+        if not all(isinstance(item.get(k), str) for k in ("id", "by", "kind", "summary")):
+            return False
+        if decisions.check_decision(item) or any(item[k] != record[k] for k in ("id", "by")):
+            return False
+        if "kind" in record and item["kind"] != record["kind"]:
+            return False
+        item = item["summary"]
+    if not isinstance(item, str):
+        return False
+    summary = record["summary"]
+    if item.strip() == summary:
+        return True
+    suffix = item.removeprefix(summary)
+    if suffix == item or not suffix.startswith((" ", "（", "(", "\n")):
+        return False
+    source = suffix.strip(" \n()（）\x60")
+    return bool(re.fullmatch(r"https?://\S+", source) or evidence.FILE_LINE.fullmatch(source))
+
+
+def gate_decision_records(pr, cfg):
+    since, _ = _handoff_cutoff()
+    created, _ = _handoff_time(pr.get("createdAt"), "PR 建立時間")
+    if since and created and created < since:
+        return _res("decision_records", "gate", "skip", "PR 早於升級")
+    records = list(_records(pr, cfg))
+    paths = set(_paths(pr.get("files", [])))
+    for commit in _own_commits(pr):
+        for change in commit.get("files", []):
+            if change["path"] in paths and change.get("previous_filename"):
+                paths.add(change["previous_filename"])
+    missing = []
+    names = {os.path.basename(p) for p in paths}
+    for name in sorted(names):
+        if name != cfg.get("policy_name") and not re.fullmatch(r"policy(?:\.[^.]+)*\.toml", name):
+            continue
+        token = rf"(?<![\w.-]){re.escape(name)}(?![A-Za-z0-9_.-])"
+        if not any(re.search(token, r["summary"]) and r.get("kind", "approve") == "approve" for r in records):
+            missing.append(name)
+    for _, raw, _ in _latest_handoffs(pr, cfg):
+        if handoff.check_raw(raw):
+            continue
+        block = json.loads(raw)
+        for field in ("decisions", "blockers"):
+            for index, item in enumerate(block[field]):
+                if not any(_matches_item(item, r) for r in records):
+                    missing.append(f"{block['role']} {field}[{index}]")
+    return _res("decision_records", "gate", "fail" if missing else "pass",
+                "缺少對應決策留言：" + "、".join(missing) if missing else "決策留言齊全")
+
+
 def gate_no_comments(pr):
     if "diff" not in pr:
         return _res("no_functional_comments", "gate", "skip", "快照沒有 diff")
@@ -593,7 +667,7 @@ def evaluate(pr, config=None):
     gates = [gate_closes(pr), gate_description_format(pr), gate_chain(pr, cfg), gate_description_shas(pr), gate_table(pr),
              gate_messages(pr), gate_refactor(pr, cfg), gate_privacy(pr), gate_handoff(pr, cfg), gate_no_comments(pr),
              gate_red_author(pr, cfg), gate_builder_tests(pr, cfg),
-             gate_red_tests_only(pr, cfg)]
+             gate_red_tests_only(pr, cfg), gate_decision_records(pr, cfg)]
     if cfg.get("require_full_suite"):
         gates.append(gate_full_suite(pr, cfg) if "statuses" in pr else _legacy_suite_snapshot(pr, cfg))
     return gates + [warn_evidence_in_description(pr), warn_merge_overlap(pr, cfg)] + warnings(pr, cfg)

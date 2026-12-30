@@ -589,7 +589,7 @@ def _pull_rows(io, repo, pr, head, key, fields):
 
 def fetch_snapshot(io, repo, pr, worktree=None):
     view = ("pr", "view", str(pr), "-R", repo, "--json")
-    info = json.loads(io.gh(*view, "title,body,headRefOid,baseRefName,headRefName,closingIssuesReferences"))
+    info = json.loads(io.gh(*view, "title,body,headRefOid,baseRefName,headRefName,closingIssuesReferences,createdAt"))
     if info.get("closingIssuesReferences") == []:
         info["defaultBranchRef"] = json.loads(io.gh("repo", "view", repo, "--json", "defaultBranchRef")).get("defaultBranchRef")
     head = info.get("headRefOid")
@@ -634,7 +634,7 @@ def fetch_snapshot(io, repo, pr, worktree=None):
     if json.loads(io.gh(*view, "headRefOid")).get("headRefOid") != head:
         raise IncompleteSnapshot("commits", head, len(entries), len(entries), "讀取 PR 期間 headRefOid 改變")
     return {"number": pr, "head_sha": head, "statuses": [], "repo": repo,
-            **{k: info[k] for k in ("baseRefName", "headRefName", "closingIssuesReferences", "defaultBranchRef") if k in info},
+            **{k: info[k] for k in ("baseRefName", "headRefName", "closingIssuesReferences", "defaultBranchRef", "createdAt") if k in info},
             "title": info.get("title", ""), "body": info.get("body", ""), "commits": commits, "diff": diff, "sources": sources,
             "files": [{"path": f["path"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0)}
                       for f in info.get("files", [])],
@@ -2355,6 +2355,8 @@ class Runner:
 
     def gate_config(self, *, merging=False):
         cfg = {"trusted_authors": self.handoff_authors(), "require_red": not self.no_red(),
+               "decision_authors": sorted(self.trusted_authors()),
+               "policy_name": os.path.basename(self.policy_file or ""),
                "test": self.R.get("test", {})}
         if merging:
             cfg.update(require_full_suite=True, full_suite_ci_check=self.R.get("full_suite_ci_check"),
@@ -2956,6 +2958,7 @@ class Runner:
                         return self._stop("PR 未包含待推送的合併確認", "coordinator_decision")
                     round_restart.update_state(self.box, self.n, remove=("pending_merge_push",))
                     push = None
+                snap = dict(snap, issue_decisions=self._comment_records())
                 gates = pr_gates.evaluate(snap, self.gate_config())
                 self.ctx["review_gates"] = gates
                 pending = next((g for g in gates if g.get("merge_proofs") or g.get("missing_merge_files")), None)
@@ -3532,7 +3535,10 @@ class Runner:
             reason = pr_gates.single_issue.validate(snap, self.n, self.repo)
             if reason:
                 return reason
+        snap = dict(snap, issue_decisions=self._comment_records())
         g = pr_gates.gate_handoff(snap, cfg)
+        if g["status"] != "fail":
+            g = pr_gates.gate_decision_records(snap, cfg)
         if g["status"] == "fail":
             return f"合併前重檢交接留言未通過：{g['name']} {g['detail']}"
         head = head or snap.get("head_sha")
