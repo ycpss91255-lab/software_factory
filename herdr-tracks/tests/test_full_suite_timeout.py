@@ -340,6 +340,24 @@ time.sleep(9)
             name = f"test_done_{index}"
             self.assertRegex(output, rf"{name}.*{seconds}|{seconds}.*{name}")
 
+    def test_env_unset_warns_and_stops_worker_on_suite_timeout(self):
+        (self.root / "test_sample.py").write_text(PROBE)
+        self.start("env -u LANG python3 -I -m unittest discover", total=2, single=1)
+        worker = self.root / "worker"
+        self.wait_for(lambda: worker.exists() and worker.read_text(), 5)
+        self.pids = [int(worker.read_text())]
+        self.wait_for(lambda: self.proc.poll() is not None, 5)
+        output = self.output.read_text()
+        self.assertNotEqual(self.proc.returncode, 0, output)
+        self.assertFalse(running(self.pids[0]), output)
+        self.assertIn("完整測試逾時", output)
+        warning = "單一測試上限沒有啟用"
+        for stream in (output, self.log.read_text()):
+            self.assertIn(warning, stream.partition("\n")[0])
+            for form in ("test-all", "python -m unittest", "env --", "env 名稱=值"):
+                self.assertIn(form, stream)
+        self.assertIn(warning, output.partition("\n")[2])
+
     def test_single_timeout_with_env_prefix(self):
         (self.root / "test_sample.py").write_text(PROBE)
         for prefix in ("", "env "):
