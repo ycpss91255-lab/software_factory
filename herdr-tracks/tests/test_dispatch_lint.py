@@ -1,0 +1,59 @@
+import json
+from pathlib import Path
+from unittest.mock import Mock
+
+import _paths  # noqa: F401
+from init_helpers import fake_gh_login
+from test_coordinator_cli import Env, cli
+
+
+def setUpModule():
+    fake_gh_login()
+
+
+class DispatchLintTest(Env):
+    def setUp(self):
+        super().setUp()
+        self.launch = Mock(return_value="i7-claude-lead")
+        self.run = Mock(return_value=(0, "{}"))
+        self.since(7)
+
+    def since(self, number):
+        path = Path(self.tmp, ".herdr-tracks", "settings", "issue_lint_since.json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"key": "issue_lint_since", "value": str(number)}))
+
+    def dispatch(self, body):
+        def gh(*args):
+            issue = {"number": 7, "body": body, "labels": [], "comments": [], "state": "OPEN"}
+            if "graphql" in args:
+                return json.dumps({"data": {"repository": {"issue": issue}}})
+            return json.dumps(issue)
+
+        return cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo",
+                    "--ws", self.tmp, "--cwd", self.tmp, "--state", self.state],
+                   gh=gh, launcher=self.launch, run=self.run, now=100)
+
+    def assert_blocked(self, body, *missing):
+        rc, out = self.dispatch(body)
+        self.assertNotEqual(rc, 0, out)
+        self.launch.assert_not_called()
+        for call in self.run.call_args_list:
+            self.assertNotEqual(list(call.args[0][:2]), ["tab", "create"])
+        for title in missing:
+            self.assertIn(title, out)
+
+    def test_missing_sections_reported_before_launch(self):
+        body = "## 任務目標\n新增查詢\n## 內容\n修改 app.py"
+        self.since(8)
+        rc, out = self.dispatch(body)
+        self.assertEqual(rc, 0, out)
+        self.launch.assert_called_once()
+        self.launch.reset_mock()
+        self.run.reset_mock()
+        self.since(7)
+        self.assert_blocked(body, "Test seams", "驗收標準", "相關")
+
+    def test_missing_seams_alone_blocks_launch(self):
+        self.assert_blocked("## 任務目標\n新增查詢\n## 內容\n修改 app.py\n"
+                            "## 驗收標準\n- [ ] 可查詢\n## 相關\n上層：#1", "Test seams")
