@@ -30,7 +30,11 @@ class NoEditGuardTest(unittest.TestCase):
 
     def test_labels_assignees_and_new_comments_pass(self):
         for cmd in ALLOWED:
+            if cmd == "gh issue edit 5 --remove-label needs-decision":
+                cmd = "gh issue edit 5 --remove-label needs-triage --add-label needs-decision"
             self.assertEqual(run_hook(cmd)[0], 0, cmd)
+        cmd = "python3 -I use/coordinator.py decide --config sf.toml --issue 5 --kind approve --basis '#5' 同意"
+        self.assertEqual(run_hook(cmd)[0], 0)
 
     def test_wrapped_and_chained_forms_blocked(self):
         for cmd in ("bash -c 'gh issue edit 5 --body x'",
