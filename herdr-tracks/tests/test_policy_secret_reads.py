@@ -133,6 +133,22 @@ class SecretReads(unittest.TestCase):
         result = self.check_command("git grep -nE 'x{1,2}$' -- herdr-tracks")
         self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
+    def test_git_grep_ancestor_operand_positions(self):
+        (self.wt / "tree").mkdir()
+        (self.wt / "up").symlink_to(self.home)
+        for command in ("git grep x ../../../..", "git grep -e x ../../../..", "git grep -n x HEAD -- up",
+                        "git grep x -- ~", 'git grep x -- "$HOME"', "git grep --max-depth 1 x -- ../../../..",
+                        f"cd {self.box} && git grep x -- ../.."):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+        for command in ("git grep x -- . tree ../../../.box", "git grep -ne/ -- notes", "git grep -e / -e .. -- notes",
+                        "git grep ../../../.. -- notes", "git grep --max-depth 1 / -- notes",
+                        "git grep --threads 2 / -- notes", "git grep --after-context 1 / -- notes",
+                        "git grep --max-count 1 / -- notes"):
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+
     def test_git_grep_line_continuations(self):
         (self.home / ".ssh").mkdir()
         (self.home / ".ssh/config").touch()
