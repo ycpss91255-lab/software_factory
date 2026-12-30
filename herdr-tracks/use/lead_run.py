@@ -15,7 +15,6 @@ __doc__ = """issue lead 的命令列入口（#164）：把 lead.run_issue 需要
         7 沙箱預檢擋下（#280；stdout JSON 的 report 為上報行）。
 """
 import argparse
-import errno
 import functools
 import hashlib
 import json
@@ -66,6 +65,7 @@ import pr_gates  # noqa: E402
 import full_suite  # noqa: E402
 import roles  # noqa: E402
 import round_restart  # noqa: E402
+import final_queue  # noqa: E402
 import sandbox  # noqa: E402
 import seams  # noqa: E402
 import use_check  # noqa: E402
@@ -569,7 +569,9 @@ def _pull_rows(io, repo, pr, head, key, fields):
 
 def fetch_snapshot(io, repo, pr, worktree=None):
     view = ("pr", "view", str(pr), "-R", repo, "--json")
-    info = json.loads(io.gh(*view, "title,body,headRefOid"))
+    info = json.loads(io.gh(*view, "title,body,headRefOid,baseRefName,headRefName,closingIssuesReferences"))
+    if info.get("closingIssuesReferences") == []:
+        info["defaultBranchRef"] = json.loads(io.gh("repo", "view", repo, "--json", "defaultBranchRef")).get("defaultBranchRef")
     head = info.get("headRefOid")
     if not head:
         raise RuntimeError("缺少 PR headRefOid")
@@ -611,7 +613,8 @@ def fetch_snapshot(io, repo, pr, worktree=None):
                     raise
     if json.loads(io.gh(*view, "headRefOid")).get("headRefOid") != head:
         raise IncompleteSnapshot("commits", head, len(entries), len(entries), "讀取 PR 期間 headRefOid 改變")
-    return {"number": pr, "head_sha": head, "statuses": [],
+    return {"number": pr, "head_sha": head, "statuses": [], "repo": repo,
+            **{k: info[k] for k in ("baseRefName", "headRefName", "closingIssuesReferences", "defaultBranchRef") if k in info},
             "title": info.get("title", ""), "body": info.get("body", ""), "commits": commits, "diff": diff, "sources": sources,
             "files": [{"path": f["path"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0)}
                       for f in info.get("files", [])],
@@ -2478,7 +2481,11 @@ class Runner:
                     self._enter_final((result.get("binding") or {}).get("head_sha"))
                 return result
             except lead_io.StaleBaseError as stale:
-                self.io.update_branch(stale, self.ctx["head"])
+                synced = self.io.update_branch(stale, self.ctx["head"])
+                if "final_lock" in self.ctx:
+                    arrival = round_restart.read_state(self.box, self.n)["final_arrival"]
+                    round_restart.update_state(self.box, self.n, final_arrival=dict(arrival, head=synced),
+                                               active_final=dict(key=arrival["key"], pr=arrival["pr"], head=synced))
 
     def _clear_head_waits(self, new_head):
         old_head = self.ctx.get("seen_head") or self.ctx.get("head")
@@ -3021,6 +3028,7 @@ class Runner:
         lock = self.ctx.pop("final_lock", None)
         if lock:
             lock.close()
+            round_restart.update_state(self.box, self.n, remove=("active_final",))
 
     @staticmethod
     def _serve_final(lock, pr):
@@ -3037,42 +3045,23 @@ class Runner:
                 except OSError:
                     continue
 
-    def _acquire_final(self):
+    def _acquire_final(self, head=None):
         if "final_lock" in self.ctx:
             return
         key = hashlib.sha256(f"{self.repo.lower()}:{self.base}".encode()).hexdigest()
-        address = b"\0herdr-final-" + key.encode()
         lock = socket.socket(socket.AF_UNIX)
-        self.ctx["final_lock"] = lock
-        waiting = None
         try:
-            while True:
-                try:
-                    lock.bind(address)
-                    break
-                except OSError as exc:
-                    if exc.errno != errno.EADDRINUSE:
-                        raise
-                with socket.socket(socket.AF_UNIX) as client:
-                    client.settimeout(1)
-                    try:
-                        client.connect(address)
-                        owner = client.recv(32)
-                    except OSError:
-                        owner = b""
-                if owner.isdigit() and owner != waiting:
-                    waiting = owner
-                    round_restart.update_state(self.box, self.n, waiting_for_pr=int(owner), waiting_pid=os.getpid())
-                time.sleep(0.2)
-            lock.listen()
+            final_queue.acquire(lock, key, self.box, self.n, self.ctx["pr"], head)
             lock.settimeout(0.2)
             threading.Thread(target=self._serve_final, args=(lock, self.ctx["pr"]), daemon=True).start()
-        finally:
-            round_restart.update_state(self.box, self.n, waiting_for_pr=None, waiting_pid=None)
+        except BaseException:
+            lock.close()
+            raise
+        self.ctx["final_lock"] = lock
 
     def _enter_final(self, head):
         if head and hasattr(self.io, "require_current_base"):
-            self._acquire_final()
+            self._acquire_final(head)
             self.io.require_current_base(self.ctx["pr"], self.base, head, retry_transient=True)
 
     def _final_review(self, step, rnd, results, o, head):
@@ -3208,6 +3197,10 @@ class Runner:
                 raise GitHubWaiting("running", f"等待 PR 快照：{e}") from e
             detail = str(e) if isinstance(e, IncompleteSnapshot) else type(e).__name__
             return f"合併前讀取 PR #{pr} 快照失敗（{detail}），無法重檢交接留言或提交狀態，不合併"
+        if "closingIssuesReferences" in snap:
+            reason = pr_gates.single_issue.validate(snap, self.n, self.repo)
+            if reason:
+                return reason
         g = pr_gates.gate_handoff(snap, cfg)
         if g["status"] == "fail":
             return f"合併前重檢交接留言未通過：{g['name']} {g['detail']}"
@@ -3768,6 +3761,8 @@ class Runner:
         vr = self.ctx.pop("verdict_round", None)
         gk = self.ctx.pop("gate_key", None)
         state = round_restart.read_state(self.box, self.n)
+        if "final_arrival" in state or "final_ticket" in state:
+            state = round_restart.update_state(self.box, self.n, remove=("final_arrival", "final_ticket"))
         rec = round_restart.round_record(state, vr) if vr else {}
         if gk:
             counted = state.get("handoff_failures") if isinstance(state.get("handoff_failures"), list) else []

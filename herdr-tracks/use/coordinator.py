@@ -277,11 +277,12 @@ class StatusTable:
             return f"殘留 {len(closed['residual'])} 項" if closed.get("residual") else "已關閉"
         return "-"
 
-    def render(self):
+    def render(self, resources=None):
         lines = ["| issue | 狀態 | 最後交接留言 | 更新 | 資源 |", "|---|---|---|---|---|"]
         for n in sorted(self.rows):
             r = self.rows[n]
-            lines.append(f"| #{n} | {r['state']} | {r['handoff_url'] or '-'} | {r['updated']} | {self._resources(r)} |")
+            resource = (resources or {}).get(n, self._resources(r))
+            lines.append(f"| #{n} | {r['state']} | {r['handoff_url'] or '-'} | {r['updated']} | {resource} |")
         return "\n".join(lines) + "\n"
 
 
@@ -907,13 +908,8 @@ def run_decide(a, io=None):
 
 
 def _waiting_for_final(state):
-    pid = state.get("waiting_pid")
-    if not state.get("waiting_for_pr") or type(pid) is not int or pid <= 0:
-        return False
-    try:
-        return Path(f"/proc/{pid}/stat").read_bytes().rsplit(b") ", 1)[-1][:1] not in (b"Z", b"X")
-    except OSError:
-        return False
+    import final_queue
+    return final_queue.position(state) is not None
 
 
 def _running_suites(now):
@@ -1437,7 +1433,30 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         t.check_stale(ts, a.stale_timeout)
     notes = _flush_notifications(t)
     t.save(a.state)
-    print(t.render(), end="")
+    import final_queue
+    import round_restart
+    final_status = {}
+    snapshots = {}
+    owners = {}
+    for n, row in t.rows.items():
+        box = _team_box(a, row)
+        if box and row["state"] in LIVE_STATES:
+            state = round_restart.read_state(box, n)
+            rank = final_queue.position(state, snapshots)
+            entry = state.get("final_ticket") or state.get("active_final")
+            if not entry:
+                continue
+            key = entry["key"]
+            if key not in owners:
+                owners[key] = final_queue.owner(key)
+            owner = owners[key]
+            if rank:
+                final_status[n] = f"等待把關，順位 {rank}"
+                if owner:
+                    final_status[n] += f"（PR #{owner} 把關中）"
+            elif owner and owner == entry["pr"]:
+                final_status[n] = f"PR #{owner} 把關中"
+    print(t.render(final_status), end="")
     boxes = {_team_box(a, row) for row in t.rows.values()} or {_team_box(a)}
     for box in sorted(filter(None, boxes)):
         pending = sorted((Path(box) / "outbox").glob("*/*.json"), key=lambda p: p.name)
