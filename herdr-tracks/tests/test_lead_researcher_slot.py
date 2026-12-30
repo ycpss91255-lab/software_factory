@@ -94,3 +94,15 @@ class ResearcherSlotTest(Base):
         self.assertCountEqual(table["slots"], ["lead", "researcher", "builder", "tester#2"])
         self.assertLessEqual(set(table["slots"].values()), self.live())
         self.assertEqual(table.get("finished"), ["researcher"])
+
+    def test_incomplete_research_keeps_its_slot_until_a_rerun_is_accepted(self):
+        self.seed(["builder"])
+        io = Issue(GOOD_ISSUE + EXAMPLE, [])
+        stopped = self.research_runner(io, "## 其他\n沒有提供指定段落。\n").verify(7)
+        self.assertIn("補件仍缺資料", stopped.get("blocker", ""))
+        self.assertFalse(io.records)
+        self.assertIn("researcher", self.table()["slots"])
+        self.assertNotIn("researcher", self.table().get("finished", []))
+        result = self.research_runner(io, ROOT).verify(7)
+        self.assertNotIn("blocker", result, result)
+        self.assertNotIn("researcher", self.table()["slots"])
