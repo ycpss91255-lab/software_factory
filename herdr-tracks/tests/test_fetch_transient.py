@@ -6,7 +6,7 @@ from contextlib import redirect_stderr
 from pathlib import Path
 
 import _paths
-from test_approve_in_process import ApprovalCase
+from test_approve_in_process import ApprovalCase, Screens
 from test_lead_fetch_wait import RecoveredFetchScreens
 from test_lead_run import ok
 from test_lead_sync_escalation import SyncLogin
@@ -191,6 +191,51 @@ class SyncFailure(SyncLogin):
             if self.updates == 1:
                 return subprocess.CompletedProcess(argv, 1, "", "HTTP 503")
         return super().run(argv, **kw)
+
+
+class SyncedHeadFailure(Screens):
+    def __init__(self):
+        super().__init__({})
+        self.updates = 0
+        self.head_failures = 1
+
+    def drive(self, argv):
+        return super().drive([arg.removesuffix("-r2") for arg in argv])
+
+    def run(self, argv, **kw):
+        if argv[:4] == ["gh", "api", "-X", "PUT"] and argv[4].endswith("/update-branch"):
+            self.updates += 1
+            if self.updates > 1:
+                return subprocess.CompletedProcess(argv, 1, "", "HTTP 422: expected head sha mismatch")
+            return subprocess.CompletedProcess(argv, 0, '{"message":"Updating pull request branch."}', "")
+        if self.updates and self.head_failures and argv[:3] == ["gh", "pr", "view"]:
+            self.head_failures -= 1
+            return subprocess.CompletedProcess(argv, 1, "", "HTTP 503")
+        return super().run(argv, **kw)
+
+    def gh(self, args, env):
+        if args[0] == "api" and "/compare/" in args[1]:
+            return json.dumps(dict(behind_by=0 if self.updates else 1))
+        if not self.updates:
+            return super().gh(args, env)
+        old, new = "a" * 40, "b" * 40
+        return super().gh([arg.replace(new, old) for arg in args], env).replace(old, new)
+
+
+class SyncedHeadTest(ApprovalCase):
+    def wait(self, seconds):
+        if seconds == 60:
+            self.waits += 1
+        super().wait(seconds)
+
+    def test_head_read_failure_after_update_does_not_repeat_update(self):
+        self.screen = SyncedHeadFailure()
+        self.waits = 0
+        rc, result = self.cli(_paths.tmpdir())
+        self.assertEqual(self.screen.head_failures, 0)
+        self.assertEqual(self.waits, 1)
+        self.assertEqual(self.screen.updates, 1, result)
+        self.assertEqual(rc, 0, result)
 
 
 class GateWaiting(BaseException):
