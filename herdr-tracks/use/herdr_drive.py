@@ -1188,6 +1188,13 @@ def run():
             scr = redact(screen(a.name))
             emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd, a.kind), "screen": scr}, 3)
 
+    def observe_status(status):
+        if status == "working" and "fallback_since" in state:
+            state.pop("fallback_since")
+            state.pop("progress", None)
+            write_json_atomic(state_path, state)
+        return status
+
     if a.kind == "codex":
         check_hook_review(screen(a.name))
     if state.get("hash") != h or (started is True and data is None):
@@ -1201,7 +1208,7 @@ def run():
         state = {"hash": h, "phase": "submitted", "fixes": 0}
         write_json_atomic(state_path, state)
         submit(unsent=lambda: restore_state(state_path, prior))
-    elif agent_status(a.name) == "blocked":
+    elif observe_status(agent_status(a.name)) == "blocked":
         scr = redact(screen(a.name))
         emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd, a.kind), "screen": scr}, 3)
 
@@ -1213,7 +1220,9 @@ def run():
         st = herdr("agent", "wait", a.name, "--timeout", str(left_ms), check=False)
         if "timeout" in json.dumps(st.get("error", "")):
             break
-        status = (st.get("result") or {}).get("agent", {}).get("agent_status") or agent_status(a.name)
+        status = observe_status((st.get("result") or {}).get("agent", {}).get("agent_status") or agent_status(a.name))
+        if status == "working":
+            poll_start = time.time()
         if status == "blocked":
             scr = redact(screen(a.name))
             emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd, a.kind), "screen": scr}, 3)
@@ -1257,7 +1266,7 @@ def run():
             submit(f"（上一次結果不合格：{err}。請修正後重寫結果檔。）")
         if status is None:
             emit({"status": "failed", "error": "agent 已不存在"}, 4)
-    emit({"status": "running", "agent_status": agent_status(a.name)}, 5)
+    emit({"status": "running", "agent_status": observe_status(agent_status(a.name))}, 5)
 
 
 if __name__ == "__main__":
