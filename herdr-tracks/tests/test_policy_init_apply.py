@@ -152,6 +152,10 @@ class UpgradePolicyTest(unittest.TestCase):
     def test_pid_before_quote_preserves_upgrade_denial(self):
         self.assert_upgrade_context_denied(r"echo $$'a\' ; {} #' \'", ("sh", "bash"))
 
+    def test_repeated_pid_before_quote_preserves_upgrade_denial(self):
+        for template in (r"echo $$$$'a\' ; {} #' \'", r"echo $$$'a\'' ; {} #'"):
+            self.assert_upgrade_context_denied(template, ("sh", "bash"))
+
     def test_expansions_do_not_allow_unknown_commands(self):
         command = "unknown_demo_tool x"
         for template in ("echo ${{x:- #}} ; {}", r"echo $$'a\' ; {} #' \'"):
