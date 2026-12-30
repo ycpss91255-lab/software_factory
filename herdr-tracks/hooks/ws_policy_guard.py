@@ -81,7 +81,7 @@ def allowed(event):
         return bool(paths) and not any(uncovered._in(p, roots) for p in paths)
 
     tool, data = event["tool_name"], event["tool_input"]
-    if tool == "Bash":
+    if tool in ("Bash", "Monitor"):
         return shell_allowed(data["command"], cwd, writable, pol, ctx)
     path = data.get("notebook_path" if tool == "NotebookEdit" else "file_path")
     return bool(path) and writable(path, cwd) and not uncovered._in(str((cwd / path).resolve()), roots)

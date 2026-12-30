@@ -72,7 +72,7 @@ def claude_settings(ws):
     ]}
     state = shlex.quote(os.path.join(ws, ".box", "coord", "state.json"))
     stop = {"type": "command", "command": hook_cmd(ws, "coordinator_stop.py") + " --state " + state}
-    guard = {"matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit", "hooks": [
+    guard = {"matcher": "Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit", "hooks": [
         {"type": "command", "command": hook_cmd(ws, "ws_policy_guard.py")}
     ]}
     return {"hooks": {"PreToolUse": [*_bash_entries(ws), watch, guard], "Stop": [{"hooks": [stop]}]}}
