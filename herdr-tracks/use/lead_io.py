@@ -1,3 +1,4 @@
+import contextlib
 import fcntl
 import hashlib
 from pathlib import Path
@@ -21,6 +22,7 @@ import handoff  # noqa: E402
 import herdr_drive  # noqa: E402
 import report  # noqa: E402
 import resources  # noqa: E402
+import target  # noqa: E402
 
 LEAD_DECIDES = ("approve", "reject", "return", "merge")
 LABEL_COLOR = "d93f0b"
@@ -662,7 +664,10 @@ class LeadIO:
             else:
                 body = marker + "\n" + body
         if row.get("worker") or row.get("author") or kind == "review":
-            errors = body_lint.check_comment(body, "review" if kind == "review" else "handoff")
+            workspace = Path(self.box).resolve().parent if self.box else Path.cwd()
+            repo = Path(target.path(workspace))
+            with contextlib.chdir(repo) if (repo / ".git").exists() else contextlib.nullcontext():
+                errors = body_lint.check_comment(body, "review" if kind == "review" else "handoff")
             if errors:
                 raise ValueError("；".join(errors))
         if kind == "review":
