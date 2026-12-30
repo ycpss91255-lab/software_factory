@@ -79,9 +79,9 @@ def main():
     args = data.get("tool_input")
     cmd = args.get("command") if isinstance(args, dict) else None
     reason = denial(cmd) if isinstance(cmd, str) else None
+    if not reason and isinstance(cmd, str):
+        reason = rm_guard.guard(data, codex=sys.argv[1:] == ["--codex"])
     if not reason:
-        if isinstance(cmd, str):
-            rm_guard.guard(data)
         return 0
     print(reason, file=sys.stderr)
     return 2
