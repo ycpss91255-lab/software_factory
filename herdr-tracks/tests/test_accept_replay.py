@@ -420,6 +420,34 @@ class ReplayRedReasonTest(unittest.TestCase):
                     self.assertIn("紅燈原因：符合（test_demo）", out)
                     self.assertNotRegex(out, r"紅燈原因：.*test_inner")
 
+    def test_pytest_message_node_does_not_supply_a_name_on_either_side(self):
+        failed = "FAILED tests/test_calc.py::test_demo - assert False"
+        for summary, output, expected, reason in (
+            (f"ERROR tests/test_other.py - AssertionError: 'tests/test_x.py::test_inner'\n  {failed}",
+             failed, 0, "紅燈原因：符合（test_demo）\n"),
+            ("FAILED tests/test_x.py::test_inner - assert False",
+             "FAILED tests/test_calc.py::test_demo - AssertionError: tests/test_x.py::test_inner",
+             1, "紅燈原因：不符"),
+        ):
+            with self.subTest(summary=summary):
+                r = ReplayRepo(self)
+                r.write("tests/test_calc.py", "def test_demo(): assert False\n", r.wt)
+                r.green(r.commit(red_message("python3 -I -m pytest", summary), r.wt), rel="fixed", body="done\n")
+                r.write("python3", (
+                    "#!/bin/sh\n"
+                    '[ "$*" = "-I -m pytest" ] || exit 2\n'
+                    "if [ -f fixed ]; then exit 0; fi\n"
+                    f"echo '{output}'\nexit 1\n"
+                ), r.root)
+                stub = Path(r.root, "python3")
+                stub.chmod(0o755)
+                with mock.patch.object(sys, "executable", str(stub)):
+                    status, out = r.replay()
+                self.assertIn("紅 退出碼 1", out)
+                self.assertIn("綠 退出碼 0", out)
+                self.assertEqual(status, expected, out)
+                self.assertIn(reason, out)
+
     def test_unittest_single_error_progress_matches_on_replay(self):
         r = ReplayRepo(self)
         test = TEST_CALC.format(a=1, b=2, want=3).replace("calc.add", "calc.sum_pair")
