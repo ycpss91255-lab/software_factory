@@ -54,6 +54,24 @@ class WorktreePolicyTest(unittest.TestCase):
                     self.assertEqual(result.stdout.strip(), "deny", result.stderr)
                     self.assertEqual(result.returncode, 2)
 
+    def test_descending_sort_query_allowed(self):
+        ws = Path.cwd()
+        wt = ws / "worktree/1045/guard"
+        for command, expected in (
+            ("git branch --sort -committerdate", "allow"),
+            ("git branch --sort -committerdate --list 'fix/*'", "allow"),
+            ("git branch --sort=-committerdate", "allow"),
+            ("git branch --sort -committerdate -D topic", "deny"),
+        ):
+            for role in ("lead", "builder"):
+                with self.subTest(command=command, role=role):
+                    result = subprocess.run(
+                        [sys.executable, "-I", POLICY, "check-command", command,
+                         "--role", role, "--cwd", wt, "--ws", ws, "--worktree", wt],
+                        capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.stdout.strip(), expected, result.stderr)
+
     def test_direct_cleanup_denied(self):
         roles = ("builder", "lead", "coordinator", "supervisor", "admin",
                  "tester", "test_writer", "reviewer", "researcher")
