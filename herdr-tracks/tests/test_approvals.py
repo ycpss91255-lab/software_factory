@@ -419,6 +419,24 @@ class HandleTest(unittest.TestCase):
                 self.assertEqual(res["action"], "escalate")
                 self.assertEqual([e["action"] for e in self.entries()[before:]], ["escalate"])
 
+    def test_claude_indented_quote_without_live_prompt_sends_no_key(self):
+        rule, dash = "─" * 80, "╌" * 80
+        screen = f"""{rule}
+ Bash command
+ Run tests
+{dash}
+ python3 -m unittest discover -s tests
+{dash}
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+"""
+        quoted = "".join(f"    {line}\n" if line else "\n" for line in screen.splitlines())
+        res, h = self.run_handle("引用畫面：\n" + quoted, kind="claude")
+        self.assertEqual(h.keys(), [])
+        self.assertIn(res["action"], ("none", "escalate"))
+
     def test_claude_command_rejects_policy_violation(self):
         screen = """ Bash command
  Push changes
