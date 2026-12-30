@@ -801,9 +801,6 @@ class LeadIO:
         return {p.get("number") for p in self._branch_prs(issue)} & set(self.ignore_prs)
 
     def first_dispatch_error(self, ws, issue):
-        src = target.path(ws)
-        if not os.path.exists(os.path.join(src, ".git")):
-            return
         state = round_restart.read_state(self.box, issue)
         if state.get("created_branch") == self.branch:
             return
@@ -824,6 +821,9 @@ class LeadIO:
             if current and any(isinstance(record, dict) and record.get("pr") == current["number"] for record in records):
                 return
             return hint + "（PR " + "、".join(f"#{p['number']}" for p in prs) + "）"
+        src = target.path(ws)
+        if not os.path.exists(os.path.join(src, ".git")):
+            return
         ref = f"refs/heads/{self.branch}"
         for args, missing in ((["show-ref", "--verify", "--quiet", ref], 1),
                               (["ls-remote", "--exit-code", "--heads", "origin", ref], 2)):
