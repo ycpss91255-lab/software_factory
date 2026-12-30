@@ -200,6 +200,17 @@ class SecretReads(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), "allow", result.stderr)
         self.assertDenied("sort -t'$' -k1 ~/.ssh/config")
 
+    def test_reader_option_values(self):
+        for command in ("sort -t '$'", "sort -rt'$'", "sort --field-separator '$'", "sort --field-separator='$'",
+                        "ls -I '*.pyc'", "ls --ignore='*.pyc'", "stat -c '%s$'", "stat --format='$%s'",
+                        "file -F '$'", "file -bF'$'", "tree -I '*.pyc'", "tree -P '*.py'", "date '+$%F' -r",
+                        "diff -I 'a$' notes", "diff -I'a$' notes", "diff --ignore-matching-lines='^[a-z]' notes",
+                        "diff -x '*.pyc' notes", "diff --exclude='*.pyc' notes", "diff --label '$a' notes"):
+            with self.subTest(command=command):
+                self.assertDenied(f"{command} ~/.ssh/config")
+                result = self.check_command(f"{command} notes")
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+
     def test_policy_list_is_the_only_source(self):
         custom = self.wt / "custom.toml"
         defaults = (ROOT / "policy.default.toml").read_text()
