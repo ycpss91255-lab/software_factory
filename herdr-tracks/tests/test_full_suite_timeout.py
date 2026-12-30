@@ -1,0 +1,133 @@
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+HEAD = "a" * 40
+PROBE = """
+import os, signal, time, unittest
+from pathlib import Path
+
+class Probe(unittest.TestCase):
+    def test_stuck(self):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        Path('worker').write_text(str(os.getpid()))
+        time.sleep(7)
+"""
+
+
+def running(pid):
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().split(") ")[1][0] != "Z"
+    except FileNotFoundError:
+        return False
+
+
+class FullSuiteTimeout(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.output = self.root / "output"
+        self.log = self.root / "suite.log"
+        for name, source in {
+            "git": f'if sys.argv[1:] == ["rev-parse", "HEAD"]: print("{HEAD}")',
+            "gh": f"""
+if sys.argv[1] == "pr":
+    print('{{"url":"https://example.org/a/b/pull/1","state":"OPEN","headRefOid":"{HEAD}"}}')
+elif sys.argv[2] == "user":
+    print("tester")
+elif "--paginate" in sys.argv:
+    print("[[]]")
+""",
+        }.items():
+            tool = self.root / name
+            tool.write_text(f"#!{sys.executable}\nimport sys\n{source}\n")
+            tool.chmod(0o755)
+
+    def start(self, command, total=10, single=120):
+        config = self.root / "config.toml"
+        config.write_text(
+            f'[forge]\nfull_suite_command = "{command}"\n'
+            f'full_suite_timeout = {total}\nfull_suite_test_timeout = {single}\n'
+            f'full_suite_log = {json.dumps(str(self.log))}\n'
+        )
+        env = dict(os.environ, GH_TOKEN="fixture", PATH=str(self.root) + os.pathsep + os.environ["PATH"])
+        with self.output.open("w") as stream:
+            self.proc = subprocess.Popen(
+                [sys.executable, "-I", ROOT / "herdr-tracks/use/full_suite.py",
+                 "--pr", "1", "--head", HEAD, "--worktree", self.root, "--config", config],
+                stdout=stream, stderr=subprocess.STDOUT, env=env, start_new_session=True,
+            )
+        self.addCleanup(self.stop)
+
+    def stop(self):
+        if self.proc.poll() is None:
+            self.proc.terminate()
+        for pid in getattr(self, "pids", []):
+            if running(pid):
+                os.kill(pid, signal.SIGKILL)
+        self.proc.wait(timeout=5)
+
+    def wait_for(self, condition, seconds):
+        end = time.monotonic() + seconds
+        while not condition():
+            if time.monotonic() >= end:
+                self.fail(self.output.read_text())
+            time.sleep(0.02)
+
+    def test_suite_timeout_stops_uncooperative_worker(self):
+        shutil.copy2(ROOT / "test-all", self.root)
+        quick = "import unittest\nclass Quick(unittest.TestCase):\n    def test_ok(self): pass\n"
+        for suite, source in [("herdr-tracks", PROBE), ("worktree-tools", quick)]:
+            folder = self.root / suite / "tests"
+            folder.mkdir(parents=True)
+            (folder / "test_probe.py").write_text(source)
+        self.start("python3 -I test-all --jobs 1", total=2)
+        worker = self.root / "worker"
+        self.wait_for(lambda: worker.exists() and worker.read_text(), 4)
+        self.pids = [int(worker.read_text())]
+        self.wait_for(lambda: self.proc.poll() is not None, 4)
+        output = self.output.read_text()
+        self.assertNotEqual(self.proc.returncode, 0, output)
+        self.assertFalse(running(self.pids[0]), output)
+        self.assertIn("test_stuck", output)
+        self.assertIn("full-suite failure", output)
+
+    def test_interrupt_and_shutdown_stop_nested_command(self):
+        (self.root / "outer.py").write_text("""
+import subprocess, sys
+subprocess.run([sys.executable, "inner.py"])
+""")
+        (self.root / "inner.py").write_text("""
+import os, signal, time
+from pathlib import Path
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+Path("ready").write_text(f"{os.getppid()} {os.getpid()} {os.getpgrp()}")
+time.sleep(7)
+""")
+        ready = self.root / "ready"
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(sig=sig):
+                ready.unlink(missing_ok=True)
+                self.start("python3 -I outer.py")
+                try:
+                    self.wait_for(lambda: ready.exists() and ready.read_text(), 4)
+                    outer, inner, group = map(int, ready.read_text().split())
+                    self.pids = [outer, inner]
+                    self.proc.send_signal(sig)
+                    self.wait_for(lambda: self.proc.poll() is not None, 3)
+                    self.assertNotEqual(self.proc.returncode, 0)
+                    self.assertFalse([pid for pid in self.pids if running(pid)])
+                    self.assertNotEqual(group, self.proc.pid)
+                finally:
+                    self.stop()
+                    self.pids = []
