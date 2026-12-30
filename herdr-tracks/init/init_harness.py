@@ -5,7 +5,6 @@ import init
 import init_contract
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
-import tool_paths  # noqa: E402
 import ws_harness  # noqa: E402
 from init_i18n import tr  # noqa: E402
 
@@ -26,12 +25,7 @@ def check(ctx):
         return init.Status("conflict", tr("harness.unknown", error=e))
     if conflicts:
         return init.Status("conflict", tr("harness.conflict", paths=", ".join(conflicts)), diff=diff)
-    hashes = {rel: ws_harness.digest(text) for rel, kind, text in entries if kind in ws_harness.RECORDED}
-    hashes[ws_harness.CLAUDE_SETTINGS] = ws_harness.digest(ws_harness.json_text(ws_harness.claude_settings(ctx.ws)))
-    installed = {rel: rec.get("sha256") for rel, rec in ws_harness.load_manifest(ctx.ws).items() if isinstance(rec, dict)}
-    source_record = os.path.join(ws_harness.APP_REL, tool_paths.SOURCE_FILE)
-    hashes.pop(source_record, None)
-    installed.pop(source_record, None)
+    hashes, installed = ws_harness.release_hashes(ctx.ws, entries)
     fingerprints = dict(fingerprint=init.content_fingerprint(hashes),
                         installed_fingerprint=init.content_fingerprint(installed) if installed else "")
     writes = [rel for rel, kind, _ in todo if kind not in ("record", "remove")]
