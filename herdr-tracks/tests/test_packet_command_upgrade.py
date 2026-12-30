@@ -6,6 +6,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+import test_gate_fail_count as gates
 from test_lead import FakeIO
 import test_shared_review_data as shared
 
@@ -25,20 +26,46 @@ class CommandIO(FakeIO):
 
 class PacketUpgradeTest(unittest.TestCase):
     def setUp(self):
-        self.review = review = shared.SharedReviewTest()
-        review.setUp()
+        review = self.configure()
         review.status = "pending"
-        self.config = Path(review.s.box, "sf.toml")
-        self.config.write_text('[forge]\nrepo = "o/r"\n')
-        self.cli("等待完整測試", legacy=True)
-        self.state = Path(review.s.box, "lead-7.state.json")
+        self.cli("等待完整測試")
         self.assertEqual(self.round_data()["stages"]["code_review"], "pass")
-        self.packet = review.packet()
+        self.save_legacy_packet()
         self.assertNotIn("--config", self.replay()["command"])
         review.status = "success"
         review.events.clear()
 
-    def cli(self, stop=None, legacy=False, drive=None):
+    def configure(self):
+        self.review = review = shared.SharedReviewTest()
+        review.setUp()
+        self.state = Path(review.s.box, "lead-7.state.json")
+        self.config = Path(review.s.box, "sf.toml")
+        accounts = "".join(f'{key} = "{value}"\n' for key, value in shared.TWO["accounts"].items())
+        self.config.write_text('[roles]\ncoding = "codex"\nreview = "codex"\nacceptance = "claude"\nfinal_review = "claude"\n'
+                               '[forge]\nrepo = "o/r"\n[forge.accounts]\n' + accounts)
+        self.review.s.io.pr_state = lambda issue: dict(number=12, state="OPEN", headRefOid=shared.G)
+        return review
+
+    def save_legacy_packet(self):
+        self.packet = self.review.packet()
+        replay = self.replay()
+        index = replay["command"].index("--config")
+        del replay["command"][index:index + 2]
+        self.update_packet(command=replay["command"])
+        tasks = self.review.s.drive.tasks
+        for name, sent in tasks.items():
+            if "review-" in name or "tester" in name:
+                tasks[name] = [self.legacy_task(task) for task in sent]
+
+    def legacy_task(self, task):
+        body, marker, footer = task.partition("\n\n【交接 JSON 區塊")
+        old_hash = hashlib.sha256(body.encode()).hexdigest()[:16]
+        self.assertIn(f"--head {shared.G} --config {self.config}", body)
+        body = body.replace(f"--head {shared.G} --config {self.config}", f"--head {shared.G}")
+        new_hash = hashlib.sha256(body.encode()).hexdigest()[:16]
+        return body + marker + footer.replace(old_hash, new_hash)
+
+    def cli(self, stop=None, drive=None):
         lead = shared.lead_run
         s = self.review.s
         io = CommandIO([])
@@ -48,28 +75,24 @@ class PacketUpgradeTest(unittest.TestCase):
             config.write_text(config.read_text() + self.config.read_text())
         args = ["--config", str(config), "--issue", "7", "--slug", "demo",
                 "--ws", s.r.ws, "--cwd", s.tmp, "--box", s.box, "--base", "agent"]
-        resolved = dict(shared.TWO, separation_violations=[], same_vendor_override=None,
-                        chain_vendor_violations=[], vendor_warnings=[])
-        runner = lead.Runner
-
-        def build(client, default_drive, shell, snapshot, *values, **options):
-            if legacy:
-                options["config"] = None
-            return runner(s.io, drive or s.drive, s.r.sh, s.io.pr_snapshot, *values,
-                          herdr_run=s.fh, clock=lambda: 100.0, **options)
-
+        io.issue_comments = s.io.issue_comments
+        io.issue_body = s.io.issue_body
+        io.pr_state = s.io.pr_state
+        io.pr_binding = s.io.pr_binding
+        io.gh = s.io.gh
+        io.gh_user = "lead-acct"
+        handoff = {k: v for k, v in gates.TESTER.items() if k != "id"}
+        handoff.update(phase="review", role="reviewer", head_sha=shared.G, task_hash="final-r1")
+        s.io.snap["comments"] = [gates.cmt(handoff, author="fin-acct", prose="## final-r1 最後把關")]
         with (
-            patch.object(lead, "resolve_retries", return_value=resolved),
             patch.object(lead.use_check, "gate", return_value=(0, {"warnings": []})),
             patch.object(lead.sandbox, "gate", return_value=(0, {})),
-            patch.object(lead, "src_trust_block", return_value=None),
+            patch.object(lead.trust, "state", return_value="trusted"),
             patch.object(lead.lead_io, "LeadIO", return_value=io),
-            patch.object(lead, "startup_records", return_value=None),
-            patch.object(lead, "Runner", side_effect=build),
-            patch.object(runner, "resume_state", return_value={"stage": "start"}),
-            patch.object(runner, "merge_guard", return_value=None),
-            patch.object(runner, "begin_close"),
-            patch.object(runner, "close_agents"),
+            patch.object(lead, "_default_drive", drive or s.drive),
+            patch.object(lead, "_default_sh", s.r.sh),
+            patch.object(lead, "fetch_snapshot", lambda client, repo, pr, wt: s.io.pr_snapshot(pr)),
+            patch.object(lead.team_layout, "subprocess_run", s.fh),
             patch.object(lead.time, "sleep", side_effect=lead.Waiting("blocked", "等待完整測試")
                          if self.review.status == "pending" else AssertionError("非預期等待")),
             redirect_stdout(output),
@@ -115,11 +138,7 @@ class PacketUpgradeTest(unittest.TestCase):
             self.assertEqual(set(tasks[name]), set(sent), f"{name} 收到不同的任務，會重新審查")
 
     def test_upgrade_during_first_stage_keeps_finished_reviewers(self):
-        self.review = review = shared.SharedReviewTest()
-        review.setUp()
-        self.config = Path(review.s.box, "sf.toml")
-        self.config.write_text('[forge]\nrepo = "o/r"\n')
-        self.state = Path(review.s.box, "lead-7.state.json")
+        review = self.configure()
         drive = review.s.drive
 
         def hold(argv):
@@ -127,17 +146,8 @@ class PacketUpgradeTest(unittest.TestCase):
                 raise shared.lead_run.Waiting("blocked", "等待規範審查")
             return drive(argv)
 
-        runner = shared.lead_run.Runner
-        current = runner._replay_command
-
-        def old_command(instance):
-            command = current(instance)
-            index = command.index("--config")
-            return command[:index] + command[index + 2:]
-
-        with patch.object(runner, "_replay_command", old_command):
-            self.cli("等待規範審查", drive=hold)
-        self.packet = review.packet()
+        self.cli("等待規範審查", drive=hold)
+        self.save_legacy_packet()
         self.assertNotIn("--config", self.replay()["command"])
         self.assertNotIn("code_review", self.round_data()["stages"])
         finished = {name: set(sent) for name, sent in drive.tasks.items()
@@ -169,16 +179,19 @@ class PacketUpgradeTest(unittest.TestCase):
         self.assert_reviewed_again()
 
     def hold_final(self, legacy=False):
-        drive = self.review.s.r.drive
+        drive = self.review.s.drive
 
         def hold(argv):
             if "review-final" in argv[argv.index("--name") + 1]:
                 raise shared.lead_run.Waiting("blocked", "等待最後把關")
             return drive(argv)
 
-        self.cli("等待最後把關", legacy=legacy, drive=hold)
+        self.cli("等待最後把關", drive=hold)
+        if legacy:
+            self.save_legacy_packet()
 
     def test_upgrade_at_final_stage_survives_another_restart(self):
+        self.configure()
         self.hold_final(legacy=True)
         self.assertEqual(self.round_data()["stages"]["full_suite"], "success")
         self.assertNotIn("--config", self.replay()["command"])
@@ -220,7 +233,7 @@ class PacketUpgradeTest(unittest.TestCase):
         self.packet.write_bytes(self.packet.read_bytes()[:12])
         self.assert_stopped("審查資料不完整")
 
-    def assert_invalid_packet(self, head=shared.G, **changes):
+    def update_packet(self, head=shared.G, **changes):
         packet = json.loads(self.packet.read_text())
         packet["head"] = head
         replay, = [c for c in packet["checks"] if c["kind"] == "replay"]
@@ -231,6 +244,9 @@ class PacketUpgradeTest(unittest.TestCase):
         key = "suite_digest" if "suite_digest" in stages else "review_digest"
         stages[key] = hashlib.sha256(self.packet.read_bytes()).hexdigest()
         self.state.write_text(json.dumps(state))
+
+    def assert_invalid_packet(self, head=shared.G, **changes):
+        self.update_packet(head, **changes)
         self.assert_stopped("head 或檢查清單不符" if head != shared.G else "指令或結果不符")
 
     def test_other_packet_head_still_stops(self):
