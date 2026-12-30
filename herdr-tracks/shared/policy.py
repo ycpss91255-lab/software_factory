@@ -1074,7 +1074,7 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
             continue
         v, why = _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error)
         names, body = _assignments(_TOKEN_SUBST.sub("<tok>", seg))
-        if v == "allow":
+        if v != "deny":
             for name in names:
                 if name not in pol["allowed_env_prefixes"]:
                     return "deny", f"前置環境變數 {name} 未列入允許清單"

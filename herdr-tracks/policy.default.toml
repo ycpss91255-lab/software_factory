@@ -4,7 +4,7 @@
 #           {skill}＝skill 目錄，{config_dir}＝設定檔所在目錄。~ 代表使用者家目錄。
 version = 1
 allowed_env_prefixes = [
-    "GH_TOKEN", "HERDR_TRACKS_CONFIG", "PYTHONDONTWRITEBYTECODE", "PYTHONPATH", "TMPDIR",
+    "GH_TOKEN", "GH_HOST", "GH_REPO", "HERDR_TRACKS_CONFIG", "PYTHONDONTWRITEBYTECODE", "PYTHONPATH", "TMPDIR",
     "FOO", "X", "Y",
 ]
 
