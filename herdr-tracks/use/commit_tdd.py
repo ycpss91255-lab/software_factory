@@ -26,6 +26,7 @@ import sys
 import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "tools"))
 sys.path.insert(0, os.path.join(HERE, "..", "gates"))
 sys.path.insert(0, os.path.join(HERE, "..", "shared"))
 import bounded_run  # noqa: E402
@@ -219,6 +220,13 @@ def commit(wt, msg_file, run, environ):
     if rc == 0:
         rc_h, h, _ = run(["git", "-C", wt, "rev-parse", "HEAD"], env=env)
         sha = h.strip() if rc_h == 0 else ""
+        if sha and role == "test_writer" and commit_lint.kind(msg) == "red":
+            try:
+                from accept import commit_hints
+                for command in commit_hints(wt, sha, msg):
+                    err = (err or "") + f"\n-k 選到未修改的測試，建議改用：\n{command}\n"
+            except (ImportError, OSError, ValueError):
+                pass
     return rc, branch, subject, sha, out or "", err or ""
 
 
