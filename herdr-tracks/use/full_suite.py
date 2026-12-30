@@ -1,11 +1,17 @@
 import argparse
 import json
+import math
 import os
 import re
+import selectors
 import shlex
+import signal
 import subprocess
 import sys
+import tempfile
+import time
 import tomllib
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import remote_suite as remote_test  # noqa: E402
@@ -43,8 +49,12 @@ def passed(row):
                 and re.fullmatch(r"test --all \(exit 0\) tests=[1-9]\d*", str(row.get("description") or "")))
 
 
+def _environment():
+    return {k: v for k, v in os.environ.items() if k in {"HOME", "PATH", "LANG", "USER", "TZ", "SYSTEMROOT", "TEMP", "TMP"}}
+
+
 def _run(cmd, timeout=120, *, authenticated=False):
-    env = {k: v for k, v in os.environ.items() if k in {"HOME", "PATH", "LANG", "USER", "TZ", "SYSTEMROOT", "TEMP", "TMP"}}
+    env = _environment()
     if authenticated:
         if not os.environ.get("GH_TOKEN"):
             raise ValueError("需要最終驗證者的 GH_TOKEN")
@@ -94,10 +104,121 @@ def _load_settings(config):
     remote_cfg, errors = remote_test.parse_config(data)
     if errors:
         raise remote_test.RemoteConfigError("；".join(msg for _, msg in errors))
-    return shlex.split(command), remote_cfg
+    log_dir = None
+    if config:
+        directory = Path(config).resolve().parent
+        if (directory / ".box").is_dir():
+            directory /= ".box"
+        if not directory.is_relative_to(Path.cwd()) and os.access(directory, os.W_OK):
+            log_dir = directory
+    return shlex.split(command), remote_cfg, forge, log_dir
 
 
-def _run_suite(cmd, *, head=None, worktree=None, remote_cfg=None):
+def _limit(forge, key, default):
+    value = forge.get(key, default)
+    if type(value) not in (float, int) or not math.isfinite(value) or value <= 0:
+        raise ValueError(f"forge.{key} 必須是正秒數")
+    return value
+
+
+def _instrument(cmd, env, events):
+    index = 0
+    if re.fullmatch(r"python[\d.]*", os.path.basename(cmd[0])):
+        index = 1
+        while index < len(cmd) and cmd[index] in ("-I", "-B", "-u", "-E", "-s", "-S", "-O"):
+            index += 1
+        if cmd[index:index + 2] == ["-m", "unittest"]:
+            env["FULL_SUITE_EVENTS"] = events
+            return cmd[:index] + [os.path.join(os.path.dirname(__file__), "suite_progress.py")] + cmd[index + 2:]
+    if index < len(cmd) and os.path.basename(cmd[index]) == "test-all":
+        env["FULL_SUITE_EVENTS"] = events
+    return cmd
+
+
+def _monitor(proc, events, log, total, single, interrupted):
+    deadline = time.monotonic() + total
+    parent = os.getppid()
+    active = {}
+    slowest = []
+    stdout, stderr = bytearray(), bytearray()
+    with selectors.DefaultSelector() as streams:
+        streams.register(proc.stdout, selectors.EVENT_READ, stdout)
+        streams.register(proc.stderr, selectors.EVENT_READ, stderr)
+        while streams.get_map() or proc.poll() is None:
+            for key, _ in streams.select(0.05):
+                data = os.read(key.fd, 65536)
+                if not data:
+                    streams.unregister(key.fd)
+                    continue
+                log.write(data)
+                key.data.extend(data)
+            overdue = []
+            for line in events:
+                pid, stamp, name = json.loads(line)
+                if name is not None:
+                    active[pid] = (stamp, name)
+                else:
+                    start, name = active.pop(pid)
+                    if stamp - start >= single:
+                        overdue.append(name)
+                    slowest.append((stamp - start, name))
+                    slowest = sorted(slowest, reverse=True)[:10]
+            now = time.monotonic()
+            reason = None
+            overdue.extend(name for start, name in active.values() if now - start >= single)
+            if interrupted or os.getppid() != parent:
+                reason = "完整測試中斷"
+            elif now >= deadline:
+                reason = f"完整測試逾時 {total} 秒"
+            elif overdue:
+                reason = f"單一測試逾時 {single} 秒"
+            if reason:
+                lines = [reason, *(f"FAIL: {name}" for name in overdue)]
+                lines.extend(f"FAIL: {name} (執行中)" for _, name in active.values() if name not in overdue)
+                if slowest:
+                    lines.append("已完成測試中最慢的項目")
+                    lines.extend(f"{name} {duration:.3f}s" for duration, name in slowest)
+                report = "\n".join(lines) + "\n"
+                log.write(report.encode())
+                return subprocess.CompletedProcess(proc.args, 1, "", report)
+    return subprocess.CompletedProcess(proc.args, proc.returncode, stdout.decode(errors="replace"),
+                                       stderr.decode(errors="replace"))
+
+
+def _local_suite(cmd, forge, log_dir):
+    total = _limit(forge, "full_suite_timeout", 1800)
+    single = _limit(forge, "full_suite_test_timeout", 120)
+    path = forge.get("full_suite_log")
+    log = open(path, "wb", buffering=0) if path else tempfile.NamedTemporaryFile(
+        prefix="full-suite-", suffix=".log", dir=log_dir, delete=False, buffering=0)
+    with log, tempfile.TemporaryDirectory() as tmp, tempfile.NamedTemporaryFile("rb", dir=tmp) as events:
+        print(f"完整測試紀錄 {log.name}", flush=True)
+        env = _environment()
+        cmd = _instrument(cmd, env, events.name)
+        if "FULL_SUITE_EVENTS" in env:
+            env["TMPDIR"] = tmp
+        interrupted = []
+
+        def stop(signum, frame):
+            interrupted.append(signum)
+
+        previous = {sig: signal.signal(sig, stop) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+        try:
+            with subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  start_new_session=True) as proc:
+                try:
+                    return _monitor(proc, events, log, total, single, interrupted)
+                finally:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+        finally:
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
+
+
+def _run_suite(cmd, *, head, worktree, remote_cfg, forge, log_dir):
     if remote_cfg is not None:
         result = remote_test.run_remote(worktree, cmd, remote_cfg, timeout=1800)
         print(f"遠端測試機 commit={head} parallel={result['parallel']}", flush=True)
@@ -106,7 +227,7 @@ def _run_suite(cmd, *, head=None, worktree=None, remote_cfg=None):
         count = result["count"]
         return result["returncode"] or (0 if count else 1), count
     print(shlex.join(cmd), flush=True)
-    result = _run(cmd, timeout=1800)
+    result = _local_suite(cmd, forge, log_dir)
     print(result.stdout, end="")
     print(result.stderr, end="", file=sys.stderr)
     count = remote_test.parse_count(result.stdout, result.stderr)
@@ -136,7 +257,7 @@ def main():
     if args.account and account.lower() != args.account.lower():
         raise ValueError("完整測試帳號不符")
     try:
-        command, remote_cfg = _load_settings(config)
+        command, remote_cfg, forge, log_dir = _load_settings(config)
     except remote_test.RemoteConfigError as exc:
         _publish(repo, head, "error", REMOTE_ERROR, 0)
         print(exc, file=sys.stderr)
@@ -147,7 +268,8 @@ def main():
         return 0
     _publish(repo, head, "pending", "pending", 0)
     try:
-        code, count = _run_suite(command, head=head, worktree=os.getcwd(), remote_cfg=remote_cfg)
+        code, count = _run_suite(command, head=head, worktree=os.getcwd(), remote_cfg=remote_cfg,
+                                 forge=forge, log_dir=log_dir)
         if _verify(args.pr, head) != repo:
             raise ValueError("驗證期間 repo 已變更")
     except remote_test.RemoteTestError as exc:

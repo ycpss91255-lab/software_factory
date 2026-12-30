@@ -22,6 +22,7 @@ VALID_TEST_FILE = re.compile(r"^test[_a-zA-Z0-9]*\.py$")
 SPLIT_THRESHOLD = 20
 CHUNK_SIZE = 10
 POLL_INTERVAL = 0.02
+EVENTS = os.environ.pop("FULL_SUITE_EVENTS", None)
 
 
 @dataclass
@@ -114,6 +115,10 @@ def remove_tree(path):
 
 def kill_process_group(proc):
     if proc.poll() is not None:
+        return
+    if EVENTS:
+        proc.kill()
+        proc.wait()
         return
     try:
         os.killpg(proc.pid, signal.SIGTERM)
@@ -233,7 +238,14 @@ def worker_main(root, suite_rel, file_rel, task_path, report_path, progress_path
         )
 
     class TrackingResult(unittest.TextTestResult):
+        def report(self, name):
+            if EVENTS:
+                event = json.dumps([os.getpid(), time.monotonic(), name])
+                with open(EVENTS, "ab") as events:
+                    events.write((event + "\n").encode())
+
         def startTest(self, test):
+            self.report(test.id())
             if progress is not None:
                 progress.write(test.id())
                 progress.flush()
@@ -241,6 +253,7 @@ def worker_main(root, suite_rel, file_rel, task_path, report_path, progress_path
 
         def stopTest(self, test):
             super().stopTest(test)
+            self.report(None)
             if progress is not None:
                 progress.seek(0)
                 progress.truncate()
@@ -267,6 +280,8 @@ def worker_main(root, suite_rel, file_rel, task_path, report_path, progress_path
 
 def worker_env(temp_dir):
     env = os.environ.copy()
+    if EVENTS:
+        env["FULL_SUITE_EVENTS"] = EVENTS
     env.pop("HERDR_TRACKS_CONFIG", None)
     temp_str = str(temp_dir)
     env["TMPDIR"] = temp_str
@@ -309,7 +324,7 @@ def run_collector(script, root, suite_rel, control_dir, timeout):
                 env=worker_env(collect_tmp),
                 stdout=stream,
                 stderr=subprocess.STDOUT,
-                start_new_session=True,
+                start_new_session=not EVENTS,
             )
         try:
             rc = proc.wait(timeout=timeout)
@@ -425,7 +440,7 @@ def run_all(root, jobs, timeout):
                         env=worker_env(worker_tmp),
                         stdout=stream,
                         stderr=subprocess.STDOUT,
-                        start_new_session=True,
+                        start_new_session=not EVENTS,
                     )
                 active.append(ActiveJob(unit, proc, time.monotonic(), worker_tmp, log_path, report_path, progress_path))
 
