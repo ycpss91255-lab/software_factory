@@ -21,7 +21,7 @@ import commit_lint  # noqa: E402
 from file_runner import check_execution, configured_command, file_command  # noqa: E402
 from go_runner import configured_go_command, go_red_markers, validate_go_test_args  # noqa: E402
 from path_rules import configured_paths, is_test_path  # noqa: E402
-from pr_gates import PRIVACY  # noqa: E402
+from pr_gates import CODE_RX, PRIVACY  # noqa: E402
 from red_message import bats_failure_names, replay_commands, summary_failure_details  # noqa: E402
 import tool_paths  # noqa: E402
 
@@ -449,9 +449,30 @@ def replay_pairs(repo, base, target):
     return pairs, premises, bool(premises) and premise_only
 
 
-def run_at(clone, tmp, sha, commands, runner, go_runner=None):
+def apply_replay_diff(clone, patch, tests):
+    result = subprocess.run(
+        ["git", "apply", "--index", "--unidiff-zero"], cwd=clone, env=replay_env({}),
+        input=patch.encode(), capture_output=True,
+    )
+    if result.returncode:
+        raise ValueError("本文 diff 無法套用")
+    changes = git_in(clone, "diff", "--cached", "--raw", "--no-renames", "-z").split("\0")[:-1]
+    if not changes:
+        raise ValueError("本文 diff 沒有生效")
+    cfg = configured_paths()
+    test_paths = {path for path, _ in tests}
+    for meta, path in zip(changes[::2], changes[1::2]):
+        old, new, _, _, status = meta[1:].split()
+        if (status != "M" or old != new or old not in {"100644", "100755"}
+                or path in test_paths or is_test_path(path, cfg, refactor=True) or not CODE_RX.search(path)):
+            raise ValueError("本文 diff 只能修改既有程式檔")
+
+
+def run_at(clone, tmp, sha, commands, runner, go_runner=None, *, patch=None, tests=()):
     git_in(clone, "checkout", "-q", "--detach", "-f", sha)
     git_in(clone, "clean", "-qfdx")
+    if patch is not None:
+        apply_replay_diff(clone, patch, tests)
     clone_root = Path(clone).resolve()
     code, outputs = 0, []
     for _, (where, env, argv) in commands:
@@ -589,6 +610,20 @@ def replay(args):
                         cache[key] = run_at(clone, tmp, sha, runs, runner)
                 results.append(cache[key])
             (red_code, red_out), (green_code, green_out) = results
+            patches = re.findall(r"^```diff[ \t]*\n(.*?)^```[ \t]*$", message, re.M | re.S)
+            if red_code == 0 and patches:
+                head += "（附diff）"
+                try:
+                    if not summary_failure_details(message)[1]:
+                        raise ValueError("附 diff 的紅燈摘要沒有列出失敗測試")
+                    red_code, red_out = run_at(
+                        clone, tmp, red, commands if is_go else runs, None if is_go else runner,
+                        go_runner if is_go else None, patch="".join(patches), tests=tests,
+                    )
+                except ValueError as exc:
+                    failed += 1
+                    print(f"{head}：不通過\n  無法重跑：{exc}")
+                    continue
             matched, reason = red_reason(message, red_out)
             passed = not empty and red_code != 0 and green_code == 0 and matched
             failed += not passed
