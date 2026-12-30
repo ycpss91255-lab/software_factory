@@ -215,3 +215,20 @@ class Prelaunch(unittest.TestCase):
             rc, out = self.call("expand")
             self.assertNotEqual(rc, 0, out)
             self.assertIn(".box/coord/state.json", out)
+
+    def test_sweep_needs_abandonment_or_completion_record(self):
+        self.dispatch()
+        close = ("sweep", "--done", "7", "--close", "--ws", str(self.team.ws))
+        marker = "<!-- herdr-tracks:abandon:0123456789ab -->"
+        final = fixtures._comment(fixtures._block("supervisor", "report", pr=None))
+        before = self.state.read_bytes()
+        for name, body, closed in (("unrelated", "進度更新：仍在實作", False),
+                                   ("abandoned", f"lead 放棄 issue #7（尚無 PR）\n\n原因：改由 #8 處理\n\n{marker}", True),
+                                   ("finished", final, True)):
+            with self.subTest(record=name):
+                self.state.write_bytes(before)
+                self.team.comments = [{"author": {"login": "lead-acct"}, "body": body}]
+                rc, out = self.call(*close)
+                self.assertEqual(rc == 0, closed, out)
+                rc, status = self.call("status", "--ws", str(self.team.ws))
+                self.assertIn("| #7 | 完成 |" if closed else "| #7 | 進行中 |", status)
