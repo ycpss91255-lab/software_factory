@@ -56,12 +56,16 @@ def _diagnostic(text):
     return re.sub(r"(?<!\S)--?[\w-]+(?:[= ](?:\"[^\"]*\"|'[^']*'|\S+))?", "", text)
 
 
+def temporary_http_status(code):
+    return code == "429" or code.startswith("5")
+
+
 def _temporary(detail):
     if re.search(r"遭限流|rate limit|rate_limit", detail, re.I):
         return True
     status = re.search(r"\bHTTP\s+(\d{3})\b", detail, re.I)
     if status:
-        return status[1] == "429" or status[1].startswith("5")
+        return temporary_http_status(status[1])
     return bool(re.search(r"error connecting to |connection|network|timed? ?out|timeout|resolve host|"
                           r"temporary failure|dial tcp|\bEOF[ \t]*\r?$|unavailable", detail, re.I | re.M))
 
@@ -1134,6 +1138,8 @@ class LeadIO:
             if "HTTP 409" in str(exc) or "conflict" in str(exc).lower():
                 raise MergeConflictError(n, stale.base, str(exc)) from exc
             raise
+
+    def wait_for_updated_head(self, n, head):
         for _ in range(10):
             synced = self.pr_binding(n)["head_sha"]
             if synced != head:
