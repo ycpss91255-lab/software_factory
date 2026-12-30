@@ -94,6 +94,14 @@ class SecretReads(unittest.TestCase):
                 result = self.check_command(f"git grep x -- {home}/ws/worktree/1043/demo/notes")
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
+    def test_git_diff_ignore_pattern_named_like_order_option(self):
+        for separator in (" ", "="):
+            prefix = f"git diff --ignore-matching-lines{separator}-O"
+            with self.subTest(prefix=prefix):
+                self.assertDenied(f"{prefix} -O notes HEAD")
+                result = self.check_command(f"{prefix} HEAD")
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+
     def test_git_diff_option_values(self):
         (self.home / ".ssh").mkdir()
         (self.home / ".ssh/config").touch()
