@@ -49,6 +49,20 @@ class LateGreenTest(unittest.TestCase):
         self.assertIn(middle[:12], out)
         self.assertIn("1／1 組不通過", out)
 
+    def test_failing_last_green_lists_earlier_pass_as_replaced(self):
+        r = ReplayRepo(self)
+        red = r.red()
+        first = r.green(red)
+        last = r.green(red, body="def add(a, b): return -1\n")
+
+        status, out = r.replay()
+
+        self.assertEqual(status, 1, out)
+        self.assertIn(f"紅 {red[:12]} 綠 {last[:12]}：不通過", out)
+        self.assertNotIn(f"綠 {first[:12]}：通過", out)
+        self.assertIn(first[:12], out)
+        self.assertIn("已由後面的提交補齊", out)
+
     def test_shared_green_remains_active_for_other_red(self):
         r = ReplayRepo(self)
         one = r.red()
