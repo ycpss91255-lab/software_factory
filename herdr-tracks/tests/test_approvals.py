@@ -12,7 +12,10 @@ import _paths  # noqa: F401
 import approvals  # noqa: E402
 import herdr_drive  # noqa: E402
 import policy  # noqa: E402
+from idle_screens import COMPOSER  # noqa: E402
 from test_send_input_prompt import SEND_INPUT  # noqa: E402
+
+CANCELLED_SCREEN = "已取消指令\n" + COMPOSER["claude"]
 
 CTX = {"worktree": "/w/demo_ws/.worktree/feat-1-x", "box": "/w/demo_ws/.box", "ws": "/w/demo_ws",
        "skill": "/s/skill", "config_dir": "/c"}
@@ -185,7 +188,7 @@ class HandleTest(unittest.TestCase):
                 def herdr(*args):
                     result = h(*args)
                     if args == ("pane", "send-keys", "p9", "esc"):
-                        h.screen = "已取消指令\n"
+                        h.screen = CANCELLED_SCREEN
                     return result
 
                 result = approvals.handle(self.pol, "test_writer", "claude", "i7-codex-builder",
@@ -279,7 +282,7 @@ class HandleTest(unittest.TestCase):
                     nonlocal left
                     if args[:2] == ("pane", "read") and h.keys() and left is not None:
                         if left == 0:
-                            h.screen = "已取消指令\n"
+                            h.screen = CANCELLED_SCREEN
                         else:
                             left -= 1
                     if args[:2] == ("agent", "prompt"):
@@ -290,7 +293,7 @@ class HandleTest(unittest.TestCase):
                                           CTX, CWD, herdr, self.audit)
                 self.assertEqual(result["action"], "rejected")
                 self.assertEqual(h.keys(), [("p9", "esc")])
-                self.assertEqual([screen for screen, _ in sent], ["已取消指令\n"] * notices)
+                self.assertEqual([screen for screen, _ in sent], [CANCELLED_SCREEN] * notices)
                 for _, text in sent:
                     self.assertIn("確認刪除範圍", text)
 
@@ -356,7 +359,7 @@ class HandleTest(unittest.TestCase):
         def herdr(*args):
             result = h(*args)
             if args == ("pane", "send-keys", "p9", "esc"):
-                h.screen = quoted + "已取消指令\n"
+                h.screen = quoted + CANCELLED_SCREEN
             return result
 
         result = approvals.handle(self.pol, "builder", "claude", "i7-codex-builder",
