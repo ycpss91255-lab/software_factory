@@ -26,6 +26,11 @@ RED = """test(runtime): red — 啟動失敗（#7）
 對應 seam：runtime
 """
 
+REPLAY_ERRORS = (
+    "accept.py --replay 無法重跑這個紅燈：只支援 python3 [-I] -m unittest|pytest、go test 或 just test bats-path …",
+    "失敗輸出摘要缺少含測試名稱的結果行，Python 請貼上 FAIL: test_add、ERROR: test_add 或 pytest 的 FAILED／ERROR 行",
+)
+
 
 class CommitLintSince(unittest.TestCase):
     def setUp(self):
@@ -75,20 +80,18 @@ class CommitLintSince(unittest.TestCase):
         self.assertIn(local["sha"][:7], mixed["detail"])
         for old in (ancestor, tip):
             self.assertNotIn(old["sha"][:7], mixed["detail"])
-        errors = commit_lint.check(RED)
-        self.assertEqual(len(errors), 2, errors)
-        for error in errors:
+        self.assertCountEqual(commit_lint.check(RED), REPLAY_ERRORS)
+        for error in REPLAY_ERRORS:
             self.assertIn(error, mixed["detail"])
         invalid = self.gate(malformed)
         self.assertEqual(invalid["status"], "fail")
         self.assertIn("對應 seam", invalid["detail"])
-        for error in errors:
+        for error in REPLAY_ERRORS:
             self.assertNotIn(error, invalid["detail"])
 
     def test_unusable_snapshot_reports_reason_and_keeps_replay_checks(self):
         red = self.commit()
-        errors = commit_lint.check(RED)
-        self.assertEqual(len(errors), 2, errors)
+        self.assertCountEqual(commit_lint.check(RED), REPLAY_ERRORS)
         for case, reason in [
             ("missing", "未設定|找不到|不存在|缺少|沒有起算點"),
             ("broken", "損毀|損壞|格式|解析|無法讀取"),
@@ -102,7 +105,7 @@ class CommitLintSince(unittest.TestCase):
                 result = self.gate(red)
                 self.assertEqual(result["status"], "fail")
                 detail = result["detail"]
-                for error in errors:
+                for error in REPLAY_ERRORS:
                     self.assertIn(error, detail)
                     detail = detail.replace(error, "")
                 self.assertRegex(detail, reason)
@@ -114,7 +117,7 @@ class CommitLintSince(unittest.TestCase):
         self.snapshot("f" * 40, tip["sha"])
         new = self.gate(local)
         self.assertEqual(new["status"], "fail")
-        for error in commit_lint.check(RED):
+        for error in REPLAY_ERRORS:
             self.assertIn(error, new["detail"])
         old = self.gate(ancestor, tip)
         self.assertEqual(old["status"], "pass", old["detail"])
@@ -129,7 +132,7 @@ class CommitLintSince(unittest.TestCase):
                 result = self.gate(red)
                 self.assertEqual(result["status"], "fail")
                 detail = result["detail"]
-                for error in commit_lint.check(RED):
+                for error in REPLAY_ERRORS:
                     self.assertIn(error, detail)
                     detail = detail.replace(error, "")
                 if version != 2:
