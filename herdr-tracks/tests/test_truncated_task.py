@@ -44,15 +44,18 @@ class TruncatedDrive(SentDrive):
 
 
 class WrappedTruncatedDrive(TruncatedDrive):
+    marker = "❯"
+
     def screen(self, name, lines=80):
-        return box_screen(*textwrap.wrap(self.draft, 28))
+        return box_screen(*textwrap.wrap(self.draft, 28)).replace("❯", self.marker)
 
 
 class TruncatedTaskTest(unittest.TestCase):
     def test_wrapped_truncated_draft_is_resent_once_for_each_kind(self):
-        for kind in ("agy", "claude"):
+        for kind, marker in (("agy", ">"), ("claude", "❯")):
             with self.subTest(kind=kind):
                 drive = WrappedTruncatedDrive()
+                drive.marker = marker
                 code, data = drive.run(kind)
                 self.assertEqual(drive.executed, [drive.prompts[0]])
                 self.assertEqual((code, data["status"]), (5, "running"))

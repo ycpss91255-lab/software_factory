@@ -9,7 +9,7 @@ from unittest import mock
 
 import _paths
 import herdr_drive as drive
-from test_no_prompt_suggestion import box_screen
+from idle_screens import COMPOSER
 
 
 class RestoredWorkerTest(unittest.TestCase):
@@ -36,6 +36,8 @@ class RestoredWorkerTest(unittest.TestCase):
             result = {"agent": self.agent}
         elif key == ["agent", "list"]:
             result = {"agents": [self.agent] if self.agent else []}
+        elif key == ["agent", "read"]:
+            return subprocess.CompletedProcess(argv, 0, COMPOSER[self.kind], "")
         elif key == ["pane", "layout"]:
             result = {"layout": {"panes": [{"pane_id": "anchor", "rect": {"width": 80, "height": 30}}]}}
         elif key == ["pane", "split"]:
@@ -44,8 +46,6 @@ class RestoredWorkerTest(unittest.TestCase):
         elif key == ["agent", "start"]:
             self.agent = {"name": cmd[2], "pane_id": cmd[cmd.index("--pane") + 1],
                           "agent_status": "working", "kind": self.kind}
-        elif key == ["agent", "read"]:
-            return subprocess.CompletedProcess(argv, 0, "› " if self.kind == "codex" else box_screen(), "")
         elif key == ["pane", "process-info"]:
             self.assertEqual(cmd[cmd.index("--pane") + 1], self.agent["pane_id"])
             if self.pid is None:
