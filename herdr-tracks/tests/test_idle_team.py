@@ -58,3 +58,24 @@ class IdleTeam(Base):
         self.start_team()
         self.pause()
         self.released()
+
+    def test_close_after_work(self):
+        self.defer("builder")
+
+    def test_close_after_lead_lock(self):
+        self.defer("lead_run")
+
+    def defer(self, busy):
+        self.start_team()
+        with open(Path(self.box) / "lead-7.lock", "w") as lock:
+            if busy == "lead_run":
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            else:
+                self.fh.agents[1]["agent_status"] = "working"
+            self.pause()
+            self.cli("sweep", "--close", "--box", self.box)
+            self.assertEqual(self.table()["slots"], self.slots)
+            self.assertCountEqual(self.fh.rects(self.tid())[0], self.slots.values())
+        self.fh.agents[1]["agent_status"] = "idle"
+        self.cli("sweep", "--close", "--box", self.box)
+        self.released()
