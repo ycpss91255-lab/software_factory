@@ -354,8 +354,9 @@ def _input_spans(lines):
     spans, i = [], 0
     while i < len(lines):
         if (_RULE.match(lines[i]) or _NAMED_TOP.match(lines[i])) and i + 1 < len(lines) and _INPUT.match(lines[i + 1]):
-            end = next((k for k in range(i + 2, min(len(lines), i + 2 + INPUT_MAX_LINES)) if _RULE.match(lines[k])), None)
-            if end is not None:
+            end = next((k for k in range(i + 2, min(len(lines), i + 2 + INPUT_MAX_LINES))
+                        if _RULE.match(lines[k]) or _NAMED_TOP.match(lines[k])), None)
+            if end is not None and _RULE.match(lines[end]):
                 spans.append((i, end))
                 i = end + 1
                 continue
