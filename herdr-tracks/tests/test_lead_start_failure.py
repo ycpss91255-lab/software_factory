@@ -410,6 +410,32 @@ class LeadCommandStartFailureTest(ApprovalCase):
         self.assertEqual(calls[-1], ("review-final", "claude"))
         self.assertNotIn(("tester", "claude"), calls)
 
+    def test_cli_switches_vendor_after_round_restart_failure_with_init_record(self):
+        self.tmp = self.scenario({})
+        record = Path(self.tmp, "p_ws/.herdr-tracks/settings/role_acceptance.json")
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(json.dumps(dict(key="role_acceptance", value="claude")))
+        self.screen.add_agent("i7-claude-tester", self.screen.add_tab("i7")[1])
+        self.screen.fail.add("pane close")
+        self.calls, drive = [], self.screen.drive
+
+        def dispatch(argv):
+            self.calls.append((val(argv, "--name").split("-", 2)[2], val(argv, "--kind")))
+            return drive(argv)
+
+        self.screen.drive = dispatch
+        rc, result = self.cli(self.tmp)
+        self.assertEqual((rc, result.get("reason")), (2, "start_failed"), result)
+        self.assertIn("舊 agent 關不掉", result["detail"])
+        self.assertNotIn("tester", [role for role, _ in self.calls])
+        self.screen.fail.clear()
+        self.config = Path(self.tmp, "c.toml").read_text()
+        rc, out, calls = self.rerun(acceptance="agy")
+        self.assertEqual(rc, 0, out)
+        self.assertIn(("tester", "agy"), calls)
+        self.assertNotIn(("tester", "claude"), calls)
+        self.assertIn("agy", result["detail"])
+
     def test_cli_switches_failed_final_reviewer_with_init_record(self):
         self.start_failure("review-final", final_review="claude")
         rc, out, calls = self.rerun(final_review="agy")
