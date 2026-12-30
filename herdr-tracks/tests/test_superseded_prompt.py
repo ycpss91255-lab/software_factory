@@ -19,11 +19,11 @@ BLOCKED = json.dumps({"error": {"code": "agent_blocked", "message": "agent is bl
 
 
 class PromptDrive:
-    def __init__(self, screen, blocked=True, esc_clears=True):
+    def __init__(self, screen, blocked=True, esc_clears=True, kind="codex"):
         self.tmp = _paths.tmpdir()
         self.box = os.path.join(self.tmp, "box")
         os.makedirs(self.box)
-        self.name = "i7-codex-test-writer-r3"
+        self.name = f"i7-{kind}-test-writer-r3"
         self.task = os.path.join(self.box, f"{self.name}.task.md")
         self.schema = os.path.join(self.box, f"{self.name}.schema.json")
         self.state_path = os.path.join(self.box, f"{self.name}.state.json")
@@ -136,6 +136,15 @@ class SupersededPromptTest(unittest.TestCase):
         self.assertEqual(len(d.prompts), 1)
         self.assertIn(d.task, d.prompts[0])
         self.assertEqual(d.state()["hash"], d.new)
+
+    def test_claude_leaves_superseded_codex_prompt_untouched(self):
+        d = PromptDrive(GH_H10, kind="claude")
+        d.prior(OLD)
+        code, data = d.run("claude")
+        self.assertEqual(d.keys, [])
+        self.assertEqual(code, 3, data)
+        self.assertEqual(d.prompts, [])
+        self.assertEqual(d.state()["hash"], OLD)
 
     def test_rejection_is_audited(self):
         d = PromptDrive(GH_H10)
