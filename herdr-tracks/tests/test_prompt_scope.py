@@ -30,6 +30,11 @@ class PromptScopeTest(unittest.TestCase):
         screen = CODEX_SCREEN.format(cmd="git add docs/a.md")
         self.assertEqual(handle(prefix + screen), ("approved", [("p9", "y")]))
 
+    def test_codex_after_two_agy_quotes(self):
+        quote = "Requesting permission for:\nRun this command?\n\n"
+        screen = CODEX_SCREEN.format(cmd="git add docs/a.md")
+        self.assertEqual(handle(quote * 2 + screen), ("approved", [("p9", "y")]))
+
     def test_earlier_prompt_never_decides(self):
         allowed = CODEX_SCREEN.format(cmd="git add docs/a.md")
         denied = CODEX_SCREEN.format(cmd="git push origin agent")
