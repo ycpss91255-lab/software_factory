@@ -35,6 +35,7 @@ class FollowupTest(unittest.TestCase):
         body = io.comments[-1]
         block = json.loads(body.split("```json")[-1].split("```")[0])
         self.assertEqual(block["status"], "ok")
-        self.assertIn("cited.py", body)
+        self.assertRegex(body, r"(?m)^.*缺.*cited\.py")
+        self.assertNotRegex(body, r"(?m)^.*缺.*known\.py")
         self.assertRegex(block["next"], r"1\s*項.*issue|cited\.py")
         self.assertNotIn("known.py", block["next"])
