@@ -226,6 +226,11 @@ class WidenAndRereadTest(unittest.TestCase):
         self.assertAlmostEqual(h.ratio, 0.5, places=6)
         self.assertFalse(h.other_moved)
 
+    def test_unchanged_api_break_escalates_without_keys(self):
+        h = WidthHerdr(narrow=PILOT_D_WIDE, wide=PILOT_D_WIDE)
+        res = self.run_handle(h)
+        self.assertEqual((res["action"], h.keys()), ("escalate", []))
+
     def test_api_break_persists_after_hard_split_is_resolved(self):
         h = WidthHerdr(narrow=PILOT_D_NARROW, wide=PILOT_D_WIDE)
         res = self.run_handle(h)
