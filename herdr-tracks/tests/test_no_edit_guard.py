@@ -21,6 +21,16 @@ def run_hook(command, tool="Bash", raw=None, agent=False):
 
 
 class NoEditGuardTest(unittest.TestCase):
+    def test_shell_syntax_cannot_hide_escalation_label_removal(self):
+        for cmd in ("gh issue edit 5 --remove-label needs-decision>/dev/null",
+                    "gh issue edit 5 --remove-label=needs-{decision,info}",
+                    "gh issue edit 5 \\\n--remove-label needs-decision",
+                    "bash -o pipefail -c 'gh issue edit 5 --remove-label needs-decision'"):
+            with self.subTest(cmd=cmd):
+                rc, err = run_hook(cmd)
+                self.assertEqual(rc, 2)
+                self.assertIn("coordinator.py decide", err)
+
     def test_edit_option_values_before_action_cannot_hide_label_removal(self):
         for option in ("-m v1", "-a alice", "-P roadmap"):
             with self.subTest(option=option):
