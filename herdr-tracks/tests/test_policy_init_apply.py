@@ -144,6 +144,10 @@ class UpgradePolicyTest(unittest.TestCase):
         for suffix in ("", " #'"):
             self.assert_upgrade_context_denied(r"echo $'a\'' ; {}" + suffix, ("sh", "bash"))
 
+    def test_process_substitution_cannot_run_upgrade_commands(self):
+        for template in ("cat <({})", "cat >({})", "cat > >({})"):
+            self.assert_upgrade_context_denied(template, ("sh",))
+
     def test_redirect_touching_entry_or_upgrade_flag_is_denied(self):
         for role in policy.ROLES:
             for redirect in (">/dev/null", "</dev/null"):
