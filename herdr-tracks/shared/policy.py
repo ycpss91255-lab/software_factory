@@ -915,6 +915,8 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
         outer_error = "git 指令含控制字元，請移除後再執行"
     plain = _TOKEN_SUBST.sub("<tok>", seg)
     names, body = _assignments(plain)
+    if {"HERDR_TRACKS_ROLE", "HERDR_TRACKS_ISSUE", "HERDR_TRACKS_AGENT"}.intersection(names):
+        ctx = dict(ctx, cleanup_identity_changed=True)
     has_token = env_has_token or "GH_TOKEN" in names
     canon = _canon(plain)
     normalized = "".join(f"{name}= " for name in names) + body
@@ -982,6 +984,12 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
             if why:
                 return "deny", why
     htoks = _canon_tokens(body)
+    if htoks and ctx.get("cleanup_identity_changed"):
+        script = htoks[0]
+        if re.fullmatch(r"python[\d.]*", os.path.basename(script)):
+            script = next((arg for arg in htoks[1:] if not arg.startswith("-")), "")
+        if os.path.basename(script) == "cleanup.py":
+            return "deny", "執行 cleanup.py 不得以環境變數前綴改寫角色、代理標記或負責的 issue"
     output = _git_output(pol, role, htoks, ctx, body, outer_error)
     if output:
         return output
