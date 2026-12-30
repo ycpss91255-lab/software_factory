@@ -176,6 +176,11 @@ class ReplayableRedTest(unittest.TestCase):
         status, out = self.lint(red_with(f"指令：{COMMAND}", summary))
         self.assertEqual(status, 0, out)
 
+    def test_unittest_subpackage_import_error_is_accepted(self):
+        summary = "失敗輸出摘要：\n  ERROR: sub.test_new (unittest.loader._FailedTest.sub.test_new)"
+        status, out = self.lint(red_with("指令：python3 -I -m unittest discover -s tests", summary))
+        self.assertEqual(status, 0, out)
+
     def test_pytest_space_in_path_is_accepted(self):
         summary = "失敗輸出摘要：\n  FAILED tests/unit tests/test_calc.py::test_demo - assert False"
         status, out = self.lint(red_with("指令：python3 -m pytest", summary))

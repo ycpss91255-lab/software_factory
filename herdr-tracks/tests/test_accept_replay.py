@@ -433,6 +433,25 @@ class ReplayRedReasonTest(unittest.TestCase):
         self.assertEqual(status, 0, out)
         self.assertIn("紅燈原因：符合（test_add）", out)
 
+    def test_unittest_subpackage_import_error_matches_on_replay(self):
+        r = ReplayRepo(self)
+        r.write("tests/sub/__init__.py", "", r.wt)
+        r.write("tests/sub/test_new.py", (
+            "import unittest\nfrom sub import feature\n\n\n"
+            "class NewTest(unittest.TestCase):\n"
+            "    def test_value(self):\n"
+            "        self.assertEqual(feature.VALUE, 3)\n"
+        ), r.wt)
+        summary = "ERROR: sub.test_new (unittest.loader._FailedTest.sub.test_new)"
+        red = r.commit(red_message("python3 -I -m unittest discover -s tests", summary), r.wt)
+        r.green(red, rel="tests/sub/feature.py", body="VALUE = 3\n")
+        status, out = r.replay()
+        self.assertIn(f"| {summary}", out)
+        self.assertIn("紅 退出碼 1", out)
+        self.assertIn("綠 退出碼 0", out)
+        self.assertEqual(status, 0, out)
+        self.assertRegex(out, r"紅燈原因：符合（(?:sub\.)?test_new）")
+
     def test_pytest_space_in_path_matches_on_replay(self):
         r = ReplayRepo(self)
         path = "tests/unit tests/test_calc.py"
