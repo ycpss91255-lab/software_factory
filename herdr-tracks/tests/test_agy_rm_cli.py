@@ -286,6 +286,17 @@ class AgyRelativeRmTest(unittest.TestCase):
     def test_quoted_git_rm_with_variable_prefix_is_ignored(self):
         self.assertEqual(self.invoke('LC_ALL=C "git" rm file', cwd=str(self.repo)), "")
 
+    def test_git_rm_in_compound_commands_is_ignored(self):
+        for command in (
+            "if true; then git rm file; fi",
+            "if git rm file; then echo ok; fi",
+            "while true; do git rm file; done",
+            "{ git rm file; }",
+            "! git rm file",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.invoke(command, cwd=str(self.repo)), "")
+
     def test_complex_commands_without_rm_are_ignored(self):
         for command in (
             "if true; then echo ok; fi",
