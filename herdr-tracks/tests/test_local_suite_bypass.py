@@ -65,6 +65,33 @@ class LocalSuiteBypassTest(unittest.TestCase):
                 f"python3 -I -m pytest herdr-tracks/tests/test_a.py {redirect}",
             )
 
+    def test_redirection_forms_and_positions_do_not_supply_test_targets(self):
+        unittest_run = "python3 -I -m unittest"
+        pytest_run = "python3 -I -m pytest"
+        target = "herdr-tracks/tests/test_a.py"
+        self.check_rejected(
+            f"{unittest_run} 0< /dev/null",
+            f"{unittest_run} 0</dev/null",
+            f"{unittest_run} 2> /dev/null",
+            f"{unittest_run} < /dev/null -q",
+            f"{unittest_run} discover < /dev/null -s herdr-tracks/tests",
+            f"{unittest_run} <<< test_a",
+            f"{DISCOVER} <<< test_a.py",
+            f"{unittest_run} <> /dev/null",
+            f"{unittest_run} <&-",
+            f"{unittest_run} <<'EOF'\ntest_a\nEOF",
+            f"bash -c '{DISCOVER} < /dev/null'",
+        )
+        self.check_approved(
+            f"{pytest_run} 0</dev/null {target}",
+            f"{pytest_run} {target} 0< /dev/null",
+            f"{pytest_run} {target} 2> /dev/null",
+            f"{pytest_run} < /dev/null {target}",
+            f"bash -c '{pytest_run} {target} < /dev/null'",
+            f"{DISCOVER} < /dev/null -p test_a.py",
+            f"{DISCOVER} -p test_a.py 2> /dev/null",
+        )
+
     def test_shell_comments_do_not_supply_unittest_targets(self):
         self.check_rejected(
             f"{DISCOVER} # full",
