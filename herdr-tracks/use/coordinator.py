@@ -928,6 +928,7 @@ def watch_all(a, run, now, git, forge, readers):
                     return reports.get(n)
                 return forge(*args, **kwargs) or {}
             refresh(n, run, a.machine, table, ts, forge=report, box=box)
+            waiting = None
             if original[n]["state"] in ESCALATED_STATES and row["state"] in LIVE_STATES:
                 row.pop("probe", None)
                 row["handoff_url"] = None
@@ -935,26 +936,33 @@ def watch_all(a, run, now, git, forge, readers):
                 row.pop("probe", None)
             elif row["state"] in LIVE_STATES:
                 elapsed = _suite_elapsed(suites, box, n, readers(row)) if suites and box else None
+                obs = stuck.observe(n, run, a.machine, ws=a.ws, box=box, git=git)
                 if elapsed is None:
-                    obs = stuck.observe(n, run, a.machine, ws=a.ws, box=box, git=git)
                     table.check_stuck(n, obs, ts, limits)
-                elif elapsed >= full_suite.TIMEOUT:
-                    row["state"] = "疑似卡住"
                 else:
-                    row["state"] = "進行中"
-                    row.pop("probe", None)
-                    alerts[n] = f"#{n} 等待完整測試（已執行 {elapsed} 秒）"
-            if row["state"] not in NOTIFY_STATES:
+                    if obs["agents"] is not None:
+                        obs["agents"] = {k: v for k, v in obs["agents"].items() if v.get("approval")}
+                        if not obs["agents"]:
+                            row.pop("probe", None)
+                    row["probe"], verdict = stuck.evaluate(row.get("probe"), obs, ts, limits)
+                    if verdict == STUCK_APPROVAL:
+                        row["state"] = STUCK_APPROVAL
+                    elif elapsed >= full_suite.TIMEOUT:
+                        row["state"] = "疑似卡住"
+                    else:
+                        row["state"] = "進行中"
+                        waiting = elapsed
+            if waiting is None and row["state"] not in NOTIFY_STATES:
                 row.pop("watch_alert", None)
                 continue
-            message = _notification(n, row)
+            message = _notification(n, row) if waiting is None else f"#{n} 等待完整測試"
             last = row.get("watch_alert", {})
             if row["state"] in ESCALATED_STATES:
                 if not _new_watch_report(row, message):
                     continue
             elif last.get("message") == message and ts - last["at"] < 300:
                 continue
-            alerts[n] = message
+            alerts[n] = message if waiting is None else f"{message}（已執行 {waiting} 秒）"
             row["watch_alert"] = {"message": message, "at": ts}
         for n, row in table.rows.items():
             if row["state"] != "完成" or _cleanly_closed(row) or expand.paused(issues.get(n, {})):
