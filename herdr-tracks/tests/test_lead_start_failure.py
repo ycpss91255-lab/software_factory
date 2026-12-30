@@ -1,5 +1,9 @@
+import io
 import json
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
 
 import _paths  # noqa: F401
 import lead
@@ -227,6 +231,39 @@ class StartFailedScreens(Screens):
 
 
 class LeadCommandStartFailureTest(ApprovalCase):
+    def test_cli_switches_failed_acceptance_with_init_record(self):
+        tmp = self.scenario({})
+        ws = Path(tmp, "p_ws")
+        record = ws / ".herdr-tracks/settings/role_acceptance.json"
+        record.parent.mkdir(parents=True, exist_ok=True)
+        original = json.dumps(dict(key="role_acceptance", value="claude"))
+        record.write_text(original)
+        vendors = []
+        drive = self.screen.drive
+
+        def dispatch(argv):
+            if "tester" in val(argv, "--name"):
+                vendors.append(val(argv, "--kind"))
+                if len(vendors) == 1:
+                    return GONE[0], json.dumps(GONE[1])
+            return drive(argv)
+
+        self.screen.drive = dispatch
+        rc, result = self.cli(tmp)
+        self.assertEqual(vendors, ["claude"], result)
+        self.assertEqual(result.get("reason"), "start_failed", result)
+        cfg = Path(tmp, "c.toml")
+        cfg.write_text(cfg.read_text().replace("[roles]", '[roles]\nacceptance="agy"'))
+        args = ["--config", str(cfg), "--issue", "7", "--slug", "demo", "--ws", str(ws),
+                "--cwd", tmp, "--box", str(Path(tmp, "box")), "--no-behavior"]
+        out = io.StringIO()
+        with mock.patch("subprocess.run", self.screen.run), mock.patch("time.sleep", self.wait), redirect_stdout(out):
+            rc = lead_run.main(args, home=str(Path(tmp, "home")))
+        self.assertEqual(rc, 0, out.getvalue())
+        self.assertEqual(vendors, ["claude", "agy"])
+        self.assertEqual(record.read_text(), original)
+        self.assertNotIn("決策請求", "".join(self.screen.comments))
+
     def test_login_report_includes_attempts_and_reason(self):
         self.screen = LoginScreens([])
         rc, result = self.cli(_paths.tmpdir())
