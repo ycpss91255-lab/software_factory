@@ -246,17 +246,39 @@ def _scan(cmd):
 
 def _scan_seps(cmd):
     segs, seps, buf, q, i, subst = [], [], [], None, 0, False
+    parameters = []
     while i < len(cmd):
         ch = cmd[i]
+        if q in (None, '"') and cmd.startswith("\\\n", i):
+            i += 2
+            continue
+        if q in (None, '"') and ch == "$":
+            j = i + 1
+            while cmd.startswith("\\\n", j):
+                j += 2
+            if j < len(cmd) and (cmd[j] in ("$", "{") or (q is None and cmd[j] == "'")):
+                buf.append("$" + cmd[j])
+                if cmd[j] == "{":
+                    parameters.append(q)
+                    q = None
+                elif cmd[j] == "'":
+                    q = "$'"
+                i = j + 1
+                continue
+        if parameters and q is None and ch == "}":
+            q = parameters.pop()
+            buf.append(ch)
+            i += 1
+            continue
         if q is None and ch == "#" and (not buf or buf[-1] in (" ", "\t", "(", ")", "<", ">")):
+            if parameters or subst:
+                subst = True
+                buf.append(ch)
+                i += 1
+                continue
             i = cmd.find("\n", i)
             if i < 0:
                 break
-            continue
-        if q is None and cmd.startswith("$'", i):
-            q = "$'"
-            buf.append(q)
-            i += 2
             continue
         if q is None and cmd.startswith(("<(", ">("), i):
             subst = True
@@ -273,6 +295,8 @@ def _scan_seps(cmd):
         elif ch in "'\"":
             q = ch
             buf.append(ch)
+        elif parameters:
+            buf.append(ch)
         elif ch == "\n" or ch == ";":
             segs.append("".join(buf)); buf = []
             seps.append(ch)
@@ -288,7 +312,7 @@ def _scan_seps(cmd):
             buf.append(ch)
         i += 1
     segs.append("".join(buf))
-    return segs, seps, q is None and not subst
+    return segs, seps, q is None and not parameters and not subst
 
 
 _HEREDOC = re.compile(
@@ -1179,6 +1203,9 @@ def _upgrade_denial(role, cmd, ctx, words):
     return "委託升級只允許 coordinator 使用固定指令 python3 -I <clone>/herdr-tracks/init/init.py --ws <ws> --delegated-upgrade"
 
 
+_UPGRADE_SYNTAX = re.compile(rf"(?:{_SHELL_LITERAL})|(?P<unsafe>[#$]|\\\n)")
+
+
 def _mentions_upgrade(cmd):
     plain = re.sub(r"""['"\\]""", "", _join_shell_lines(cmd))
     return "init.py" in plain and re.search(r"--(?:delegated|grant|revoke|restore)-upgrade", plain)
@@ -1191,9 +1218,12 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
     worst = ("allow", "")
     rank = {"allow": 0, "uncovered": 1, "deny": 2}
     masked = _mask_data(cmd)
+    upgrade = _mentions_upgrade(cmd)
+    if upgrade and any(m["unsafe"] for m in _UPGRADE_SYNTAX.finditer(cmd)):
+        return "deny", "委託指令必須使用固定入口，不可含引號外的註解、展開或續行"
     parts, seps, balanced = _scan_seps(masked)
     segs = [s.strip() for s in parts if s.strip()]
-    if (not balanced or "<<" in masked) and _mentions_upgrade(cmd):
+    if upgrade and (not balanced or "<<" in masked):
         return "deny", "無法確認委託指令的執行範圍，請移除指令或程序替換並使用固定入口"
     if not balanced:
         worst = ("uncovered", "指令的引號不平衡、含指令展開（$( ) 或反引號）或 heredoc 未結束，無法逐段判斷；視為禁止，請上報")
