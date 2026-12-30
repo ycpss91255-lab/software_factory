@@ -170,6 +170,14 @@ class LocalPrecheckTest(Base):
         self.assertIn("coordinator-", reason)
         self.assertIn("lead-", reason)
 
+    def test_suggests_prefixes_for_bare_lead_decision_ids_containing_digits(self):
+        for decision in ("1234567890123456", "789c8d501f4b725d"):
+            with self.subTest(decision=decision):
+                reason = self.rejected(self.description + f"\n依決定 {decision}\n")
+                self.assertIn(decision, reason)
+                self.assertIn("coordinator-", reason)
+                self.assertIn("lead-", reason)
+
     def test_rejects_sha_from_base_history(self):
         reason = self.rejected(self.description + f"\n參照 {self.base}\n")
         self.assertIn(self.base, reason)
@@ -220,6 +228,12 @@ class LocalPrecheckTest(Base):
     def test_accepts_ten_digit_numbers_that_need_no_decision_prefix(self):
         for text in ("執行時間戳為 1234567890", f"參照 https://github.com/{REPO}/issues/395#issuecomment-1234567890",
                      "依決定 coordinator-1234567890"):
+            with self.subTest(text=text):
+                self.created(self.description + f"\n{text}\n")
+
+    def test_accepts_alphabetic_text_that_needs_no_decision_prefix(self):
+        for text in ("用語 abcdefabcd", "用語 abcdefabcdefabcd", "依決定 coordinator-abcdefabcd",
+                     "依決定 lead-abcdefabcdefabcd"):
             with self.subTest(text=text):
                 self.created(self.description + f"\n{text}\n")
 
