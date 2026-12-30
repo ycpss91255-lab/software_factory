@@ -126,6 +126,16 @@ class SecretReads(unittest.TestCase):
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
         self.assertDenied("git diff notes ../../../../.ssh/config")
 
+    def test_git_blame_mixed_short_options(self):
+        secret = "../../../../.ssh/config"
+        for command in ("git blame -wL'/S$/,+1' -- notes", "git blame -swSnotes -- notes"):
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        for command in (f"git blame -swS{secret} -- notes", f"git blame -L1,2 -lwS {secret} notes"):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+
     def test_git_file_options(self):
         secret = "../../../../.ssh/config"
         for command in ("git blame notes", "git blame -L '/a$/,+2' --contents=notes -- notes",
