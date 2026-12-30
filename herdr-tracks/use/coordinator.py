@@ -359,7 +359,7 @@ def refresh(n, run, machine, table, now, forge=None, box=None, show_pending=Fals
                 rc, screen = run(_h(machine, ["agent", "read", name, "--source", "visible"]))
             except Exception:  # noqa: BLE001
                 continue
-            prompt = herdr_drive.parse_prompt(herdr_drive.strip_input_box(screen)) if not rc else None
+            prompt = herdr_drive.parse_prompt(herdr_drive.strip_input_box(screen), agent.get('kind')) if not rc else None
             if prompt and prompt.get("command"):
                 print(f"#{n} {name} 等待核准：{herdr_drive.redact(prompt['command'])}")
     mine = next((a for a in agents if a.get("name") == lead_name(n, box)), None)
@@ -860,8 +860,53 @@ def _waiting_for_final(state):
         return False
 
 
+def _running_suites(now):
+    suites = {}
+    boot = time.time() - time.clock_gettime(time.CLOCK_BOOTTIME)
+    ticks = os.sysconf("SC_CLK_TCK")
+    for path in Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            args = os.fsdecode(path.read_bytes()).split("\0")
+            if (len(args) < 9 or args[1] != "-I" or args[3:8:2] != ["--pr", "--head", "--worktree"]
+                    or not args[4].isdecimal()):
+                continue
+            wt = Path(args[8])
+            ws = wt.parent.parent.parent
+            if wt.parent.parent.name != "worktree" or Path(args[2]) != ws / ".herdr-tracks/app/use/full_suite.py":
+                continue
+            stat = path.with_name("stat").read_bytes().rsplit(b") ", 1)[-1].split()
+            if stat[0] in (b"Z", b"X"):
+                continue
+            elapsed = max(0, int(now - boot - int(stat[19]) / ticks))
+            key = (ws, wt.parent.name, args[4], args[6])
+            suites[key] = max(elapsed, suites.get(key, 0))
+        except (OSError, ValueError, IndexError):
+            continue
+    return suites
+
+
+def _suite_elapsed(suites, box, n, reader):
+    branch = current_branch(box, n)
+    if not reader or not branch:
+        return None
+    for (ws, issue, pr, head), elapsed in suites.items():
+        if ws != Path(box).resolve().parent or issue != str(n):
+            continue
+        try:
+            data = json.loads(reader._read("pr", "view", pr, "-R", reader.repo, "--json",
+                                           "state,headRefName,headRefOid"))
+        except Exception as exc:
+            print(f"#{n} 無法確認完整測試的 PR（{type(exc).__name__}）", file=sys.stderr)
+            continue
+        if (isinstance(data, dict) and data.get("state") == "OPEN"
+                and data.get("headRefName") == branch and data.get("headRefOid") == head):
+            return elapsed
+    return None
+
+
 def watch_all(a, run, now, git, forge, readers):
     import expand
+    import full_suite
     import round_restart
     import stuck
     sessions = {}
@@ -883,6 +928,7 @@ def watch_all(a, run, now, git, forge, readers):
             import watch_remote
             reports = watch_remote.poll(a.state, active, readers, sessions,
                                         lambda n: current_branch(_team_box(a, active[n]), n))
+        suites = _running_suites(ts)
         for n, row in sorted(active.items()):
             box = _team_box(a, row)
             if unresolved_team(n, run, a.machine, box):
@@ -893,25 +939,41 @@ def watch_all(a, run, now, git, forge, readers):
                     return reports.get(n)
                 return forge(*args, **kwargs) or {}
             refresh(n, run, a.machine, table, ts, forge=report, box=box)
+            waiting = None
             if original[n]["state"] in ESCALATED_STATES and row["state"] in LIVE_STATES:
                 row.pop("probe", None)
                 row["handoff_url"] = None
             elif box and _waiting_for_final(round_restart.read_state(box, n)):
                 row.pop("probe", None)
             elif row["state"] in LIVE_STATES:
+                elapsed = _suite_elapsed(suites, box, n, readers(row)) if suites and box else None
                 obs = stuck.observe(n, run, a.machine, ws=a.ws, box=box, git=git)
-                table.check_stuck(n, obs, ts, limits)
-            if row["state"] not in NOTIFY_STATES:
+                if elapsed is None:
+                    table.check_stuck(n, obs, ts, limits)
+                else:
+                    if obs["agents"] is not None:
+                        obs["agents"] = {k: v for k, v in obs["agents"].items() if v.get("approval")}
+                        if not obs["agents"]:
+                            row.pop("probe", None)
+                    row["probe"], verdict = stuck.evaluate(row.get("probe"), obs, ts, limits)
+                    if verdict == STUCK_APPROVAL:
+                        row["state"] = STUCK_APPROVAL
+                    elif elapsed >= full_suite.TIMEOUT:
+                        row["state"] = "疑似卡住"
+                    else:
+                        row["state"] = "進行中"
+                        waiting = elapsed
+            if waiting is None and row["state"] not in NOTIFY_STATES:
                 row.pop("watch_alert", None)
                 continue
-            message = _notification(n, row)
+            message = _notification(n, row) if waiting is None else f"#{n} 等待完整測試"
             last = row.get("watch_alert", {})
             if row["state"] in ESCALATED_STATES:
                 if not _new_watch_report(row, message):
                     continue
             elif last.get("message") == message and ts - last["at"] < 300:
                 continue
-            alerts[n] = message
+            alerts[n] = message if waiting is None else f"{message}（已執行 {waiting} 秒）"
             row["watch_alert"] = {"message": message, "at": ts}
         for n, row in table.rows.items():
             if row["state"] != "完成" or _cleanly_closed(row) or expand.paused(issues.get(n, {})):
