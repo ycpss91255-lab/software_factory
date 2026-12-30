@@ -135,3 +135,28 @@ class Prelaunch(unittest.TestCase):
         else:
             self.assertFalse(self.team.effects)
             self.assertIn("--dry-run", out)
+
+    def lead_effects(self, *args):
+        self.team.effects.clear()
+        with redirect_stdout(io.StringIO()) as out, redirect_stderr(out), patch("subprocess.run", self.team.command):
+            try:
+                rc = lead_run.main([*self.team.args, *args], home=self.team.home)
+            except KeyboardInterrupt:
+                rc = 130
+        return rc, out.getvalue(), list(self.team.effects)
+
+    def test_direct_launch_needs_dispatch_but_running_workspace_continues(self):
+        rc, out, effects = self.lead_effects()
+        with self.subTest(workspace="new"):
+            self.assertEqual(effects, [])
+            self.assertNotIn(rc, (0, 130), out)
+            self.assertIn("dispatch", out)
+        running = fixtures.FirstDispatch()
+        running.setUp()
+        self.addCleanup(running.doCleanups)
+        running.in_src("worktree", "add", "-q", "-b", running.branch, str(running.ws / "worktree/7/demo"))
+        running.handoff("tester", "test", None)
+        self.team = running
+        with self.subTest(workspace="running"):
+            rc, out, effects = self.lead_effects()
+            self.assertEqual(effects, ["agent"], out)
