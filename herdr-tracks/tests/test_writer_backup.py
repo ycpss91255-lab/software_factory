@@ -92,3 +92,23 @@ class WriterBackupTest(StashFixture):
         task = self.drive.tasks["i7-codex-test-writer-r3"][0]
         self.assertEqual([name for name in ("tests/helpers.py", "pending_test.py") if name not in task], [])
         self.assertEqual(task, drive.tasks["i7-codex-test-writer-r3"][0])
+
+    def test_staged_conflicts_name_every_conflicting_product_only(self):
+        def change():
+            super(WriterBackupTest, self).change()
+            (self.root / "extra.py").write_text("limit = 2\n")
+            self.git("add", "-A")
+
+        def rewrite():
+            (self.root / "extra.py").write_text("limit = 3\n")
+            self.git("add", "extra.py")
+            self.conflicting_rewrite()
+
+        self.change = change
+        self.rewrite = rewrite
+        result = self.verify_round()
+        self.assertEqual(self.seen, [], result)
+        blocker = result.get("blocker", "")
+        self.assertIn("還原失敗", blocker)
+        self.assertEqual([name for name in ("impl.py", "extra.py", "new.py") if name in blocker],
+                         ["impl.py", "extra.py"])
