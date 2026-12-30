@@ -264,7 +264,18 @@ def _codex_prompt(lines, preserve_lines=False):
 
 def _claude_prompt(lines):
     if "Bash command" in lines and " Do you want to proceed?" in lines:
-        return {"type": "conflict"}
+        menu = [" Do you want to proceed?", " ❯ 1. Yes", "   2. No"]
+        if lines.count("Bash command") != 1 or lines[-3:] != menu:
+            return {"type": "conflict"}
+        block = lines[lines.index("Bash command") + 1:-3]
+        if any(line and (not line.startswith("   ") or _OPTION.match(line)) for line in block):
+            return {"type": "conflict"}
+        command = "\n".join(line[3:] for line in block).strip()
+        if not command:
+            return {"type": "conflict"}
+        if "\n" in command:
+            return {"type": "command", "claude_bash": True, "ambiguous": True, "visible": command, "command": ""}
+        return {"type": "command", "claude_bash": True, "command": command}
     if lines and re.fullmatch("─+", lines[-1]):
         lines = [line.removeprefix(" ") for line in lines[:-1]]
     questions = [i for i, line in enumerate(lines) if _CLAUDE_READ_Q.fullmatch(line)]

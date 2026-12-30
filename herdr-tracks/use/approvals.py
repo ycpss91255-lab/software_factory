@@ -127,11 +127,17 @@ def classify_prompt(pol, role, prompt, ctx, cwd=None):
         return "escalate", ("codex 的指令核准提示被收合（[… N lines] ^a view all），讀不到完整指令（#527）：不送按鍵，"
                             "避免 esc 後 agent 誤判為沙箱阻礙；把該 pane 調高並加寬（worker 欄至少 60 寬，#531、#557）、取消 tab 的 zoom 後以相同指令重跑"), "major", "collapsed"
     if t == "command" and prompt.get("ambiguous"):
+        if prompt.get("claude_bash"):
+            return "escalate", "Claude Bash 指令換行無法確認", "major", "ambiguous"
         return "escalate", ("codex 的指令核准提示在窄 pane 被硬切成多行，無法確定續行是否以空白相接（#536）：不送按鍵、不猜原指令；"
                             "把該 pane 加寬（worker 欄至少 60 寬，#531）後以相同指令重跑"), "major", "ambiguous"
     if t == "command":
         cmd = prompt.get("command") or ""
         result = classify_command(pol, role, cmd, ctx, cwd)
+        if prompt.get("claude_bash"):
+            if result[0] == "approve":
+                return "escalate", "政策允許，但 Claude Bash 沒有可用的單次批准鍵", "major", "unverifiable"
+            return result
         if result[0] == "reject" and "\n" in cmd:
             joined = classify_command(pol, role, cmd.replace("\n", " "), ctx, cwd)
             if joined[0] == "escalate":
@@ -270,7 +276,7 @@ def _restore_command(original, current):
         if x != y and "\n" not in (x, y):
             return original
         parts.extend((y if x == "\n" else x, char))
-    return {"type": "command", "command": "".join(parts)}
+    return dict(current, command="".join(parts), ambiguous=False)
 
 
 def _grow_and_read(herdr, pane, kind, grow="up", back="down", unreadable=_collapsed_prompt, then=None, original=None):
@@ -306,8 +312,9 @@ def _grow_and_read(herdr, pane, kind, grow="up", back="down", unreadable=_collap
                     p = {"type": "command", "command": p["visible"], "unverified": True}
                 if p is None or not unreadable(p):
                     return then(p) if then and _ambiguous_prompt(p) else p
-        if original and unchanged and _moved(before, after) and not _ambiguous_prompt(parse_prompt(screen, kind)):
-            return {"type": "command", "command": original["visible"]}
+        if original and unchanged and _moved(before, after):
+            if original.get("claude_bash") or not _ambiguous_prompt(parse_prompt(screen, kind)):
+                return dict(original, command=original["visible"], ambiguous=False)
         return None
     except Exception:  # noqa: BLE001
         return None
