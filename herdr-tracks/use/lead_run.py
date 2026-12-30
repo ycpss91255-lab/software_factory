@@ -26,6 +26,7 @@ import fcntl
 import shutil
 import socket
 import subprocess
+import tarfile
 import sys
 import tempfile
 import threading
@@ -1637,6 +1638,135 @@ class Runner:
         if head:
             round_restart.update_state(self.box, self.n, premise_base={"cycle": cycle, "head": head})
 
+    def _sync_request(self, latest):
+        target = re.escape(self.base or "")
+        request = rf"決定：只(?:併入|合併) origin/{target} 並同步測試文件。?"
+        content, marker, _ = latest.rpartition("\n[decision:")
+        content = content.rstrip().removesuffix("\n記錄：coordinator 依使用者在對話中的決定記錄")
+        _, field, acceptance = content.partition("\n驗收條件：")
+        return bool(self.base and re.search(rf"^{request}\n類型：return$", latest, re.M)
+                    and re.findall(r"^決定：", latest, re.M) == ["決定："]
+                    and marker and field and acceptance == "不變")
+
+    def _matches_regeneration(self, git, start, pending):
+        command = configured_command(self.config, key="sync")
+        if not command:
+            return False
+        with tempfile.TemporaryDirectory(dir=self.box) as tmp:
+            root = Path(tmp).resolve()
+            with tempfile.TemporaryFile(dir=self.box) as stream:
+                subprocess.run(["git", "-C", self.wt_path, "archive", "--format=tar", start],
+                               stdout=stream, stderr=subprocess.PIPE, timeout=30, check=True)
+                stream.seek(0)
+                with tarfile.open(fileobj=stream) as archive:
+                    archive.extractall(root, filter="data")
+            subprocess.run(command, cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=30, check=True)
+            for commit, path, mode in pending:
+                target = root / path
+                if target.resolve() != target or not target.is_file():
+                    return False
+                if bool(target.stat().st_mode & 0o100) != (mode == b"100755"):
+                    return False
+                if target.read_bytes() != git("cat-file", "blob", f"{commit}:{path}"):
+                    return False
+            return True
+
+    def _verified_sync(self, start):
+        def git(*args):
+            return subprocess.check_output(
+                ["git", "-C", self.wt_path, *args], stderr=subprocess.PIPE, timeout=30
+            )
+
+        def interval(spec):
+            line, _, count = spec.partition(b",")
+            size = int(count or b"1")
+            begin = int(line) - bool(size)
+            return begin, begin + size
+
+        def hunks(parent, revision, path):
+            diff = git("--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color",
+                       "-U0", parent, revision, "--", path)
+            parts = re.split(rb"^@@ -([\d,]+) \+([\d,]+) @@[^\n]*\n", diff, flags=re.M)
+            if diff and len(parts) == 1:
+                raise ValueError("變更缺少可核對的文字差異")
+            return [(interval(old), interval(new), body)
+                    for old, new, body in zip(parts[1::3], parts[2::3], parts[3::3])]
+
+        def matches_base(parent, commit, path):
+            changes = hunks(parent, commit, path)
+            if not changes:
+                raise ValueError("無法核對本輪變更")
+            upstream = {(old, body) for old, _, body in hunks(ancestor, base, path)}
+            branch = hunks(ancestor, parent, path)
+            for (begin, end), _, body in changes:
+                offset = 0
+                for (_, original_end), (left, right), _ in branch:
+                    if end <= left:
+                        break
+                    if begin < right:
+                        return False
+                    offset = original_end - right
+                if ((begin + offset, end + offset), body) not in upstream:
+                    return False
+            return True
+
+        try:
+            head = self._worktree_head()
+            if not head or head == start:
+                return False
+            base = git("rev-parse", "--verify", f"refs/remotes/origin/{self.base}^{{commit}}").decode().strip()
+            cfg = configured_paths(self.config)
+            ancestor = git("merge-base", start, base).decode().strip()
+            pending = []
+            parent = start
+            for row in git("log", "--reverse", "--format=%H %P%x09%s", f"{start}..{head}").splitlines():
+                ids, subject = row.decode().split("\t", 1)
+                commit, previous = ids.split()
+                if previous != parent or not re.match(r"^test\([^)]+\): premise\s+[—-]\s+\S", subject):
+                    return False
+                files = git("diff", "--raw", "--no-renames", "-z", parent, commit).split(b"\0")[:-1]
+                if not files:
+                    return False
+                for meta, path in zip(files[::2], files[1::2]):
+                    if not is_test_path(path.decode(), cfg):
+                        return False
+                    if meta.endswith(b" A") and meta.startswith((b":000000 100644 ", b":000000 100755 ")):
+                        if not hunks(parent, commit, path):
+                            return False
+                        if (git("--literal-pathspecs", "ls-tree", ancestor, "--", path)
+                                or git("--literal-pathspecs", "diff", "--raw", base, commit, "--", path)):
+                            pending.append((commit, path.decode(), meta.split()[1]))
+                        continue
+                    if not meta.startswith((b":100644 100644 ", b":100755 100755 ")) or not meta.endswith(b" M"):
+                        return False
+                    if not matches_base(parent, commit, path):
+                        pending.append((commit, path.decode(), meta.split()[1]))
+                parent = commit
+            if parent != head:
+                return False
+            for commit, path, _ in pending:
+                owned = hunks(ancestor, start, path)
+                removed = hunks(start, commit, path)
+                if not removed or any(max(a, c) < min(b, d) for (a, b), _, _ in removed
+                                      for _, (c, d), _ in owned):
+                    return False
+            if pending and not self._matches_regeneration(git, start, pending):
+                return False
+            source = "或 [sync] command 在輪次起點的重產結果" if pending else ""
+            body = (f"結論：第 1 位已完成純同步，略過其餘測試撰寫者。\n\n"
+                    f"依據：{self.issue_link()}\n"
+                    f"{start}..{head} 全為 premise，逐筆變更與 origin/{self.base}（{base}）{source}相符。")
+            digest = hashlib.sha256(body.encode()).hexdigest()[:16]
+            record = f"{body}\n\n[decision:lead-{digest}]"
+            if lead_io.send_generated(self.io, self.n, record):
+                return True
+            queued = getattr(self.io, "_pending_comments", None)
+            return bool(queued and any(row.get("body") == record and row.get("author") == self.io.gh_user
+                                       for row in queued(self.n)))
+        except (OSError, subprocess.SubprocessError, ValueError, tarfile.TarError):
+            return False
+
     def _writers(self, cycle=1, feedback=None):
         if self._merge_blocks_writer() or not self._writer_backup(cycle):
             return
@@ -1646,7 +1776,10 @@ class Runner:
         if (rec or {}).get("verdict") and isinstance(rec.get("agents"), dict):
             self.finish_reviewers([a for a in rec["agents"] if a in round_restart.AXES + (round_restart.FINAL,)])
         prev = None
-        for st in self.writer_steps(cycle):
+        steps = self.writer_steps(cycle)
+        cap = self.ctx.get("cap") or {}
+        sync_start = cap.get("sync_start") if cap.get("sync_cycle") == cycle and not feedback else None
+        for st in steps:
             if self._merge_blocks_writer():
                 return
             r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
@@ -1656,6 +1789,8 @@ class Runner:
                            + "。處理後須帶新的 --decision 重開一輪，直接重跑會沿用舊結果。",
                            "unrecoverable")
                 return
+            if prev is None and len(steps) > 1 and sync_start and self._verified_sync(sync_start):
+                break
             prev = st["name"]
         if self._merge_blocks_writer():
             return
@@ -2157,9 +2292,13 @@ class Runner:
             if changed:
                 return
             cap.update(decision=key, head=head, done=False)
+            cap.pop("sync_start", None)
+            cap.pop("sync_cycle", None)
             changes = {"sync_rounds": 1} if cap.get("sync") else {}
             if self.writes_red():
                 cycle = state.get("writer_cycle", 1) + 1
+                if self._sync_request(latest) and self._worktree_head() == head:
+                    cap.update(sync_start=head, sync_cycle=cycle)
                 changes.update(writer_cycle=cycle, writer_base=cycle, tests_wrong_hold=None,
                                writer_feedback=state.get("writer_feedback") if state.get("tests_wrong_hold") else None)
                 saved = state.get("writer_backup")
