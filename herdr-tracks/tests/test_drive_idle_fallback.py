@@ -68,10 +68,13 @@ class IdleFallbackTest(unittest.TestCase):
                 out = ""
             elif args[1:3] == ["agent", "explain"]:
                 out = json.dumps(explain) if "json" in args or "--json" in args else "state: idle"
+            elif args[1:5] == ["pane", "process-info", "--pane", "p"]:
+                processes = [{"name": "agy", "pid": worker.pid}]
+                out = json.dumps({"result": {"process_info": {"foreground_processes": processes}}})
             elif args[1:3] in (["agent", "get"], ["agent", "wait"]):
                 if args[2] == "wait" and pending and self.now - self.start >= pending[0][0]:
                     pending.pop(0)[1]()
-                out = json.dumps({"result": {"agent": {"agent_status": status}}})
+                out = json.dumps({"result": {"agent": {"agent_status": status, "pane_id": "p"}}})
             return subprocess.CompletedProcess(args, 0, out, "")
 
         def advance(seconds):
@@ -80,8 +83,9 @@ class IdleFallbackTest(unittest.TestCase):
         clock = mock.Mock()
         clock.time.side_effect = clock.monotonic.side_effect = lambda: self.now
         clock.sleep.side_effect = advance
-        with mock.patch.object(sys, "argv", argv), mock.patch.object(hd, "time", clock), \
-                mock.patch.object(hd, "ensure_agent", return_value=False), \
+        env = {"GH_TOKEN": "dummy", "HERDR_TRACKS_AGENT": "1"}
+        with subprocess.Popen(["cat"], stdin=subprocess.PIPE, env=env) as worker, \
+                mock.patch.object(sys, "argv", argv), mock.patch.object(hd, "time", clock), \
                 mock.patch.object(hd.bounded_run, "run", side_effect=run):
             for _ in range(calls):
                 out = io.StringIO()
