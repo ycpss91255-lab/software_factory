@@ -63,6 +63,11 @@ class NoEditGuardTest(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("coordinator.py decide", err)
 
+    def test_replacing_all_labels_through_api_directs_to_decide(self):
+        rc, err = run_hook("gh api -X PUT repos/o/r/issues/5/labels -f 'labels[]=bug'")
+        self.assertEqual(rc, 2)
+        self.assertIn("coordinator.py decide", err)
+
     def test_repo_flag_before_edit_cannot_bypass_escalation_removal(self):
         for group in ("issue -R o/r", "pr --repo o/r", "issue --repo=o/r"):
             with self.subTest(group=group):
