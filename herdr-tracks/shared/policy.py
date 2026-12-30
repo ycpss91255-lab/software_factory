@@ -1024,8 +1024,11 @@ def _compound_deny(pol, role, segs):
 
 
 def _init_invocations(seg, depth=0):
+    lexer = shlex.shlex(seg, posix=True, punctuation_chars="<>&|")
+    lexer.whitespace_split = True
+    lexer.commenters = ""
     try:
-        words = shlex.split(seg)
+        words = list(lexer)
     except ValueError:
         return
     while words and re.match(r"^[A-Za-z_]\w*=", words[0]):
