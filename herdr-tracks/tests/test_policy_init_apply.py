@@ -153,6 +153,13 @@ class UpgradePolicyTest(unittest.TestCase):
                 verdict, reason = policy.decide_command(self.pol, "lead", cmd, CTX, CWD)
                 self.assertNotEqual(verdict, "allow", reason)
 
+    def test_expansions_preserve_remote_add_denial(self):
+        command = "git remote add demo ./demo"
+        self.assert_decision("lead", command, "deny")
+        for template in ("echo ${{x:- #}} ; {}", r"echo $$'a\' ; {} #' \'"):
+            cmd = template.format(command)
+            self.assert_decision("lead", cmd, "deny")
+
     def test_quote_in_comment_cannot_hide_next_upgrade_command(self):
         for suffix in ("", " #'"):
             self.assert_upgrade_context_denied("ls # it's\n{}" + suffix, ("sh", "bash"))
