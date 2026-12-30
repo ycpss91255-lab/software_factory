@@ -103,6 +103,21 @@ class PromptScopeTest(unittest.TestCase):
                 self.assertIn(handle(CODEX_SCREEN.format(cmd=command)),
                               (("rejected", [("p9", "esc")]), ("escalate", [])))
 
+    def test_other_agent_question_follows_policy(self):
+        read_question = "Allow this read outside the working directories?\n\n"
+        command_question = "Would you like to run the following command?\n\n"
+        for name, quote, screen, kind, expected in (
+            ("codex allowed", read_question, CODEX_SCREEN.format(cmd="git add docs/a.md"), "codex",
+             ("approved", [("p9", "y")])),
+            ("codex denied", read_question, CODEX_SCREEN.format(cmd="git push origin agent"), "codex",
+             ("rejected", [("p9", "esc")])),
+            ("claude allowed", command_question, CLAUDE_READ_SCREEN.format(path=f"{CWD}/a.py"), "claude",
+             ("approved", [("p9", "4")])),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(handle(screen, kind), expected)
+                self.assertEqual(handle(quote + screen, kind), expected)
+
     def test_earlier_prompt_never_decides(self):
         allowed = CODEX_SCREEN.format(cmd="git add docs/a.md")
         denied = CODEX_SCREEN.format(cmd="git push origin agent")
