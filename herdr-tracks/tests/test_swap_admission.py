@@ -98,3 +98,10 @@ class SwapAdmissionTest(unittest.TestCase):
                     f"swap_total_kb={total * 1024}\nswap_free_kb={free * 1024}\nprobe_ok=1\n"
                 )
                 self.assertEqual((metrics.get("swap_total_mb"), metrics.get("swap_free_mb")), (total, free))
+
+    def test_expired_wait_reports_swap_numbers(self):
+        host = dict(sample(8192, 317), pids_remaining=100)
+        ok, reason = resources.wait_until_admit(lambda: host, {"resources": {"swap_free_low_mb": 512}}, timeout=0)
+        self.assertFalse(ok)
+        self.assertIn("317", reason)
+        self.assertIn("512", reason)
