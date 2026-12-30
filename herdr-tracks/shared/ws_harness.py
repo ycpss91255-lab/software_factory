@@ -25,6 +25,7 @@ HOOK_DEPLOYMENTS = {
     "gh_explicit_account.py": (("claude", "PreToolUse"), ("codex", "PreToolUse"), ("agy", "PreToolUse")),
     "no_edit_guard.py": (("claude", "PreToolUse"), ("codex", "PreToolUse")),
     "coordinator_watch.py": (("claude", "PreToolUse"),),
+    "ws_policy_guard.py": (("claude", "PreToolUse"),),
     AGY_EDIT_HOOK: (("agy", "PreToolUse"),),
     "policy_guard.py": (("codex", "PreToolUse"),),
     "rm_guard.py": "由 gh_explicit_account.py 呼叫，無需獨立註冊（#706）",
@@ -71,7 +72,10 @@ def claude_settings(ws):
     ]}
     state = shlex.quote(os.path.join(ws, ".box", "coord", "state.json"))
     stop = {"type": "command", "command": hook_cmd(ws, "coordinator_stop.py") + " --state " + state}
-    return {"hooks": {"PreToolUse": [*_bash_entries(ws), watch], "Stop": [{"hooks": [stop]}]}}
+    guard = {"matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit", "hooks": [
+        {"type": "command", "command": hook_cmd(ws, "ws_policy_guard.py")}
+    ]}
+    return {"hooks": {"PreToolUse": [*_bash_entries(ws), watch, guard], "Stop": [{"hooks": [stop]}]}}
 
 
 def codex_hooks(ws):
