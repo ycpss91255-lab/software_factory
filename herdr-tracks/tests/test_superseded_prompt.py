@@ -8,6 +8,7 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 import _paths  # noqa: F401
+import approvals  # noqa: E402
 import herdr_drive as hd  # noqa: E402
 from test_collapsed_command_prompt import GH_H10  # noqa: E402
 from test_lead_run import make  # noqa: E402
@@ -19,11 +20,11 @@ BLOCKED = json.dumps({"error": {"code": "agent_blocked", "message": "agent is bl
 
 
 class PromptDrive:
-    def __init__(self, screen, blocked=True, esc_clears=True):
+    def __init__(self, screen, blocked=True, esc_clears=True, kind="codex"):
         self.tmp = _paths.tmpdir()
         self.box = os.path.join(self.tmp, "box")
         os.makedirs(self.box)
-        self.name = "i7-codex-test-writer-r3"
+        self.name = f"i7-{kind}-test-writer-r3"
         self.task = os.path.join(self.box, f"{self.name}.task.md")
         self.schema = os.path.join(self.box, f"{self.name}.schema.json")
         self.state_path = os.path.join(self.box, f"{self.name}.state.json")
@@ -128,15 +129,21 @@ class RejectedSubmitTest(unittest.TestCase):
 
 class SupersededPromptTest(unittest.TestCase):
     def test_new_task_rejects_old_prompt_with_esc_then_submits(self):
-        for kind in ("codex", "claude"):
-            d = PromptDrive(GH_H10)
-            d.prior(OLD)
-            code, data = d.run(kind)
-            self.assertEqual(code, 5, (kind, data))
-            self.assertEqual(d.keys, ["esc"], kind)
-            self.assertEqual(len(d.prompts), 1, kind)
-            self.assertIn(d.task, d.prompts[0])
-            self.assertEqual(d.state()["hash"], d.new, kind)
+        d = PromptDrive(GH_H10)
+        d.prior(OLD)
+        code, data = d.run("codex")
+        self.assertEqual(code, 5, data)
+        self.assertEqual(d.keys, ["esc"])
+        self.assertEqual(len(d.prompts), 1)
+        self.assertIn(d.task, d.prompts[0])
+        self.assertEqual(d.state()["hash"], d.new)
+
+    def test_claude_leaves_superseded_codex_prompt_untouched(self):
+        d = PromptDrive(GH_H10, kind="claude")
+        rejected = approvals.reject_superseded(d.herdr, d.name, kind="claude")
+        self.assertIsNone(rejected)
+        self.assertEqual(d.keys, [])
+        self.assertEqual(d.prompts, [])
 
     def test_rejection_is_audited(self):
         d = PromptDrive(GH_H10)

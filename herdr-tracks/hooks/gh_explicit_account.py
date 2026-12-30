@@ -5,7 +5,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from policy_guard import space_denial
+from policy_guard import pr_denial, space_denial
 import rm_guard
 
 SUBS = ("api|pr|issue|repo|release|run|workflow|label|gist|project|ruleset|search|secret|variable|cache|"
@@ -49,20 +49,21 @@ def agy_deny(reason):
     return 0
 
 
-def denial(cmd):
+def denial(cmd, cwd=None):
     reason = space_denial(cmd)
     if reason:
         return "已擋下：" + reason
     if os.environ.get("HERDR_TRACKS_AGENT") == "1" and blocked(cmd):
         return MESSAGE
-    return None
+    return pr_denial(cmd, cwd)
 
 
 def agy_main():
     try:
         data = json.load(sys.stdin)
         cmd = agy_command(data)
-        reason = denial(cmd) or rm_guard.agy_denial(cmd, data.get("cwd"))
+        cwd = data.get("cwd")
+        reason = denial(cmd, cwd) or rm_guard.agy_denial(cmd, cwd)
         return agy_deny(reason) if reason else 0
     except Exception as e:
         if os.environ.get("HERDR_TRACKS_AGENT") != "1":
@@ -79,7 +80,7 @@ def main():
         return 0
     args = data.get("tool_input")
     cmd = args.get("command") if isinstance(args, dict) else None
-    reason = denial(cmd) if isinstance(cmd, str) else None
+    reason = denial(cmd, data.get("cwd")) if isinstance(cmd, str) else None
     if not reason and isinstance(cmd, str):
         reason = rm_guard.guard(data, codex=sys.argv[1:] == ["--codex"])
     if not reason:

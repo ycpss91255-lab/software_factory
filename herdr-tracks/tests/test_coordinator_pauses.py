@@ -175,6 +175,7 @@ class PauseTest(Env):
                 self.assertEqual(plan["deferred"] + plan["skipped"], [])
 
     def single(self):
+        self.gh.issues[7] = issue(7)
         rc, out, err = self.call("dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo",
                                  "--ws", self.ws, "--cwd", self.tmp, "--state", self.state)
         self.assertEqual(rc, 0, out + err)

@@ -135,6 +135,7 @@ reviewer = "policy"
 # cpu_busy_high = 80          # CPU 忙碌率 %（/proc/stat 差值）>= 即過載
 # cpu_busy_recover = 65       # < 才算恢復
 # mem_available_low = 15      # 可用記憶體 % <= 即過載
+# swap_free_low_mb = 512
 # mem_available_recover = 25  # > 才算恢復
 # psi_cpu_high = 40           # /proc/pressure/cpu some avg10 >=（檔案不存在就略過）
 # psi_cpu_recover = 30
