@@ -198,14 +198,19 @@ def parse_prompt(screen, kind=None):
         lines[0] = re.sub(r"^[\w-]+：", "", lines[0])
     start = boundary = 0
     command_start = None
+    current = agy_header = 0
     questions = []
     for i, ln in enumerate(lines):
+        if ln.rstrip() == "Command":
+            agy_header = i
         if _TRUST_Q.match(ln):
             question = "trust"
         elif ln.strip() == "Run this command?":
             question = "agy"
-        elif any(_question(lines, i, rx) for rx in (_CODEX_INPUT_Q, _CODEX_EDIT_Q, _CODEX_Q, _CLAUDE_READ_Q)):
-            question = "standard"
+        elif _question(lines, i, _CLAUDE_READ_Q):
+            question = "claude"
+        elif any(_question(lines, i, rx) for rx in (_CODEX_INPUT_Q, _CODEX_EDIT_Q, _CODEX_Q)):
+            question = "codex"
         else:
             question = None
         if question:
@@ -213,10 +218,15 @@ def parse_prompt(screen, kind=None):
                 start = boundary
                 questions.clear()
                 command_start = None
-            if question == "standard" and kind != "agy" and all(q in ("agy", "trust") for q in questions):
+            if (question == "agy" and kind in (None, "agy") and agy_header > current
+                    and "Requesting permission for:" in lines[agy_header:i]):
                 questions.clear()
-            if question == "agy" and kind == "agy" and all(q == "standard" for q in questions):
+            if (question in ("codex", "claude") and question not in questions
+                    and (kind == question or kind is None and all(q in ("agy", "trust") for q in questions))):
+                command_start = None
                 questions.clear()
+            if not questions:
+                current = i
             questions.append(question)
             if command_start is None and _question(lines, i, _CODEX_Q):
                 command_start = i
@@ -232,11 +242,12 @@ def parse_prompt(screen, kind=None):
     lines = lines[start:]
     if "trust" in questions:
         return {"type": "trust"}
-    if "agy" in questions and "standard" not in questions:
+    if "agy" in questions and not any(q in ("codex", "claude") for q in questions):
         return _agy_prompt(lines)
     if len(questions) > 1:
         return {"type": "conflict"}
-    for i, ln in enumerate(lines):
+    for i in range(current - start, len(lines)):
+        ln = lines[i]
         if _question(lines, i, _CODEX_INPUT_Q):
             return {"type": "terminal_input"}
         k = _question(lines, i, _CODEX_EDIT_Q)
