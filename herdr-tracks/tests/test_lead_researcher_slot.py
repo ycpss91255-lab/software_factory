@@ -70,3 +70,27 @@ class ResearcherSlotTest(Base):
         self.assertNotIn("blocker", result, result)
         self.assertEqual(len(warnings_before_writer), 2)
         self.assertRegex(warnings_before_writer[0], "警告.*boom")
+
+    def research_runner(self, io, answer, status="idle"):
+        drive = SlotDrive(self.fh, self.box)
+        drive.on("research", ok(dict(status="done", summary=answer, blockers=[], approvals=[])))
+
+        def dispatch(argv):
+            if "--research" not in argv:
+                return drive(argv)
+            if "researcher" not in self.table()["slots"]:
+                pane = layout.ensure_slot("i7", "researcher", self.box, research=True, run=self.fh)["pane_id"]
+                self.fh.add_agent(val(argv, "--name"), pane)
+                self.fh.agents[-1]["agent_status"] = status
+            return FakeDrive.__call__(drive, argv)
+
+        return make(self.tmp, resolved=TEAM, branch_type="fix", io=io, drive=dispatch, herdr_run=self.fh)[0]
+
+    def test_working_researcher_keeps_its_pane_after_research_is_accepted(self):
+        self.seed(["builder"])
+        result = self.research_runner(Issue(GOOD_ISSUE + EXAMPLE, []), ROOT, "working").verify(7)
+        table = self.table()
+        self.assertIn("tester#3 未建立", result.get("blocker", ""))
+        self.assertCountEqual(table["slots"], ["lead", "researcher", "builder", "tester#2"])
+        self.assertLessEqual(set(table["slots"].values()), self.live())
+        self.assertEqual(table.get("finished"), ["researcher"])
