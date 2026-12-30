@@ -65,6 +65,15 @@ class TruncatedTaskTest(unittest.TestCase):
         self.assertEqual(drive.executed, [])
         self.assertIn((code, data["status"]), [(3, "blocked"), (4, "failed")])
 
+    def test_rerun_with_uncleared_draft_stops_without_sending(self):
+        drive = TruncatedDrive(stuck=True)
+        drive.run("agy")
+        code, data = drive.run("agy")
+        self.assertIn((code, data["status"]), [(3, "blocked"), (4, "failed")])
+        self.assertEqual(len(drive.prompts), 1)
+        self.assertEqual(drive.executed, [])
+        self.assertNotEqual(drive.phase(), "submitted")
+
     def test_rerun_after_failed_clear_executes_complete_task_once(self):
         drive = TruncatedDrive(stuck=True)
         drive.run("agy")
