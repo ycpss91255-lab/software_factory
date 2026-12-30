@@ -1,0 +1,70 @@
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+
+from init_helpers import WsCase, init
+
+
+class WorkspacePolicyTest(WsCase):
+    def setUp(self):
+        super().setUp()
+        init.run(self.ws, home=self.home, only=["ws-harness"], dry_run=False, consent=True)
+        self.root = Path(self.ws)
+        settings = self.root / ".claude/settings.json"
+        self.groups = json.loads(settings.read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
+
+    def denial(self, tool, **args):
+        event = dict(hook_event_name="PreToolUse", cwd=self.ws, tool_name=tool, tool_input=args)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_TRACKS_")}
+        commands = [
+            hook["command"] for group in self.groups
+            if group.get("matcher", "") in ("", "*") or re.fullmatch(group["matcher"], tool)
+            for hook in group["hooks"] if hook["type"] == "command"
+        ]
+        self.assertTrue(commands, tool)
+        for command in commands:
+            result = subprocess.run(shlex.split(command), cwd=self.ws, env=env,
+                                    input=json.dumps(event), text=True, capture_output=True)
+            self.assertIn(result.returncode, (0, 2), result.stderr)
+            if result.returncode == 2:
+                return result.stderr.strip()
+            reply = json.loads(result.stdout or "{}").get("hookSpecificOutput", {})
+            if reply.get("permissionDecision") == "deny":
+                return reply.get("permissionDecisionReason", "")
+        return None
+
+    def test_claude_protects_workspace_state(self):
+        target = ".herdr-tracks/identity/i762-builder.json"
+        (self.root / target).parent.mkdir(exist_ok=True)
+        (self.root / target).write_text("{}")
+        (self.root / "alias").symlink_to(self.root / ".herdr-tracks")
+        (self.root / "lead_run.py").write_text(f"open('{target}', 'w').close()")
+        for command in (
+            f"cp a.json {target}",
+            f"echo x > {target}",
+            f"python3 -c \"open('{target}', 'w').close()\"",
+            "cp a.json alias/identity/i762-builder.json",
+            'cp a.json "$DEST"',
+            f"python3 -I {self.root}/lead_run.py",
+        ):
+            with self.subTest(command=command):
+                reason = self.denial("Bash", command=command)
+                self.assertTrue(reason, "寫入未被擋下或沒有原因")
+                if command == f"cp a.json {target}":
+                    self.assertIn(".herdr-tracks", reason)
+                    self.assertRegex(reason, r"init|引導|guided|固定入口|設定流程")
+        for tool, args in (("Write", dict(content="x")), ("Edit", dict(old_string="{}", new_string="x"))):
+            with self.subTest(tool=tool):
+                self.assertTrue(self.denial(tool, file_path=str(self.root / target), **args))
+        for command in (
+            f"cat {target}",
+            f"cp {target} backup.json",
+            f"python3 -I {self.root}/.herdr-tracks/app/use/lead_run.py",
+            f"python3 -I {self.root}/.herdr-tracks/app/use/coordinator.py",
+            f"python3 -I {Path(__file__).resolve().parents[1]}/init/init.py --ws {self.ws} --apply --yes",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(self.denial("Bash", command=command))
