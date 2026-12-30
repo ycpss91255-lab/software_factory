@@ -1,0 +1,71 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+
+import _paths
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DIFF = "git diff HEAD~1"
+TOKEN = "GH_TOKEN=$(gh auth token --user example-agent)"
+VIEW = "gh issue view 7 -R o/r"
+
+
+class EnvPrefixTest(unittest.TestCase):
+    def setUp(self):
+        self.ws = Path(_paths.tmpdir()).resolve()
+        self.wt = self.ws / "worktree/7/demo"
+        self.wt.mkdir(parents=True)
+        self.box = self.ws / ".box"
+        self.box.mkdir()
+
+    def cli(self, command):
+        return subprocess.run(
+            [sys.executable, "-I", ROOT / "shared/policy.py", "check-command", command,
+             "--role", "builder", "--worktree", self.wt, "--cwd", self.wt, "--ws", self.ws],
+            capture_output=True, text=True,
+        )
+
+    def hook(self, command):
+        payload = dict(hook_event_name="PreToolUse", tool_name="Bash",
+                       cwd=str(self.wt), tool_input={"command": command})
+        env = dict(PATH=os.defpath, HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ROLE="builder",
+                   HERDR_TRACKS_WS=str(self.ws), HERDR_TRACKS_WORKTREE=str(self.wt),
+                   HERDR_TRACKS_ISSUE="7", HERDR_TRACKS_BOX=str(self.box), HERDR_TRACKS_REPO="o/r")
+        return subprocess.run(
+            [sys.executable, "-I", ROOT / "hooks/policy_guard.py"], cwd=self.wt, env=env,
+            input=json.dumps(payload), capture_output=True, text=True,
+        )
+
+    def test_unlisted_prefix_is_blocked_and_named(self):
+        cases = {
+            "GIT_EXTERNAL_DIFF": "'head -n 1 x'", "PATH": "/tmp/x", "LD_PRELOAD": "/tmp/x.so",
+            "GIT_PAGER": "cat", "PAGER": "cat", "GIT_EXEC_PATH": "/tmp/x", "BASH_ENV": "/tmp/x",
+            "UNLISTED_1111": "1",
+        }
+        commands = [(name, f"{name}={value} {DIFF}") for name, value in cases.items()]
+        commands.append(("EXTRA_1111", f"{TOKEN} EXTRA_1111=1 {VIEW}"))
+        for check in (self.cli, self.hook):
+            for name, command in commands:
+                with self.subTest(interface=check.__name__, command=command):
+                    result = check(command)
+                    self.assertIn(result.returncode, (2, 3) if check == self.cli else (2,),
+                                  result.stdout + result.stderr)
+                    self.assertIn(name, result.stderr)
+
+    def test_existing_decisions(self):
+        cases = {
+            DIFF: 0,
+            "git push --force": 2,
+            f"GIT_CONFIG_GLOBAL=/tmp/x {DIFF}": 2,
+            f"{TOKEN} {VIEW}": 0,
+            "PYTHONDONTWRITEBYTECODE=1 python3 -I -m unittest discover -s herdr-tracks/tests -q": 0,
+        }
+        for check in (self.cli, self.hook):
+            for command, code in cases.items():
+                with self.subTest(interface=check.__name__, command=command):
+                    result = check(command)
+                    self.assertEqual(result.returncode, code, result.stderr)
