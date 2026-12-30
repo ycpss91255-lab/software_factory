@@ -58,6 +58,27 @@ class OfflineLead(unittest.TestCase):
         return (f"結論：已驗證 https://example.org/issues/788\n\n{ending}\n\n"
                 f"```json\n{json.dumps(data)}\n```\n")
 
+    def test_worker_record_accepts_target_file_evidence_from_workspace(self):
+        from body_lint import check_comment
+
+        workspace = self.box
+        self.box = workspace / ".box"
+        self.box.mkdir()
+        settings = workspace / ".herdr-tracks" / "settings"
+        settings.mkdir(parents=True)
+        (settings / "target_dir.json").write_text(json.dumps(dict(key="target_dir", value="src")))
+        repo = workspace / "src"
+        (repo / ".git").mkdir(parents=True)
+        (repo / "sample.py").write_text("value = 1\n")
+        body = self.handoff_body("已完成").replace("https://example.org/issues/788", "`sample.py:1`")
+        with contextlib.chdir(repo):
+            self.assertEqual(check_comment(body, "handoff"), [])
+        self.online = True
+        with contextlib.chdir(workspace):
+            self.connect().worker_record(788, None, body, None, source="file-evidence")
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("`sample.py:1`", self.sent[0])
+
     def test_outbox_preserves_handoff_lint_on_replay(self):
         from body_lint import check_comment
 
