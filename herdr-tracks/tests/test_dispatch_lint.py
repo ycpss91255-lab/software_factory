@@ -77,6 +77,10 @@ class DispatchLintTest(Env):
     def test_no_behavior_still_requires_topic_record(self):
         self.assert_blocked("沒有段落的內文", "單一", "判斷", "記錄", extra=("--no-behavior",), record_current=False)
 
+    def test_skip_lint_still_requires_topic_record(self):
+        self.assert_blocked(self.SEAMS, "單一", "判斷", "記錄", extra=("--skip-issue-lint", "舊格式"),
+                            record_current=False)
+
     def test_multiple_topics(self):
         body = self.NO_SEAMS + self.SEAMS
         self.topic_record(body, single=False)
