@@ -15,8 +15,8 @@ HEADER = re.compile(rf"^(?:{COMMAND}|{SUMMARY}|為何因預期原因失敗|對�
 LEGACY_NAME = re.compile(r"\btest_\w+\b(?!\.)", re.ASCII)
 PYTHON_FAILURE = re.compile(
     r"(?:(?:FAIL|ERROR):[ \t]+(?:[a-zA-Z_]\w*\.)*|"
-    r"(?:FAILED|ERROR)[ \t]+(?:[^:]|:(?!:))+::(?:[^\s:\[]+::)*)"
-    r"(test_\w+)\b(?!\.)",
+    r"(?:FAILED|ERROR)[ \t]+(?P<path>(?:[^:]|:(?!:))+)::(?:[^\s:\[]+::)*)"
+    r"(?P<name>test_\w+)\b(?!\.)",
     re.ASCII,
 )
 BATS_FAILURE = re.compile(r"^[ \t]*not ok[ \t]+\d+[ \t]+(\S.*)$", re.M)
@@ -118,9 +118,10 @@ def has_legacy_python_name(message):
     return LEGACY_NAME.search(summary) is not None
 
 
-def python_failure_names(text, *, allow_indent=False):
-    names = (match[1] for line in text.splitlines()
-             if (match := PYTHON_FAILURE.match(line.lstrip() if allow_indent else line)))
+def python_failure_names(text, *, allow_indent=False, valid_path=None):
+    names = (match["name"] for line in text.splitlines()
+             if (match := PYTHON_FAILURE.match(line.lstrip() if allow_indent else line))
+             if not match["path"] or valid_path is None or valid_path(match["path"]))
     return list(dict.fromkeys(names))
 
 

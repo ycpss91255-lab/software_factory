@@ -510,7 +510,7 @@ def run_at(clone, tmp, sha, commands, runner, go_runner=None, *, patch=None, tes
     return code, "\n".join(outputs)
 
 
-def red_reason(message, output):
+def red_reason(message, output, repo, red, runs):
     kind, names = summary_failure_details(message)
     if not names:
         if kind == "python" and has_legacy_python_name(message):
@@ -525,7 +525,15 @@ def red_reason(message, output):
         failed = set(go_red_markers(output))
         seen = [name for name in names if name in failed]
     else:
-        failed = set(python_failure_names(output))
+        paths = None
+
+        def valid_path(path):
+            nonlocal paths
+            if paths is None:
+                paths = set(git_in(repo, "ls-tree", "-r", "--name-only", "-z", red).split("\0"))
+            return path in paths or any((Path(where) / path).as_posix() in paths for _, (where, _, _) in runs)
+
+        failed = set(python_failure_names(output, valid_path=valid_path))
         seen = [name for name in names if name in failed]
     missing = [name for name in names if name not in seen]
     if kind == "go":
@@ -629,7 +637,7 @@ def replay(args):
                     failed += 1
                     print(f"{head}：不通過\n  無法重跑：{exc}")
                     continue
-            matched, reason = red_reason(message, red_out)
+            matched, reason = red_reason(message, red_out, repo, red, runs)
             passed = not empty and red_code != 0 and green_code == 0 and matched
             failed += not passed
             print(f"{head}：{'通過' if passed else '不通過'}")
