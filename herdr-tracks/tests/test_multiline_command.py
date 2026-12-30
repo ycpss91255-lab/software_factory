@@ -101,6 +101,11 @@ class RereadScreenTest(unittest.TestCase):
                                    "git status\ngit log --oneline -5 -- herdr-tracks/use\nsudo ls")
         self.assertIn((result["action"], keys), [("rejected", ["esc"]), ("escalate", [])])
 
+    def test_word_split_by_fold_is_restored_without_space(self):
+        result, keys = self.handle("git log --oneline -5 --grep=cont\nains", "git log --oneline -5 --grep=contains")
+        self.assertEqual((result["action"], result["target"], keys),
+                         ("approved", "git log --oneline -5 --grep=contains", ["y"]))
+
     def test_expected_screen_line_break(self):
         with self.subTest(wrapped=False):
             result, keys = self.handle("git status\nsudo ls", "git status\nsudo ls", expected=True)
