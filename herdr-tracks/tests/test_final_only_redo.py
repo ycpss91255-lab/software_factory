@@ -136,3 +136,15 @@ class FinalOnlyRedoTest(unittest.TestCase):
         self.stop_at_final((NOT_RUN, "full_suite"), status={})
         self.exits[self.io.head] = (full_suite.REMOTE_ERROR, NO_RESULT)
         self.assertEqual(self.redo(), [])
+
+    def test_resume_after_remote_error_before_final(self):
+        for kind in ("return", "approve"):
+            with self.subTest(kind=kind):
+                self.start()
+                self.exits["b" * 40] = (full_suite.REMOTE_ERROR, NO_RESULT)
+                result, roles = self.run_lead()
+                self.assertEqual(result["status"], "blocked", result)
+                self.assertFalse(any("review-final" in role for role in roles))
+                self.exits.clear()
+                self.decide(kind, "遠端測試環境已恢復，請接續審查。")
+                self.assert_only(self.run_lead()[1], "review-final")
