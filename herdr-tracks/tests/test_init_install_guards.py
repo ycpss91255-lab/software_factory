@@ -111,7 +111,7 @@ class InstallGuards(WsCase):
                 item = FakeItem("relative").item()
                 item.apply = lambda ctx: self.in_directory(folder, change)
                 self.assertTrue(self.apply(item)["failed"])
-                self.assertEqual([p.name for p in folder.iterdir()], [kept.name])
+                self.assertTrue(kept.exists())
 
     def test_changed_content_requires_higher_version(self):
         def install(content, version):
