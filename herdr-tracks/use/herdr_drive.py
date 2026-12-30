@@ -8,6 +8,7 @@ import re
 import secrets
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 from pathlib import Path
@@ -147,15 +148,15 @@ def is_hook_review(text):
     return HOOK_REVIEW.search("\n".join(line for line in lines if line)) is not None
 
 
-def classify_block(text, ws=None):
+def classify_block(text, ws=None, kind=None):
     if is_hook_review(text):
         import ws_harness
         command = ws_harness.codex_trust_command(ws or "<ws>")
         return {"reason": "codex_hook_review",
                 "hint": f"needs-coordinator：請使用者在終端機執行 {command}，選 Trust all and continue 後重跑派工"}
     text = strip_input_box(text)
-    p = parse_prompt(text)
-    if p and p["type"] in ("command", "edit", "terminal_input"):
+    p = parse_prompt(text, kind)
+    if p and p["type"] in ("command", "edit", "terminal_input", "conflict"):
         return {"reason": "approval_prompt", "hint": APPROVAL_HINT}
     if p and p["type"] == "read_outside":
         return {"reason": "outside_cwd", "hint": dict((r, h) for r, _, h in BLOCK_RULES)["outside_cwd"]}
@@ -345,12 +346,14 @@ def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_
         call(["agent", "send-keys", target, value])
 
     key = CLEAR_INPUT_KEY.get(kind)
+    if kind == "agy" and parse_prompt(read(), kind):
+        return {"waiting": "approval_prompt"}
     if key:
         sleep = sleep or time.sleep
         n = 0
         while True:
             scr = read() or ""
-            if parse_prompt(strip_input_box(scr)):
+            if parse_prompt(strip_input_box(scr), kind):
                 return {"waiting": "approval_prompt"}
             box = input_box(scr)
             if box is None and TRUST_SCREEN.search(scr):
@@ -591,13 +594,39 @@ def submit_message(task_ref, schema_ref, result_ref, extra=""):
             f"{extra}最後只回覆 DONE。")
 
 
+def write_json_atomic(path, value):
+    path = Path(path)
+    tmp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
+    try:
+        with tmp:
+            json.dump(value, tmp, ensure_ascii=False)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.replace(tmp.name, path)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+
+
+def load_state(path):
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(state, dict):
+            raise ValueError("狀態必須是 JSON 物件")
+        return state
+    except FileNotFoundError:
+        return {}
+    except ValueError as exc:
+        backup = path.rename(path.with_name(f"{path.name}.corrupt-{secrets.token_hex(8)}"))
+        print(f"警告：狀態檔損毀（{exc}），原檔保留於 {backup.name}", file=sys.stderr)
+        return {}
+
+
 def restore_state(path, prior):
     if prior is None:
         if os.path.exists(path):
             os.remove(path)
         return
-    with open(path, "w") as f:
-        json.dump(prior, f)
+    write_json_atomic(path, prior)
 
 
 def issue_from_tab(label):
@@ -784,9 +813,9 @@ SUPERSEDE_TRIES = 10
 SUPERSEDE_WAIT_S = 1
 
 
-def reject_superseded_prompt(name, role=None, audit_file=None, sleep=None):
+def reject_superseded_prompt(name, role=None, audit_file=None, sleep=None, kind=None):
     import approvals
-    p = approvals.reject_superseded(lambda *x: herdr(*x, check=False), name, role, audit_file)
+    p = approvals.reject_superseded(lambda *x: herdr(*x, check=False), name, role, audit_file, kind=kind)
     if p is None:
         return None
     for _ in range(SUPERSEDE_TRIES):
@@ -935,7 +964,7 @@ def ensure_agent(a):
         if _blank(text):
             text = _pane_text("--source", "recent-unwrapped", "--lines", "80")
         text = redact(text)
-        c = classify_block(text, _opt(a, "ws") or a.cwd)
+        c = classify_block(text, _opt(a, "ws") or a.cwd, _opt(a, "kind"))
         raise StartBlocked(c["reason"], c["hint"], text)
 
 
@@ -1011,7 +1040,7 @@ def run():
     h = hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
     result_path = os.path.join(a.box, f"{a.name}.{h}.result.json")
     state_path = os.path.join(a.box, f"{a.name}.state.json")
-    state = json.load(open(state_path)) if os.path.exists(state_path) else {}
+    state = load_state(Path(state_path))
 
     def emit(obj, code):
         print(json.dumps(obj, ensure_ascii=False))
@@ -1077,7 +1106,7 @@ def run():
     def check_hook_review(scr, unsent=lambda: None):
         if a.kind == "codex" and is_hook_review(scr):
             unsent()
-            emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": redact(scr)}, 3)
+            emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd, a.kind), "screen": redact(scr)}, 3)
 
     def submit(extra="", unsent=lambda: None):
         if MACHINE:
@@ -1095,10 +1124,10 @@ def run():
                 scr = screen(a.name)
                 check_hook_review(scr, unsent)
                 pending = activity in ("idle", "done", "blocked") and matches_draft(scr, msg)
-                if activity == "blocked" or parse_prompt(strip_input_box(scr)):
+                if activity == "blocked" or parse_prompt(strip_input_box(scr), a.kind):
                     if pending:
                         unsent()
-                    emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": redact(scr)}, 3)
+                    emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd, a.kind), "screen": redact(scr)}, 3)
                 if poll and activity == "working":
                     return
                 if not poll:
@@ -1118,13 +1147,13 @@ def run():
             unsent()
             scr = redact(screen(a.name))
             c = ({"reason": "input_not_cleared", "hint": INPUT_HINT}
-                 if sent["waiting"] == "input_not_cleared" else classify_block(scr, a.ws or a.cwd))
+                 if sent["waiting"] == "input_not_cleared" else classify_block(scr, a.ws or a.cwd, a.kind))
             emit({"status": "blocked", **c, "screen": scr}, 3)
         r = sent["result"]
         if isinstance(r, dict) and herdr_code(str(r.get("error") or "")) == "agent_blocked":
             unsent()
             scr = redact(screen(a.name))
-            emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": scr}, 3)
+            emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd, a.kind), "screen": scr}, 3)
 
     if a.kind == "codex":
         check_hook_review(screen(a.name))
@@ -1132,16 +1161,16 @@ def run():
         if state.get("hash") and agent_status(a.name) == "blocked":
             issue = issue_from_tab(a.tab)
             reject_superseded_prompt(a.name, _opt(a, "audit_role"),
-                                     os.path.join(a.box, f"approvals-{issue}.jsonl") if issue is not None else None)
+                                     os.path.join(a.box, f"approvals-{issue}.jsonl") if issue is not None else None, kind=a.kind)
         if os.path.exists(result_path):
             os.remove(result_path)
         prior = state if os.path.exists(state_path) else None
         state = {"hash": h, "phase": "submitted", "fixes": 0}
-        json.dump(state, open(state_path, "w"))
+        write_json_atomic(state_path, state)
         submit(unsent=lambda: restore_state(state_path, prior))
     elif agent_status(a.name) == "blocked":
         scr = redact(screen(a.name))
-        emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": scr}, 3)
+        emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd, a.kind), "screen": scr}, 3)
 
     deadline = time.time() + min(a.timeout_s, a.poll_s)
     while time.time() < deadline:
@@ -1153,14 +1182,18 @@ def run():
         status = (st.get("result") or {}).get("agent", {}).get("agent_status") or agent_status(a.name)
         if status == "blocked":
             scr = redact(screen(a.name))
-            emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": scr}, 3)
+            emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd, a.kind), "screen": scr}, 3)
         if status in ("idle", "done"):
+            scr = screen(a.name) if a.kind == "agy" else None
+            if scr and parse_prompt(scr, a.kind):
+                emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd, a.kind), "screen": redact(scr)}, 3)
             data, err = check_result(submitting_retry=True)
             if data is not None:
                 state["phase"] = "done"
-                json.dump(state, open(state_path, "w"))
+                write_json_atomic(state_path, state)
                 emit({"status": "ok", "result": data, "cached": False}, 0)
-            scr = screen(a.name)
+            if scr is None:
+                scr = screen(a.name)
             check_hook_review(scr)
             fail_if_turn_not_started(scr)
             if state["fixes"] >= a.max_fixes:
@@ -1171,7 +1204,7 @@ def run():
                 rb = a.remote_box.replace("/", "\\")
                 ssh_run(f'if exist "{rb}\\{os.path.basename(result_path)}" del /f /q "{rb}\\{os.path.basename(result_path)}"')
             state["fixes"] += 1
-            json.dump(state, open(state_path, "w"))
+            write_json_atomic(state_path, state)
             submit(f"（上一次結果不合格：{err}。請修正後重寫結果檔。）")
         if status is None:
             emit({"status": "failed", "error": "agent 已不存在"}, 4)

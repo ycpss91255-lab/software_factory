@@ -284,10 +284,16 @@ def reusable_verdict(state, rnd, pr, pid, decision=None):
         return None
     for prnd, rec in _previous(state, rnd):
         verdict = rec.get("verdict")
-        if not isinstance(verdict, dict):
+        if prnd == rnd - 1 and verdict is None and (rec.get("stages") or {}).get("code_review") == "pass":
+            verdict = {"review": "pending_final"}
+            first = rec["stages"].get("first_stage") or {}
+            for key in ("suggestions", "pre_existing"):
+                if first.get(key):
+                    verdict[key] = first[key]
+        elif not isinstance(verdict, dict):
             continue
         if (rec.get("pr") == pr and rec.get("patch_id") == pid and rec.get("decision") == decision
-                and verdict_trusted(state, prnd) and verdict.get("review") in ("pass", "return")):
+                and verdict_trusted(state, prnd) and verdict.get("review") in ("pass", "return", "pending_final")):
             return prnd, verdict
         return None
     return None
@@ -336,16 +342,22 @@ def _problem_key(problem):
     return (*problem[:-1], cause_key(problem[-1]))
 
 
+def _verdict_source(rec):
+    if "final" not in rec.get("stages", {}):
+        return rec.get("reused_from")
+    return None
+
+
 def repeated_problems(state, rnd, previous_review=None):
     current = round_record(state, rnd)
     problems = current.get("problems", [])
-    if not problems or current.get("reused_from") is not None:
+    if not problems or _verdict_source(current) is not None:
         return []
     fixed = set()
     for number, previous in _previous(state, rnd):
         if (previous.get("fix") or {}).get("done"):
             fixed.add(number)
-        source = previous.get("reused_from")
+        source = _verdict_source(previous)
         if source is not None:
             if number in fixed:
                 fixed.add(source)
@@ -421,9 +433,9 @@ def two_stage_problem(state, head=None):
     if not done:
         return f"沒有 head {str(head or '')[:12]} 的審查紀錄，第一段與最後把關都未通過，不合併"
     rnd, seen = done[0], set()
-    while round_record(state, rnd).get("reused_from") is not None and rnd not in seen:
+    while rnd not in seen and (source := _verdict_source(round_record(state, rnd))) is not None:
         seen.add(rnd)
-        rnd = round_record(state, rnd)["reused_from"]
+        rnd = source
     rec = round_record(state, rnd)
     st = rec.get("stages") if isinstance(rec.get("stages"), dict) else {}
     if (rec.get("verdict") or {}).get("review") == "pass" and st.get("code_review") == "pass" and st.get("final") == "pass":
@@ -433,11 +445,15 @@ def two_stage_problem(state, head=None):
 
 
 def reuse_comment(issue, rnd, prev, pid, verdict, pr=None, head=""):
-    result = "通過" if verdict.get("review") == "pass" else "退回修正"
-    lines = [f"結論：第 {rnd} 輪審查沿用第 {prev} 輪的結果：PR diff（merge-base..head）的 patch-id 與第 {prev} 輪相同"
-             f"（{pid[:12]}），內容沒有改變（例如只 merge 了基底分支或只改了 commit 訊息），不重開 reviewer 與 tester。",
-             "", f"沿用的結果：{result}。內容一有變動，下一輪就照每輪重啟以全新 agent 重審。",
-             "", f"<!-- herdr-tracks:review-reuse:{rnd} pr={pr or 0} from={prev} patch={pid} -->"]
+    if verdict.get("review") == "pending_final":
+        lines = [f"結論：第 {rnd} 輪沿用第 {prev} 輪已通過的第一段審查，"
+                 f"patch-id 相同（{pid[:12]}），在新 head 重跑完整測試與最後把關。"]
+    else:
+        result = "通過" if verdict.get("review") == "pass" else "退回修正"
+        lines = [f"結論：第 {rnd} 輪審查沿用第 {prev} 輪的結果：PR diff（merge-base..head）的 patch-id 與第 {prev} 輪相同"
+                 f"（{pid[:12]}），內容沒有改變（例如只 merge 了基底分支或只改了 commit 訊息），不重開 reviewer 與 tester。",
+                 "", f"沿用的結果：{result}。內容一有變動，下一輪就照每輪重啟以全新 agent 重審。"]
+    lines.extend(["", f"<!-- herdr-tracks:review-reuse:{rnd} pr={pr or 0} from={prev} patch={pid} -->"])
     block = {"phase": "review", "role": "supervisor", "issue": issue, "pr": pr, "head_sha": head or "", "status": "ok",
              "decisions": [], "blockers": [], "next": "沿用的審查結果依閘門判斷", "task_hash": f"review-reuse-{rnd}"}
     return handoff.render("\n".join(lines), block)

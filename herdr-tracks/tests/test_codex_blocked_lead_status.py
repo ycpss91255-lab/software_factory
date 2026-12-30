@@ -13,7 +13,7 @@ class BlockedLeadStatusTest(unittest.TestCase):
         state = os.path.join(_paths.tmpdir(), "state.json")
         table_running().save(state)
         command = "example-tool inspect 842"
-        screen = ("Would you like to run the following command?\n\n"
+        screen = ("  Would you like to run the following command?\n\n"
                   f"  $ {command}\n\n› 1. Yes, proceed (y)\n  2. No (esc)\n")
         run = FakeHerdr(agents=[lead("blocked")], read_out=screen)
         out = io.StringIO()

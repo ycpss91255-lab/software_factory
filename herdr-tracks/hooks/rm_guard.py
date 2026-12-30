@@ -147,7 +147,7 @@ def agent_removal(cwd, paths):
     respond("allow", f"所有 rm 目標都在 {temp} 內")
 
 
-def evaluate(data):
+def evaluate(data, codex=False):
     if data.get("tool_name") != "Bash":
         return
     paths = targets(data["tool_input"]["command"])
@@ -157,7 +157,7 @@ def evaluate(data):
     if os.environ.get("HERDR_TRACKS_AGENT") == "1":
         return agent_removal(cwd, paths)
     if not cwd.is_absolute():
-        return
+        return "rm 的工作目錄不是絕對路徑" if codex else None
     uncertain = False
     for name in paths:
         target = cwd / name
@@ -168,22 +168,27 @@ def evaluate(data):
                 resolved = resolve_path(target)
                 root = tree_root(resolved) or nested_tree(resolved if name.endswith("/") else entry)
         except (OSError, RuntimeError):
+            if codex:
+                return f"無法解析 rm 目標 {name}"
             uncertain = True
             continue
         if root:
-            respond("ask", f"rm 目標 {name} 涉及 Git 工作樹 {root}")
+            reason = f"rm 目標 {name} 涉及 Git 工作樹 {root}"
+            if codex:
+                return reason
+            respond("ask", reason)
             return
     if not uncertain:
         respond("allow", "所有 rm 目標都在 Git 工作樹外")
 
 
-def guard(data=None):
+def guard(data=None, codex=False):
     try:
-        evaluate(json.load(sys.stdin) if data is None else data)
+        return evaluate(json.load(sys.stdin) if data is None else data, codex)
     except (AttributeError, ImportError) as error:
         print(f"rm_guard: {error}", file=sys.stderr)
     except (ValueError, TypeError, KeyError, OSError, RuntimeError):
-        return
+        return "無法判斷 rm 目標" if codex else None
 
 
 if __name__ == "__main__":

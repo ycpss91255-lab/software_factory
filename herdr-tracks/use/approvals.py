@@ -44,7 +44,8 @@ from command_approval import classify_command, test_writer_may_edit, test_writer
 import uncovered  # noqa: E402
 
 ALLOWED_KEYS = {"y": "codex 單次批准", "4": "claude 單次批准（Yes, but ask again next time）", "esc": "拒絕"}
-APPROVE_KEY = {"codex": "y", "claude": "4"}
+ALLOWED_KEYS["1"] = "agy 單次批准"
+APPROVE_KEY = {"codex": "y", "claude": "4", "agy": "1"}
 REJECT_KEY = "esc"
 TARGET_MAX = 120
 GROW_STEP = 0.1
@@ -106,6 +107,12 @@ def _quote_head(text):
 
 def classify_prompt(pol, role, prompt, ctx, cwd=None):
     t = prompt.get("type")
+    if t == "conflict":
+        return "escalate", "核准提示的種類或版面有衝突", "major", "unverifiable"
+    if prompt.get("pending_options"):
+        return "escalate", "核准選項不完整或未選中單次批准", "major", "unverifiable"
+    if prompt.get("agy") and not prompt["command"]:
+        return "escalate", "agy 提示不完整或換行有歧義，請放大 pane 後重讀", "major", "ambiguous"
     if t == "terminal_input":
         return "reject", "禁止送出終端機輸入，請改用 git add <檔案> 或 git commit -m <訊息> 等非互動寫法", "contract", "terminal_input"
     if t == "trust":
@@ -229,7 +236,7 @@ def _unreadable_prompt(p):
     return _collapsed_prompt(p) or _ambiguous_prompt(p)
 
 
-def _grow_and_read(herdr, pane, grow="up", back="down", unreadable=_collapsed_prompt, then=None):
+def _grow_and_read(herdr, pane, kind, grow="up", back="down", unreadable=_collapsed_prompt, then=None):
     try:
         lay = _layout(herdr("pane", "layout", "--pane", pane))
         if lay.get("zoomed") is not False:
@@ -240,7 +247,7 @@ def _grow_and_read(herdr, pane, grow="up", back="down", unreadable=_collapsed_pr
         return None
     if not nb:
         if grow == "left":
-            return _grow_and_read(herdr, pane, "right", "left", unreadable, then)
+            return _grow_and_read(herdr, pane, kind, "right", "left", unreadable, then)
         return then() if then else None
     before = _ratios(lay)
     after = before
@@ -250,7 +257,7 @@ def _grow_and_read(herdr, pane, grow="up", back="down", unreadable=_collapsed_pr
                                           "--amount", str(GROW_STEP)))) or after
             for _ in range(READ_TRIES):
                 _sleep(READ_WAIT_S)
-                p = parse_prompt(_read_screen(herdr, pane))
+                p = parse_prompt(_read_screen(herdr, pane), kind)
                 if p is None or not unreadable(p):
                     return then() if then and _ambiguous_prompt(p) else p
         return None
@@ -271,21 +278,25 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None, *, exp
     if not pane:
         return {"action": "none", "reason": f"找不到 agent {agent}"}
     screen = _read_screen(herdr, pane)
-    prompt = parse_prompt(screen)
+    prompt = parse_prompt(screen, kind)
     if expected_screen is not None:
         if expected_screen.strip() not in (screen.strip(), herdr_drive.redact(screen).strip()) or _unreadable_prompt(prompt):
             return {"action": "none", "reason": "提示已改變或無法辨識"}
     elif _collapsed_prompt(prompt):
-        prompt = _grow_and_read(herdr, pane, then=lambda: _grow_and_read(herdr, pane, "left", "right",
+        prompt = _grow_and_read(herdr, pane, kind, then=lambda: _grow_and_read(herdr, pane, kind, "left", "right",
                                                                           _unreadable_prompt)) or prompt
     elif _ambiguous_prompt(prompt):
-        prompt = _grow_and_read(herdr, pane, "left", "right", _ambiguous_prompt) or prompt
+        prompt = _grow_and_read(herdr, pane, kind, "left", "right", _ambiguous_prompt) or prompt
     if prompt is None:
         return {"action": "none", "reason": "畫面上沒有核准提示"}
     rctx = dict(ctx, agent=agent)
     if "result_hash" not in rctx:
         rctx["result_hash"] = uncovered.round_hash(ctx.get("box"), agent)
     verdict, why, cls, rule = classify_prompt(pol, role, prompt, rctx, cwd)
+    if bool(prompt.get("agy")) != (kind == "agy"):
+        verdict, why, cls, rule = "escalate", "提示與 agent 種類不符", "major", "unverifiable"
+    elif kind == "agy" and verdict != "escalate" and _read_screen(herdr, pane) != screen:
+        verdict, why, cls, rule = "escalate", "提示已改變", "major", "unverifiable"
     if expected_screen is not None and ((not resolve and verdict != "approve") or _read_screen(herdr, pane) != screen):
         return {"action": "none", "reason": "未獲准或提示已改變"}
     action = {"approve": "approved", "reject": "rejected", "escalate": "escalate"}[verdict]
@@ -304,21 +315,28 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None, *, exp
             before_send(action)
         _send(herdr, pane, key)
     target = prompt.get("command") or prompt.get("path") or " ".join(prompt.get("paths") or [])
+    if prompt["type"] == "conflict":
+        target = prompt.get("visible", "")
     verdict_name = "auto" if (action == "approved" and cls == "auto") else \
         {"approved": "allow", "rejected": "deny", "escalate": "uncovered"}[action]
-    entry = {"ts": now or _now(), "role": role, "type": prompt["type"], "action": action, "verdict": verdict_name,
+    audit_type = "command" if prompt.get("agy") else prompt["type"]
+    entry = {"ts": now or _now(), "role": role, "type": audit_type, "action": action, "verdict": verdict_name,
              "class": cls, "rule": rule, "target": _mask(target), "basis": _mask(why)}
     _log(audit_file, entry)
-    return {"action": action, "type": prompt["type"], "target": entry["target"], "basis": entry["basis"]}
+    result = {"action": action, "type": prompt["type"], "target": entry["target"], "basis": entry["basis"]}
+    if prompt.get("agy") and action == "escalate":
+        result.update(pane=pane, reason=_mask(prompt["reason"], truncate=False), target=_mask(target, truncate=False))
+        result["basis"] = f"{result['basis']}（pane {pane}，{result['reason']}）"
+    return result
 
 
-def reject_superseded(herdr, agent, role=None, audit_file=None, now=None):
+def reject_superseded(herdr, agent, role=None, audit_file=None, now=None, kind=None):
     box = os.path.dirname(audit_file) if audit_file else None
     pane = _pane_of(herdr, agent, box)
     if not pane:
         return None
-    prompt = parse_prompt(herdr_drive.strip_input_box(_read_screen(herdr, pane)))
-    if prompt is None or prompt.get("type") not in ("command", "edit", "terminal_input"):
+    prompt = parse_prompt(herdr_drive.strip_input_box(_read_screen(herdr, pane)), kind)
+    if prompt is None or prompt.get("pending_options") or prompt.get("type") not in ("command", "edit", "terminal_input"):
         return None
     _send(herdr, pane, REJECT_KEY)
     target = prompt.get("command") or prompt.get("path") or " ".join(prompt.get("paths") or [])

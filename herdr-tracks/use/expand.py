@@ -87,9 +87,9 @@ def enqueue(q, specs, options):
     return q
 
 
-def relations(gh, repo, n):
+def relations(gh, repo, n, query=QUERY):
     owner, name = repo.split("/", 1)
-    out = gh("api", "graphql", "-f", f"query={QUERY}", "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={n}")
+    out = gh("api", "graphql", "-f", f"query={query}", "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={n}")
     issue = json.loads(out)["data"]["repository"]["issue"]
     if not issue:
         raise ValueError(f"找不到 issue #{n}")
