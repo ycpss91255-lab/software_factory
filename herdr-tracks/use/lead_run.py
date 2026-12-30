@@ -3313,15 +3313,15 @@ class Runner:
             self.ctx["packet_prefix"] = f"packet_{generation + 1}_"
             if completed:
                 data.setdefault("reviewed_diff", hashlib.sha256(data["checks"][0]["output"].encode()).hexdigest())
-                data.setdefault("review_passed_at_upgrade", record["stages"].get("code_review") == "pass")
+                suite_passed = record["stages"].get("full_suite") == "success"
+                data.setdefault("use_review_summary", record["stages"].get("code_review") == "pass" and not suite_passed)
                 replay = next((c["command"] for c in data["checks"] if c["kind"] == "replay"), None)
                 if replay:
                     saved = data.setdefault("completed_replays", {})
-                    if record["stages"].get("full_suite") == "success":
+                    if suite_passed:
                         saved.setdefault(round_restart.FINAL, replay)
-                    for axis, agent in record.get("agents", {}).items():
-                        if agent.get("pane"):
-                            saved.setdefault(axis, replay)
+                    for axis in round_restart.AXES:
+                        saved.setdefault(axis, replay)
             data["checks"] = []
             data.pop("failure", None)
         failure = self._review_checks(data, commands)
@@ -3330,8 +3330,7 @@ class Runner:
                 and data.get("body") == snap["body"] and data.get("decisions") == self.ctx["review_decisions"]
                 and data.get("issue") == self.issue_text(self.n)):
             self.ctx["completed_replays"] = data.get("completed_replays", {})
-            if (data.get("review_passed_at_upgrade") and record["stages"].get("code_review") == "pass"
-                    and round_restart.FINAL not in self.ctx["completed_replays"]):
+            if data.get("use_review_summary") and record["stages"].get("code_review") == "pass":
                 self.ctx["resumed_review"] = self._first_stage(record)
         if not failure and snap.get("diff") and not data["checks"][0]["output"].strip():
             raise DriveFailed("缺少 PR 差異")
