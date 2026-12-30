@@ -212,6 +212,8 @@ def format_decision_request(e, date):
     if errs:
         raise ValueError("；".join(errs))
     lines = [f"決策請求（{date}）", "", f"問題：{e['question']}"]
+    if e["kind"] == "needs_decision" and e.get("is_defect") is True:
+        lines.append(f"缺陷追蹤：#{e['defect_issue']}")
     if e.get("other_issue"):
         lines.append(f"衝突的 issue：#{e['other_issue']}")
     if e.get("options"):
