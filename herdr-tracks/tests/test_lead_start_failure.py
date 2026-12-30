@@ -200,6 +200,29 @@ class LeadStartFailureTest(unittest.TestCase):
         with self.subTest("record"):
             self.assertIn("reviewer-spec", state.get("start_failures", {}))
 
+    def test_restart_agent_list_failure_on_a_later_role_names_that_role(self):
+        for role, name in (("reviewer-standards", "i7-claude-review-standards"), ("tester", "i7-claude-tester")):
+            team = Setup()
+            team.r.verify(7)
+            team.r.fix(7, "x")
+            pane, close = team.agent(name)["pane_id"], team.fh._close
+
+            def fail_after_closing(closed):
+                close(closed)
+                if closed == pane:
+                    team.fh.fail.add("agent list")
+
+            with mock.patch.object(team.fh, "_close", fail_after_closing):
+                stopped = team.r.verify(7)
+            self.assertEqual(stopped["reason"], "start_failed")
+            self.assertIn("boom", stopped["blocker"])
+            state = json.loads((Path(team.box) / "lead-7.state.json").read_text(encoding="utf-8"))
+            with self.subTest("message", role=role):
+                self.assertIn(role, stopped["blocker"])
+                self.assertNotIn("reviewer-spec", stopped["blocker"])
+            with self.subTest("record", role=role):
+                self.assertEqual(list(state.get("start_failures", {})), [role])
+
     def test_round_restart_returns_to_lead_and_can_resume(self):
         team = Setup()
         team.r.verify(7)
