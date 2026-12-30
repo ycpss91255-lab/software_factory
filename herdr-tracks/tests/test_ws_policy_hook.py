@@ -123,6 +123,18 @@ class WorkspacePolicyTest(WsCase):
         with self.subTest(command="echo x#y > .box/note"):
             self.assertIsNone(self.denial("Bash", command="echo x#y > .box/note"))
 
+    def test_output_arguments_count_as_write_targets(self):
+        folder = ".herdr-tracks/identity"
+        for command in (
+            f"cp --target-dir={folder} i762-builder.json",
+            f"xxd a.json {folder}/i762-builder.json",
+        ):
+            with self.subTest(command=command):
+                self.assert_protected(command)
+        command = f"xxd {folder}/i762-builder.json"
+        with self.subTest(command=command):
+            self.assertIsNone(self.denial("Bash", command=command))
+
     def test_claude_file_tools_are_judged_by_real_target(self):
         (self.root / ".herdr-tracks/identity").mkdir(exist_ok=True)
         (self.root / ".box").mkdir(exist_ok=True)
