@@ -151,13 +151,30 @@ def plain_definition(node, decorators=()):
                for value in [*annotations, node.returns])
 
 
+def bind_literal(node, reserved):
+    if not isinstance(node, ast.Assign) or not all(
+        isinstance(target, ast.Name) and not target.id.startswith("__") and target.id not in reserved
+        for target in node.targets
+    ):
+        return False
+    if any(isinstance(item, ast.Call) for item in ast.walk(node.value)):
+        return False
+    ast.literal_eval(node.value)
+    reserved.update(target.id for target in node.targets)
+    return True
+
+
 def fixed_structure(source, methods, classes, imports, bound, keep_bodies=False, inherited=None):
     additions = inherited is not None
     tree = ast.parse(source)
     retained = []
+    if additions:
+        bound.update(("setUpModule", "tearDownModule", "load_tests"))
     for node in tree.body:
+        if additions and bind_literal(node, bound):
+            continue
         if (additions and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-                and node.name not in bound and node.name not in ("setUpModule", "tearDownModule", "load_tests")
+                and node.name not in bound
                 and not node.name.startswith("__") and plain_definition(node)):
             bound.add(node.name)
             continue
@@ -174,13 +191,15 @@ def fixed_structure(source, methods, classes, imports, bound, keep_bodies=False,
             if additions:
                 reserved_names.update(inherited.get(node.name, ()))
             new_class = additions and node.name not in classes
+            if new_class:
+                bound.add(node.name)
+                reserved_names = set()
             decorators = {"classmethod", "staticmethod"} - bound if new_class else set()
             for member in node.body:
-                if new_class and isinstance(member, ast.Assign) and all(
-                    isinstance(target, ast.Name) and not target.id.startswith("__") for target in member.targets
-                ):
-                    ast.literal_eval(member.value)
-                    decorators.difference_update(target.id for target in member.targets)
+                if new_class and isinstance(member, ast.Pass):
+                    continue
+                if additions and (new_class or node.name in inherited) and bind_literal(member, reserved_names):
+                    decorators.difference_update(reserved_names)
                     continue
                 if additions and isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     if (node.name not in classes or
@@ -210,6 +229,8 @@ def fixed_structure(source, methods, classes, imports, bound, keep_bodies=False,
                 members.append(member)
             node.body = members
             if node.name not in classes and not members and not node.decorator_list:
+                if new_class and not node.bases and not node.keywords and not getattr(node, "type_params", ()):
+                    continue
                 if len(node.bases) != 1 or node.keywords:
                     raise ValueError
                 if additions and (getattr(node, "type_params", ()) or any(
