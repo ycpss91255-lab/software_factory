@@ -658,13 +658,13 @@ class LeadIO:
                 return ""
         if self.box:
             first = re.search(r"\S[^\r\n]*", body)
-            if first and re.search(r"^[ \t]*```json[ \t]*\r?$", body, re.M):
+            if not first or not first.group().startswith("結論："):
+                body = marker + "\n" + body
+            elif re.search(r"^[ \t]*```json[ \t]*\r?$", body, re.M):
                 end = first.end()
                 body = body[:end] + "\n\n" + marker + "\n\n" + body[end:].lstrip("\r\n")
-            elif first and first.group().startswith("結論："):
-                body = body.rstrip() + "\n\n" + marker + "\n"
             else:
-                body = marker + "\n" + body
+                body = body.rstrip() + "\n\n" + marker + "\n"
         if row.get("worker") or row.get("author") or kind == "review":
             workspace = Path(self.box).resolve().parent if self.box else Path.cwd()
             repo = Path(target.path(workspace))
