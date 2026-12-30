@@ -119,6 +119,25 @@ class SecretReads(unittest.TestCase):
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
         self.assertDenied("cat mixed/[^n]*")
 
+    def test_followed_directory_links(self):
+        secret = self.home / ".ssh"
+        secret.mkdir()
+        (secret / "config").touch()
+        for name, target in (("clean", self.wt / "notes"), ("directory", secret), ("file", secret / "config")):
+            (self.wt / name / "nested").mkdir(parents=True)
+            (self.wt / name / "nested/link").symlink_to(target)
+        for search in ("grep -R x", "grep -Rn x", "grep --dereference-recursive x", "rg -L x", "rg --follow x"):
+            with self.subTest(search=search):
+                result = self.check_command(f"{search} clean")
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+            for name in ("directory", "file"):
+                with self.subTest(search=search, name=name):
+                    self.assertDenied(f"{search} {name}")
+        for search in ("grep -r x", "rg x"):
+            with self.subTest(search=search):
+                result = self.check_command(f"{search} directory")
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+
     def test_protected_reads_across_roles(self):
         for role in ("builder", "lead", "tester", "test_writer", "reviewer", "coordinator",
                      "researcher", "supervisor", "admin"):
