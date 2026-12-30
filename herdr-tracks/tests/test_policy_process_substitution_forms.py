@@ -53,6 +53,18 @@ class ProcessSubstitutionFormsTest(unittest.TestCase):
             with self.subTest(command=command, seam="hook"):
                 self.assertEqual(self.hook(command), 0)
 
+    def test_forbidden_command_stays_blocked_inside_wrapped_substitution(self):
+        for forbidden, direct in (("git commit -m skip", ("deny", 2)),
+                                  ("pip install demo", ("uncovered", 3))):
+            with self.subTest(command=forbidden, seam="cli"):
+                self.assertEqual(self.cli(forbidden), direct)
+            for inner in (f"cat <({forbidden})", f"tee >({forbidden})"):
+                for command in (inner, f"sh -c '{inner}'", f"bash -c '{inner}'"):
+                    with self.subTest(command=command, seam="cli"):
+                        self.assertIn(self.cli(command), (("deny", 2), ("uncovered", 3)))
+                    with self.subTest(command=command, seam="hook"):
+                        self.assertEqual(self.hook(command), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
