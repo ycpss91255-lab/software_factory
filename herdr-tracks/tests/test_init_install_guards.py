@@ -1,5 +1,6 @@
 import io
 import os
+import shutil
 from pathlib import Path
 from unittest import mock
 
@@ -30,6 +31,30 @@ class InstallGuards(WsCase):
                 item.apply = lambda ctx: path.write_bytes(b"new")
                 plan = self.apply(item)
                 self.assertFalse(path.exists())
+                self.assertTrue(plan["failed"])
+
+    def in_directory(self, folder, action):
+        fd = os.open(folder, os.O_RDONLY)
+        try:
+            action(fd)
+        finally:
+            os.close(fd)
+
+    def test_global_files_survive_relative_deletes(self):
+        hook = Path(self.home, ".claude/hooks/custom.py")
+        skill = Path(self.home, ".claude/skills/other/SKILL.md")
+        deletes = {
+            hook: lambda ctx: self.in_directory(hook.parent, lambda fd: os.unlink(hook.name, dir_fd=fd)),
+            skill: lambda ctx: shutil.rmtree(skill.parent),
+        }
+        for path, delete in deletes.items():
+            with self.subTest(path=path.name):
+                path.parent.mkdir(parents=True)
+                path.write_text("mine", encoding="utf-8")
+                item = FakeItem("outside").item()
+                item.apply = delete
+                plan = self.apply(item)
+                self.assertTrue(path.exists(), "global file deleted")
                 self.assertTrue(plan["failed"])
 
     def test_direct_workspace_write_fails(self):
