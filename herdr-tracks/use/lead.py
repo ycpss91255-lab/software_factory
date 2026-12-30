@@ -159,6 +159,7 @@ def judge(result, failures, max_failures=MAX_FAILURES):
         if d.get("kind") not in LEAD_DECIDES:
             return {"action": "escalate", "escalation": {
                 "kind": "needs_decision", "question": d.get("question", ""), "decision_kind": d.get("kind"),
+                **{key: d[key] for key in ("is_defect", "defect_issue") if key in d},
                 "options": d.get("options"), "recommendation": d.get("recommendation")}}
         decisions.append(d)
     if result.get("gates_ok") and result.get("review") == "pass":
