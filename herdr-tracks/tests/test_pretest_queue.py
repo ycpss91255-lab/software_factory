@@ -28,6 +28,8 @@ elif args[:2] == ["api", "user"]:
     print("fin")
 elif args[:2] == ["api", "repos/o/r/branches/agent"]:
     branch = log.with_name("agent")
+    if branch.with_suffix(".unavailable").exists():
+        sys.exit(1)
     tip = branch.read_text() if branch.exists() else base
     print(tip if "--jq" in args else json.dumps({"commit": {"sha": tip}}))
 elif "repos/o/r/statuses/" + sha in args and "POST" in args:
@@ -108,6 +110,20 @@ class PretestQueueTest(unittest.TestCase):
         self.assertNotEqual(self.commit("actual"), self.source)
         self.suite()
         self.assertEqual(self.calls.read_text(), "xx")
+
+    def test_unavailable_base_branch_requires_fresh_run(self):
+        self.suite()
+        (self.root / "agent.unavailable").touch()
+        head = self.commit("actual")
+        self.assertNotEqual(head, self.source)
+        (self.root / "refs").write_text(head + " " + self.base)
+        env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"],
+                   GH_TOKEN="fixture")
+        result = subprocess.run(
+            [sys.executable, "-I", str(SCRIPT), "--pr", "12", "--head", head,
+             "--worktree", str(self.repo), "--config", str(self.config)],
+            env=env, text=True, capture_output=True)
+        self.assertEqual(self.calls.read_text(), "xx", result.stdout + result.stderr)
 
     def test_other_publisher_requires_fresh_run(self):
         self.suite()
