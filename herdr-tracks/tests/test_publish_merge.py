@@ -59,6 +59,12 @@ class PublishMergeTest(unittest.TestCase):
                 self.assertIn(PUBLISH, reason)
                 self.assertRegex(reason, "同意|核准|確認")
 
+    def test_lead_cannot_consent_to_publish(self):
+        self.io.snap["comments"].append(dict(author="lead-acct", body=f"/approve-publish 12 {HEAD}"))
+        reason = self.guard()
+        self.assertIsNotNone(reason)
+        self.assertIn(PUBLISH, reason)
+
 
 class PublishResumeTest(unittest.TestCase):
     def setUp(self):
