@@ -1319,12 +1319,13 @@ def run():
     deadline = poll_start + min(a.timeout_s, a.poll_s)
     while time.time() < deadline:
         time.sleep(2)
+        was_working = a.kind == "agy" and observe_status(agent_status(a.name)) == "working"
         left_ms = max(5000, int((deadline - time.time()) * 1000))
         st = herdr("agent", "wait", a.name, "--timeout", str(left_ms), check=False)
         if "timeout" in json.dumps(st.get("error", "")):
             break
         status = observe_status((st.get("result") or {}).get("agent", {}).get("agent_status") or agent_status(a.name))
-        if status == "working":
+        if was_working or status == "working":
             poll_start = time.time()
         if status == "blocked":
             scr = redact(screen(a.name))
