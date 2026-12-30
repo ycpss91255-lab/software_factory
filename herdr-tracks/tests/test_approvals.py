@@ -183,7 +183,7 @@ class HandleTest(unittest.TestCase):
         self.assertFalse(os.path.exists(self.audit))
 
     def test_never_sends_permanent_approval_keys(self):
-        for scr, kind in ((CODEX_SCREEN.format(cmd="python3 -m unittest"), "codex"),
+        for scr, kind in ((CODEX_SCREEN.format(cmd="python3 -m unittest discover -s tests -p test_a.py"), "codex"),
                           (CODEX_SCREEN.format(cmd="git push origin main"), "codex"),
                           (CLAUDE_READ_SCREEN.format(path="/w/demo_ws/src/a"), "claude"),
                           (CLAUDE_READ_SCREEN.format(path=os.path.expanduser("~/.ssh/x")), "claude")):
@@ -269,7 +269,7 @@ class CliTest(unittest.TestCase):
         base = ["handle", "--agent", "i7-codex-builder", "--kind", "codex", "--role", "builder",
                 "--worktree", CTX["worktree"], "--ws", CTX["ws"], "--box", CTX["box"], "--cwd", CWD,
                 "--audit-file", audit]
-        cases = ((CODEX_SCREEN.format(cmd="python3 -m unittest"), 0),
+        cases = ((CODEX_SCREEN.format(cmd="python3 -m unittest discover -s tests -p test_a.py"), 0),
                  (CODEX_SCREEN.format(cmd="git push origin agent"), 2),
                  (CODEX_SCREEN.format(cmd="curl -sI https://example.com"), 2),
                  (CODEX_SCREEN.format(cmd="sudo ls"), 3),

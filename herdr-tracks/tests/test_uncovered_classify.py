@@ -343,7 +343,7 @@ class PipefailScreenTest(Base):
 
     def test_two_line_pipefail_bypass_on_codex_screen_rejected(self):
         for second in ("rm -rf x", "python3 -I -W ignore -m unittest discover -s herdr-tracks/tests | rg x",
-                       "python3 -I -m unittest discover -s herdr-tracks/tests | rg x > file"):
+                       "python3 -I -m unittest discover -s herdr-tracks/tests -p test_a.py | rg x > file"):
             with self.subTest(second=second):
                 self.assertNotEqual(self.screen_verdict("set -o pipefail", second)[1], "approve")
 

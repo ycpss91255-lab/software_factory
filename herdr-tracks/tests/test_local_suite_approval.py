@@ -3,8 +3,7 @@ import unittest
 import _paths
 import approvals
 import policy
-from test_approvals import CTX, CWD
-from test_policy_test_commands import FULL
+from test_policy_test_commands import CTX, FULL, WT as CWD
 
 
 class LocalSuiteApprovalTest(unittest.TestCase):
