@@ -18,6 +18,7 @@ if args[:2] == ['auth', 'token']:
     print('fixture')
 elif args[:2] == ['pr', 'view']:
     row = json.loads((root / args[2]).read_text())
+    row['baseRefOid'] = (root / 'base').read_text()
     if (root / 'changed').exists() and args[2] == '2':
         row['headRefOid'] = (root / 'changed').read_text()
     print(json.dumps(row))
@@ -37,6 +38,8 @@ class Check(unittest.TestCase):
     def test_candidate(self):
         files = sorted(p.name for p in Path('.').glob('item*'))
         start = time.monotonic_ns()
+        if (root / 'advance').exists() and files == ['item1']:
+            os.replace(root / 'advance', root / 'base')
         if (root / 'change').exists() and 'item2' in files:
             (root / 'changed').write_text((root / 'base').read_text())
         time.sleep(0.6)
@@ -166,6 +169,14 @@ final_reviewer = "final"
         self.assertTrue(all(row['status'] == 'passed' for row in rows.values()))
         self.assertCountEqual(self.contents, [['item1'], ['item1', 'item2'],
                                               ['item1', 'item2', 'item3']])
+
+    def test_invalidate_base(self):
+        self.prepare()
+        (self.root / 'advance').write_text(self.heads[3])
+        rows = self.predict()
+        self.assertEqual((self.root / 'base').read_text(), self.heads[3])
+        for row in rows.values():
+            self.assertEqual(row['status'], 'skipped')
 
     def test_invalidate_head(self):
         self.prepare()
