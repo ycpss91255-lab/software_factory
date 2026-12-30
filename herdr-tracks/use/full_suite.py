@@ -17,6 +17,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import remote_suite as remote_test  # noqa: E402
 
 CONTEXT = "full-suite"
+NO_TEST_LIMIT = ("單一測試上限沒有啟用。支援 test-all、python -m unittest 與其短選項組合，"
+                 "可加上 env、env -- 或 env 名稱=值 前綴。")
 REMOTE_RETRY = 75
 REMOTE_ERROR = remote_test.RemoteConfigError.exit_code
 CI_ACCOUNT = "github-actions[bot]"
@@ -121,7 +123,7 @@ def _limit(forge, key, default):
     return value
 
 
-def _instrument(cmd, env, events):
+def _instrument(cmd):
     index = 0
     while index < len(cmd) and os.path.basename(cmd[index]) == "env":
         index += 1
@@ -130,7 +132,7 @@ def _instrument(cmd, env, events):
         while index < len(cmd) and "=" in cmd[index] and not cmd[index].startswith("-"):
             index += 1
     if index == len(cmd):
-        return cmd
+        return None
     if re.fullmatch(r"python[\d.]*", os.path.basename(cmd[index])):
         index += 1
         while index < len(cmd):
@@ -149,15 +151,14 @@ def _instrument(cmd, env, events):
             if action == "m":
                 module = value or (cmd[index + 1] if index + 1 < len(cmd) else None)
                 if module != "unittest":
-                    return cmd
-                env["FULL_SUITE_EVENTS"] = events
+                    return None
                 runner = os.path.join(os.path.dirname(__file__), "suite_progress.py")
                 prefix = cmd[:index] + (["-" + flags] if flags else [])
                 return prefix + [runner] + cmd[next_index:]
             index = next_index
     if index < len(cmd) and os.path.basename(cmd[index]) == "test-all":
-        env["FULL_SUITE_EVENTS"] = events
-    return cmd
+        return cmd
+    return None
 
 
 def _launchers():
@@ -225,6 +226,8 @@ def _monitor(proc, events, log, total, single, interrupted):
                 reason = "完整測試中斷"
             elif now >= deadline:
                 reason = f"完整測試逾時 {total} 秒"
+                if single is None:
+                    reason += "\n" + NO_TEST_LIMIT
             elif overdue:
                 reason = f"單一測試逾時 {single} 秒"
             if reason:
@@ -240,17 +243,20 @@ def _monitor(proc, events, log, total, single, interrupted):
                                        stderr.decode(errors="replace"))
 
 
-def _local_suite(cmd, forge, log_dir):
+def _local_suite(cmd, tracked_cmd, forge, log_dir):
     total = _limit(forge, "full_suite_timeout", 1800)
-    single = _limit(forge, "full_suite_test_timeout", 120)
+    single = _limit(forge, "full_suite_test_timeout", 120) if tracked_cmd is not None else None
     path = forge.get("full_suite_log")
     log = open(path, "wb", buffering=0) if path else tempfile.NamedTemporaryFile(
         prefix="full-suite-", suffix=".log", dir=log_dir, delete=False, buffering=0)
     with log, tempfile.TemporaryDirectory() as tmp, tempfile.NamedTemporaryFile("rb", dir=tmp) as events:
         print(f"完整測試紀錄 {log.name}", flush=True)
         env = _environment()
-        cmd = _instrument(cmd, env, events.name)
-        if "FULL_SUITE_EVENTS" in env:
+        if tracked_cmd is None:
+            log.write((NO_TEST_LIMIT + "\n").encode())
+        else:
+            cmd = tracked_cmd
+            env["FULL_SUITE_EVENTS"] = events.name
             env["TMPDIR"] = tmp
         interrupted = []
 
@@ -271,7 +277,7 @@ def _local_suite(cmd, forge, log_dir):
                 signal.signal(sig, handler)
 
 
-def _run_suite(cmd, *, head, worktree, remote_cfg, forge, log_dir):
+def _run_suite(cmd, *, head, worktree, remote_cfg, forge, log_dir, tracked_cmd):
     if remote_cfg is not None:
         result = remote_test.run_remote(worktree, cmd, remote_cfg, timeout=1800)
         print(f"遠端測試機 commit={head} parallel={result['parallel']}", flush=True)
@@ -280,7 +286,7 @@ def _run_suite(cmd, *, head, worktree, remote_cfg, forge, log_dir):
         count = result["count"]
         return result["returncode"] or (0 if count else 1), count
     print(shlex.join(cmd), flush=True)
-    result = _local_suite(cmd, forge, log_dir)
+    result = _local_suite(cmd, tracked_cmd, forge, log_dir)
     print(result.stdout, end="")
     print(result.stderr, end="", file=sys.stderr)
     count = remote_test.parse_count(result.stdout, result.stderr)
@@ -319,10 +325,13 @@ def main():
     if passed(previous):
         print(head, CONTEXT, "success", previous["description"])
         return 0
+    tracked_cmd = _instrument(command) if remote_cfg is None else None
+    if remote_cfg is None and tracked_cmd is None:
+        print(NO_TEST_LIMIT, flush=True)
     _publish(repo, head, "pending", "pending", 0)
     try:
         code, count = _run_suite(command, head=head, worktree=os.getcwd(), remote_cfg=remote_cfg,
-                                 forge=forge, log_dir=log_dir)
+                                 forge=forge, log_dir=log_dir, tracked_cmd=tracked_cmd)
         if _verify(args.pr, head) != repo:
             raise ValueError("驗證期間 repo 已變更")
     except remote_test.RemoteTestError as exc:
