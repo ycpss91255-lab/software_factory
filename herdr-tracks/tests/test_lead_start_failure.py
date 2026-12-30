@@ -4,9 +4,9 @@ import unittest
 import _paths  # noqa: F401
 import lead
 import lead_run
-from test_lead_run import make
+from test_lead_run import finding, make, ok
 from test_lead_run_sync_limit import BehindIO
-from test_red_by_tester_chain import CHAIN, chain_drive, val
+from test_red_by_tester_chain import CHAIN, chain_drive, names, val
 
 CAUSE = "交派後 agent 沒有開始動作"
 FAILED = (4, {"status": "failed", "error": CAUSE, "screen": ""})
@@ -40,3 +40,27 @@ class LeadStartFailureTest(unittest.TestCase):
         self.assertIn(CAUSE, detail)
         self.assertRegex(detail, "重跑|重試|重新啟動|retry")
         self.assertRegex(detail, "換|切替|switch|vendor")
+
+    def resume(self, resolved):
+        self.assertIsNone(lead_run.apply_decision(self.io, 7, "依原驗收條件繼續"))
+        first = self.run_team()
+        self.assertNotEqual(lead_run.exit_code(first["status"]), 0)
+        before = names(self.drive)
+        self.assertTrue(any("builder" in name for name in before))
+        self.assertIn("tester", before[-1])
+        task = self.drive.tasks[before[-1]][-1]
+        self.drive.on("tester", ok(finding("tester")))
+        result = self.run_team(resolved)
+        calls = self.drive.calls[len(before):]
+        self.assertTrue(calls, result)
+        self.assertEqual(lead_run.exit_code(result["status"]), 0, result)
+        for call in calls:
+            self.assertIn("tester", val(call, "--name"))
+        self.assertNotIn("決策請求", "".join(self.io.issue_comments(7)))
+        return calls[0], task
+
+    def test_same_decision_retries_only_failed_role(self):
+        call, task = self.resume(CHAIN)
+        self.assertIn("tester", val(call, "--name"))
+        self.assertEqual(val(call, "--kind"), CHAIN["chain"]["acceptance"])
+        self.assertEqual(self.drive.tasks[val(call, "--name")][-1], task)
