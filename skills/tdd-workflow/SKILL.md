@@ -6,6 +6,8 @@ description: 以 herdr 平行開發 issue 的日常流程（研究→實作→re
 
 # tdd-workflow
 
+coordinator 與 lead 不得向使用者提出違反 references/rules.md 的選項。每個 issue 各開一個 PR，僅由該 issue 的 lead 流程合併。禁止合集 PR，任何角色、決定、環境變數或目標 repo 的豁免標記都不能例外。
+
 （原名 herdr-tracks；`/herdr-tracks` 已改名為 `/tdd-workflow`，一次性設定另在 `tdd-workflow-init`。）
 
 在 herdr pane 內驅動多個 agent（claude、codex、agy）平行處理 issue，所有進度記錄在 forge（GitHub）的 issue／PR。可在本機或 herdr 已存的 SSH 遠端機器上執行。
