@@ -657,10 +657,12 @@ class LeadIO:
             if any(marker in c for c in existing):
                 return ""
         if self.box:
-            if body.lstrip("\r\n").startswith("結論："):
-                prose, fence, block = body.rpartition("```json")
-                body = (prose + marker + "\n\n" + fence + block if fence
-                        else body.rstrip() + "\n\n" + marker + "\n")
+            first = re.search(r"\S[^\r\n]*", body)
+            if first and re.search(r"^[ \t]*```json[ \t]*\r?$", body, re.M):
+                end = first.end()
+                body = body[:end] + "\n\n" + marker + "\n\n" + body[end:].lstrip("\r\n")
+            elif first and first.group().startswith("結論："):
+                body = body.rstrip() + "\n\n" + marker + "\n"
             else:
                 body = marker + "\n" + body
         if row.get("worker") or row.get("author") or kind == "review":
