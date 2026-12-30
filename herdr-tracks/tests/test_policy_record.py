@@ -12,12 +12,15 @@ SINCE = "2020-01-02T00:00:00Z"
 NEW = "2020-01-03T00:00:00Z"
 
 
-def check(snapshot, expected, trusted=("lead", "owner")):
+def check(snapshot, expected, trusted=("lead", "owner"), *, decision_since=None):
     script = Path(__file__).resolve().parents[1] / "gates" / "pr_gates.py"
     with tempfile.TemporaryDirectory() as tmp:
         setting = Path(tmp, ".herdr-tracks/settings/commit_lint_since.json")
         setting.parent.mkdir(parents=True)
         setting.write_text(json.dumps({"version": 2, "shas": [R], "since": SINCE}), encoding="utf-8")
+        if decision_since:
+            setting.with_name("decision_records_since.json").write_text(
+                json.dumps({"since": decision_since}), encoding="utf-8")
         config = Path(tmp, "gates.toml")
         config.write_text(f"trusted_authors = {json.dumps(list(trusted))}\n", encoding="utf-8")
         result = subprocess.run([sys.executable, "-I", str(script), "/dev/stdin", "--config", str(config)],
@@ -33,6 +36,15 @@ def decision(key, summary):
 
 
 class PolicyRecordTest(unittest.TestCase):
+    def test_open_policy_pr_predates_decision_gate_only(self):
+        snapshot = dict(pr(), state="OPEN")
+        change = dict(path="herdr-tracks/policy.default.toml", additions=1, deletions=1)
+        snapshot["files"].append(change)
+        snapshot["commits"][-1]["files"].append(change)
+        upgrade = "2020-01-04T00:00:00Z"
+        check(dict(snapshot, createdAt="2020-01-05T00:00:00Z"), 1, decision_since=upgrade)
+        check(dict(snapshot, createdAt=NEW), 0, decision_since=upgrade)
+
     def test_policy_requires_decision_comment(self):
         snapshot = dict(pr(), createdAt=NEW)
         check(snapshot, 0)
