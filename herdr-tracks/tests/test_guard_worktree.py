@@ -8,6 +8,25 @@ POLICY = Path(__file__).resolve().parents[1] / "shared" / "policy.py"
 
 
 class WorktreePolicyTest(unittest.TestCase):
+    def test_cleanup_assignment_prefix_denied(self):
+        ws = Path.cwd()
+        wt = ws / "worktree/1045/guard"
+        cleanup = (
+            f"python3 -I {ws}/.herdr-tracks/app/use/cleanup.py --issue 1046"
+            f" --pr 10 --repo o/r --gh-user u --ws {ws}"
+            f" --branch fix/1046-other --prune {ws}/prune.sh --execute"
+        )
+        for prefix in ("HERDR_TRACKS_ROLE=coordinator", "HERDR_TRACKS_ISSUE=1046"):
+            for role in ("lead", "builder"):
+                with self.subTest(prefix=prefix, role=role):
+                    result = subprocess.run(
+                        [sys.executable, "-I", POLICY, "check-command", f"{prefix} {cleanup}",
+                         "--role", role, "--cwd", wt, "--ws", ws, "--worktree", wt],
+                        capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.stdout.strip(), "deny", result.stderr)
+                    self.assertEqual(result.returncode, 2)
+
     def test_direct_cleanup_denied(self):
         roles = ("builder", "lead", "coordinator", "supervisor", "admin",
                  "tester", "test_writer", "reviewer", "researcher")
