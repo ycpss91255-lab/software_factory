@@ -61,3 +61,22 @@ class WriterBackupTest(StashFixture):
         self.assertEqual(self.seen, [], result)
         self.assertIn("還原失敗", result.get("blocker", ""))
         self.assertIn("impl.py", result["blocker"])
+
+    def test_configured_product_under_tests_directory_is_restored_without_drafts(self):
+        config = Path(self.tmp) / "cfg.toml"
+        config.write_text('[test]\nnot_tests = ["tests/tools/"]\n')
+
+        def change():
+            self.mixed_changes()
+            (self.root / "tests/tools").mkdir()
+            (self.root / "tests/tools/build.py").write_text("build_value = 416\n")
+
+        self.change = change
+        runner = self.runner(chain_drive(builder=[WRONG, ok(GOOD_BUILD)]))
+        runner.config = str(config)
+        result = runner.verify(7)
+        self.assertEqual(self.states, ["", ""], result)
+        self.assertEqual(len(self.seen), 1, result)
+        self.assertEqual((self.root / "tests/tools/build.py").read_text(), "build_value = 416\n")
+        self.assertEqual(self.git("status", "--porcelain", "-uall"),
+                         "MM impl.py\n?? new.py\n?? tests/tools/build.py\n")
