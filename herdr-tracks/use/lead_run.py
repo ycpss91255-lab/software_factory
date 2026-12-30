@@ -881,7 +881,21 @@ class Runner:
         identity = [agent.get(k) for k in ("pane_id", "agent_session", "started_at")]
         return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
-    def _drive_with_quota(self, argv, kind):
+    def _wait_for_swap(self, name, role, digest):
+        if role == "test_writer" or role in REPLAY_ROLES:
+            state = herdr_drive.load_state(Path(self.box) / f"{name}.state.json")
+            cached = (state.get("hash") == digest and state.get("phase") == "done"
+                      and (Path(self.box) / f"{name}.{digest}.result.json").is_file())
+            if not cached and self._prompt_agent(name) is None:
+                try:
+                    ready, reason = resources.wait_until_admit(
+                        lambda: resources.local_sample(self.resource_cfg), self.resource_cfg)
+                except resources.ConfigError as exc:
+                    raise DriveFailed(str(exc)) from exc
+                if not ready:
+                    raise DriveFailed(f"{name} 等待 swap 恢復逾時：{reason}")
+
+    def _drive_with_quota(self, argv, kind, name, role, digest):
         path = Path(self.box) / f"quota-{kind}.json"
         deadline = time.time() + lead_io.RATE_LIMIT_TIMEOUT
         while True:
@@ -902,6 +916,7 @@ class Runner:
                     finally:
                         self.set_quota_until(None)
                     continue
+            self._wait_for_swap(name, role, digest)
             rc, data = self.parse_drive(*self.drive(argv))
             quota = rc == 3 and data.get("reason") == "quota"
             if not quota and (not record or rc not in (0, 5) or data.get("cached")):
@@ -1004,18 +1019,6 @@ class Runner:
         if retry and (not prior or retry["kind"] != kind):
             raise DriveFailed(f"{slot} 任務已變更，請恢復原設定再派工")
         attempts = prior.get("attempts", 0)
-        if role == "test_writer" or role in REPLAY_ROLES:
-            state = herdr_drive.load_state(Path(self.box) / f"{name}.state.json")
-            cached = (state.get("hash") == digest and state.get("phase") == "done"
-                      and (Path(self.box) / f"{name}.{digest}.result.json").is_file())
-            if not cached and self._prompt_agent(name) is None:
-                try:
-                    ready, reason = resources.wait_until_admit(
-                        lambda: resources.local_sample(self.resource_cfg), self.resource_cfg)
-                except resources.ConfigError as exc:
-                    raise DriveFailed(str(exc)) from exc
-                if not ready:
-                    raise DriveFailed(f"{name} 等待 swap 恢復逾時：{reason}")
         pending = round_restart.read_state(self.box, self.n).get("prompt_waits", {})
         saved = pending.get(name, {})
         if saved.get("task") != digest:
@@ -1033,7 +1036,7 @@ class Runner:
                                  screen=screen, consecutive=count)
             round_restart.update_state(self.box, self.n, prompt_waits=pending)
         while True:
-            rc, data = self._drive_with_quota(argv, kind)
+            rc, data = self._drive_with_quota(argv, kind, name, role, digest)
             error = data.get("error") or ""
             if rc == 4 and (data.get("code") == "agent_pane_busy"
                             or "agent_pane_busy" in error or "交派後 agent 沒有開始動作" in error):
