@@ -49,6 +49,14 @@ class NoEditGuardTest(unittest.TestCase):
                 self.assertEqual(rc, 2)
                 self.assertIn("coordinator.py decide", err)
 
+    def test_graphql_label_removal_directs_to_decide(self):
+        for call in ('removeLabelsFromLabelable(input: {labelableId: "x", labelIds: ["y"]})',
+                     'clearLabelsFromLabelable(input: {labelableId: "x"})'):
+            with self.subTest(call=call):
+                rc, err = run_hook(f"gh api graphql -f query='mutation {{ {call} {{ clientMutationId }} }}'")
+                self.assertEqual(rc, 2)
+                self.assertIn("coordinator.py decide", err)
+
     def test_legacy_escalation_label_cannot_be_removed(self):
         rc, err = run_hook("gh issue edit 5 --remove-label needs-owner")
         self.assertEqual(rc, 2)
