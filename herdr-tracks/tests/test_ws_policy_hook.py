@@ -127,6 +127,14 @@ class WorkspacePolicyTest(WsCase):
         with self.subTest(command="echo x#y > .box/note"):
             self.assertIsNone(self.denial("Bash", command="echo x#y > .box/note"))
 
+    def test_quoted_redirect_character_is_a_search_pattern(self):
+        path = ".herdr-tracks/app/use/lead_run.py"
+        for command in (f"grep '>' {path}", f"rg -n '>' {path}"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.denial("Bash", command=command))
+        with self.subTest(command="redirect"):
+            self.assert_protected(f"grep '>' a.json > {path}")
+
     def test_output_arguments_count_as_write_targets(self):
         folder = ".herdr-tracks/identity"
         for command in (
