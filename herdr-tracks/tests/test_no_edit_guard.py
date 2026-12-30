@@ -51,6 +51,14 @@ class NoEditGuardTest(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("coordinator.py decide", err)
 
+    def test_shell_option_order_cannot_hide_label_removal(self):
+        for options in ("--norc -c", "-O extglob -c", "--rcfile x -c", "-c -e", "-c --", "+e -c"):
+            with self.subTest(options=options):
+                rc, err = run_hook(f"bash {options} 'gh issue edit 5 --remove-label needs-decision'")
+                self.assertEqual(rc, 2)
+                self.assertIn("coordinator.py decide", err)
+                self.assertEqual(run_hook(f"bash {options} 'gh issue edit 5 --remove-label bug'")[0], 0)
+
     def test_edit_option_values_before_action_cannot_hide_label_removal(self):
         for option in ("-m v1", "--type Bug", "--parent 42"):
             with self.subTest(option=option):
