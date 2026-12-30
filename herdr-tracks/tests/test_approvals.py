@@ -338,6 +338,19 @@ class HandleTest(unittest.TestCase):
         self.assertEqual(h.keys(), [("p9", "esc")])
         self.assertIn("需要人工確認測試範圍", res["basis"])
 
+    def test_claude_misaligned_options_escalate_without_keys(self):
+        for yes, no in ((5, 7), (5, 3), (1, 7)):
+            with self.subTest(yes=yes, no=no):
+                screen = f""" Bash command
+ List files
+ │ ls
+ Do you want to proceed?
+{' ' * yes}❯ 1. Yes
+{' ' * no}2. No
+"""
+                res, h = self.run_handle(screen, kind="claude")
+                self.assertEqual((res["action"], h.keys()), ("escalate", []))
+
     def test_claude_command_approves_only_once(self):
         for command in ("python3 -m unittest discover -s tests", "python3 -m unittest\n │ discover -s tests"):
             with self.subTest(command=command):
