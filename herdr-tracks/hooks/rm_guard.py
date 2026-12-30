@@ -164,9 +164,12 @@ def shell_commands(command):
     redirect = rf"\d*(?:&>>?|>>?|>&|<&|<>|<|>\|)[ \t]*{word}"
     tokens = re.compile(rf"#[^\n]*|<<|(?P<redirect>{redirect})|{word}|&&|\|\||\S|\n", re.S)
     words = []
-    for match in tokens.finditer(command.replace("\\\n", "")):
+    for match in tokens.finditer(command):
         token = match.group()
         if match.lastgroup or token.startswith("#"):
+            continue
+        token = re.sub(r"\\(\\|\n)", lambda m: "" if m[1] == "\n" else m[0], token)
+        if not token:
             continue
         if token[0] in ";&|()<>\n\x60":
             yield words, token
