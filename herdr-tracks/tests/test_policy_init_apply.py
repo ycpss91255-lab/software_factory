@@ -128,6 +128,22 @@ class UpgradePolicyTest(unittest.TestCase):
                         for shell in ("sh", "bash"):
                             self.assert_decision(role, f"{shell} -c {shlex.quote(cmd)}", "deny")
 
+    def assert_upgrade_context_denied(self, template, shells):
+        for option in ("--delegated-upgrade", "--grant-upgrade", "--revoke-upgrade", "--restore-upgrade backup"):
+            cmd = template.format(f"{self.entry} {self.workspace} {option}")
+            for role in policy.ROLES:
+                self.assert_decision(role, cmd, "deny")
+                for shell in shells:
+                    self.assert_decision(role, f"{shell} -c {shlex.quote(cmd)}", "deny")
+
+    def test_quote_in_comment_cannot_hide_next_upgrade_command(self):
+        for suffix in ("", " #'"):
+            self.assert_upgrade_context_denied("ls # it's\n{}" + suffix, ("sh", "bash"))
+
+    def test_ansi_c_escaped_quote_cannot_hide_next_upgrade_command(self):
+        for suffix in ("", " #'"):
+            self.assert_upgrade_context_denied(r"echo $'a\'' ; {}" + suffix, ("sh", "bash"))
+
     def test_redirect_touching_entry_or_upgrade_flag_is_denied(self):
         for role in policy.ROLES:
             for redirect in (">/dev/null", "</dev/null"):
