@@ -94,3 +94,9 @@ class LeadOutcomeTest(unittest.TestCase):
                     self.assertEqual(lead_run.exit_code(result["status"]), 2, result)
                     self.assertIn("needs-coordinator", case.io.held)
                     self.assertEqual(premise.names(case.drive).count(premise.BUILDER), 2)
+
+    def test_reworded_same_stop_goes_to_coordinator_without_second_lead(self):
+        case = self.case(SEAM, dict(SEAM, blockers=["請補一個測試介面，需求不變"]))
+        result = case.run_issue()
+        self.assertEqual(len(self.prompts), 1, result)
+        case.assert_escalated(result)
