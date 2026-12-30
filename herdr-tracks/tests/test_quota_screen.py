@@ -21,3 +21,13 @@ class PromptTest(unittest.TestCase):
                     self.assertTrue(result.get("waiting"))
                     if screen == "Loading…":
                         self.assertEqual(drive.classify_block(screen)["reason"], "unknown")
+
+    def test_blank_screen_never_sends(self):
+        for kind in ("agy", "codex", "claude"):
+            for screen in ("", "\n\n"):
+                with self.subTest(kind=kind, screen=screen):
+                    sent = []
+                    result = drive.prompt_agent(lambda argv: sent.append(argv) or {},
+                                                lambda: screen, "agent", "任務", kind=kind)
+                    self.assertEqual(sent, [])
+                    self.assertTrue(result.get("waiting"))
