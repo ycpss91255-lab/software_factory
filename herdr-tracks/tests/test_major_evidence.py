@@ -36,6 +36,19 @@ class EvidenceTest(unittest.TestCase):
         for target in targets:
             self.assertIn(target, saved)
 
+    def test_private_command_is_hidden_and_located(self):
+        address, token = "10" + ".0.0.7", "gh" + "p_" + "B" * 36
+        targets = ["ls build", f"curl {address} {token}"]
+        body, box = self.report("結束碼 127", targets)
+        for secret in (address, token, str(box)):
+            self.assertNotIn(secret, body)
+        self.assertIn(".box/escalation-7.jsonl", body)
+        omitted = sum(target not in body for target in targets)
+        self.assertRegex(body, {1: r"(?:1|一)\s*筆", 2: r"(?:2|兩|二)\s*筆"}[omitted])
+        saved = (box / "escalation-7.jsonl").read_text(encoding="utf-8")
+        self.assertIn(address, saved)
+        self.assertNotIn(token, saved)
+
 
 class DeliveryEvidenceTest(ApprovalCase):
     def test_notification_alone_keeps_batch_pending(self):
