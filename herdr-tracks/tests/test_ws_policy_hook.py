@@ -16,8 +16,9 @@ class WorkspacePolicyTest(WsCase):
         settings = self.root / ".claude/settings.json"
         self.groups = json.loads(settings.read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
 
-    def denial(self, tool, **args):
-        event = dict(hook_event_name="PreToolUse", cwd=self.ws, tool_name=tool, tool_input=args)
+    def denial(self, tool, *, cwd=None, **args):
+        cwd = str(cwd or self.ws)
+        event = dict(hook_event_name="PreToolUse", cwd=cwd, tool_name=tool, tool_input=args)
         env = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_TRACKS_")}
         commands = [
             hook["command"] for group in self.groups
@@ -26,7 +27,7 @@ class WorkspacePolicyTest(WsCase):
         ]
         self.assertTrue(commands, tool)
         for command in commands:
-            result = subprocess.run(shlex.split(command), cwd=self.ws, env=env,
+            result = subprocess.run(shlex.split(command), cwd=cwd, env=env,
                                     input=json.dumps(event), text=True, capture_output=True)
             self.assertIn(result.returncode, (0, 2), result.stderr)
             if result.returncode == 2:
@@ -68,6 +69,19 @@ class WorkspacePolicyTest(WsCase):
         ):
             with self.subTest(command=command):
                 self.assertIsNone(self.denial("Bash", command=command))
+
+    def test_claude_protects_workspace_state_from_subdirectory(self):
+        target = ".herdr-tracks/identity/i762-builder.json"
+        (self.root / target).parent.mkdir(exist_ok=True)
+        cwd = self.root / ".box/logs"
+        cwd.mkdir(parents=True)
+        for command in (f"cp a.json {self.ws}/{target}", f"cp a.json ../../{target}"):
+            with self.subTest(command=command):
+                self.assertTrue(self.denial("Bash", cwd=cwd, command=command))
+        with self.subTest(tool="Write"):
+            self.assertTrue(self.denial("Write", cwd=cwd, file_path=f"{self.ws}/{target}", content="x"))
+        with self.subTest(command="cp a.json b.json"):
+            self.assertIsNone(self.denial("Bash", cwd=cwd, command="cp a.json b.json"))
 
     def test_claude_file_tools_are_judged_by_real_target(self):
         (self.root / ".herdr-tracks/identity").mkdir(exist_ok=True)
