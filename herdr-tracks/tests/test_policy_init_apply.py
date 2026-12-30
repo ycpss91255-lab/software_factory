@@ -1,4 +1,5 @@
 import os
+import shlex
 import subprocess
 import sys
 import unittest
@@ -107,6 +108,15 @@ class UpgradePolicyTest(unittest.TestCase):
                     self.assert_decision(role, cmd.replace("init.py", entry), "deny")
                 for argument in ("$F", "${F}", f"-{{{option[1:]},}}", f"-?{option[2:]}", f"-[-]{option[2:]}"):
                     self.assert_decision(role, cmd.replace(option, argument), "deny")
+
+    def test_init_denies_ansi_c_quoted_redirect_targets(self):
+        for target in ("$'input'", r"$'user\'s-input'"):
+            base = f"{self.entry} {self.workspace} <{target}"
+            for option in ("", "--delegated-upgrade", "--grant-upgrade", "--revoke-upgrade", "--restore-upgrade backup"):
+                cmd = f"{base} {option}".rstrip()
+                for role in policy.ROLES:
+                    self.assert_decision(role, cmd, "deny")
+                    self.assert_decision(role, f"sh -c {shlex.quote(cmd)}", "deny")
 
     def test_redirect_touching_entry_or_upgrade_flag_is_denied(self):
         for role in policy.ROLES:
