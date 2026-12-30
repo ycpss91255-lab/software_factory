@@ -401,6 +401,15 @@ class PermissionTest(unittest.TestCase):
                 self.assertNotIn("✓ ruleset bypass 名單", report)
                 self.assertNotIn("1/1 通過", report)
 
+    def test_ruleset_bypass_without_agents_passes(self):
+        actors = [{"actor_type": "Team", "actor_id": 9}, {"actor_type": "User", "actor_id": 101},
+                  {"actor_type": "User", "actor_id": 200}]
+        rows = self._local(rulesets=[{"id": 1, "bypass_actors": actors}], teams={9: ("ops", ["a1", "outsider"])})
+        report = self._bypass_report(rows)
+        self.assertIn("✓ ruleset bypass 名單", report)
+        self.assertIn("1/1 通過", report)
+        self.assertNotRegex(report, "未確認|無法判定")
+
     def test_ruleset_bypass_unknown(self):
         team = {"actor_type": "Team", "actor_id": 9}
         for rulesets, fail in (
