@@ -7,7 +7,7 @@ _CODEX_INPUT_Q = re.compile(r"^\s*Would you like to send input to terminal \d+\?
 _CODEX_EDIT_Q = re.compile(r"^\s*Would you like to make the following edits\?\s*$")
 _CLAUDE_READ_Q = re.compile(r"^\s*Allow this read outside the working directories\?\s*$")
 _TRUST_Q = re.compile(r"^\s*(?:Quick safety check|Is this a project you created or one you trust|"
-                      r"(?:[›❯>]\s*)?(?:\d+[.)]\s+)?Yes, I trust this folder)")
+                      r"(?:[›❯>]\s*)?(?:\d+[.)]\s+)?Yes, I trust this folder\s*$)")
 _OPTION = re.compile(r"^\s*(?:[›❯>]\s*)?\d+[.)]\s")
 _PATH = re.compile(r"(/[^\s)\"']+|[A-Za-z]:[\\/][^\s)\"']*)")
 _DEST = re.compile(r"^\s*Destinations?:\s*(.*)$")
@@ -211,7 +211,7 @@ def parse_prompt(screen, kind=None):
             if boundary > start:
                 start = boundary
                 questions.clear()
-            if question == "standard" and kind != "agy" and all(q == "agy" for q in questions):
+            if question == "standard" and kind != "agy" and all(q in ("agy", "trust") for q in questions):
                 questions.clear()
             if question == "agy" and kind == "agy" and all(q == "standard" for q in questions):
                 questions.clear()
