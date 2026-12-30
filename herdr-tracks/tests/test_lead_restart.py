@@ -25,7 +25,7 @@ class ScriptedScreens(Screens):
                 self.events.append("interrupt")
                 raise KeyboardInterrupt
             self.events.append("stop")
-            result = dict(GOOD_BUILD, status="stalled", pr="", summary=step, blockers=[step])
+            result = dict(GOOD_BUILD, status="stalled", pr="", summary=step, blockers=[step], needs_decision="none")
             return 0, json.dumps(ok(result)[1])
         return super().drive(argv)
 

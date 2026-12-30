@@ -52,7 +52,8 @@ class LeadOutcomeTest(unittest.TestCase):
         self.assertIn(DECIDED, self.prompts[0])
 
     def test_failed_conflict_handoff_continues_after_lead(self):
-        case = self.case(dict(GOOD_BUILD, status="red_conflict", blockers=["tests/test_shared.py"]), GOOD_BUILD)
+        case = self.case(dict(GOOD_BUILD, status="red_conflict", blockers=["tests/test_shared.py"],
+                              needs_decision="none"), GOOD_BUILD)
         case.drive.on("test-writer", ok(WROTE), ok(WROTE), ok(dict(WROTE, red_commits=[])))
         make = local.make
 

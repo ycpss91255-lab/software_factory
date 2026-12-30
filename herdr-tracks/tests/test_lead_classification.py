@@ -23,7 +23,9 @@ class ClassifiedScreens(ScriptedScreens):
         if result.get("status") == "stalled":
             result["reason_code"] = "format"
             kind = self.kinds.pop(0)
-            if kind is not None:
+            if kind is None:
+                result.pop("needs_decision", None)
+            else:
                 result["needs_decision"] = kind
         return rc, json.dumps(data)
 

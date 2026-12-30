@@ -20,7 +20,7 @@ class JudgmentScreens(Screens):
             self.events.append("stop")
             self.stops -= 1
             reason = "交接格式退回，需要判斷由哪位審查者補交"
-            result = dict(GOOD_BUILD, status="stalled", pr="", summary=reason, blockers=[reason])
+            result = dict(GOOD_BUILD, status="stalled", pr="", summary=reason, blockers=[reason], needs_decision="none")
             return 0, json.dumps(ok(result)[1])
         return super().drive(argv)
 

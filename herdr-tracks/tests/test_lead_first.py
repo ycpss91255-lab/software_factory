@@ -42,7 +42,7 @@ class LeadFirstTest(unittest.TestCase):
     def test_local_stop_launches_fresh_lead_before_escalating_failed_launch(self):
         wrong = dict(GOOD_BUILD, status="tests_wrong", needs_decision="none", pr="")
         premise = [dict(wrong, blockers=[reason]) for reason in ("缺測試資料", "測試前提缺少暫存目錄")]
-        conflict = dict(GOOD_BUILD, status="red_conflict", blockers=["tests/test_shared.py"])
+        conflict = dict(GOOD_BUILD, status="red_conflict", blockers=["tests/test_shared.py"], needs_decision="none")
         blocked = dict(WROTE, status="blocked_real", blockers=["紅燈衝突交接缺少檔案"],
                        red_commits=[], needs_decision="none")
         seam = dict(wrong, needs_decision="seam", blockers=["新增 Test seam，任務目標與驗收標準維持原樣"])
