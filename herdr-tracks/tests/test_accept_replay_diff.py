@@ -78,3 +78,27 @@ class BodyDiffPairTest(unittest.TestCase):
                 self.assertEqual(status, 0, output)
                 self.assertEqual(repo.state(), before)
                 self.assertEqual(os.listdir(repo.box), [])
+
+    def test_replay_rejects_only_the_pair_whose_diff_mixes_in_a_forbidden_change(self):
+        body = "def add(a, b):\n    return a + b\n"
+        hunk = "@@ -2 +2 @@\n-    return a + b\n+    return a - b\n"
+        for label, extra in (
+            ("test edit", "--- a/tests/test_mixed.py\n+++ b/tests/test_mixed.py\n@@ -8 +8 @@\n"
+                          "-        self.assertEqual(mixed.add(1, 2), 3)\n"
+                          "+        self.assertEqual(mixed.add(1, 2), 4)\n"),
+            ("copy", "diff --git a/plain.py b/extra.py\nsimilarity index 100%\n"
+                     "copy from plain.py\ncopy to extra.py\n"),
+            ("rename", "diff --git a/sub/calc.py b/sub/moved.py\nsimilarity index 100%\n"
+                       "rename from sub/calc.py\nrename to sub/moved.py\n"),
+        ):
+            with self.subTest(case=label):
+                repo = ReplayRepo(self)
+                valid = self.pair(repo, "plain", diff_of("plain", hunk), body=body)
+                mixed = self.pair(repo, "mixed", diff_of("mixed", hunk) + extra, body=body)
+                before = repo.state()
+                status, output = repo.replay()
+                self.assertRegex(self.section(output, valid), r"\A\S*：通過", output)
+                self.assertRegex(self.section(output, mixed), r"\A\S*：不通過", output)
+                self.assertEqual(status, 1, output)
+                self.assertEqual(repo.state(), before)
+                self.assertEqual(os.listdir(repo.box), [])
