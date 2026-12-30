@@ -236,6 +236,31 @@ class HandleTest(unittest.TestCase):
                 entry = self.entries()[-1]
                 self.assertEqual((entry["target"], entry["verdict"]), (res["target"], "deny"))
 
+    def test_claude_hook_wrapped_at_60_columns_rejects_once_with_reason(self):
+        rule, dash = "─" * 60, "╌" * 60
+        folder = "/w/demo_ws/.box/tmp/i1000-tw2"
+        screen = f"""{rule}
+ Bash command
+ Remove my throwaway probe directory
+{dash}
+ rm -rf {folder}
+{dash}
+ │ Hook PreToolUse:Bash requires confirmation for this
+ │ command:
+ │ rm 目標 {folder} 涉及 Git 工作樹
+ │ {folder}/probe [settings]
+ settings.json to update hooks
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+{rule}
+"""
+        res, h = self.run_handle(screen, kind="claude", role="test_writer")
+        self.assertEqual(h.keys(), [("p9", "esc")])
+        self.assertEqual(res["action"], "rejected")
+        self.assertIn(f"rm 目標 {folder} 涉及 Git 工作樹 {folder}/probe", res["basis"])
+
     def test_claude_hook_actual_screen_rejects_with_full_reason(self):
         probe = "/w/demo_ws/.box/tmp/i1000-tw2"
         home = "/w/demo_ws/.box/tmp/i926-r2-home-codex"
