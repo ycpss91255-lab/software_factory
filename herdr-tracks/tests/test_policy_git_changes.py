@@ -38,3 +38,12 @@ class GitChangesTest(unittest.TestCase):
             "git add -A -- tests/test_demo.py",
         ), {("deny", 2)})
         self.check_commands(("git add -- tests/test_demo.py",), {("allow", 0)})
+
+    def test_add_dot_denied(self):
+        self.check_commands((
+            "git add .",
+            "git add -- './'",
+            "git add tests/test_demo.py .",
+            "git -C . add -- .",
+        ), {("deny", 2)})
+        self.check_commands(("git add ./tests/test_demo.py",), {("allow", 0)})
