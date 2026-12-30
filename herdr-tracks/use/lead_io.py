@@ -41,12 +41,7 @@ def recorded_comments(io, issue, *, bodies=False):
     invalidate_issue_if_cached(io, issue)
     read = io.issue_comments if bodies else io.issue_comment_records
     pending = list(io._pending_comments(issue)) if hasattr(io, "_pending_comments") else []
-    try:
-        records = list(read(issue))
-    except GhError as exc:
-        if not pending or not transient(exc):
-            raise
-        records = []
+    records = list(read(issue))
     return records + ([r["body"] for r in pending] if bodies else pending)
 
 
@@ -296,8 +291,8 @@ def _is_escalation(body, task_hash):
     return bool(b and not handoff.validate(b) and b["status"] == "blocked" and b["task_hash"] == task_hash)
 
 
-def _current_round(io, issue, recs):
-    trusted = set(getattr(io, "decision_authors", None) or ())
+def _current_round(io, issue, recs, decision_authors=None):
+    trusted = set(getattr(io, "decision_authors", None) or decision_authors or ())
     after = (decisions.trusted_decisions(recs, trusted) or [(-1,)])[-1][0] if trusted else -1
     for i in range(len(recs) - 1, after, -1):
         if recs[i]["author"] != getattr(io, "gh_user", None):
@@ -560,6 +555,8 @@ class LeadIO:
                     author=author, key=key or uuid.uuid4().hex)
         if not self.box:
             return self._deliver(item, False)
+        if action == "issue" and getattr(self, "decision_authors", None):
+            item["decision_authors"] = sorted(self.decision_authors)
         return self.flush(item)
 
     def _outbox(self):
@@ -662,6 +659,14 @@ class LeadIO:
             if kind == "review":
                 existing = self._gh("api", f"repos/{self.repo}/pulls/{n}/reviews", "--paginate",
                                     "--jq", ".[].body")[1]
+            elif kind == "issue" and (block := handoff.parse(body)) and not handoff.validate(block) and (
+                    block["phase"] == "report" and block["status"] == "blocked" and block["issue"] == n):
+                records = self.issue_comment_records(n, fresh=True)
+                current = _current_round(self, n, records, row.get("decision_authors"))
+                for record in reversed(current):
+                    if _is_escalation(record["body"], block["task_hash"]):
+                        return record.get("url", "")
+                existing = [record["body"] for record in records]
             else:
                 existing = self.issue_comments(n, fresh=True)
             if isinstance(existing, str):
@@ -743,10 +748,19 @@ class LeadIO:
         return label in names or (label == "needs-decision" and any(n in report.LEGACY_LABELS for n in names))
 
     def has_comment(self, issue, task_hash):
-        recs = _current_round(self, issue, recorded_comments(self, issue))
-        return any(_is_escalation(r["body"], task_hash) for r in recs)
+        def matches(records):
+            return any(_is_escalation(r["body"], task_hash) for r in _current_round(self, issue, records))
+
+        try:
+            records = recorded_comments(self, issue)
+        except GhError as exc:
+            if transient(exc) and matches(list(self._pending_comments(issue))):
+                return True
+            raise
+        return matches(records)
 
     def escalation_comment_url(self, issue, task_hash):
+        self.flush()
         out = self._gh("issue", "view", str(issue), "-R", self.repo, "--json", "comments",
                        "--jq", "[.comments[] | {author: .author.login, body: .body, url: .url}]")[1]
         data = _parse_json(out or "[]", "gh issue view")
