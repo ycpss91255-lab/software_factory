@@ -118,6 +118,18 @@ class PromptScopeTest(unittest.TestCase):
                 self.assertEqual(handle(screen, kind), expected)
                 self.assertEqual(handle(quote + screen, kind), expected)
 
+    def test_superseded_agy_prompt_rejected_after_quote(self):
+        screen = PROMPT.format(command="git status")
+        for name, quote in (
+            ("no quote", ""),
+            ("codex question", "Would you like to run the following command?\n\n"),
+            ("trust question", "Quick safety check: Is this a project you created or one you trust?\n\n"),
+        ):
+            with self.subTest(name=name):
+                pane = FakeHerdr(quote + screen)
+                approvals.reject_superseded(pane, "i7-codex-builder")
+                self.assertEqual(pane.keys(), [("p9", "esc")])
+
     def test_earlier_prompt_never_decides(self):
         allowed = CODEX_SCREEN.format(cmd="git add docs/a.md")
         denied = CODEX_SCREEN.format(cmd="git push origin agent")
