@@ -122,6 +122,15 @@ CHAIN_ACCOUNTS = {"lead": "lead-acct", "builder": "bld", "test_writer": "tw", "a
 CHAIN_CFG = {"forge": {"accounts": dict(CHAIN_ACCOUNTS)}}
 CHAIN_TOML = "[forge.accounts]\n" + "".join(f'{k} = "{v}"\n' for k, v in CHAIN_ACCOUNTS.items())
 FAKE_GH = '#!/bin/sh\nif [ "$1 $2" = "auth token" ]; then echo fake-token; exit 0; fi\nexit 1\n'
+EMPTY_GH = """#!/bin/sh
+case "$1 $2" in
+"auth token") echo "$4" ;;
+"api user") echo "$GH_TOKEN" ;;
+"issue view") echo '{"body":"","labels":[],"comments":[]}' ;;
+"pr list") echo '[]' ;;
+*) exit 1 ;;
+esac
+"""
 
 
 def fake_gh_env(root, script=FAKE_GH):
@@ -138,6 +147,8 @@ INDEPENDENT_ISSUE_GH = '''#!/bin/sh
 case "$1 $2" in
 "auth token") printf 'fake-%s\\n' "$4"; exit 0 ;;
 "api user") printf '%s\\n' "${GH_TOKEN#fake-}"; exit 0 ;;
+"issue view") echo '{"body":"","labels":[],"comments":[]}'; exit 0 ;;
+"pr list") echo '[]'; exit 0 ;;
 "api graphql")
   for arg in "$@"; do
     case "$arg" in number=*) number=${arg#number=} ;; esac

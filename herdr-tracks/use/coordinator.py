@@ -1282,6 +1282,16 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
                 except (name_conflicts.Conflict, ValueError) as exc:
                     _emit({"blocked": a.issue, "error": str(exc)})
                     return name_conflicts.EXIT
+            import lead_io
+            io = lead_io.LeadIO(cfg["forge"]["repo"], gh_user, box=_team_box(a))
+            io.branch = f"{a.branch_type or 'feat'}/{a.issue}-{a.slug}"
+            try:
+                error = io.first_dispatch_error(a.ws, a.issue)
+            except lead_io.GhError as exc:
+                error = str(exc)
+            if error:
+                _emit({"blocked": a.issue, "error": error})
+                return 1
             try:
                 snapshot = _dispatch_snapshot(run or _herdr_run, a.machine, workspace if code else None)
             except Exception as exc:  # noqa: BLE001
