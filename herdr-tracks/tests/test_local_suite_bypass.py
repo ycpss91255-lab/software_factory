@@ -33,6 +33,12 @@ class LocalSuiteBypassTest(unittest.TestCase):
     def test_discover_case(self):
         self.check_rejected("python3 -I -m unittest DISCOVER", "python3 -I -m unittest DiScOvEr")
 
+    def test_pytest_showlocals(self):
+        self.check_approved(
+            "python3 -I -m pytest -l herdr-tracks/tests/test_a.py",
+            "python3 -I -m pytest --showlocals herdr-tracks/tests/test_a.py",
+        )
+
     def test_unittest_option_value_is_not_a_target(self):
         self.check_rejected(
             "python3 -I -m unittest -qk test",
