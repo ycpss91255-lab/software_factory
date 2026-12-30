@@ -1439,6 +1439,8 @@ class Runner:
                  "--base", f"origin/{self.base}", "--box", self.box]
         if self.ctx.get("head"):
             parts += ["--head", self.ctx["head"]]
+        if self.config:
+            parts += ["--config", os.path.abspath(self.config)]
         return parts
 
     def _replay(self):

@@ -675,6 +675,7 @@ def main(argv=None, *, run=run_command):
     target.add_argument("--branch", help="本機分支名稱")
     parser.add_argument("--base", help="提交掃描的基底 ref")
     parser.add_argument("--replay", action="store_true", help="逐組重跑紅綠，不檢出、不跑全套")
+    parser.add_argument("--config", help="--replay 使用的設定檔")
     parser.add_argument("--worktree", help="--replay 讀取的 worktree")
     parser.add_argument("--box", help="--replay 建立暫時快照的目錄")
     parser.add_argument("--head", help="--replay 的審查對象（40 位 SHA），分支不等於它就拒絕")
@@ -687,6 +688,8 @@ def main(argv=None, *, run=run_command):
         if args.head is not None and not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", args.head):
             parser.error("--head 須是完整的提交 SHA")
         try:
+            if args.config is not None:
+                os.environ["HERDR_TRACKS_CONFIG"] = args.config
             return replay(args)
         except (ValueError, OSError) as exc:
             print(f"紅綠重跑不通過：{exc}")
