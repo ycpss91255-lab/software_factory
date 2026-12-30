@@ -92,6 +92,46 @@ class LeadQuotaBuilderTest(ScriptedCase):
             self.assertEqual(self.screen.agent.sent, ["prompt"])
             self.assertTrue(self.screen.built)
 
+    def test_rerun_with_stale_quota_does_not_block_later_recovery(self):
+        self.screen = RepeatedQuotaScreens()
+        tmp = _paths.tmpdir()
+        start = datetime(2026, 1, 15, 3, 20).timestamp()
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls.fromtimestamp(time.time(), tz)
+
+        def finish(message):
+            Path(sent_result_path(message)).write_text("{}")
+            return "{}"
+
+        config = harness.BASE_CFG.replace('coding="codex"', 'coding="agy"')
+        with patch.object(harness, "BASE_CFG", config), patch("herdr_drive.datetime", Clock), \
+                patch("time.time", lambda: start + self.screen.waited):
+            rc, result = self.cli(tmp)
+            self.assertIn(rc, (2, 3), result)
+            self.assertIn("needs-coordinator", self.screen.labels)
+            self.assertEqual([a[0] for a in self.screen.attempts], [0, 120])
+            self.assertEqual(self.screen.agent.sent, [])
+            self.assertEqual(self.screen.keys, [])
+            self.screen.issue_labels.clear()
+            original = self.screen.attempts[0][1:]
+            self.screen.attempts.clear()
+            self.screen.waited = 600
+            rc, result = self.cli(tmp)
+            self.assertIn(rc, (2, 3), result)
+            self.assertEqual(self.screen.agent.sent, [])
+            self.assertEqual(self.screen.keys, [])
+            self.screen.issue_labels.clear()
+            self.screen.agent.screen = box_screen()
+            self.screen.agent.on_prompt = finish
+            rc, result = self.cli(tmp)
+            self.assertEqual(rc, 0, result)
+            self.assertEqual(self.screen.attempts[-1][1:], original)
+            self.assertEqual(self.screen.agent.sent, ["prompt"])
+            self.assertTrue(self.screen.built)
+
     def test_screen_read_seconds_after_reset_does_not_block_rerun(self):
         self.screen = LateQuotaScreens()
         tmp = _paths.tmpdir()
