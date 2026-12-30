@@ -93,11 +93,11 @@ class DelegatedUpgrade(WsCase):
         self.cli("--delegated-upgrade", success=False)
         self.assertEqual(self.state(), revoked)
 
-    def grant(self, workspace=None):
+    def grant(self, workspace=None, allowed=("app", "skills", "hooks", "docs")):
         record = self.root / ".herdr-tracks/upgrade-delegation.json"
         record.write_text(json.dumps({
             "workspace": workspace or self.ws, "date": "2026-01-01",
-            "allowed": ["app", "skills", "hooks", "docs"],
+            "allowed": list(allowed),
         }))
         return record
 
@@ -223,3 +223,10 @@ class DelegatedUpgrade(WsCase):
         for path in files:
             key = f"{self.root.name}/{path}"
             self.assertNotEqual(after.get(key), before.get(key), path)
+
+    def test_item_missing_from_delegation_stops_upgrade(self):
+        self.grant(allowed=("skills", "hooks", "docs"))
+        before = self.state()
+        output = self.cli("--delegated-upgrade", success=False)
+        self.assertRegex(output, r"\bapp\b|程式")
+        self.assertEqual(self.state(), before)
