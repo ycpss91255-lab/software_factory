@@ -96,7 +96,9 @@ def shell_allowed(command, cwd, writable):
     for index, segment in enumerate(segments):
         if not segment.strip():
             continue
-        _, body = policy._assignments(segment.strip())
+        names, body = policy._assignments(segment.strip())
+        if set(names) - {"GH_TOKEN", "GH_REPO", "GH_HOST", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "NO_COLOR"}:
+            return False
         words = uncovered._tokens(body, comments=False)
         if not words:
             return False
@@ -134,6 +136,9 @@ def shell_allowed(command, cwd, writable):
                 return False
         elif prog not in uncovered.READ_ONLY | uncovered.LOCAL_WRITE:
             return False
+        elif prog == "rg":
+            if any(arg.partition("=")[0] == "--pre" for arg in args):
+                return False
         elif prog == "xxd":
             if len(reads) > 1 and not writable(reads[-1], cwd):
                 return False
