@@ -59,6 +59,17 @@ class StatusLineTest(WsCase):
         self.assertEqual(init.exit_code(self.apply()), 0)
         self.assertEqual(self.local.stat().st_mtime_ns, before)
 
+    def test_installed_harness_stays_complete_after_apply(self):
+        init.run(self.ws, home=self.home, only=["ws-harness"], dry_run=False, consent=True)
+        hooks = json.loads(self.local.read_bytes())["hooks"]
+        name = self.status()["name"]
+        self.assertEqual(init.exit_code(self.apply()), 0)
+        self.assertEqual(json.loads(self.local.read_bytes())["hooks"], hooks)
+        before = snapshot(self.tmp)
+        both = init.run(self.ws, home=self.home, only=["ws-harness", name], dry_run=False, consent=True)
+        self.assertEqual({r["name"]: r["state"] for r in both["items"]}, {"ws-harness": "done", name: "done"})
+        self.assertEqual(snapshot(self.tmp), before)
+
     def test_no_interval_needs_no_workspace_settings(self):
         for settings in ({}, {"statusLine": self.command}):
             with self.subTest(settings=settings):
