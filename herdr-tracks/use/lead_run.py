@@ -3546,6 +3546,31 @@ class Runner:
             suite = pr_gates.gate_full_suite(snap, cfg)
             if suite["status"] == "fail":
                 return suite["detail"]
+        return self._publish_problem(pr, snap)
+
+    def _publish_problem(self, pr, snap):
+        if not self.config:
+            return None
+        try:
+            with open(self.config, "rb") as stream:
+                paths = tomllib.load(stream).get("merge", {}).get("publish_paths", [])
+        except (OSError, ValueError, AttributeError):
+            return "無法讀取發布路徑設定，不合併"
+        if not isinstance(paths, list) or not all(isinstance(p, str) and p.strip() for p in paths):
+            return "merge.publish_paths 須為非空白路徑的陣列，不合併"
+        if not paths:
+            return None
+        if not snap.get("head_sha") or "files" not in snap:
+            return "無法核對發布路徑與 PR head，不合併"
+        matched = sorted(set(paths).intersection(f["path"] for f in snap["files"]))
+        if not matched:
+            return None
+        admin = (self.acct.get("admin") or "").lower()
+        command = f"/approve-publish {pr} {snap['head_sha']}"
+        if not admin or not any((c.get("author") or "").lower() == admin and
+                                (c.get("body") or "").strip() == command for c in snap["comments"]):
+            return (f"合併後會自動發布，命中路徑：{'、'.join(matched)}。"
+                    f"請 admin 在 PR #{pr} 留言 `{command}` 同意發布後，重跑原指令接續合併。")
         return None
 
     def _final_handoff(self, snap):
