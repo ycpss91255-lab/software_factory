@@ -22,7 +22,7 @@ INITIAL = "i7-codex-test-writer"
 class SyncWriterTest(unittest.TestCase):
     def dispatch(self, *, request=SYNC, available=True, extra="", kind="premise", replace=("", ""), earlier=None,
                  new_file=False, generator=None, branch_change=None, other_conflict=False, executable=False,
-                 premise_mode=None):
+                 premise_mode=None, binary=False):
         io = self.io = CapIO()
         if request:
             io.comment(7, decisions.coordinator_comment("return", "#976", request, "2026-12-30"))
@@ -64,6 +64,9 @@ class SyncWriterTest(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         other = Path(runner.wt_path) / "module.py"
         git("init", "-q")
+        if binary:
+            (Path(runner.wt_path) / ".gitattributes").write_text("tests/test_demo.py -diff\n")
+            git("add", ".gitattributes")
         git("config", "user.name", "tw")
         git("config", "user.email", "tw@example.invalid")
         body = "def test_demo():\n    assert 1 == 1\n"
@@ -119,6 +122,18 @@ class SyncWriterTest(unittest.TestCase):
                     for ref in ("HEAD^", "HEAD")]
                 self.assertEqual(modes, expected)
                 self.assertEqual(dispatched, [FIRST, SECOND, BUILDER])
+
+    def test_binary_regeneration_reverting_branch_assertion_keeps_confirmation(self):
+        generator = ("from pathlib import Path\n"
+                     "p = Path('tests/test_demo.py')\n"
+                     "p.write_text(p.read_text().replace('v1', 'v3').replace('assert VERSION', 'assert 1 == 1'))\n")
+        dispatched = self.dispatch(binary=True, branch_change=("assert 1 == 1", "assert VERSION"),
+                                   replace=("v2", "v3"), generator=generator)
+        for revision in ("HEAD^", "HEAD"):
+            stat = subprocess.check_output(["git", "-C", self.worktree, "diff", "--numstat",
+                                            revision + "^", revision, "--", "tests/test_demo.py"])
+            self.assertEqual(stat, b"-\t-\ttests/test_demo.py\n")
+        self.assertEqual(dispatched, [FIRST, SECOND, BUILDER])
 
     def test_regeneration_cannot_remove_branch_assertion(self):
         assertion, own = "    assert 1 == 1\n", "    assert VERSION\n"
