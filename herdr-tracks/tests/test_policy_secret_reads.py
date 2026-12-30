@@ -91,6 +91,18 @@ class SecretReads(unittest.TestCase):
         with self.subTest(command="cat ~/.s*/config"):
             self.assertIn(self.check_command("cat ~/.s*/config").stdout.strip(), ("deny", "uncovered"))
 
+    def test_recursive_read_of_ancestor_forms(self):
+        (self.home / ".ssh").mkdir()
+        (self.wt / "tree").mkdir()
+        (self.wt / "up").symlink_to(self.home)
+        for command in ("rg x .", "rg x tree", "grep -rn '~/.ssh' .", "grep -R x ../../../.box"):
+            with self.subTest(command=command):
+                self.assertEqual(self.check_command(command).stdout.strip(), "allow")
+        for command in ("rg x ~", "grep -R x ~", 'grep -r x "$HOME"', "grep -r x ../../../..",
+                        "grep -r x up/", "grep -r x ~/.ssh"):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+
     def test_hook_secret_read(self):
         env = dict(self.env, HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ROLE="builder",
                    HERDR_TRACKS_WS=str(self.ws), HERDR_TRACKS_WORKTREE=str(self.wt),
