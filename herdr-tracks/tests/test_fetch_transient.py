@@ -105,6 +105,21 @@ class FetchTransientTest(ApprovalCase):
         for fragment in ("dummy", "private-tail", "example.invalid"):
             self.assertNotIn(fragment, comments + str(result))
 
+    def test_forbidden_redacts_basic_authorization(self):
+        reason = "The requested URL returned error: 403"
+        credential = "Zml4dHVyZTpkdW1teQ=="
+        log = io.StringIO()
+        with redirect_stderr(log):
+            rc, result = self.fetch(f"Authorization: Basic {credential}\nfatal: {reason}")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(self.screen.waits, [])
+        self.assertIn("ready-for-human", result["report"])
+        comments = "\n".join(self.screen.comments)
+        self.assertIn(reason, comments)
+        for channel, output in (("comments", comments), ("result", str(result)), ("stderr", log.getvalue())):
+            with self.subTest(channel=channel):
+                self.assertNotIn(credential, output)
+
     def test_plain_forbidden_includes_git_reason(self):
         reason = "The requested URL returned error: 403"
         rc, result = self.fetch(f"fatal: {reason}")
