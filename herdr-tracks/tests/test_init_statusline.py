@@ -68,3 +68,18 @@ class StatusLineTest(WsCase):
                 self.assertEqual(init.exit_code(self.apply()), 0)
                 self.assertFalse(self.local.exists())
                 self.assertEqual(self.personal.read_bytes(), before)
+
+    def test_invalid_json_stops_without_overwriting(self):
+        personal = self.personal.read_bytes()
+        self.local.parent.mkdir()
+        for path in (self.personal, self.local):
+            with self.subTest(path=path.name, personal=path == self.personal):
+                self.personal.write_bytes(personal)
+                self.local.write_bytes(b"{}")
+                path.write_bytes(b"{broken")
+                before = (self.personal.read_bytes(), self.local.read_bytes())
+                row = self.status()
+                self.assertEqual(row["state"], "conflict")
+                self.assertIn("json", row["detail"].lower())
+                self.assertNotEqual(init.exit_code(self.apply()), 0)
+                self.assertEqual((self.personal.read_bytes(), self.local.read_bytes()), before)
