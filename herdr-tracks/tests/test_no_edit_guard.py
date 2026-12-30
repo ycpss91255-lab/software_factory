@@ -40,6 +40,13 @@ class NoEditGuardTest(unittest.TestCase):
                 self.assertEqual(rc, 2)
                 self.assertIn("coordinator.py decide", err)
 
+    def test_api_short_method_forms_cannot_bypass_escalation_removal(self):
+        for method in ("-X=DELETE", "-iX DELETE", "-iXDELETE"):
+            with self.subTest(method=method):
+                rc, err = run_hook(f"gh api {method} repos/o/r/issues/5/labels/needs-decision")
+                self.assertEqual(rc, 2)
+                self.assertIn("coordinator.py decide", err)
+
     def test_edit_cannot_remove_escalation_labels(self):
         for cmd in ("gh issue edit 5 --remove-label needs-decision",
                     "gh pr edit 5 --remove-label=needs-info",
