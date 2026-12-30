@@ -22,6 +22,23 @@ GONE = (4, {"status": "failed", "error": "agent 已不存在"})
 
 
 class LeadStartFailureTest(unittest.TestCase):
+    def test_both_vendors_exhausted_report_combined_attempts_and_reasons(self):
+        roles = dict(CHAIN["roles"], research="codex")
+        reasons = ["額度已用完（每日）", "額度已用完（每週）"]
+        for vendor, reason in zip(("claude", "codex"), reasons):
+            self.drive.on("tester", (4, {"status": "failed", "error": reason}))
+            chain = dict(CHAIN["chain"], acceptance=vendor)
+            result = self.run_team(dict(CHAIN, roles=roles, chain=chain))
+            if vendor == "claude":
+                self.assert_local(result)
+        calls = [c for c in self.drive.calls if "tester" in val(c, "--name")]
+        self.assertEqual([val(c, "--kind") for c in calls], ["claude", "codex"])
+        self.assertIn("needs-coordinator", self.io.held, result)
+        body = next((b for b in self.io.issue_comments(7) if "決策請求" in b), "")
+        self.assertRegex(body, r"(?<!\d)2\s*次")
+        for reason in reasons:
+            self.assertIn(reason, body)
+
     def setUp(self):
         self.tmp = _paths.tmpdir()
         self.io = BehindIO()
