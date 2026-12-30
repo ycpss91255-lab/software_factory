@@ -224,6 +224,25 @@ class SecretReads(unittest.TestCase):
                 result = self.check_command(command)
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
+    def test_rg_option_kinds(self):
+        (self.wt / "tree").mkdir()
+        for options in ("--stats --trim --column --null --byte-offset --case-sensitive --no-line-number",
+                        "--multiline --multiline-dotall --crlf --text",
+                        "--no-ignore-vcs --no-ignore-parent --no-messages --unrestricted",
+                        "--count-matches --include-zero", "--files-without-match", "--json", "--vimgrep",
+                        "--passthru", "-0", "-p", "--sort=path", "--sortr path", "--colors match:fg:red",
+                        "--max-columns 200", "--max-filesize 1M", "-j 4", "-j4", "--threads 4", "-E utf-8",
+                        "--engine auto", "--type-add 'foo:*.foo'", "--type-clear py", "--path-separator /",
+                        "--field-match-separator :", "--context-separator '$'"):
+            with self.subTest(options=options):
+                self.assertDenied(f"rg {options} x ~/.ssh")
+                result = self.check_command(f"rg {options} x tree")
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        for command in ("rg --version", "rg --help", "rg --type-list"):
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+
     def test_policy_list_is_the_only_source(self):
         custom = self.wt / "custom.toml"
         defaults = (ROOT / "policy.default.toml").read_text()
