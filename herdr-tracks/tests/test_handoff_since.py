@@ -95,3 +95,27 @@ class HandoffSince(unittest.TestCase):
                 self.assertEqual(result["status"], "fail")
                 self.assertIn("decisions[0]", result["detail"])
                 self.assertRegex(result["detail"].replace("缺少可定位的根據", ""), reason)
+
+    def gate_bodies(self, *entries):
+        rows = {"comments": [], "reviews": []}
+        for source, when, author, body in entries:
+            stamp = {} if when is None else {"submittedAt" if source == "reviews" else "createdAt": when}
+            rows[source].append(dict(stamp, author={"login": author}, body=body))
+        snap = lead_run.fetch_snapshot(Github(rows), "o/r", 12)
+        return pr_gates.gate_handoff(snap, dict(pr_gates.DEFAULTS, require_handoff=True))
+
+    def body(self, prose="審查", **fields):
+        return prose + "\n\n```json\n" + json.dumps(dict(GOOD, **fields), ensure_ascii=False) + "\n```"
+
+    def test_each_handoff_is_judged_by_its_own_time(self):
+        bad = self.body(decisions=["落後 main，合併前要併入"])
+        for old, new in (("comments", "comments"), ("comments", "reviews"), ("reviews", "comments")):
+            with self.subTest(old=old, new=new):
+                mixed = self.gate_bodies((old, OLD, "rev", bad), (new, NEW, "tst", bad))
+                self.assertEqual(mixed["status"], "fail")
+                self.assertEqual(mixed["detail"].count("decisions[0]"), 1, mixed["detail"])
+                clean = self.gate_bodies((old, OLD, "rev", bad), (new, NEW, "tst", self.body()))
+                self.assertEqual(clean["status"], "pass", clean["detail"])
+                repeated = self.gate_bodies((old, OLD, "rev", bad), (new, NEW, "rev", bad))
+                self.assertEqual(repeated["status"], "fail")
+                self.assertIn("decisions[0]", repeated["detail"])
