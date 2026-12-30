@@ -113,6 +113,14 @@ class SyncWriterTest(unittest.TestCase):
         dispatched = self.dispatch(acceptance="不變\n\n新增邊界斷言。")
         self.assertEqual(dispatched, [FIRST, SECOND, BUILDER])
 
+    def test_sync_decision_with_return_target_skips_confirmation(self):
+        class TargetIO(CapIO):
+            def issue_comment_records(self, issue):
+                decision, *rest = super().issue_comment_records(issue)
+                return [dict(decision, body=decision["body"] + f"退回對象：PR #12 @ {self.head}\n"), *rest]
+
+        self.assertEqual(self.dispatch(io=TargetIO()), [FIRST, BUILDER])
+
     def test_sync_preserving_executable_mode_skips_confirmation(self):
         dispatched = self.dispatch(executable=True)
         for ref in ("HEAD^", "HEAD", "origin/main"):
