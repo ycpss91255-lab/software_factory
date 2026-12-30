@@ -234,6 +234,11 @@ class PacketUpgradeTest(unittest.TestCase):
         self.review.s.r.sh = changed
         self.assert_reviewed_again()
 
+    def test_upgrade_with_changed_decision_reviews_again(self):
+        records = [dict(author="adm", body="決定：保留雙向查詢 [decision:owner-0123456789]")]
+        with patch.object(CommandIO, "issue_comment_records", create=True, new=lambda io, issue: records):
+            self.assert_reviewed_again()
+
     def hold_final(self, legacy=False):
         drive = self.review.s.drive
 
