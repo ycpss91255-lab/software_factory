@@ -1,11 +1,17 @@
+import json
 from pathlib import Path
 import unittest
 
 import _paths
+import lead
+from test_lead import FakeIO as LeadIO
 from test_lead_run import FakeIO, SNAP, make
+from test_review_handoff_gate import GOOD, cmt
+from test_two_stage_review import TWO, called, two_stage
 
 
 PUBLISH = ".github/workflows/publish-image.yml"
+SITE = "site/README.md"
 HEAD = "a" * 40
 
 
@@ -52,3 +58,56 @@ class PublishMergeTest(unittest.TestCase):
                 self.assertIsNotNone(reason)
                 self.assertIn(PUBLISH, reason)
                 self.assertRegex(reason, "同意|核准|確認")
+
+
+class PublishResumeTest(unittest.TestCase):
+    def setUp(self):
+        self.s = two_stage()
+        self.config = Path(self.s.tmp) / "config.toml"
+        self.config.write_text(f'[merge]\npublish_paths = ["{SITE}"]\n')
+        self.suites = []
+        self.s.io.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_sha=HEAD, head_ref="feat/7-demo")
+        self.s.io.gh = lambda *args: json.dumps([self.suites[-1:]])
+        self.s.io.snap = dict(self.s.io.snap, head_sha=HEAD, comments=[], files=[
+            dict(path="README.md", additions=1, deletions=0)])
+        self.s.drive.after_start = self.started
+
+    def started(self, name):
+        if "review-final" in name:
+            self.s.io.snap["comments"].append(
+                cmt(dict(GOOD, head_sha=HEAD), author="fin-acct", prose="## final-r1 最後把關"))
+
+    def run_suite(self):
+        self.suites.append(dict(context="full-suite", state="success", creator=dict(login="fin-acct"),
+                                description="test --all (exit 0) tests=1"))
+        return 0, "test --all (exit 0) tests=1"
+
+    def run_issue(self):
+        runner, _, _ = make(self.s.tmp, drive=self.s.drive, io=self.s.io, herdr_run=self.s.fh, resolved=TWO,
+                            config=str(self.config), clock=lambda: 100.0, patch_id_fn=lambda: "p1")
+        shell = runner.sh
+        runner.sh = lambda argv, **kw: (self.run_suite() if any(str(arg).endswith("full_suite.py") for arg in argv)
+                                        else shell(argv, **kw))
+        if self.suites:
+            runner.ctx.update(pr=12, built=True)
+        io = LeadIO([])
+        io.verify = runner.verify
+        io.merge_guard = runner.merge_guard
+        io.merge = lambda issue, binding: LeadIO.merge(io, issue)
+        result = lead.run_issue(7, io)
+        return result["status"], io.log, "\n".join(io.comments)
+
+    def test_consent_resumes_merge_without_repeating_review_or_suite(self):
+        self.s.io.snap["files"].append(dict(path=SITE, additions=1, deletions=0))
+        status, log, comments = self.run_issue()
+        self.assertEqual(len(self.suites), 1, comments)
+        self.assertNotIn("merge", log)
+        self.assertNotEqual(status, "done")
+        self.assertIn(SITE, comments)
+        agents = called(self.s)
+        self.s.io.snap["comments"].append(dict(author="adm", body=f"/approve-publish 12 {HEAD}"))
+        status, log, comments = self.run_issue()
+        self.assertEqual(status, "done", comments)
+        self.assertIn("merge", log)
+        self.assertEqual(called(self.s), agents)
+        self.assertEqual(len(self.suites), 1)
