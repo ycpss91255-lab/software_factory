@@ -370,6 +370,9 @@ class RepoMapTest(unittest.TestCase):
     def test_single_claim_codex_guard(self):
         self.assert_no_claim("codex.*沒有[^，。；]*hook 強制點")
 
+    def test_single_claim_trust_writer(self):
+        self.assert_no_claim("init 與 agent 都不寫")
+
     def test_requires_receiver_docs(self):
         docs = doc_paths(ROOT)
         for name in ("coordinator.md", "lead.md"):
