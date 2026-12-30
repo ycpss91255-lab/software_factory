@@ -213,6 +213,7 @@ class RepoMapTest(unittest.TestCase):
         anchors = {
             anchor for row in rows if row["level"] in LEVELS
             for doc, anchor in row["anchors"] if doc == name
+            and re.search(topic, row["rule"] + " " + anchor, re.I)
         }
         self.assertTrue(
             any(re.search(topic, line, re.I) and any(a in line for a in anchors)
@@ -223,6 +224,11 @@ class RepoMapTest(unittest.TestCase):
     def test_classified_background(self):
         self.assert_classified(
             "tdd-workflow/SKILL.md", "背景|subagent",
+        )
+
+    def test_classified_commit_language(self):
+        self.assert_classified(
+            "rules.md", "commit.*(?:語言|中文|zh-TW)",
         )
 
     def test_requires_receiver_docs(self):
