@@ -2652,6 +2652,9 @@ class Runner:
                             self._builder(push["feedback"])
                         if self.ctx["blocker"]:
                             return self._held()
+                        if self.ctx["pending_feedback"]:
+                            fb, self.ctx["pending_feedback"] = self.ctx["pending_feedback"], None
+                            return {"gates_ok": False, "review": "return", "feedback": fb}
                         push = None
                         continue
                 problem = self._align_review_head(head, syncing=bool(sync))
