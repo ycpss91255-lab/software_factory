@@ -6,6 +6,7 @@ import unittest
 import _paths  # noqa: F401
 import coordinator  # noqa: E402
 import report  # noqa: E402
+from test_drive_login_screen import COMPOSER  # noqa: E402
 
 URL = "https://example.invalid/org/repo/issues/7#issuecomment-1"
 NOW = "2026-12-03T10:00:00Z"
@@ -25,6 +26,8 @@ class FakeHerdr:
             return 0, '{"result":{"tabs":[]}}'
         if "tab create" in joined:
             return 0, '{"result":{"tab":{"tab_id":"t1"},"root_pane":{"pane_id":"p1"}}}'
+        if "agent read" in joined:
+            return 0, COMPOSER["claude"]
         return 0, "{}"
 
 
