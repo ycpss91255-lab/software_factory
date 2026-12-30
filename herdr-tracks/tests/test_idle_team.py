@@ -211,6 +211,16 @@ class IdleTeam(Base):
         self.assertEqual(self.table()["slots"], self.slots)
         self.assertCountEqual(self.fh.rects(self.tid())[0], self.slots.values())
 
+    def test_finished_researcher_releases_pane_and_slot(self):
+        slots = self.team(("researcher", "builder"), research=True)
+        pane = slots.pop("researcher")
+        self.fh.add_agent("i7-claude-researcher", pane)
+        self.fh.agents[-1]["agent_status"] = "done"
+        tl.mark_finished("i7", self.box, ["researcher"], run=self.fh)
+        self.assertEqual(self.table()["slots"], slots)
+        self.assertCountEqual(self.fh.rects(self.tid())[0], slots.values())
+        self.assertFalse(self.fh.agents)
+
     def test_finished_review_releases_slots_and_reuses_builder(self):
         slots = self.team(("builder", "tester", "reviewer-spec", "reviewer-standards", "reviewer-final"))
         roles = list(slots)[2:]
