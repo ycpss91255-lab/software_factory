@@ -188,6 +188,20 @@ class IdleTeam(Base):
         self.assertEqual([call[4] for call in self.launched], [self.command])
         self.preserved()
 
+    def test_resume_after_lead_exit_keeps_working_builder(self):
+        self.start_team()
+        with open(Path(self.box) / "lead-7.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.pause()
+        self.fh.agents[1]["agent_status"] = "working"
+        self.cli("resume", "--issue", "7")
+        self.assertEqual([call[4] for call in self.launched], [self.command])
+        builder = self.slots["builder"]
+        self.assertEqual(self.table()["slots"]["builder"], builder)
+        self.assertIn(builder, self.fh.rects(self.tid())[0])
+        self.assertEqual([a["agent_status"] for a in self.fh.agents if a["pane_id"] == builder], ["working"])
+        self.preserved()
+
     def test_resume_keeps_pause_when_launch_state_is_unknown(self):
         self.pause()
         layout = Path(tl.table_path(self.box, 7))
