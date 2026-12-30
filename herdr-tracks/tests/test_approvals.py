@@ -168,6 +168,35 @@ class HandleTest(unittest.TestCase):
                 self.assertEqual(h.keys(), [("p9", "1")])
                 self.assertEqual(result["target"], command)
 
+    def test_hook_rejected_with_reason(self):
+        folder = "/w/demo_ws/.box/tmp/i1000-tw2"
+        home = "/w/demo_ws/.box/tmp/i926-r2-home-codex"
+        trust = "/w/demo_ws/.box/tmp/i926-r2-trust-codex"
+        for width, command, root, tree in (
+            (60, f"rm -rf {folder}", folder, f"{folder}/probe"),
+            (80, f"rm -rf {home}\n │  {trust}", home, f"{home}/.codex/.tmp/plugins"),
+        ):
+            with self.subTest(width=width):
+                reason = f"rm 目標 {root} 涉及 Git 工作樹"
+                h = FakeHerdr(self.hook_screen(command, f"{reason}\n │ {tree}", width=width))
+
+                def herdr(*args):
+                    result = h(*args)
+                    if args == ("pane", "send-keys", "p9", "esc"):
+                        h.screen = "已取消指令\n"
+                    return result
+
+                result = approvals.handle(self.pol, "test_writer", "claude", "i7-codex-builder",
+                                          CTX, CWD, herdr, self.audit)
+                self.assertEqual(result["action"], "rejected")
+                self.assertEqual(h.keys(), [("p9", "esc")])
+                self.assertEqual(result["target"], command.replace("\n │  ", " "))
+                self.assertIn(f"{reason} {tree}", result["basis"])
+                after = h.calls[h.calls.index(("pane", "send-keys", "p9", "esc")) + 1:]
+                sent = [c[3] for c in after if c[:2] == ("agent", "prompt") and c[2] in ("i7-codex-builder", "p9")]
+                self.assertEqual(len(sent), 1)
+                self.assertIn(f"{reason} {tree}", sent[0])
+
     def test_allowed_codex_command_sends_y_and_logs(self):
         res, h = self.run_handle(CODEX_SCREEN.format(cmd="python3 -m unittest discover -s tests"))
         self.assertEqual(res["action"], "approved")
