@@ -1384,14 +1384,6 @@ class Runner:
                      "仍有問題請回報 tests_wrong 並依實際情況填 needs_decision。"
                      "不需要決策（none）時，同一修正週期最多自行處理兩次（驗證加強測試後直接續派也計次），"
                      "第三次一律上報；需要決策或缺分類時立即上報。")
-        log = Path(team_layout.log_path(self.box, self.n))
-        if log.exists() and "暫停釋放" in log.read_text(encoding="utf-8"):
-            git = ["git", "-C", self.wt_path]
-            body += "\n暫停後接續，依本次決定與上輪回饋處理，保留已完成的工作。"
-            for label, args in (("分支提交與測試結果", ["log", "--format=%h %s%n%b", f"origin/{self.base}..HEAD"]),
-                                ("未提交檔案", ["status", "--short"])):
-                rc, output = self.sh(git + args)
-                body += f"\n{label}（git {args[0]}，結束碼 {rc}）\n{output}"
         approval = self.commit_approval("coding", self.roles["coding"])
         task = "\n\n".join(x for x in (self._rules(self.builder_name()), approval, self._changed_tests(), head + body, self._decision_text(found),
                                        self._seam_text(), evidence) if x)
@@ -2409,12 +2401,6 @@ class Runner:
             retry = {}
         while titles:
             result = self._research_sections(text, titles, retry.get("feedback", ""))
-            if result["status"] == "done":
-                try:
-                    team_layout.mark_finished(f"i{self.n}", self.box, ["researcher"],
-                                              workspace=self.workspace, run=self.herdr_run)
-                except team_layout.TeamLayoutError as e:
-                    print(f"警告：收回 researcher 失敗：{e}", file=sys.stderr)
             if result["status"] != "done":
                 reason = "coordinator_decision" if result["status"] == "blocked_real" else "unrecoverable"
                 return self._stop("；".join(result["blockers"]) or result["summary"] or result["status"], reason)
