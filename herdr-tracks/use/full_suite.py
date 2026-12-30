@@ -125,8 +125,18 @@ def _instrument(cmd, env, events):
     index = 0
     if re.fullmatch(r"python[\d.]*", os.path.basename(cmd[0])):
         index = 1
-        while index < len(cmd) and cmd[index] in ("-I", "-B", "-u", "-E", "-s", "-S", "-O"):
-            index += 1
+        while index < len(cmd):
+            option = cmd[index]
+            if option == "--":
+                index += 1
+                break
+            if option == "--check-hash-based-pycs":
+                index += 2
+                continue
+            match = re.fullmatch(r"-[bBdEhiIOPqRsSuvVx]*(?:([WX])(.*))?", option)
+            if not match or option == "-":
+                break
+            index += 2 if match[1] and not match[2] else 1
         if cmd[index:index + 2] == ["-m", "unittest"]:
             env["FULL_SUITE_EVENTS"] = events
             return cmd[:index] + [os.path.join(os.path.dirname(__file__), "suite_progress.py")] + cmd[index + 2:]
