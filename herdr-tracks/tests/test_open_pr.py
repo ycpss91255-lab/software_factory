@@ -322,6 +322,29 @@ class CreateTest(Base):
         self.assertEqual(result["url"], OLD_URL)
         self.assertEqual(gh.creates(), [])
 
+    def test_fork_head_refused(self):
+        for existing in (False, True):
+            with self.subTest(existing=existing):
+                owner = REPO.split("/")[0] if existing else "fork-owner"
+                url = f"https://github.com/{owner}/software_factory_x.git"
+                self.git("config", "remote.origin.url", url)
+                self.git("update-ref", "refs/remotes/origin/" + BRANCH, self.green)
+                gh = FakeGh()
+
+                def run(argv, env=None):
+                    if existing and list(argv[:3]) == ["gh", "pr", "list"]:
+                        fields = argv[argv.index("--json") + 1].split(",")
+                        pr = {"url": OLD_URL, "isCrossRepository": True, "headRefName": BRANCH,
+                              "headRepositoryOwner": {"login": "fork-owner"},
+                              "headRepository": {"name": "software_factory_x"}}
+                        return 0, json.dumps([{k: pr[k] for k in fields if k in pr}]), ""
+                    return gh(argv, env)
+
+                rc, result, _ = self.run_main(self.argv(), run)
+                self.assertEqual(rc, 2, result)
+                self.assertEqual(result["status"], "refused")
+                self.assertEqual(gh.creates(), [])
+
     def test_existing_open_pr_is_reported_without_creating_another(self):
         gh = FakeGh(existing=[OLD_URL])
         rc, res, lines = self.run_main(self.argv(), gh)
