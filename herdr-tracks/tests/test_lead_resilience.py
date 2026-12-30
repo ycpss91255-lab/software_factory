@@ -269,6 +269,7 @@ class MainGuardTest(unittest.TestCase):
         with open(cfg, "w", encoding="utf-8") as f:
             f.write(self.CFG)
         fake = FakeIO([RuntimeError("boom")])
+        fake.first_dispatch_error = mock.Mock(return_value=None)
         out, err = _io.StringIO(), _io.StringIO()
         with mock.patch.object(lead_run, "src_trust_block", return_value=None), \
                 mock.patch.object(lead_run.lead_io, "LeadIO", return_value=fake), \
