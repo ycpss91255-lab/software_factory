@@ -51,6 +51,16 @@ class LocalSuiteBypassTest(unittest.TestCase):
             self.check_rejected(command, f"{command} herdr-tracks/tests")
             self.check_approved(f"{command} herdr-tracks/tests/test_a.py")
 
+    def test_pytest_flags_combined_with_value_option(self):
+        for option in ("-qra", "-xrA", "-qkfoo", "-qk foo", "-qr a", "-xqp no:cacheprovider"):
+            command = f"python3 -I -m pytest {option}"
+            self.check_rejected(command, f"{command} herdr-tracks/tests")
+            self.check_approved(f"{command} herdr-tracks/tests/test_a.py")
+        self.check_rejected(
+            "python3 -I -m pytest -qk herdr-tracks/tests/test_a.py",
+            "python3 -I -m pytest -qo addopts=herdr-tracks/tests herdr-tracks/tests/test_a.py",
+        )
+
     def test_shell_expansion(self):
         for runner in ("unittest", "pytest"):
             for pattern in ("test_*.py", "test_?.py", "test_[ab].py", "test_{a,b}.py"):
