@@ -88,6 +88,21 @@ class QuotaDriveTest(unittest.TestCase):
         self.assert_quota(code, result)
         self.assert_agy_reset(result["reset_at"])
 
+    def test_evening_quota_reports_reset_on_the_next_day(self):
+        evening = datetime(2026, 1, 15, 20, 0)
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls.fromtimestamp(evening.timestamp(), tz)
+
+        run = QuotaDrive("agy", AGY)
+        with mock.patch.object(drive, "datetime", Clock), mock.patch.object(time, "time", evening.timestamp):
+            code, result = run.run()
+        self.assertEqual(run.sent, [])
+        self.assert_quota(code, result)
+        self.assertEqual(result["reset_at"], datetime(2026, 1, 16, 3, 22).timestamp())
+
     def test_quota_with_dated_reset_uses_the_named_timezone(self):
         reset = (datetime.now(TAIPEI) + timedelta(days=3)).replace(hour=10, minute=0, second=0, microsecond=0)
         screen = f"You've hit your weekly limit · resets {reset:%b} {reset.day}, 10am (Asia/Taipei)"
