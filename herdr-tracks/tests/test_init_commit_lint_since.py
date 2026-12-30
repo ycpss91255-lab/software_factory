@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -7,12 +8,15 @@ import sys
 from init_helpers import WsCase, init
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gates"))
 import commit_lint
+import test_handoff_since
 
 
 NAME = "commit-lint-since"
 
 
 class CommitLintSinceTest(WsCase):
+    handoff_gate = test_handoff_since.HandoffSince.gate
+
     def setUp(self):
         super().setUp()
         init.reset_registry()
@@ -131,3 +135,14 @@ class CommitLintSinceTest(WsCase):
         self.assertEqual(row["state"], "missing")
         self.assertIn(absent, row["detail"])
         self.assertEqual(self.path.read_text(encoding="utf-8"), outdated)
+
+    def test_handoff_written_before_the_recorded_upgrade_passes_the_gate(self):
+        written = (datetime.now(timezone.utc) - timedelta(seconds=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.path.write_text(json.dumps({"version": 1, "shas": [self.first]}), encoding="utf-8")
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(self.ws)
+        self.assertEqual(self.handoff_gate(written)["status"], "fail")
+        self.assertEqual(self.apply()["state"], "done")
+        result = self.handoff_gate(written)
+        self.assertEqual(result["status"], "pass", result["detail"])
+        self.assertEqual(self.handoff_gate("2999-01-01T00:00:00Z")["status"], "fail")
