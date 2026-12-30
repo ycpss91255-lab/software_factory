@@ -107,6 +107,18 @@ class SecretReads(unittest.TestCase):
                 result = self.check_command(f"{prefix} notes")
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
+    def test_caret_negated_globs(self):
+        for name in ("clean", "mixed"):
+            (self.wt / name).mkdir()
+            (self.wt / name / "notes").touch()
+            (self.wt / name / "a.md").touch()
+        (self.wt / "mixed/after").symlink_to(self.home / ".ssh/config")
+        for pattern in ("[^z]*.md", "[^n]*"):
+            with self.subTest(pattern=pattern):
+                result = self.check_command(f"cat clean/{pattern}")
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        self.assertDenied("cat mixed/[^n]*")
+
     def test_protected_reads_across_roles(self):
         for role in ("builder", "lead", "tester", "test_writer", "reviewer", "coordinator",
                      "researcher", "supervisor", "admin"):
