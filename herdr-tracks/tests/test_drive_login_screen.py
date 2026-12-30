@@ -79,6 +79,21 @@ COMPOSER = {"claude": f"{RULE}\n❯ \n{RULE}\n  ⏵⏵ auto mode on",
             "codex": f"{RULE}\n› Ask Codex to do anything\n{RULE}\n  GPT-6.3-Astra default · ~/proj"}
 
 
+AGY_IDLE = """      ▄▀▀▄        Antigravity CLI 1.6.6
+     ▀▀▀▀▀▀       <帳號> (Google AI Ultra)
+    ▀▀▀▀▀▀▀▀      Gemini Neon (High)
+   ▄▀▀    ▀▀▄     ~/sf_ws
+  ▄▀▀      ▀▀▄
+ ┃ Introducing Gemini Helium
+ ┃ The next evolution of Gemini models for efficient, fast tasks.
+ ┃ esc to dismiss
+────────────────────────────────────────
+> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)
+────────────────────────────────────────
+Gemini Neon (High) | Ctx 0% | Usage: 7d 100% ↻ 5d
+~/sf_ws"""
+
+
 def conversation(kind, frame, activity=""):
     return f"● 停住時的畫面如下：\n\n{indent(frame, '  ')}\n\n{activity}{COMPOSER[kind]}"
 
@@ -86,6 +101,8 @@ def conversation(kind, frame, activity=""):
 class LoginScreenTest(unittest.TestCase):
     def drive(self, kind, *frames, finish=False, resume=False, initial_screen=None):
         box = Path(_paths.tmpdir())
+        if kind == "agy" and initial_screen is None:
+            initial_screen = AGY_IDLE
         task = box / "task.md"
         schema = box / "schema.json"
         task.write_text("task")
@@ -131,7 +148,8 @@ class LoginScreenTest(unittest.TestCase):
             if blocked:
                 self.assertNotIn(args[2], ("send", "send-keys", "prompt", "run"))
                 if args[2] == "read":
-                    output = frames[min(len(reads), len(frames) - 1)]
+                    if frames:
+                        output = frames[min(len(reads), len(frames) - 1)]
                     reads.append(output)
                     self.assertLess(len(reads), 12)
             return subprocess.CompletedProcess(args, 0, output, "")
@@ -152,6 +170,11 @@ class LoginScreenTest(unittest.TestCase):
         with subprocess.Popen([kind, "-c", "import sys; sys.stdin.read()", *flags], executable=sys.executable,
                               stdin=subprocess.PIPE, env={"GH_TOKEN": "dummy", "HERDR_TRACKS_AGENT": "1"}) as worker:
             return call(argv)
+
+    def test_agy_idle_screen_dispatches_once(self):
+        code, data, _ = self.drive("agy", finish=True, initial_screen=AGY_IDLE)
+        self.assertEqual((code, data["status"], self.inputs), (0, "ok", ["prompt"]), data)
+        self.assertEqual(data["result"], {"value": 42})
 
     def test_project_trust_before_dispatch(self):
         title = "Quick safety check: Is this a project you created or one you trust?"
