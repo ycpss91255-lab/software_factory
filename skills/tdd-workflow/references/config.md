@@ -193,6 +193,17 @@ Dockerfile 的 devel stage 與 glibc 基底由 `tests/test_sf_devel_dockerfile.p
 
 只有確認佇列會對合併結果執行完整測試，且測試失敗會阻止合併，才可設為 `true`。此時目標分支有佇列就略過比較，沒有佇列仍會比較。程式信任這項宣告，不查核工作流程。若測試停用或只驗證 PR head，請將設定改回 `false`，避免未驗證的合併結果進入目標分支。
 
+## 留言與審查的禁用字詞（#1005）
+
+在工作區設定檔的 `[privacy]` 下，用 `blocked_words` 列出不得公開的字詞。每項須為非空字串。省略此欄或填入 `[]` 表示沒有自訂禁詞。
+
+```toml
+[privacy]
+blocked_words = ["internal-project", "private-script.sh"]
+```
+
+流程送出 issue 留言、PR 留言或審查前會重讀設定，補送佇列中的舊留言也一樣。比對範圍涵蓋全文與 JSON 區塊，忽略大小寫。字詞出現在較長的字串中也會阻擋整則留言。例如 `run_PRIVATE-SCRIPT.SH` 會命中第二項，本機訊息顯示 `privacy.blocked_words[1]`（索引從 0 開始）。預設 gh 執行器缺少設定檔來源時會停止送出。
+
 ## forge 帳號
 
 - 無 CI 時，`[forge] full_suite_command` 應涵蓋 repo 的全部測試。腳本從 `--config` 讀取設定，省略時使用 `HERDR_TRACKS_CONFIG`。預設測試目錄為 `tests`，其他佈局請指定完整指令。腳本在工作樹根目錄拆分引數後直接執行，不經 shell。多個測試目錄可由 repo 提供一支腳本彙總，任一失敗就回傳非零。測試數取自 stderr 最後一筆符合 `Ran N tests in …` 的摘要，沒有摘要時取 stdout 最後一筆獨立的 `tests=N`。只有退出碼為零且測試數為正才會寫入成功。

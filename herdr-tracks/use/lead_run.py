@@ -205,6 +205,10 @@ class GitHubWaiting(Waiting):
     pass
 
 
+class FetchFailed(RuntimeError):
+    pass
+
+
 class DriverRunning(Waiting):
     pass
 
@@ -2564,11 +2568,15 @@ class Runner:
                     self._enter_final((result.get("binding") or {}).get("head_sha"))
                 return result
             except lead_io.StaleBaseError as stale:
-                synced = self.io.update_branch(stale, self.ctx["head"])
+                self._poll_while_locked(self.io.update_branch, stale, self.ctx["head"])
+                synced = self._poll_while_locked(self.io.wait_for_updated_head, stale.pr, self.ctx["head"])
                 if "final_lock" in self.ctx:
                     arrival = round_restart.read_state(self.box, self.n)["final_arrival"]
                     round_restart.update_state(self.box, self.n, final_arrival=dict(arrival, head=synced),
                                                active_final=dict(key=arrival["key"], pr=arrival["pr"], head=synced))
+            except FetchFailed as exc:
+                detail, reason = exc.args
+                return self._stop(detail, reason)
 
     def _clear_head_waits(self, new_head):
         old_head = self.ctx.get("seen_head") or self.ctx.get("head")
@@ -2583,6 +2591,38 @@ class Runner:
             if isinstance(operation, tuple) and len(operation) >= 2 and isinstance(operation[1], tuple):
                 if any(isinstance(arg, str) and old_head in arg for arg in operation[1]):
                     del waits[operation]
+
+    def _fetch(self, git, ref, head=None):
+        refs = (head, ref) if head else (ref,)
+        operation = ("git", ("fetch", *refs))
+        rc, out = self.sh(git + ["fetch", "--no-tags", "origin", *refs])
+        if not rc:
+            getattr(self.io, "github_waits", {}).pop(operation, None)
+            return
+        detail = re.sub(r"\b[\w+.-]+://\S+?(?=':?(?:\s|$)|\s|$)", "<URL>", herdr_drive.redact(out)).strip()
+        detail = re.sub(r"\bauthorization[ \t]*:[^\r\n]*", "Authorization: <REDACTED>", detail, flags=re.I)
+        detail = _SECRET_KV.sub(r"\1\2<REDACTED>", detail)
+        diagnostic = re.sub(r"^From[ \t]+.*$|\S+[ \t]+->[ \t]+\S+|refs/\S+|couldn't find remote ref .*",
+                            "", detail, flags=re.I | re.M)
+        codes = re.findall(r"\b(?:HTTP|returned error:)\s+(\d{3})\b", diagnostic, re.I)
+        auth = any(code in ("401", "403") for code in codes) or re.search(
+                         r"authentication failed|permission denied|"
+                         r"could not read (?:username|password)|access denied", diagnostic, re.I)
+        target = f"PR head {head} 與目標分支 {self.base}" if head else f"目標分支 {self.base}"
+        message = f"無法從 origin 取得 {target}：{detail}"
+        permanent = auth or re.search(r"repository .*not found", diagnostic, re.I) or any(
+            code.startswith("4") and not lead_io.temporary_http_status(code) for code in codes)
+        temporary = rc == 124 or any(map(lead_io.temporary_http_status, codes)) or re.search(
+            r"failed to connect|could not connect|\bconnection\b|\bEOF\b|no route to host|"
+            r"remote end hung up unexpectedly|end of response with \d+ bytes? missing|"
+            r"(?<![\w/.-])timed? ?out(?![\w/.-])|could not resolve host|network is unreachable|empty reply from server",
+            diagnostic, re.I)
+        if temporary and not permanent:
+            self.io.failed_operation = operation
+            raise GitHubWaiting("running", message)
+        if head or permanent:
+            raise FetchFailed(message, "unrecoverable" if auth else "coordinator_decision")
+        return message
 
     def _align_review_head(self, head, *, syncing=False):
         if not head or not (Path(self.wt_path).exists() or Path(target.path(self.ws), ".git").exists()):
@@ -2604,14 +2644,7 @@ class Runner:
         if rc or branch.strip() != self.branch:
             return f"工作樹未切到 {self.branch}，無法快轉"
         ref = f"refs/heads/{self.base}:refs/remotes/origin/{self.base}"
-        operation = ("git", ("fetch", head, ref))
-        rc, out = self.sh(git + ["fetch", "--no-tags", "origin", head, ref])
-        if rc:
-            if lead_io.transient(lead_io.GhError(out)):
-                self.io.failed_operation = operation
-                raise GitHubWaiting("running", f"等待重新取得 PR head {head}")
-            return f"無法從 origin 取得 PR head {head} 與目標分支 {self.base}"
-        self.io.github_waits.pop(operation, None)
+        self._poll_while_locked(self._fetch, git, ref, head)
         if self.sh(git + ["merge-base", "--is-ancestor", "HEAD", head])[0]:
             return f"工作樹與 PR head {head} 分歧或本機超前，無法快轉"
         if self.sh(git + ["merge", "--ff-only", head])[0]:
@@ -3233,9 +3266,9 @@ class Runner:
         if "behind_base" in reasons:
             git = ["git", "-C", self.wt_path, "--git-dir=.git"]
             ref = f"refs/heads/{self.base}:refs/remotes/origin/{self.base}"
-            rc, _ = self.sh(git + ["fetch", "--no-tags", "origin", ref])
-            if rc:
-                round_restart.record_stage(self.box, self.n, rnd, "base_fetch", f"更新 origin/{self.base} 失敗")
+            problem = self._poll_while_locked(self._fetch, git, ref)
+            if problem:
+                round_restart.record_stage(self.box, self.n, rnd, "base_fetch", problem)
             else:
                 rc, count = self.sh(git + ["rev-list", "--count", f"{head}..origin/{self.base}"])
                 if not rc and count.strip().isdecimal() and int(count) > 0:
@@ -3982,6 +4015,7 @@ class Runner:
             round_restart.update_state(self.box, self.n, quota_until=until)
 
     def bind(self, io):
+        io.privacy_config = self.config
         io.set_quota_until = self.set_quota_until
         io.account_roles = {user: role for role, user in self.acct.items()}
         io.branch, io.ignore_prs = self.branch, set(self.ignore_prs)
