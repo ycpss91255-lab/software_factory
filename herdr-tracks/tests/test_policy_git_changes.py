@@ -195,6 +195,17 @@ class GitChangesTest(unittest.TestCase):
             'git add $"."',
         ), {("deny", 2)}, roles)
 
+    def test_add_literal_backtick_and_tilde_filenames(self):
+        roles = ("lead", "supervisor", "builder", "test_writer")
+        self.check_commands((
+            "git add 'docs/a`b.md'",
+            "git add '~draft.md'",
+        ), {("allow", 0)}, roles)
+        self.check_commands((
+            "git add `ls`",
+            "git add ~",
+        ), {("deny", 2)}, roles)
+
     def test_add_pathspec_from_file_denied(self):
         roles = ("lead", "supervisor", "builder", "test_writer")
         self.check_commands((
