@@ -36,3 +36,9 @@ class SuiteFixTaskTest(unittest.TestCase):
         ):
             with self.subTest(requirement=requirement):
                 self.assertRegex(task, requirement)
+
+    def test_fix_lists_failed_and_errored_test_files(self):
+        task = self.fix_task()
+        for filename in ("test_parser.py", "test_socket.py"):
+            with self.subTest(filename=filename):
+                self.assertIn(filename, task)
