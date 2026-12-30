@@ -89,6 +89,13 @@ class WatchSuiteTest(unittest.TestCase):
         self.assertIsNone(proc.poll())
         self.assertIn("#7 疑似卡住（核准提示）", alert)
 
+    def test_suite_wait_repeats_after_300_seconds(self):
+        proc = self.start_suite()
+        times = (0, 30, 299, 300)
+        notices = [t for t in times if "#7 等待完整測試" in self.watch(t)]
+        self.assertIsNone(proc.poll())
+        self.assertEqual(notices, [0, 300])
+
     def test_current_suite_waits_only_until_timeout(self):
         proc = self.start_suite()
         self.watch(0)
