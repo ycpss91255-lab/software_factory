@@ -31,3 +31,10 @@ class SingleDispatchTest(Env):
     def test_open_github_relation_prevents_launch(self):
         self.gh = FakeGh({2: issue(2, blocked_by=[(781, "OPEN")]), 781: issue(781)})
         self.blocked_output()
+
+    def test_closed_without_merge_requires_confirmation(self):
+        prior = issue(781, state="CLOSED")
+        prior["closedByPullRequestsReferences"] = {
+            "nodes": [{"number": 782, "state": "CLOSED", "merged": False, "mergedAt": None}]}
+        self.gh = FakeGh({2: issue(2, body="Blocked by #781"), 781: prior})
+        self.assertRegex(self.blocked_output(), r"確認|(?i:confirm)")
