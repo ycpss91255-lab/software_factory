@@ -398,8 +398,10 @@ class WorkerTest(unittest.TestCase):
 
     def runner(self, screens, reason="unknown"):
         r = lead_run.Runner.__new__(lead_run.Runner)
+        r.resource_cfg = {}
         r.box, r.n, r.ws, r.cwd, r.wt_path = _paths.tmpdir(), 7, "/w", "/w", "/w/wt"
         r.driver, r.workspace, r.settings = "d", "w1", {}
+        r.herdr_run = lambda argv: (0, json.dumps({"result": {"agents": [{"name": "i7-claude-review-spec"}]}}))
         r.policy_file = None
         r.config = None
         r.now = 1000.0
