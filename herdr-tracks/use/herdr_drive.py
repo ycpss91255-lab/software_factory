@@ -968,6 +968,32 @@ def ensure_agent(a):
         raise StartBlocked(c["reason"], c["hint"], text)
 
 
+def worktree_progress(root):
+    if MACHINE:
+        return None
+
+    def git(*args):
+        return subprocess.run(["git", "-C", root, *args], capture_output=True, timeout=10)
+
+    try:
+        head = git("rev-parse", "--verify", "HEAD")
+        changes = git("status", "--porcelain", "-z", "--no-renames", "-uall")
+        if changes.returncode:
+            return None
+        digest = hashlib.sha256(head.stdout)
+        for entry in changes.stdout.split(b"\0"):
+            if entry:
+                digest.update(entry)
+                try:
+                    stamp = os.lstat(os.path.join(root, os.fsdecode(entry[3:]))).st_mtime_ns
+                except FileNotFoundError:
+                    continue
+                digest.update(str(stamp).encode())
+        return digest.hexdigest()
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def main():
     try:
         run()
@@ -1172,7 +1198,8 @@ def run():
         scr = redact(screen(a.name))
         emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd, a.kind), "screen": scr}, 3)
 
-    deadline = time.time() + min(a.timeout_s, a.poll_s)
+    poll_start = time.time()
+    deadline = poll_start + min(a.timeout_s, a.poll_s)
     while time.time() < deadline:
         time.sleep(2)
         left_ms = max(5000, int((deadline - time.time()) * 1000))
@@ -1195,6 +1222,21 @@ def run():
             if scr is None:
                 scr = screen(a.name)
             check_hook_review(scr)
+            explanation = herdr("agent", "explain", a.name, "--json", check=False) if a.kind == "agy" else {}
+            if explanation.get("fallback_reason") == "default_known_agent_idle_fallback":
+                progress = worktree_progress(a.worktree or a.cwd)
+                now = time.time()
+                if "fallback_since" not in state:
+                    state.update(fallback_since=poll_start, progress=progress)
+                    write_json_atomic(state_path, state)
+                elif progress is not None and progress != state["progress"]:
+                    state.update(fallback_since=now, progress=progress)
+                    write_json_atomic(state_path, state)
+                if now - state["fallback_since"] >= a.timeout_s:
+                    emit({"status": "failed", "error": "無法判斷狀態，等待結果逾時", "screen": redact(scr)}, 4)
+                continue
+            state.pop("fallback_since", None)
+            state.pop("progress", None)
             fail_if_turn_not_started(scr)
             if state["fixes"] >= a.max_fixes:
                 emit({"status": "failed", "error": f"結果檔仍不合格：{err}", "screen": screen(a.name)}, 4)
