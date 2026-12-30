@@ -16,6 +16,13 @@ def handle(screen, kind="codex"):
 
 
 class PromptScopeTest(unittest.TestCase):
+    def test_wrapped_trust_prefix(self):
+        command = "git grep 'label Quick safety check: example'"
+        wrapped = "git grep 'label\n    Quick safety check: example'"
+        expected = ("approved", [("p9", "y")])
+        self.assertEqual(handle(CODEX_SCREEN.format(cmd=command)), expected)
+        self.assertEqual(handle(CODEX_SCREEN.format(cmd=wrapped)), expected)
+
     def test_agy_marker_above_prompt(self):
         screen = PROMPT.format(command="git status")
         expected = ("approved", [("p9", "1")])
