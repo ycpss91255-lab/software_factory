@@ -30,6 +30,25 @@ class PromptScopeTest(unittest.TestCase):
         screen = CODEX_SCREEN.format(cmd="git add docs/a.md")
         self.assertEqual(handle(prefix + screen), ("approved", [("p9", "y")]))
 
+    def test_earlier_prompt_never_decides(self):
+        allowed = CODEX_SCREEN.format(cmd="git add docs/a.md")
+        denied = CODEX_SCREEN.format(cmd="git push origin agent")
+        edit = "Would you like to make the following edits?\nDestination: docs/a.md\n› 1. Yes\n"
+        read = CLAUDE_READ_SCREEN.format(path=f"{CWD}/a.py")
+        for name, earlier, current, kind, expected in (
+            ("command", allowed, denied, "codex", ("rejected", [("p9", "esc")])),
+            ("edit", edit, denied, "codex", ("rejected", [("p9", "esc")])),
+            ("edit question", "    12 +Would you like to make the following edits?\n", allowed, "codex",
+             ("approved", [("p9", "y")])),
+            ("command question", "    12 +Would you like to run the following command?\n", edit, "codex",
+             ("approved", [("p9", "y")])),
+            ("agy question", "Requesting permission for:\nRun this command?\n", read, "claude",
+             ("approved", [("p9", "4")])),
+        ):
+            with self.subTest(earlier=name):
+                self.assertEqual(handle(current, kind), expected)
+                self.assertEqual(handle(earlier + "\n" + current, kind), expected)
+
     def test_quoted_trust_in_output(self):
         command = "git add docs/a.md"
         screen = CODEX_SCREEN.format(cmd=command).replace("`x`", "`git add`")
