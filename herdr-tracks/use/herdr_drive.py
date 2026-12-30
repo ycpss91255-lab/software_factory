@@ -586,10 +586,17 @@ def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False,
 
 def submit_message(task_ref, schema_ref, result_ref, extra=""):
     comment_ref = re.sub(r"\.result\.json$", ".comment.md", result_ref)
+    name = os.path.basename(task_ref).removesuffix(".task.md")
+    if re.fullmatch(r"(?:[a-z0-9]{1,5}-)?i\d+-(?:[a-z0-9]+-)?builder(?:-r\d+)?", name):
+        publish = ("已授權 builder，請務必依任務指定的 push_branch.py 指令將自己的功能分支推送到 origin，"
+                   "並依任務指定的 open_pr.py 指令向整合分支開一個 PR。")
+    else:
+        publish = "不得推送分支。"
     return (f"請完整閱讀並執行 {task_ref}。完成後把結果以 JSON 寫到 {result_ref}（直接寫入；這是唯一合法的路徑與寫法："
             f"用 CLI 內建的編輯功能，codex 為 apply_patch、claude 為 Write；不得先寫到 worktree 或其他位置再複製），"
             f"必須符合 JSON Schema {schema_ref}。"
-            f"交接留言與 review 只寫入 {comment_ref}，由 lead 排入佇列送出。不要自行發布。"
+            f"交接留言與 review 只寫入 {comment_ref}，由 lead 排入佇列送出。請勿自行發布留言與 review。"
+            f"{publish}"
             f"指令避免過長的單一字詞（核准提示換行時會被硬切而無法判讀；gh api 改用 -f／-F 帶欄位或環境變數，#547）。"
             f"{extra}最後只回覆 DONE。")
 
