@@ -153,15 +153,24 @@ def agent_removal(cwd, paths):
 
 
 AGY_UNSUPPORTED = "無法判斷 rm 的目標。請單獨執行 rm，並使用絕對路徑；受版控的檔案請用 git rm"
-AGY_RM = re.compile(r"(?<![\w.-])rm(?![\w./-])")
+AGY_RM = re.compile(r"\brm\b", re.ASCII)
+AGY_RM_OPTION = re.compile(r"(?<!\S)--rm(?=\s|=|$)")
 AGY_UNQUOTE = str.maketrans("", "", "\\'\"")
 AGY_READ = {"grep", "echo", "printf", "cat", "ls", "head", "tail", "wc"}
 AGY_PLAIN = {"git", "test", "mkdir", "touch", "true"}
 
 
+def agy_has_rm(command):
+    text = AGY_RM_OPTION.sub("", command)
+    spelling = text.replace("\\", "")
+    separated = re.sub(r"\\.", " ", text, flags=re.DOTALL)
+    if any(AGY_RM.search(value) for value in (text, spelling, separated)):
+        return True
+    return bool(AGY_RM.search(text.replace("\\\n", "").translate(AGY_UNQUOTE)))
+
+
 def agy_denial(command, cwd):
-    spelling = command.replace("\\\n", "").translate(AGY_UNQUOTE)
-    if not AGY_RM.search(spelling) and not AGY_RM.search(command.translate(AGY_UNQUOTE)):
+    if not agy_has_rm(command):
         return None
     if re.search(r"""['"\\$\x60(){}<>|&#*?\[\]~!]|[^\S \t\n]""", command.replace("&&", "")):
         return AGY_UNSUPPORTED
@@ -187,7 +196,7 @@ def agy_denial(command, cwd):
                 base = Path(os.path.normpath(base / words[1]))
         elif head == "git" and (words[1:2] == ["rm"] or (words[1:2] == ["-C"] and words[3:4] == ["rm"])):
             continue
-        elif head not in AGY_READ and (head not in AGY_PLAIN or AGY_RM.search(segment)):
+        elif head not in AGY_READ and (head not in AGY_PLAIN or agy_has_rm(segment)):
             return AGY_UNSUPPORTED
     if paths:
         return agy_rm_denial(base, paths)
