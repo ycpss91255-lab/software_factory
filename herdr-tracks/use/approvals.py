@@ -25,6 +25,7 @@ __doc__ = """核准提示處理（#205）：agent 在 herdr pane 內遇到核准
 import argparse
 import datetime
 import json
+from collections import Counter
 import os
 import re
 import subprocess
@@ -107,6 +108,8 @@ def _quote_head(text):
 
 def classify_prompt(pol, role, prompt, ctx, cwd=None):
     t = prompt.get("type")
+    if t == "conflict":
+        return "escalate", "核准提示的種類或版面有衝突", "major", "unverifiable"
     if prompt.get("pending_options"):
         return "escalate", "核准選項不完整或未選中單次批准", "major", "unverifiable"
     if prompt.get("agy") and not prompt["command"]:
@@ -234,7 +237,7 @@ def _unreadable_prompt(p):
     return _collapsed_prompt(p) or _ambiguous_prompt(p)
 
 
-def _grow_and_read(herdr, pane, grow="up", back="down", unreadable=_collapsed_prompt, then=None):
+def _grow_and_read(herdr, pane, kind, grow="up", back="down", unreadable=_collapsed_prompt, then=None):
     try:
         lay = _layout(herdr("pane", "layout", "--pane", pane))
         if lay.get("zoomed") is not False:
@@ -245,7 +248,7 @@ def _grow_and_read(herdr, pane, grow="up", back="down", unreadable=_collapsed_pr
         return None
     if not nb:
         if grow == "left":
-            return _grow_and_read(herdr, pane, "right", "left", unreadable, then)
+            return _grow_and_read(herdr, pane, kind, "right", "left", unreadable, then)
         return then() if then else None
     before = _ratios(lay)
     after = before
@@ -255,7 +258,7 @@ def _grow_and_read(herdr, pane, grow="up", back="down", unreadable=_collapsed_pr
                                           "--amount", str(GROW_STEP)))) or after
             for _ in range(READ_TRIES):
                 _sleep(READ_WAIT_S)
-                p = parse_prompt(_read_screen(herdr, pane))
+                p = parse_prompt(_read_screen(herdr, pane), kind)
                 if p is None or not unreadable(p):
                     return then() if then and _ambiguous_prompt(p) else p
         return None
@@ -276,15 +279,15 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None, *, exp
     if not pane:
         return {"action": "none", "reason": f"找不到 agent {agent}"}
     screen = _read_screen(herdr, pane)
-    prompt = parse_prompt(screen)
+    prompt = parse_prompt(screen, kind)
     if expected_screen is not None:
         if expected_screen.strip() not in (screen.strip(), herdr_drive.redact(screen).strip()) or _unreadable_prompt(prompt):
             return {"action": "none", "reason": "提示已改變或無法辨識"}
     elif _collapsed_prompt(prompt):
-        prompt = _grow_and_read(herdr, pane, then=lambda: _grow_and_read(herdr, pane, "left", "right",
+        prompt = _grow_and_read(herdr, pane, kind, then=lambda: _grow_and_read(herdr, pane, kind, "left", "right",
                                                                           _unreadable_prompt)) or prompt
     elif _ambiguous_prompt(prompt):
-        prompt = _grow_and_read(herdr, pane, "left", "right", _ambiguous_prompt) or prompt
+        prompt = _grow_and_read(herdr, pane, kind, "left", "right", _ambiguous_prompt) or prompt
     if prompt is None:
         return {"action": "none", "reason": "畫面上沒有核准提示"}
     rctx = dict(ctx, agent=agent)
@@ -313,9 +316,12 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None, *, exp
             before_send(action)
         _send(herdr, pane, key)
     target = prompt.get("command") or prompt.get("path") or " ".join(prompt.get("paths") or [])
+    if prompt["type"] == "conflict":
+        target = prompt.get("visible", "")
     verdict_name = "auto" if (action == "approved" and cls == "auto") else \
         {"approved": "allow", "rejected": "deny", "escalate": "uncovered"}[action]
-    entry = {"ts": now or _now(), "role": role, "type": prompt["type"], "action": action, "verdict": verdict_name,
+    audit_type = "command" if prompt.get("agy") else prompt["type"]
+    entry = {"ts": now or _now(), "role": role, "type": audit_type, "action": action, "verdict": verdict_name,
              "class": cls, "rule": rule, "target": _mask(target), "basis": _mask(why)}
     _log(audit_file, entry)
     result = {"action": action, "type": prompt["type"], "target": entry["target"], "basis": entry["basis"]}
@@ -325,12 +331,12 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None, *, exp
     return result
 
 
-def reject_superseded(herdr, agent, role=None, audit_file=None, now=None):
+def reject_superseded(herdr, agent, role=None, audit_file=None, now=None, kind=None):
     box = os.path.dirname(audit_file) if audit_file else None
     pane = _pane_of(herdr, agent, box)
     if not pane:
         return None
-    prompt = parse_prompt(herdr_drive.strip_input_box(_read_screen(herdr, pane)))
+    prompt = parse_prompt(herdr_drive.strip_input_box(_read_screen(herdr, pane)), kind)
     if prompt is None or prompt.get("pending_options") or prompt.get("type") not in ("command", "edit", "terminal_input"):
         return None
     _send(herdr, pane, REJECT_KEY)
@@ -360,16 +366,18 @@ def audit_section(path):
     es = _entries(path)
     if not es:
         return ""
-    n = {"approved": 0, "rejected": 0, "escalate": 0}
+    total = Counter()
+    roles = {}
     for e in es:
-        n[e.get("action")] = n.get(e.get("action"), 0) + 1
-    rows = ["| 時間 | 角色 | 類型 | 動作 | 依據 | 摘要 |", "|---|---|---|---|---|---|"]
-    names = {"approved": "批准", "rejected": "拒絕", "escalate": "上報"}
-    for e in es:
-        cell = lambda k: _mask(str(e.get(k, ""))).replace("|", "\\|")  # noqa: E731
-        rows.append(f"| {e.get('ts', '')} | {cell('role')} | {cell('type')} | {names.get(e.get('action'), cell('action'))} "
-                    f"| {cell('basis')} | {cell('target')} |")
-    return (f"## 核准紀錄\n共 {len(es)} 次：批准 {n['approved']}、拒絕 {n['rejected']}、上報 {n['escalate']}\n"
+        action = e.get("action")
+        total[action] += 1
+        roles.setdefault(e.get("role") or "未指定", Counter())[action] += 1
+
+    def counts(n):
+        return f"批准 {n['approved']}、拒絕 {n['rejected']}、上報 {n['escalate']}"
+
+    rows = [f"- {_mask(role)}：{counts(n)}" for role, n in sorted(roles.items())]
+    return (f"## 核准紀錄\n共 {len(es)} 次：{counts(total)}\n"
             + _auto_summary(es) + "\n" + "\n".join(rows) + "\n")
 
 

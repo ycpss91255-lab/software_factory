@@ -18,7 +18,7 @@ RED = """test(policy): red — 引號不平衡要上報（#7）
   python3 -I -m unittest discover -s tests -p test_x.py
 
 失敗輸出摘要：
-  FAIL test_unbalanced  'approve' != 'escalate'
+  FAIL: test_unbalanced  'approve' != 'escalate'
 
 為何因預期原因失敗：
   尚未檢查引號平衡，斷言的是判定值。
@@ -156,6 +156,87 @@ class ReplayableRedTest(unittest.TestCase):
                     self.assertIn("測試名稱", out)
                     self.assertRegex(out, r"指令：\n\s+python3 -I -m unittest ")
                     self.assertRegex(out, r"失敗輸出摘要：\n\s+FAIL: test_")
+
+    def test_assertion_alone_requires_a_failure_line(self):
+        for assertion in ("AssertionError: 'x' not found in 'FAIL: test_inner.T.test_inner'",
+                          "AssertionError: 'FAILED tests/test_x.py::test_inner'"):
+            with self.subTest(assertion=assertion):
+                status, out = self.lint(red_with(f"指令：{COMMAND}", f"失敗輸出摘要：\n  {assertion}"))
+                self.assertEqual(status, 1, out)
+                self.assertRegex(out, r"(?m)^\s+- .*失敗輸出摘要.*FAIL: ")
+
+    def test_pytest_failed_after_plain_assertion_is_accepted(self):
+        summary = "失敗輸出摘要：\n  AssertionError: assert 0 == 1\n  FAILED tests/test_x.py::test_outer"
+        status, out = self.lint(red_with("指令：python3 -m pytest", summary))
+        self.assertEqual(status, 0, out)
+
+    def test_unittest_traceback_tail_is_accepted(self):
+        summary = (f"失敗輸出摘要：\n  AssertionError: 0 != 1\n  {'=' * 70}\n"
+                   f"  FAIL: test_add (test_calc.CalcTest.test_add)\n  {'-' * 70}")
+        status, out = self.lint(red_with(f"指令：{COMMAND}", summary))
+        self.assertEqual(status, 0, out)
+
+    def test_result_line_directly_after_assertion_text_is_accepted(self):
+        for previous in ("AssertionError: 0 != 3 : output:", "E   AssertionError: 0 != 3"):
+            with self.subTest(previous=previous):
+                summary = f"失敗輸出摘要：\n  {previous}\n  FAIL: test_add (test_calc.CalcTest.test_add)"
+                status, out = self.lint(red_with(f"指令：{COMMAND}", summary))
+                self.assertEqual(status, 0, out)
+
+    def test_unittest_single_error_progress_is_accepted(self):
+        summary = f"失敗輸出摘要：\n  E\n  {'=' * 70}\n  ERROR: test_x (test_x.T.test_x)"
+        status, out = self.lint(red_with(f"指令：{COMMAND}", summary))
+        self.assertEqual(status, 0, out)
+
+    def test_unittest_subpackage_import_error_is_accepted(self):
+        summary = "失敗輸出摘要：\n  ERROR: sub.test_new (unittest.loader._FailedTest.sub.test_new)"
+        status, out = self.lint(red_with("指令：python3 -I -m unittest discover -s tests", summary))
+        self.assertEqual(status, 0, out)
+
+    def test_pytest_dash_in_path_is_accepted(self):
+        summary = "失敗輸出摘要：\n  FAILED tests/unit - api/test_calc.py::test_demo - assert False"
+        status, out = self.lint(red_with("指令：python3 -m pytest", summary))
+        self.assertEqual(status, 0, out)
+
+    def test_pytest_space_in_path_is_accepted(self):
+        summary = "失敗輸出摘要：\n  FAILED tests/unit tests/test_calc.py::test_demo - assert False"
+        status, out = self.lint(red_with("指令：python3 -m pytest", summary))
+        self.assertEqual(status, 0, out)
+
+    def test_pytest_failure_in_bracketed_directory_is_accepted(self):
+        for line in ("FAILED tests/[unit]/test_x.py::test_outer - assert False",
+                     "ERROR tests/[unit]/test_x.py::T::test_outer - ValueError"):
+            with self.subTest(line=line):
+                status, out = self.lint(red_with("指令：python3 -m pytest", f"失敗輸出摘要：\n  {line}"))
+                self.assertEqual(status, 0, out)
+
+    def test_fullwidth_punctuation_after_failure_name_is_accepted(self):
+        for suffix in ("（3 個子案例）", "，預期為 3"):
+            with self.subTest(suffix=suffix):
+                summary = f"失敗輸出摘要：\n  FAIL: test_add{suffix}"
+                status, out = self.lint(red_with(f"指令：{COMMAND}", summary))
+                self.assertEqual(status, 0, out)
+
+    def test_failure_name_ends_at_any_separator(self):
+        for suffix in ("；預期為 3", "：0 != 3", ": 0 != 3", "、test_double", ", 0 != 3"):
+            with self.subTest(suffix=suffix):
+                summary = f"失敗輸出摘要：\n  FAIL: test_add{suffix}"
+                status, out = self.lint(red_with(f"指令：{COMMAND}", summary))
+                self.assertEqual(status, 0, out)
+
+    def test_runner_failure_lines_are_accepted(self):
+        for command, line in (
+            (COMMAND, "FAIL: test_outer (test_x.T.test_outer)"),
+            (COMMAND, "ERROR: test_outer (test_x.T.test_outer)"),
+            ("python3 -m pytest", "FAILED tests/test_x.py::T::test_outer - AssertionError"),
+            ("python3 -m pytest", "ERROR tests/test_x.py::test_outer - ValueError"),
+            ("python3 -m pytest", "E   AssertionError: assert 0 == 1\n  FAILED tests/test_x.py::test_outer - assert 0 == 1"),
+            ("just test bats-path test/bats/x.bats", "not ok 1 opens"),
+            ("go test ./...", "--- FAIL: TestSum (0.00s)"),
+        ):
+            with self.subTest(line=line):
+                status, out = self.lint(red_with(f"指令：{command}", f"失敗輸出摘要：\n  {line}"))
+                self.assertEqual(status, 0, out)
 
     def test_every_layout_the_replay_accepts_passes(self):
         for colon in ("：", ":"):

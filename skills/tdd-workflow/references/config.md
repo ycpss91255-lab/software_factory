@@ -193,9 +193,23 @@ Dockerfile 的 devel stage 與 glibc 基底由 `tests/test_sf_devel_dockerfile.p
 
 只有確認佇列會對合併結果執行完整測試，且測試失敗會阻止合併，才可設為 `true`。此時目標分支有佇列就略過比較，沒有佇列仍會比較。程式信任這項宣告，不查核工作流程。若測試停用或只驗證 PR head，請將設定改回 `false`，避免未驗證的合併結果進入目標分支。
 
+## 留言與審查的禁用字詞（#1005）
+
+在工作區設定檔的 `[privacy]` 下，用 `blocked_words` 列出不得公開的字詞。每項須為非空字串。省略此欄或填入 `[]` 表示沒有自訂禁詞。
+
+```toml
+[privacy]
+blocked_words = ["internal-project", "private-script.sh"]
+```
+
+流程送出 issue 留言、PR 留言或審查前會重讀設定，補送佇列中的舊留言也一樣。比對範圍涵蓋全文與 JSON 區塊，忽略大小寫。字詞出現在較長的字串中也會阻擋整則留言。例如 `run_PRIVATE-SCRIPT.SH` 會命中第二項，本機訊息顯示 `privacy.blocked_words[1]`（索引從 0 開始）。預設 gh 執行器缺少設定檔來源時會停止送出。
+
 ## forge 帳號
 
 - 無 CI 時，`[forge] full_suite_command` 應涵蓋 repo 的全部測試。腳本從 `--config` 讀取設定，省略時使用 `HERDR_TRACKS_CONFIG`。預設測試目錄為 `tests`，其他佈局請指定完整指令。腳本在工作樹根目錄拆分引數後直接執行，不經 shell。多個測試目錄可由 repo 提供一支腳本彙總，任一失敗就回傳非零。測試數取自 stderr 最後一筆符合 `Ran N tests in …` 的摘要，沒有摘要時取 stdout 最後一筆獨立的 `tests=N`。只有退出碼為零且測試數為正才會寫入成功。
+  - 本機執行時，`full_suite_timeout` 設定整套上限（預設 1800 秒），`full_suite_test_timeout` 設定單一測試上限（預設 120 秒）。兩者均以正秒數設定。可用 `full_suite_log` 指定紀錄檔。
+  - 單一測試計時支援 `test-all`（例如 `python3 -I test-all`）、`python -m unittest` 與其短選項組合（例如 `python3 -Imunittest discover`）。前面可加 `env`、`env --` 或 `env 名稱=值`。
+  - 其他寫法如 `env -u`、`env -i`、透過 shell 或其他包裝程式啟動時，仍會即時記錄輸出，整套逾時或中斷時會清理行程群組。輸出與紀錄檔首行會提示「單一測試上限沒有啟用」並列出支援寫法，整套逾時時會再次提示。
 - 帳號角色對應的最低權限（預檢會檢查，可用 `[forge.min_permission]` 覆寫）：依 #53：admin 需 MAINTAIN 以上（連結 sub-issue、合併）；builder 需 WRITE（直接推 feature branch 到主 repo、開 PR，**不使用 fork**）；lead 需 WRITE 以上（建立 branch、更新 issue／PR 狀態與回報；須是獨立帳號，不得與 builder、reviewer 共用）；reviewer、tester、researcher（含舊別名 supervisor）需 TRIAGE 以上（管理 issue 與 sub-issue、留言、review）。**agent 帳號（admin 以外的角色）不得是 repo 的 admin，也不得放進 ruleset 的 bypass 名單**。token 還需要 `repo`（或 `public_repo`）scope。無 CI 時，寫入 `full-suite` 的帳號至少須具 WRITE，`min_permission` 只能提高此門檻。兩階段由 `final_reviewer` 寫入，單階段由 `acceptance` 寫入，舊流程使用 `tester`。
 - **每個角色都能指定帳號**：`admin`、`lead`、`supervisor`（lead 的舊別名）、`builder`、`tester`、`reviewer`、`researcher`。只設 `supervisor`、沒設 `lead` 時，lead 沿用該帳號；`lead` 不回退到其他角色。未設定時，`reviewer`、`researcher` 回退到 `supervisor` 的帳號；`admin`、`lead`、`builder` 不回退；`tester` 沒設就不啟用。
 - **立場相對的角色必須用不同帳號**（例如 test 對 build、review 對 build、批准者不能是被批准者）。預設相對組：`builder≠tester`、`builder≠reviewer`、`builder≠supervisor`、`builder≠lead`、`lead≠reviewer`，以及新鏈路（#414）的 `builder≠test_writer`、`builder≠acceptance`、`builder≠final_reviewer`、`lead≠final_reviewer`（三個新帳號鍵不回退，皆必填：test_writer（#428）、acceptance 與 final_reviewer（#432）；寫測試的 tester 不論幾位共用 `test_writer`，code reviewer 沿用 `reviewer`），`[forge] separation = [[角色A, 角色B], …]` **只能加嚴**：自訂配對與預設合併，不能移除預設配對（空清單也一樣）；角色名稱不分大小寫，未知角色、自己配自己都是設定錯誤。帳號比對不分大小寫（GitHub 帳號不分大小寫）。回退與舊別名造成的相同也會被偵測（例如 supervisor 與 builder 同帳號，reviewer 回退過去；或只設 supervisor、沒設 lead 與 reviewer 時，lead 沿用、reviewer 回退成同一帳號，`lead≠reviewer` 違規，需另設 reviewer 或 lead）。tester 與 reviewer 都是檢查 builder 的一方、彼此不批准，不是相對角色，可以共用帳號。lead_run 啟動時執行同一檢查，違規即結束碼 1。預檢逐組輸出「帳號分離：A≠B」，違規為 ✗ 並說明哪兩個角色共用了哪個帳號。

@@ -6,7 +6,7 @@ __doc__ = """lead 的 session message 工具（#380）：組出固定格式一�
   python3 -I session_message.py --config <設定檔> --issue <n> --type <類型> --to <收件者> --comment-url <既有留言連結>
 
 類型：needs-coordinator、needs-decision、needs-info、ready-for-human（上報，只送 coordinator）、
-      cross-issue（跨 issue，送 coordinator 或其他 issue 的 lead）。done 不送：coordinator 需要時查 forge。
+      cross-issue（只送其他 issue 的 lead）。done 不送：coordinator 需要時查 forge。
 收件者只能是 coordinator（設定檔 [coordinator] name）或其他 issue 的 lead（i<m>-claude-lead）。
 --text：以 lead 帳號在 issue 留言記錄內容（上報類型同時套用該狀態標籤），訊息只帶留言連結；
 --comment-url：內容已記錄（例如 lead_run 的決策請求），只檢查連結屬於該 issue 的留言。
@@ -47,6 +47,8 @@ def check_recipient(to, kind, issue, coordinator):
     if to != coordinator:
         raise ValueError(f"收件者只能是 coordinator（{coordinator}）或其他 issue 的 lead（i<m>-claude-lead），不能是 {to!r}；"
                          "builder、tester、reviewer、researcher 與使用者都不是收件者")
+    if kind not in report.ESCALATION_LABELS:
+        raise ValueError(f"{kind} 不可送給 coordinator，請改在 issue 留言")
     return to
 
 
@@ -56,7 +58,7 @@ def record_body(kind, to, text, date):
 
 def compose(kind, issue, to, coordinator, io, text=None, comment_url=None, date=None):
     if kind not in report.MESSAGE_TYPES:
-        raise ValueError(f"訊息類型不合法：{kind!r}（可用：{', '.join(report.MESSAGE_TYPES)}；done 不送）")
+        raise ValueError(f"訊息類型不合法：{kind!r}，請改在 issue 留言（可用：{', '.join(report.MESSAGE_TYPES)}；done 不送）")
     check_recipient(to, kind, issue, coordinator)
     if (text is None) == (comment_url is None):
         raise ValueError("--text 與 --comment-url 必須擇一")
@@ -92,7 +94,7 @@ def verify_main(argv, io):
         roles.load_roles(cfg)
         parsed = report.parse_session_message(a.message)
         if parsed is None or report.format_session_message(*parsed) != a.message:
-            raise ValueError("訊息格式不合法")
+            raise ValueError("訊息格式不合法，清單外的類型請改在 issue 留言")
         kind, issue, url = parsed
         check_recipient(a.to, kind, issue, configured_coordinator(cfg, a.config))
         acct = roles.resolve_accounts(cfg).get("lead")
@@ -126,7 +128,7 @@ def main(argv=None, io=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", required=True)
     ap.add_argument("--issue", type=int, required=True, help="自己的 issue（內容記錄在這裡）")
-    ap.add_argument("--type", dest="kind", required=True, choices=report.MESSAGE_TYPES)
+    ap.add_argument("--type", dest="kind", required=True, metavar="{" + ",".join(report.MESSAGE_TYPES) + "}")
     ap.add_argument("--to", required=True, help="coordinator 的 session 名稱，或其他 issue 的 lead（i<m>-claude-lead）")
     one = ap.add_mutually_exclusive_group(required=True)
     one.add_argument("--text", help="訊息內容（記錄在 issue，不放進 session message）")
@@ -144,6 +146,7 @@ def main(argv=None, io=None):
             if not acct or not repo:
                 raise ValueError("設定缺少 forge.repo 或 lead 帳號")
             io = lead_io.LeadIO(repo, acct)
+            io.privacy_config = a.config
         out = compose(a.kind, a.issue, a.to, coordinator, io, text=a.text, comment_url=a.comment_url)
     except (OSError, ValueError, RuntimeError, tomllib.TOMLDecodeError) as e:
         print(json.dumps({"error": str(e)[:300]}, ensure_ascii=False))

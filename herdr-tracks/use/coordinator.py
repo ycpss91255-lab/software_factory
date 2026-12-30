@@ -277,11 +277,12 @@ class StatusTable:
             return f"殘留 {len(closed['residual'])} 項" if closed.get("residual") else "已關閉"
         return "-"
 
-    def render(self):
+    def render(self, resources=None):
         lines = ["| issue | 狀態 | 最後交接留言 | 更新 | 資源 |", "|---|---|---|---|---|"]
         for n in sorted(self.rows):
             r = self.rows[n]
-            lines.append(f"| #{n} | {r['state']} | {r['handoff_url'] or '-'} | {r['updated']} | {self._resources(r)} |")
+            resource = (resources or {}).get(n, self._resources(r))
+            lines.append(f"| #{n} | {r['state']} | {r['handoff_url'] or '-'} | {r['updated']} | {resource} |")
         return "\n".join(lines) + "\n"
 
 
@@ -359,7 +360,7 @@ def refresh(n, run, machine, table, now, forge=None, box=None, show_pending=Fals
                 rc, screen = run(_h(machine, ["agent", "read", name, "--source", "visible"]))
             except Exception:  # noqa: BLE001
                 continue
-            prompt = herdr_drive.parse_prompt(herdr_drive.strip_input_box(screen)) if not rc else None
+            prompt = herdr_drive.parse_prompt(herdr_drive.strip_input_box(screen), agent.get('kind')) if not rc else None
             if prompt and prompt.get("command"):
                 print(f"#{n} {name} 等待核准：{herdr_drive.redact(prompt['command'])}")
     mine = next((a for a in agents if a.get("name") == lead_name(n, box)), None)
@@ -696,6 +697,23 @@ MACHINE_UNSUPPORTED = ("dispatch 暫不支援 --machine（#497）：lead 只會�
 BATCH_OPTIONS = ("config", "ws", "cwd", "base", "branch_type", "machine", "workspace", "box")
 
 
+def _dispatch_problems(a, cfg, accounts, gh):
+    import lead_run
+    from lead_run import body_lint
+
+    if a.no_behavior or body_lint.is_exempt(a.issue, body_lint.issue_lint_since(a.ws)):
+        return []
+    read = gh or _default_gh(cfg)
+    data = json.loads(read("issue", "view", str(a.issue), "-R", cfg["forge"]["repo"],
+                           "--json", "body,labels,comments"))
+    labels = {label["name"] for label in data["labels"]}
+    trusted = {accounts[key] for key in ("lead", "admin") if accounts.get(key)}
+    records = ({"author": (c.get("author") or {}).get("login"), "body": c["body"]} for c in data["comments"])
+    body = lead_run.supplemented_issue(data["body"], records, trusted)
+    return lead_run.issue_problems(body, a.branch_type == "fix", "research" in labels,
+                                   "bug" in labels, a.skip_issue_lint is None)
+
+
 def _default_gh(cfg):
     import lead_io
     io = lead_io.LeadIO(cfg["forge"]["repo"], cfg["forge"]["accounts"]["lead"])
@@ -759,6 +777,44 @@ def _is_live(row):
     return bool(row) and row.get("state") in LIVE_STATES and not _cleanly_closed(row)
 
 
+PRIOR_QUERY = ("query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){"
+               "issue(number:$number){number state closedByPullRequestsReferences(first:100){nodes{merged}}}}}")
+
+
+def check_dependencies(gh, repo, n, reason):
+    import expand
+    current = n
+    try:
+        issue = expand.relations(gh, repo, n)
+        body = set(expand.body_blockers(issue))
+        prose = {int(x) for x in re.findall(r"#(\d+)\s*合併後再做", issue["body"])} - body - {n}
+        if prose:
+            print("請 coordinator 補上 Blocked by " + ", ".join(f"#{x}" for x in sorted(prose)), file=sys.stderr)
+        nodes = issue["blockedBy"]["nodes"]
+        if any(x["state"] not in ("OPEN", "CLOSED") for x in nodes + issue["subIssues"]["nodes"]):
+            raise ValueError
+        prior = {}
+        for current in sorted(body | prose | {x["number"] for x in nodes}):
+            prior[current] = expand.relations(gh, repo, current, PRIOR_QUERY)
+            if prior[current]["state"] not in ("OPEN", "CLOSED"):
+                raise ValueError
+        code, ids = expand.blockers(issue, lambda x: prior[x]["state"])
+        pending = set(ids)
+        for current, dep in prior.items():
+            if dep["state"] == "OPEN" or not any(
+                    pr["merged"] for pr in dep["closedByPullRequestsReferences"]["nodes"]):
+                pending.add(current)
+    except Exception:  # noqa: BLE001
+        _emit({"blocked": n, "reason": "relations_unavailable", "blockers": [current],
+               "hint": f"讀不到 #{current} 的相依狀態，請確認後重試"})
+        return False
+    if pending and not reason:
+        _emit({"blocked": n, "reason": code or "merge_unconfirmed", "blockers": sorted(pending),
+               "hint": "前置尚未完成或無法確認 PR 已合併，請 coordinator 確認無需等待後附 --reason"})
+        return False
+    return True
+
+
 def expand_plan(state, gh=None, resources=None):
     import expand
     q = expand.load_queue(state)
@@ -813,7 +869,8 @@ def run_expand(a, run, launcher, ts, gh, resources):
                 if o.get(k) is not None:
                     argv += ["--" + k.replace("_", "-"), o[k]]
             try:
-                rc = main(argv, run=run, launcher=launcher, now=ts, test_host=next(assignments, None))
+                rc = main(argv, run=run, launcher=launcher, now=ts, gh=gh, test_host=next(assignments, None),
+                          from_queue=True)
             except Exception as e:  # noqa: BLE001
                 _emit({"error": str(e)[:300], "blocked": n})
                 rc = 1
@@ -836,6 +893,7 @@ def run_decide(a, io=None):
             if not lead or not (cfg.get("forge") or {}).get("repo"):
                 raise ValueError("設定缺少 forge.repo 或 lead 帳號")
             io = lead_io.LeadIO(cfg["forge"]["repo"], lead)
+            io.privacy_config = a.config
         target, n = ("pr", a.pr) if a.pr is not None else ("issue", a.issue)
         return_target = None
         if target == "issue" and a.kind == "return":
@@ -851,13 +909,8 @@ def run_decide(a, io=None):
 
 
 def _waiting_for_final(state):
-    pid = state.get("waiting_pid")
-    if not state.get("waiting_for_pr") or type(pid) is not int or pid <= 0:
-        return False
-    try:
-        return Path(f"/proc/{pid}/stat").read_bytes().rsplit(b") ", 1)[-1][:1] not in (b"Z", b"X")
-    except OSError:
-        return False
+    import final_queue
+    return final_queue.position(state) is not None
 
 
 def _running_suites(now):
@@ -1005,8 +1058,8 @@ def watch_all(a, run, now, git, forge, readers):
 
 
 def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resources=None, forge=None, decide_io=None,
-         test_host=None):
-    ap = argparse.ArgumentParser(description="coordinator：派工、狀態表、轉述；不讀 issue 內文與 PR diff")
+         test_host=None, from_queue=False):
+    ap = argparse.ArgumentParser(description="coordinator：派工、狀態表、轉述")
     sub = ap.add_subparsers(dest="cmd", required=True)
     for action in ("brief", "resolve"):
         parser = sub.add_parser(action)
@@ -1028,6 +1081,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     one.add_argument("--issue", type=int)
     one.add_argument("--issues", help="一次派出多個 issue：<編號>[:<slug>],…；先排入佇列再 expand（#317）")
     d.add_argument("--slug", help="--issue 時必填")
+    d.add_argument("--reason", type=str.strip, help="單筆派工確認無需等待前置的理由")
     d.add_argument("--ws", type=os.path.expanduser, required=True)
     d.add_argument("--cwd", required=True)
     d.add_argument("--base", default=None, help="明確指定 base 分支；沒給就由 lead_run.py 解析 repo 預設分支")
@@ -1124,6 +1178,8 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             return run_pause(a)
         with queue_lock(a.state):
             return run_pause(a)
+    if a.cmd == "dispatch" and a.reason is not None and (not a.reason or a.issues):
+        ap.error("--reason 只適用於單筆派工，且不得空白")
     if a.cmd == "dispatch" and a.issue is not None and not a.slug:
         ap.error("--issue 需要 --slug")
     if a.cmd == "dispatch" and a.issues and (a.no_behavior or a.skip_issue_lint is not None):
@@ -1216,6 +1272,16 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             except Exception:  # noqa: BLE001
                 _emit({"blocked": a.issue, "error": "無法計算名額，請檢查資源設定與取樣"})
                 return 1
+        try:
+            problems = _dispatch_problems(a, cfg, resolved["accounts"], gh)
+        except Exception as exc:  # noqa: BLE001
+            _emit({"blocked": a.issue, "error": f"無法檢查 issue：{exc}"})
+            return 1
+        if problems:
+            _emit({"blocked": a.issue, "error": "請 coordinator 補齊後重新派工", "problems": problems})
+            return 1
+        if not from_queue and not check_dependencies(gh or _default_gh(cfg), cfg["forge"]["repo"], a.issue, a.reason):
+            return 1
         if launcher is None:
             import lead
             use_check.warn_space_fallback(pre)
@@ -1238,6 +1304,16 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
                 except (name_conflicts.Conflict, ValueError) as exc:
                     _emit({"blocked": a.issue, "error": str(exc)})
                     return name_conflicts.EXIT
+            import lead_io
+            io = lead_io.LeadIO(cfg["forge"]["repo"], gh_user, box=_team_box(a))
+            io.branch = f"{a.branch_type or 'feat'}/{a.issue}-{a.slug}"
+            try:
+                error = io.first_dispatch_error(a.ws, a.issue)
+            except lead_io.GhError as exc:
+                error = str(exc)
+            if error:
+                _emit({"blocked": a.issue, "error": error})
+                return 1
             try:
                 snapshot = _dispatch_snapshot(run or _herdr_run, a.machine, workspace if code else None)
             except Exception as exc:  # noqa: BLE001
@@ -1267,6 +1343,8 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
                 print(m)
             return BLOCKED_EXIT
         t.dispatched(a.issue, ts, config=a.config, box=_team_box(a))
+        if a.reason:
+            t.rows[a.issue].setdefault("dependency_overrides", []).append({"at": ts, "reason": a.reason})
         t.rows[a.issue]["lead_command"] = cmd
         if test_host:
             t.rows[a.issue]["test_host"] = test_host
@@ -1356,7 +1434,30 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         t.check_stale(ts, a.stale_timeout)
     notes = _flush_notifications(t)
     t.save(a.state)
-    print(t.render(), end="")
+    import final_queue
+    import round_restart
+    final_status = {}
+    snapshots = {}
+    owners = {}
+    for n, row in t.rows.items():
+        box = _team_box(a, row)
+        if box and row["state"] in LIVE_STATES:
+            state = round_restart.read_state(box, n)
+            rank = final_queue.position(state, snapshots)
+            entry = state.get("final_ticket") or state.get("active_final")
+            if not entry:
+                continue
+            key = entry["key"]
+            if key not in owners:
+                owners[key] = final_queue.owner(key)
+            owner = owners[key]
+            if rank:
+                final_status[n] = f"等待把關，順位 {rank}"
+                if owner:
+                    final_status[n] += f"（PR #{owner} 把關中）"
+            elif owner and owner == entry["pr"]:
+                final_status[n] = f"PR #{owner} 把關中"
+    print(t.render(final_status), end="")
     boxes = {_team_box(a, row) for row in t.rows.values()} or {_team_box(a)}
     for box in sorted(filter(None, boxes)):
         pending = sorted((Path(box) / "outbox").glob("*/*.json"), key=lambda p: p.name)

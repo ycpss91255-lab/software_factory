@@ -32,11 +32,7 @@ class DeclaredMerge(Repo):
 
     def check_locked(self, path):
         self.advance_base(path, "first\nmiddle\nbase\n")
-        before = self.head()
-        rc, result, output = self.main()
-        self.assertEqual((rc, result["status"]), (2, "refused"), output)
-        self.assertIn(path, result["reason"])
-        self.assertEqual(self.head(), before)
+        self.assert_builder_stopped(path, self.head())
 
     def test_pre_declaration_red_doc_stays_locked(self):
         self.prepare(DOC, RED_MSG)
