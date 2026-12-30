@@ -49,6 +49,15 @@ class LeadDistinctCauseTest(ScriptedCase):
         self.assertIn(cause, prompt)
         self.assertEqual(rc, 0, result)
 
+    def test_denied_again_with_existing_decision_escalates_with_builder_cause(self):
+        cause = "推送工作分支再次被拒絕"
+        self.screen = DecisionScreens("維持原分支並繼續實作", cause)
+        self.screen.script.append(cause)
+        self.screen.codes.append("denied_stuck")
+        self.escalated(_paths.tmpdir())
+        self.assertIn(cause, "\n".join(self.screen.comments))
+        self.assertEqual(self.screen.events, ["stop", "lead", "stop"])
+
     def test_each_distinct_cause_gets_its_own_lead(self):
         tmp = _paths.tmpdir()
         self.screen = CodedScreens([("format", FORMAT), ("branch_behind", "前次交接完成，" + BEHIND)])
