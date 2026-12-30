@@ -69,21 +69,23 @@ class MultilineCommandTest(unittest.TestCase):
     def test_claude_second_command(self):
         self.check_command("git status", "sudo ls", kind="claude")
 
-    def test_claude_confirmed_wrap_is_approved(self):
-        first = "git status -- " + "x" * 44
-        second = "herdr-tracks/use"
-        raw = first + " " + second
-        screen = WidthHerdr(CLAUDE.format(first + "\n   " + second), CLAUDE.format(raw))
+    def claude_command(self, narrow, raw, expected):
+        screen = WidthHerdr(CLAUDE.format(narrow.replace("\n", "\n   ")), CLAUDE.format(raw.replace("\n", "\n   ")))
         with tempfile.TemporaryDirectory() as cwd, patch.dict(os.environ, {
                 "HERDR_TRACKS_ROLE": "builder", "HERDR_TRACKS_WORKTREE": cwd}):
             verdict, reason = policy_guard.command_policy(raw, cwd, None)
-            self.assertEqual(verdict, "approve", reason)
+            self.assertEqual(verdict, expected, reason)
             result = approvals.handle(policy.load(), "builder", "claude", AGENT, dict(CTX, worktree=cwd),
                                       cwd, screen, os.path.join(cwd, "audit"))
-        self.assertEqual((result["action"], result["target"]), ("approved", raw))
-        keys = [call[-1] for call in screen.keys()]
-        self.assertEqual(len(keys), 1)
-        self.assertNotIn("esc", keys)
+        return result, [call[-1] for call in screen.keys()]
+
+    def test_claude_allowed_bash_escalates_without_keys(self):
+        first = "git status -- " + "x" * 44
+        raw = first + " herdr-tracks/use"
+        for narrow in (raw, first + "\nherdr-tracks/use"):
+            with self.subTest(narrow=narrow):
+                result, keys = self.claude_command(narrow, raw, "approve")
+                self.assertEqual((result["action"], keys), ("escalate", []))
 
     def test_two_read_only_commands_with_confirmed_break(self):
         raw = "git status\ngit status"
