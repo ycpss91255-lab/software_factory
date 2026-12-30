@@ -134,6 +134,7 @@ def start_round(issue, tab, box, rnd, names, run, clock, workspace=None, machine
     prev_round = prev[0][0] if prev else None
     h = team_layout.Herdr(run, machine, workspace)
     retired = []
+    lrole = None
     try:
         tab_id = h.find_tab(issue, box)
         slots = None
@@ -151,7 +152,8 @@ def start_round(issue, tab, box, rnd, names, run, clock, workspace=None, machine
                 for name, pane in dict.fromkeys(old + _purge(h, tab_id, lrole, retries, issue, slots)):
                     retired.append({"round": prev_round, "axis": axis, "name": name, "pane": pane, "result": "closed"})
     except team_layout.TeamLayoutError as e:
-        raise RestartUnavailable(f"herdr 呼叫失敗，無法確認舊 agent 已關閉：{_plain(e)[:160]}") from e
+        prefix = f"{lrole}：" if lrole else ""
+        raise RestartUnavailable(f"{prefix}herdr 呼叫失敗，無法確認舊 agent 已關閉：{_plain(e)[:160]}", lrole) from e
     agents = {a: {"id": identity(a, rnd), "name": nm} for a, nm in names.items()}
     rounds = dict(_rounds(state))
     rounds[str(rnd)] = {"started": started, "restarted": True, "agents": agents, "retired": retired, **(target or {})}
