@@ -804,7 +804,8 @@ class LeadIO:
         src = target.path(ws)
         if not os.path.exists(os.path.join(src, ".git")):
             return
-        if round_restart.read_state(self.box, issue).get("created_branch") == self.branch:
+        state = round_restart.read_state(self.box, issue)
+        if state.get("created_branch") == self.branch:
             return
         for comment in self.issue_comments(issue, fresh=True):
             block = handoff.parse(comment)
@@ -813,6 +814,15 @@ class LeadIO:
         prs = self._branch_prs(None)
         hint = f"分支 {self.branch} 已被使用，請更換 --slug"
         if prs:
+            try:
+                current = self._current_pr(issue, prs)
+            except MergeError:
+                current = None
+            rounds = state.get("rounds")
+            records = list(rounds.values()) if isinstance(rounds, dict) else []
+            records.append(state.get("pending_sync"))
+            if current and any(isinstance(record, dict) and record.get("pr") == current["number"] for record in records):
+                return
             return hint + "（PR " + "、".join(f"#{p['number']}" for p in prs) + "）"
         ref = f"refs/heads/{self.branch}"
         for args, missing in ((["show-ref", "--verify", "--quiet", ref], 1),
@@ -865,6 +875,10 @@ class LeadIO:
 
     def pr_state(self, issue):
         hits = [p for p in self._branch_prs(issue, cached=True) if p.get("number") not in self.ignore_prs]
+        return self._current_pr(issue, hits)
+
+    @staticmethod
+    def _current_pr(issue, hits):
         if not hits:
             return None
         live = [p for p in hits if p.get("state") != "CLOSED"]
