@@ -177,6 +177,16 @@ class LocalPrecheckTest(Base):
         self.assertIn("檢查結果", reason)
         self.assertIn(self.base, reason)
 
+    def test_configured_product_directory_requires_red(self):
+        self.git("reset", "-q", "--hard", self.base)
+        os.makedirs(os.path.join(self.wt, "tests"))
+        change = self.commit("tests/tool.py", "test(source): premise — 調整工具（#395）\n\n原因：配合新介面")
+        description = GOOD_BODY.format(red=change, green="")
+        self.created(description)
+        with open(self.cfg, "a", encoding="utf-8") as f:
+            f.write('[test]\nnot_tests = ["tests/"]\n')
+        self.assertIn("紅", self.rejected(description))
+
     def created(self, description):
         gh = FakeGh()
         rc, result, _ = self.run_main(self.argv(body_file=self.write("check.md", description)), gh)
