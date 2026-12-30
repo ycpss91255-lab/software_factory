@@ -842,6 +842,9 @@ class Runner:
             return self.owner_decisions()
         return decisions.trusted_decisions(lead_io.recorded_comments(self.io, self.n), self.trusted_authors())
 
+    def _step_key(self, name):
+        return f"{name}:{self.ctx['round']}:{self.ctx.get('writer_cycle', 1)}"
+
     def _judgment(self, name, cause, task_key=None, category=None, classification="none"):
         if classification not in ("none", "seam"):
             return False
@@ -851,12 +854,16 @@ class Runner:
         state = round_restart.read_state(self.box, self.n)
         seen = state.get("lead_causes", [])
         key = f"{category}:{classification}"
-        if key in seen:
+        step = self._step_key(name)
+        counts = state.get("lead_step_counts", {})
+        if key in seen or counts.get(step, 0) >= 3:
             return False
+        counts[step] = counts.get(step, 0) + 1
         attempts = state.get("lead_attempts", {})
         if task_key is not None:
             attempts[task_key] = attempts.get(task_key, 0) + 1
-        round_restart.update_state(self.box, self.n, lead_causes=[*seen, key], lead_attempts=attempts)
+        round_restart.update_state(self.box, self.n, lead_causes=[*seen, key], lead_attempts=attempts,
+                                   lead_step_counts=counts)
         before = self._dispatch_decisions()
         decisions = self._decision_text(before[-3:])
         prompt = (f"你是 #{self.n} 的 lead。只處理這次停下的原因，遵守既有權限，完成後結束，程式會接續。"
