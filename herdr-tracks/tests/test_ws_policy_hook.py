@@ -83,6 +83,19 @@ class WorkspacePolicyTest(WsCase):
         with self.subTest(command="cp a.json b.json"):
             self.assertIsNone(self.denial("Bash", cwd=cwd, command="cp a.json b.json"))
 
+    def test_installed_entry_does_not_cover_other_writes(self):
+        name = "i762-builder.json"
+        target = f".herdr-tracks/identity/{name}"
+        (self.root / target).parent.mkdir(exist_ok=True)
+        entry = f"python3 -I {self.ws}/.herdr-tracks/app/use/lead_run.py"
+        for command in (
+            f"{entry} > {target}",
+            f"{entry} && cp a.json {target}",
+            f"cd .herdr-tracks/identity && cp ../../a.json {name}",
+        ):
+            with self.subTest(command=command):
+                self.assertTrue(self.denial("Bash", command=command))
+
     def test_claude_file_tools_are_judged_by_real_target(self):
         (self.root / ".herdr-tracks/identity").mkdir(exist_ok=True)
         (self.root / ".box").mkdir(exist_ok=True)
