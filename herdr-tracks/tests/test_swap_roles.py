@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 from contextlib import redirect_stdout
@@ -22,23 +23,42 @@ class SwapRolesTest(ApprovalCase):
         self.events = []
         self.free = 173
         self.elapsed = 0
-        drive = self.screen.drive
-
-        def record(argv):
-            role = argv[argv.index("--name") + 1].split("-", 2)[2]
-            if role.startswith("test-writer"):
-                self.events.append(role)
-                blocked = dict(WROTE, status="blocked_real", blockers=["已啟動"], red_commits=[])
-                return 0, json.dumps(ok(blocked)[1])
-            if role != "builder":
-                self.events.append(role)
-                self.free = 173
-            return drive(argv)
-
-        self.screen.drive = record
+        self.after = 173
+        self.slow = None
+        self.answer = self.screen.drive
+        self.screen.drive = self.drive
         self.enterContext(patch("resources.local_sample", self.probe))
         timed = partial(resources.wait_until_admit, sleep=self.sleep, clock=lambda: self.elapsed)
         self.enterContext(patch("resources.wait_until_admit", timed))
+
+    def drive(self, argv):
+        name = argv[argv.index("--name") + 1]
+        role = name.split("-", 2)[2]
+        task = Path(argv[argv.index("--task-file") + 1])
+        schema = json.loads(Path(argv[argv.index("--schema-file") + 1]).read_text(encoding="utf-8"))
+        content = task.read_text(encoding="utf-8") + json.dumps(schema, sort_keys=True)
+        digest = hashlib.sha256(content.encode()).hexdigest()[:16]
+        state, result = task.with_name(f"{name}.state.json"), task.with_name(f"{name}.{digest}.result.json")
+        if result.exists():
+            return 0, json.dumps(dict(status="ok", result=json.loads(result.read_text()), cached=True))
+        if not any(a["name"] == name for a in self.screen.agents):
+            self.screen.add_agent(name, self.screen.add_tab(name)[1])
+        state.write_text(json.dumps(dict(hash=digest, phase="submitted", fixes=0)))
+        if role == self.slow and not getattr(self.screen, "waited", 0):
+            if "running" not in self.events:
+                self.events.append("running")
+            self.free = 173
+            return 5, json.dumps(dict(status="running", agent_status="working"))
+        if role.startswith("test-writer"):
+            data = dict(WROTE, status="blocked_real", blockers=["已啟動"], red_commits=[])
+        else:
+            data = json.loads(self.answer(argv)[1])["result"]
+        if role != "builder":
+            self.events.append(role)
+            self.free = self.after
+        result.write_text(json.dumps(data))
+        state.write_text(json.dumps(dict(hash=digest, phase="done", fixes=0)))
+        return 0, json.dumps(ok(data)[1])
 
     def probe(self, cfg):
         self.events.append(self.free)
@@ -78,21 +98,10 @@ class SwapRolesTest(ApprovalCase):
         self.assertIn("947", detail)
 
     def test_busy_cpu_allows_start_and_low_swap_does_not_interrupt_poll(self):
-        drive = self.screen.drive
-        self.free = 820
-
-        def running(argv):
-            name = argv[argv.index("--name") + 1]
-            if name.endswith("-tester") and "running" not in self.events:
-                self.events.append("running")
-                self.free = 173
-                return 5, json.dumps(dict(status="running", agent_status="working"))
-            result = drive(argv)
-            self.free = 820
-            return result
-
-        self.screen.drive = running
+        self.free = self.after = 820
+        self.slow = "tester"
         self.completed(_paths.tmpdir())
+        self.assertGreater(self.screen.waited, 0)
         start = self.events.index("running")
         self.assertEqual(self.events[start - 1:start + 2], [820, "running", "tester"], self.events)
         self.assertNotIn("wait", self.events)
