@@ -56,3 +56,11 @@ class Prelaunch(unittest.TestCase):
             self.assertFalse(self.team.effects)
             self.assertIn("--dry-run", out)
 
+    def test_preview_alone_cannot_start_team(self):
+        rc, out = self.call("lead", *self.team.args, "--dry-run")
+        self.assertEqual(rc, 0, out)
+        rc, out = self.call("lead", *self.team.args)
+        self.assertNotEqual(rc, 0, out)
+        self.assertFalse(self.team.effects)
+        self.assertIn("dispatch", out)
+
