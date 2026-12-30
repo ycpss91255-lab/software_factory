@@ -18,7 +18,7 @@ class ResumeBuilderTest(Env):
         super().setUp()
         self.gh.issues[7] = issue(7)
         self.command("dispatch", "--config", self.cfg, "--slug", "demo",
-                     "--ws", self.ws, "--cwd", self.tmp)
+                     "--ws", self.ws, "--cwd", self.tmp, "--base", "agent")
         self.root = Path(self.ws, "worktree", "7", "demo")
         self.root.mkdir(parents=True)
         self.git("init", "-b", "agent")
