@@ -2,6 +2,7 @@ import json
 import subprocess
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import _paths  # noqa: F401
 import decisions
@@ -163,6 +164,32 @@ class SyncWriterTest(unittest.TestCase):
     def test_sync_preserving_adjacent_branch_assertion_skips_confirmation(self):
         insertion = ("def test_demo():", "assert VERSION\ndef test_demo():")
         self.assertEqual(self.dispatch(branch_change=insertion, replace=insertion), [FIRST, BUILDER])
+
+    def test_sync_cannot_remove_or_change_adjacent_branch_assertion(self):
+        insertion = ("def test_demo():", "assert VERSION\ndef test_demo():")
+        for synced in ("def test_demo():", "assert VERSION == 'v2'\ndef test_demo():"):
+            with self.subTest(synced=synced):
+                self.assertEqual(self.dispatch(branch_change=insertion, replace=("def test_demo():", synced)),
+                                 [FIRST, SECOND, BUILDER])
+
+    def test_regeneration_timeout_keeps_confirmation(self):
+        generator = (
+            "import time\n"
+            "from pathlib import Path\n"
+            "time.sleep(1)\n"
+            "p = Path('tests/test_demo.py')\n"
+            "p.write_text(p.read_text().replace('v1', 'v3'))\n"
+        )
+        run = subprocess.run
+
+        def expire_early(argv, *args, **kwargs):
+            if str(argv[-1]).endswith("/sync.py") and kwargs.get("timeout"):
+                kwargs["timeout"] = 0.2
+            return run(argv, *args, **kwargs)
+
+        self.assertEqual(self.dispatch(replace=("v2", "v3"), generator=generator), [FIRST, BUILDER])
+        with mock.patch.object(subprocess, "run", expire_early):
+            self.assertEqual(self.dispatch(replace=("v2", "v3"), generator=generator), [FIRST, SECOND, BUILDER])
 
     def test_changed_or_removed_assertion_keeps_confirmation(self):
         both = [FIRST, SECOND, BUILDER]
