@@ -114,6 +114,43 @@ class PacketUpgradeTest(unittest.TestCase):
         for name, sent in completed.items():
             self.assertEqual(set(tasks[name]), set(sent), f"{name} 收到不同的任務，會重新審查")
 
+    def test_upgrade_during_first_stage_keeps_finished_reviewers(self):
+        self.review = review = shared.SharedReviewTest()
+        review.setUp()
+        self.config = Path(review.s.box, "sf.toml")
+        self.config.write_text('[forge]\nrepo = "o/r"\n')
+        self.state = Path(review.s.box, "lead-7.state.json")
+        drive = review.s.drive
+
+        def hold(argv):
+            if "review-standards" in argv[argv.index("--name") + 1]:
+                raise shared.lead_run.Waiting("blocked", "等待規範審查")
+            return drive(argv)
+
+        runner = shared.lead_run.Runner
+        current = runner._replay_command
+
+        def old_command(instance):
+            command = current(instance)
+            index = command.index("--config")
+            return command[:index] + command[index + 2:]
+
+        with patch.object(runner, "_replay_command", old_command):
+            self.cli("等待規範審查", drive=hold)
+        self.packet = review.packet()
+        self.assertNotIn("--config", self.replay()["command"])
+        self.assertNotIn("code_review", self.round_data()["stages"])
+        finished = {name: set(sent) for name, sent in drive.tasks.items()
+                    if "review-" in name or "tester" in name}
+        self.assertCountEqual(finished, ["i7-codex-review-spec", "i7-claude-tester"])
+        review.events.clear()
+        result = self.cli()
+        self.assertEqual(self.round_data().get("verdict", {}).get("review"), "pass", result)
+        self.assertEqual(review.events.count("replay"), 1)
+        self.assertIn("i7-codex-review-standards", drive.tasks)
+        for name, sent in finished.items():
+            self.assertEqual(set(drive.tasks[name]), sent, f"{name} 收到不同的任務，會重新審查")
+
     def hold_final(self, legacy=False):
         drive = self.review.s.r.drive
 
