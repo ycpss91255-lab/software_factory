@@ -134,6 +134,40 @@ class HandleTest(unittest.TestCase):
         with open(self.audit, encoding="utf-8") as f:
             return [json.loads(x) for x in f if x.strip()]
 
+    def hook_screen(self, command, reason, border="╌", width=80):
+        rule = "─" * width
+        divider = border * width
+        marker = "Hook PreToolUse:Bash requires confirmation for this command:"
+        if width == 60:
+            marker = marker.replace(" command:", "\n │ command:")
+        return f"""{rule}
+ Bash command
+ Run command
+{divider}
+ {command}
+{divider}
+ │ {marker}
+ │ {reason} [settings]
+ settings.json to update hooks
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel
+{rule} i7-test-writer ─
+"""
+
+    def test_hook_allowed_once(self):
+        command = "python3 -m unittest discover -s tests"
+        for border in ("╌", "─"):
+            with self.subTest(border=border):
+                screen = self.hook_screen(command, "確認測試範圍", border)
+                result, h = self.run_handle(screen, kind="claude")
+                self.assertEqual(result["action"], "approved")
+                self.assertEqual(h.keys(), [("p9", "1")])
+                self.assertEqual(result["target"], command)
+
     def test_allowed_codex_command_sends_y_and_logs(self):
         res, h = self.run_handle(CODEX_SCREEN.format(cmd="python3 -m unittest discover -s tests"))
         self.assertEqual(res["action"], "approved")
