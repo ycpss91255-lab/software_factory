@@ -153,7 +153,8 @@ def agent_removal(cwd, paths):
 
 
 AGY_UNSUPPORTED = "無法判斷 rm 的目標。請單獨執行 rm，並使用絕對路徑；受版控的檔案請用 git rm"
-AGY_EXECUTORS = set("sudo env xargs command exec find sh bash dash zsh ksh eval time nice nohup timeout doas builtin busybox runuser setsid watch".split())
+AGY_EXECUTORS = set(("sudo env xargs command exec find sh bash dash zsh ksh eval time nice nohup timeout "
+                     "doas builtin busybox runuser setsid watch stdbuf flock ionice chroot coproc").split())
 AGY_CONTROL = set("{ } cd pushd popd exit if then else elif fi while until for do done case esac select function !".split())
 
 
@@ -199,7 +200,14 @@ def agy_denial(command, cwd):
         first = False
         if not any(w == "rm" or w.endswith("/rm") for w in words):
             continue
-        if head == "git" or (head in AGY_EXECUTORS and words[1:3] == ["git", "rm"]):
+        index = 0
+        while index < len(words) and re.match(r"[A-Za-z_][A-Za-z_0-9]*=", words[index]):
+            index += 1
+        if index < len(words) and os.path.basename(words[index]) == "git":
+            if "submodule" in words[index:] and "foreach" in words[index:]:
+                return AGY_UNSUPPORTED
+            continue
+        if head in AGY_EXECUTORS and words[1:3] == ["git", "rm"]:
             continue
         if unsupported or head in AGY_EXECUTORS or "=" in head:
             return AGY_UNSUPPORTED
