@@ -18,8 +18,8 @@ def validate(pr, issue=None, repo=""):
     expected = ids(body)
     if len(expected) != 1 or re.search(r"single-issue-exempt\s*:", body, re.I):
         return RULE
-    _, number = next(iter(expected))
-    if not number or (issue and str(number) != str(issue)):
+    target, number = next(iter(expected))
+    if target or not number or (issue and str(number) != str(issue)):
         return RULE
     if "closingIssuesReferences" in pr:
         refs = pr["closingIssuesReferences"]
