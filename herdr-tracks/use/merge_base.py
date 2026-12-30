@@ -3,6 +3,7 @@ import argparse
 import ast
 import hashlib
 from collections import Counter, defaultdict
+from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from pathlib import Path
 import json
@@ -22,6 +23,27 @@ from path_rules import merge_test_paths  # noqa: E402
 EXIT_CONFLICT = 3
 MARKER = re.compile(r"^(?:<{7}|>{7}|\|{7})(?: |$)")
 USAGE = f"用法：python3 -I {tool_paths.tool('use/merge_base.py')} --worktree <該 issue 的 worktree>"
+
+
+@dataclass(frozen=True)
+class Check:
+    expression: str
+    line: int = field(compare=False)
+    shape: tuple | None = None
+    items: tuple = ()
+
+    @classmethod
+    def from_node(cls, node):
+        expression = ast.dump(node)
+        if (isinstance(node, ast.Call) and len(node.args) >= 2
+                and getattr(node.func, "attr", "") in {"assertEqual", "assertListEqual",
+                                                      "assertSequenceEqual", "assertCountEqual"}):
+            for index, arg in enumerate(node.args[:2]):
+                if isinstance(arg, ast.List) and not isinstance(node.args[1 - index], ast.List):
+                    shape = (ast.dump(node.func), index, ast.dump(node.args[1 - index]),
+                             tuple(map(ast.dump, node.args[2:])), tuple(map(ast.dump, node.keywords)))
+                    return cls(expression, node.lineno, shape, tuple(map(ast.dump, arg.elts)))
+        return cls(expression, node.lineno)
 
 
 class Refused(Exception):
@@ -257,7 +279,7 @@ class Merge:
                         test_scopes.update(scope[:i] for i in range(1, len(scope) + 1))
                 if isinstance(node, ast.Assert) or (isinstance(node, ast.Call) and
                         getattr(node.func, "attr", getattr(node.func, "id", "")).startswith(("assert", "raises", "fail"))):
-                    result[scope].append(ast.dump(node))
+                    result[scope].append(Check.from_node(node))
                 for child in ast.iter_child_nodes(node):
                     visit(child, scope)
             visit(tree, ())
@@ -272,16 +294,27 @@ class Merge:
         for scope in ours.keys() | theirs.keys():
             original = ancestor.get(scope, [])
             left, right = ours.get(scope, []), theirs.get(scope, [])
-            if not self.preserves_checks(original, left, right, resolved.get(scope, [])):
-                raise Refused(f"{file} 未保留雙方測試與斷言")
+            missing = self.missing_checks(original, left, right, resolved.get(scope, []))
+            if missing:
+                lines = sorted({check.line for check in missing if isinstance(check, Check)})
+                location = "、".join(f"第 {line} 行" for line in lines)
+                raise Refused(f"{file} 未保留雙方測試與斷言：{'.'.join(scope)} {location}")
 
     @staticmethod
-    def preserves_checks(original, left, right, resolved):
+    def missing_checks(original, left, right, resolved):
         def replacements(side):
             changes = {}
             for tag, i, j, start, end in SequenceMatcher(None, original, side, autojunk=False).get_opcodes():
                 if tag == "replace" and j - i == end - start:
                     changes.update(enumerate(side[start:end], i))
+                elif tag == "replace":
+                    for index in range(i, j):
+                        old = original[index]
+                        if isinstance(old, Check) and old.shape:
+                            matches = [c for c in side[start:end] if isinstance(c, Check) and c.shape == old.shape]
+                            if len(matches) == 1 and sum(isinstance(c, Check) and c.shape == old.shape
+                                                         for c in original[i:j]) == 1:
+                                changes[index] = matches[0]
             return changes
 
         base, ours, theirs = map(Counter, (original, left, right))
@@ -289,14 +322,28 @@ class Merge:
         required = (ours - base) | (theirs - base)
         available = Counter(resolved)
         if not common <= available:
-            return False
+            return common - available
         available -= common
         if required <= available:
-            return True
+            return Counter()
         first, second = replacements(left), replacements(right)
         for index in sorted(first.keys() & second.keys()):
             a, b = first[index], second[index]
             if a == b or not required[a] or not required[b]:
+                continue
+            old = original[index]
+            if isinstance(old, Check) and old.shape:
+                if not (isinstance(a, Check) and isinstance(b, Check) and old.shape == a.shape == b.shape):
+                    continue
+                before, one, two = (Counter(check.items) for check in (old, a, b))
+                needed = (before & one & two) + ((one - before) | (two - before))
+                for candidate in available - (required - Counter((a, b))):
+                    if (isinstance(candidate, Check) and candidate.shape == old.shape
+                            and needed <= Counter(candidate.items)):
+                        required[a] -= 1
+                        required[b] -= 1
+                        available[candidate] -= 1
+                        break
                 continue
             for missing, chosen in ((a, b), (b, a)):
                 if available[missing] < required[missing] and available[chosen]:
@@ -304,7 +351,7 @@ class Merge:
                     required[chosen] -= 1
                     available[chosen] -= 1
                     break
-        return required <= available
+        return required - available
 
     def finish(self, tree):
         left = self.unmerged()

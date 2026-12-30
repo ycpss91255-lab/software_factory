@@ -1532,6 +1532,12 @@ class Runner:
                  "--base", f"origin/{self.base}", "--box", self.box]
         if self.ctx.get("head"):
             parts += ["--head", self.ctx["head"]]
+        if self.config:
+            config = os.path.abspath(self.config)
+            round_restart.update_state(self.box, self.n, replay={
+                "worktree": os.path.realpath(self.wt_path), "config": os.path.realpath(config),
+            })
+            parts += ["--config", config]
         return parts
 
     def _replay(self):

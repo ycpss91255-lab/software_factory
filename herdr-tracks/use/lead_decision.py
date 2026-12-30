@@ -2,6 +2,7 @@ import argparse
 import ast
 from collections import Counter
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -259,6 +260,7 @@ def verified_change(args):
     sys.path.insert(0, str(tools))
     import accept
     from red_message import summary_names
+    from replay_config import dispatched_config
 
     def git(*cmd):
         return accept.git_in(args.worktree, *cmd)
@@ -304,6 +306,13 @@ def verified_change(args):
     before, after = contents(prior), contents(head)
     if set(paths) != {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}:
         raise ValueError
+    try:
+        config = dispatched_config(args.box, args.worktree)
+        if config:
+            accept.configured_command(config)
+            os.environ["HERDR_TRACKS_CONFIG"] = config
+    except (OSError, ValueError):
+        return {"replay": dict(command="lead_decision.py", result="無法讀取派工紀錄或重播設定檔", passed=False)}
     pairs, _, _ = accept.replay_pairs(args.worktree, base, head)
     paired = {red for red, _, ordered in pairs if ordered}
     names = []
@@ -316,6 +325,8 @@ def verified_change(args):
             names.extend(failures)
     cmd = [sys.executable, "-I", str(tools / "accept.py"), "--replay", "--worktree", args.worktree,
            "--branch", args.branch, "--base", base, "--box", args.box, "--head", head]
+    if config:
+        cmd.extend(["--config", config])
     output = subprocess.check_output(cmd, text=True, stderr=subprocess.STDOUT)
     seen = [name for group in re.findall(r"^  紅燈原因：符合（([^）]+)）$", output, re.M)
             for name in group.split("、")]
