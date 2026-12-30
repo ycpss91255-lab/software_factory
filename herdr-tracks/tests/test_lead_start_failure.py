@@ -93,6 +93,17 @@ class LeadStartFailureTest(unittest.TestCase):
         self.assertIn(reason, body)
         self.assertRegex(body, rf"(?<!\d){attempts}\s*次")
 
+    def test_report_counts_start_retries_before_exhaustion(self):
+        reason = "額度已用完"
+        self.drive.on("tester", FAILED, FAILED, (4, {"status": "failed", "error": reason}))
+        roles = dict.fromkeys(CHAIN["roles"], "claude")
+        chain = dict(dict.fromkeys(CHAIN["chain"], "claude"), test_writers=["claude"])
+        self.run_team(dict(CHAIN, roles=roles, chain=chain))
+        self.assertEqual(sum("tester" in name for name in names(self.drive)), 3)
+        body = next((b for b in self.io.issue_comments(7) if "決策請求" in b), "")
+        self.assertIn(reason, body)
+        self.assertRegex(body, r"(?<!\d)3\s*次")
+
     def test_exhausted_vendor_stops_for_lead_when_another_is_configured(self):
         reason = "額度已用完"
         self.drive.on("tester", (4, {"status": "failed", "error": reason}))
