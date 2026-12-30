@@ -26,11 +26,12 @@
 | `no_functional_comments` | PR 新增或修改的程式行（Python、shell）沒有功能說明註解或 docstring，只有允許清單內的標記（#415，清單見 `rules.md`「程式內不寫功能說明註解」） | 由 `gates/no_comment_lint.py` 判定；快照沒有 `diff` 時略過，`lead_run` 產生的快照一律帶 `diff` 與 `sources`，取不到程式檔內容就失敗；本機可用 `no_comment_lint.py --range <base>..HEAD` |
 | `handoff_schema` | 有交接留言時，每個作者與角色**最新**的 JSON 區塊都通過 `use/handoff.py` 的 `validate`（與 lead 同一套，#316：欄位齊全、型別與列舉正確、沒有未知欄位與 agent 名稱）。留言不能編輯，所以較新的合格區塊取代同一作者、同一角色較舊的不合格區塊；較舊合格、較新不合格仍失敗。`trusted_authors`（lead_run 傳設定檔 `[forge.accounts]` 的帳號）以外的作者，區塊一律忽略、不算數 | 預設沒有交接留言就略過；設定 `require_handoff = true` 才要求存在。欄位依 #122 |
 
-`decision_records` 確認每個 blocker、例外、批准都有對應留言（#1052）。只豁免 PR 的 `createdAt` 早於升級快照 `since` 的情況。時間缺失或無效時照常檢查。
+`decision_records` 確認每個 blocker、例外、批准都有對應留言（#1052）。init 在 `.herdr-tracks/settings/decision_records_since.json` 記下本規則首次啟用的 `since`，保留原有提交與交接起算點。只有 PR 的 `createdAt` 早於此時間才豁免。舊工作區缺少此檔時沿用交接起算點。無法判定先後時照常檢查。
 
 - lead 在審查與合併前核對 issue 和 PR 的決策留言，只採信 lead、admin 帳號。離線快照用 `decision_authors`，未設定時沿用 `trusted_authors`。
 - 最新交接的 `decisions` 與 `blockers` 逐項填寫決策原文，可在末尾加空格與來源網址或檔案行號。物件形式還須符合決策編號、角色與權限。
-- 修改或改名政策檔時，決策本文須列出政策檔名，例如 `policy.default.toml`。有類型時須為 `approve`。
+- 派審查前，reviewer 與 tester 對本 PR 舊提交列出的阻擋不影響重送。當前提交的縮寫仍算當前版本。決策一律核對，合併前也會重檢各角色最新交接的阻擋。
+- 修改或連續改名政策檔時，決策本文須列出政策檔名，例如 `policy.default.toml`。有類型時須為 `approve`。
 
 ## 警示
 
