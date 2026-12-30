@@ -1919,10 +1919,17 @@ class Runner:
         if r["status"] != "done":
             self._hold("tester 無法確認合併：" + blocked_reason(r), "unrecoverable")
             return
-        self.retire_writers(cycle)
         feedback = ("tester 已補回遺漏測試，請接續實作並推送：" + "、".join(r["red_commits"])
                     if r["red_commits"] else "tester 已提交合併確認，只需推送目前分支，回報原 PR 與測試證據。")
-        self._builder(f"核對依據 PR HEAD {head}。" + feedback)
+        feedback = f"核對依據 PR HEAD {head}。" + feedback
+        sha = self._worktree_head()
+        if not sha or sha == head:
+            self._hold("無法取得 tester 的合併確認提交", "coordinator_decision")
+            return
+        round_restart.update_state(self.box, self.n, pending_merge_push={
+            "pr": self.ctx["pr"], "sha": sha, "feedback": feedback})
+        self.retire_writers(cycle)
+        self._builder(feedback)
 
     def _stale_merge(self, error):
         return f"進行中的 merge（MERGE_HEAD）不是 origin/{self.base} 的目前版本" in error
@@ -2566,6 +2573,7 @@ class Runner:
             if not self.ctx["pr"]:
                 return self._stop("builder 沒有回報可辨識的 PR", "coordinator_decision")
             attempted = set()
+            push = round_restart.read_state(self.box, self.n).get("pending_merge_push")
             while True:
                 try:
                     binding, bad = self._binding()
@@ -2586,6 +2594,24 @@ class Runner:
                 if sync and (not head or head == sync["head"] or self.ctx["pr"] != sync["pr"]):
                     return self._stop(f"builder 已回報同步完成，但 PR #{sync['pr']} 的 head 未變或無法確認",
                                       "coordinator_decision")
+                if push:
+                    if not head or push["pr"] != self.ctx["pr"] or sync:
+                        return self._stop("無法核對待推送合併確認的 PR", "coordinator_decision")
+                    sha = push["sha"]
+                    git = ["git", "-C", self.wt_path, "--git-dir=.git"]
+                    if (sha != head and self._worktree_head() == sha
+                            and not self.sh(git + ["merge-base", "--is-ancestor", head, sha])[0]):
+                        rc, branch = self.sh(git + ["branch", "--show-current"])
+                        if rc or branch.strip() != self.branch:
+                            return self._stop(f"工作樹未切到 {self.branch}", "coordinator_decision")
+                        problem = self._align_review_head(sha, syncing=True)
+                        if problem:
+                            return self._stop(problem, "coordinator_decision")
+                        self._builder(push["feedback"])
+                        if self.ctx["blocker"]:
+                            return self._held()
+                        push = None
+                        continue
                 problem = self._align_review_head(head, syncing=bool(sync))
                 if problem:
                     return self._stop(problem, "coordinator_decision")
@@ -2602,6 +2628,14 @@ class Runner:
                     raise DriveFailed("PR 快照缺少 head_sha，無法確認審查對象")
                 if head and snap["head_sha"] != head:
                     raise Waiting("running", "PR head 已變動，等待重新對齊工作樹")
+                saved = round_restart.read_state(self.box, self.n).get("pending_merge_push")
+                if saved:
+                    remote = head or snap.get("head_sha")
+                    if (saved["pr"] != self.ctx["pr"] or not remote or
+                            self.sh(["git", "-C", self.wt_path, "merge-base", "--is-ancestor", saved["sha"], remote])[0]):
+                        return self._stop("PR 未包含待推送的合併確認", "coordinator_decision")
+                    round_restart.update_state(self.box, self.n, remove=("pending_merge_push",))
+                    push = None
                 gates = pr_gates.evaluate(snap, self.gate_config())
                 self.ctx["review_gates"] = gates
                 pending = next((g for g in gates if g.get("merge_proofs") or g.get("missing_merge_files")), None)
