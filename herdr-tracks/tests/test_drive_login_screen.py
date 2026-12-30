@@ -83,7 +83,7 @@ def conversation(kind, frame, activity=""):
 
 
 class LoginScreenTest(unittest.TestCase):
-    def drive(self, kind, *frames, finish=False, resume=False):
+    def drive(self, kind, *frames, finish=False, resume=False, initial_screen=None):
         box = Path(_paths.tmpdir())
         task = box / "task.md"
         schema = box / "schema.json"
@@ -93,6 +93,7 @@ class LoginScreenTest(unittest.TestCase):
                 "--gh-user", "u", "--cwd", str(box), "--box", str(box),
                 "--task-file", str(task), "--schema-file", str(schema), "--poll-s", "10"]
         reads = []
+        self.inputs = []
         self.pauses = []
         result_path = None
         blocked = False
@@ -111,6 +112,11 @@ class LoginScreenTest(unittest.TestCase):
             if op == ["agent", "get"] and result_path is None:
                 return subprocess.CompletedProcess(args, 1, "", "missing")
             output = ""
+            if initial_screen is not None and flags:
+                if args[2] == "read":
+                    output = initial_screen
+                if args[2] in ("send", "send-keys", "prompt", "run"):
+                    self.inputs.append(args[2])
             if op == ["agent", "prompt"]:
                 result_path = Path(args[4].split("JSON 寫到 ", 1)[1].split("（", 1)[0])
             if op in (["agent", "wait"], ["agent", "get"]):
@@ -143,6 +149,18 @@ class LoginScreenTest(unittest.TestCase):
         with subprocess.Popen([kind, "-c", "import sys; sys.stdin.read()", *flags], executable=sys.executable,
                               stdin=subprocess.PIPE, env={"GH_TOKEN": "dummy", "HERDR_TRACKS_AGENT": "1"}) as worker:
             return call(argv)
+
+    def test_project_trust_before_dispatch(self):
+        title = "Quick safety check: Is this a project you created or one you trust?"
+        numbered = "❯ 1. Yes, I trust this folder\n  2. No, exit"
+        plain = "❯ No, exit\n  Yes, I trust this folder"
+        lowercase = title.replace("Is this", "is this")
+        for heading, options in ((title, numbered), (lowercase, numbered), (title, plain), (lowercase, plain)):
+            with self.subTest(lower=heading == lowercase, numbered=options == numbered):
+                frame = f"{heading}\n{options}"
+                code, data, _ = self.drive("claude", frame, initial_screen=frame)
+                self.assertEqual((code, data["status"], data["reason"], self.inputs),
+                                 (3, "blocked", "trust_folder", []))
 
     def test_working_until_result(self):
         for field in ("login", "name"):
