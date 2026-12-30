@@ -1165,7 +1165,28 @@ def _git_read_guard(pol, args, ctx, cwd):
     return None
 
 
+def _join_read_lines(body):
+    if "\\\n" not in body:
+        return body
+    result = []
+    quote = None
+    chars = iter(body)
+    for char in chars:
+        if char == "\\" and quote != "'":
+            escaped = next(chars, "")
+            if escaped != "\n":
+                result.extend((char, escaped))
+            continue
+        if char == quote:
+            quote = None
+        elif quote is None and char in ("'", '"'):
+            quote = char
+        result.append(char)
+    return "".join(result)
+
+
 def _read_guard(pol, body, ctx, cwd):
+    body = _join_read_lines(body)
     prefix = re.match(r"^(\w+)\b", body)
     if "<" not in body and (not prefix or prefix[1] not in _READERS and prefix[1] != "git"):
         return None
