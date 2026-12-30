@@ -18,7 +18,7 @@ coordinator 與 lead 不得向使用者提出違反 references/rules.md 的選�
 
 ## 主控 session 規則
 
-main session 在 `<name>_ws` 啟動（skill、hook 與指示由 init 安裝在 `<ws>` 層，#620；lead 同樣開在 `<ws>`，見 `references/coordinator.md`）。main session 只做：與使用者討論、分派任務、監控進度。實作、長時間指令、測試、批次 gh 操作一律放背景（run_in_background）或交給 subagent；不要在前景阻塞。
+main session 在 `<name>_ws` 啟動（skill、hook 與指示由 init 安裝在 `<ws>` 層，#620；lead 同樣開在 `<ws>`，見 `references/coordinator.md`）。main session 只做：與使用者討論、分派任務、監控進度。實作、長時間指令、測試、批次 gh 操作由主控交給背景程序或 subagent。主控派工後核對工作識別碼，在對應 issue 進度留言記錄執行方式。
 
 ## 以 token 換時間（#317）
 
@@ -51,7 +51,7 @@ issue、PR、留言建立後一律不編輯。明文禁止：`gh issue edit`／`
 - `references/verify.md`：如何驗證（單元測試與 Windows 端對端）
 - `references/worktree.md`：一個 workflow 一個 worktree（`<name>_ws/src` 加 `worktree/<issue>/<slug>`）、建立、merge 後清理、遠端佈局
 - `references/issue-scope.md`：「夠小」的標準、何時先拆 parent／sub-issue
-- `references/templates.md`：issue 與 PR 模板（YAML forms、PR 範本、commit 範本）、init 建立到目標 repo、建立前的格式檢查與 gh 實測行為
+- `references/templates.md`：issue 與 PR 模板（YAML forms、PR 範本、commit 範本）、init 建立到`<ws>/.github`、建立前的格式檢查與 gh 實測行為
 - tdd-workflow-init skill 的 `references/init-settings.md`：init 設定（資料夾信任、`init/init.py` 互動模式與標記、引導式設定）；本 skill 只讀標記，不執行設定
 - `references/preflight.md` 的「use 預檢」：issue team 啟動前由 `use/use_check.py` 唯讀讀 `init.json`，缺項、損毀、版本落後都擋或警告（lead_run 與 coordinator dispatch 共用，結束碼 6，沒有略過旗標）
 - `references/hooks.md`：hook 範本——缺明確帳號的 gh 一律擋下；`no_edit_guard.py` 擋下編輯與刪除 issue、PR、留言（init 自動安裝到 Claude Code 與 Codex）
