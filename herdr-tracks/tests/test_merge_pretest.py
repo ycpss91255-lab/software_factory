@@ -195,6 +195,19 @@ final_reviewer = "final"
         for n in (2, 3):
             self.assertEqual(rows[n]['status'], 'skipped')
 
+    def test_no_leftover_copies(self):
+        for name, first in (('passed', 'passed'), ('failed', 'failed'), ('conflict', 'passed')):
+            with self.subTest(name):
+                self.setUp()
+                self.prepare(conflict=name == 'conflict')
+                if name == 'failed':
+                    (self.root / 'fail').touch()
+                before = sorted(p.name for p in self.root.iterdir())
+                rows = self.predict()
+                self.assertEqual(rows[1]['status'], first)
+                self.assertEqual(sorted(p.name for p in self.root.iterdir()), before)
+                self.assertEqual(list(self.root.rglob('check.py')), [self.src / 'check.py'])
+
     def test_merged(self):
         self.prepare(merged=True)
         rows = self.predict()
