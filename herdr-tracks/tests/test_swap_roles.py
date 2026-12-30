@@ -172,6 +172,40 @@ class SwapRolesTest(ApprovalCase):
         self.assertEqual(self.events[start - 1:start + 2], [820, "running", "tester"], self.events)
         self.assertNotIn("wait", self.events)
 
+    def run_tester_quota(self, lost=False):
+        self.free = self.after = 820
+        drive, wait = self.screen.drive, self.wait
+        now = 1800000000
+
+        def exhaust(argv):
+            name = argv[argv.index("--name") + 1]
+            if not name.endswith("-tester") or "quota" in self.events:
+                return drive(argv)
+            self.screen.add_agent(name, self.screen.add_tab(name)[1])
+            self.events.append("quota")
+            return 3, json.dumps(dict(status="blocked", reason="quota", reset_at=now + 37,
+                                      screen="You've hit your usage limit."))
+
+        def reset(seconds):
+            nonlocal now
+            wait(seconds)
+            now += seconds
+            if self.events[-1:] == ["quota"]:
+                self.free = 173
+                self.events.append("reset")
+                if lost:
+                    tester = next(a for a in self.screen.agents if a["name"].endswith("-tester"))
+                    self.screen.agents.remove(tester)
+
+        self.screen.drive = exhaust
+        with patch("time.time", lambda: now), patch.object(self, "wait", reset):
+            self.completed(_paths.tmpdir())
+
+    def test_live_tester_resumes_after_quota_without_waiting_for_swap(self):
+        self.run_tester_quota()
+        start = self.events.index("quota")
+        self.assertEqual(self.events[start - 1:start + 3], [820, "quota", "reset", "tester"], self.events)
+
     def test_missing_submitted_tester_waits_for_swap_before_restart(self):
         self.free = self.after = 820
         self.slow = "tester"
