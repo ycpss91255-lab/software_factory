@@ -185,6 +185,12 @@ class ReplayableRedTest(unittest.TestCase):
                 status, out = self.lint(red_with(f"指令：{COMMAND}", summary))
                 self.assertEqual(status, 0, out)
 
+    def test_pytest_assertion_with_text_then_wrapped_fail_is_refused(self):
+        summary = "失敗輸出摘要：\n  E   AssertionError: bad output\n  FAIL: test_inner"
+        status, out = self.lint(red_with("指令：python3 -m pytest", summary))
+        self.assertEqual(status, 1, out)
+        self.assertRegex(out, r"(?m)^\s+- .*失敗輸出摘要.*FAIL: ")
+
     def test_pytest_assertion_continuation_is_not_a_failure_line(self):
         summary = "失敗輸出摘要：\n  E   AssertionError:\n  FAIL: test_inner"
         status, out = self.lint(red_with("指令：python3 -m pytest", summary))
