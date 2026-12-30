@@ -126,7 +126,7 @@ def local_imports(method, scope=()):
             yield from local_imports(node, scope)
 
 
-def fixed_structure(source, methods, classes, imports, bound):
+def fixed_structure(source, methods, classes, imports, bound, keep_bodies=False):
     tree = ast.parse(source)
     retained = []
     for node in tree.body:
@@ -149,7 +149,8 @@ def fixed_structure(source, methods, classes, imports, bound):
                             previous[signature] -= 1
                         else:
                             check_import(statement, reserved)
-                    member.body = []
+                    if not keep_bodies:
+                        member.body = []
                     if key not in methods:
                         continue
                 members.append(member)
@@ -163,7 +164,7 @@ def fixed_structure(source, methods, classes, imports, bound):
     return ast.dump(tree)
 
 
-def allowed_edits(before, after, paths, tests):
+def allowed_edits(before, after, paths, tests, keep_bodies=False):
     for path in paths:
         source = before.get(path, b"")
         tree = ast.parse(source)
@@ -180,10 +181,45 @@ def allowed_edits(before, after, paths, tests):
         bound.update(node.name for node in ast.walk(tree)
                      if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)))
         bound.update(node.asname or node.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.alias))
-        prior = fixed_structure(source, methods, classes, imports.copy(), set())
-        if prior != fixed_structure(after[path], methods, classes, imports, bound):
+        prior = fixed_structure(source, methods, classes, imports.copy(), set(), keep_bodies)
+        if prior != fixed_structure(after[path], methods, classes, imports, bound, keep_bodies):
             return False
     return True
+
+
+def only_new_reds(root, branch, prior, head, kind):
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=root, stderr=subprocess.PIPE)
+
+    def source(sha, path):
+        entry = git("ls-tree", sha, "--", ":(literal)" + path)
+        if not entry:
+            return {}
+        if not entry.startswith(b"100644 blob "):
+            raise ValueError
+        return {path: git("cat-file", "blob", entry.split()[2])}
+
+    if not prior or not head or prior == head:
+        return False
+    parent = prior
+    for line in git("rev-list", "--reverse", "--parents", f"{prior}..{head}").decode().splitlines():
+        sha, *parents = line.split()
+        if parents != [parent] or kind(git("log", "-1", "--format=%B", sha).decode()) != "red":
+            return False
+        paths = git("diff", "--no-renames", "--name-only", "-z", parent, sha).decode().split("\0")[:-1]
+        if not paths:
+            return False
+        for path in paths:
+            if gated(path) or "tests" not in Path(path).parts[:-1] or not Path(path).match("test_*.py"):
+                return False
+            before, after = source(parent, path), source(sha, path)
+            old, _, _ = inventory(before, before)
+            new, _, _ = inventory(after, after)
+            if not old < new or (before and not allowed_edits(before, after, before, old, keep_bodies=True)):
+                return False
+        parent = sha
+    return (parent == head and git("branch", "--show-current").decode().strip() == branch
+            and not git("status", "--porcelain") and git("rev-parse", "HEAD").decode().strip() == head)
 
 
 def gated(name):

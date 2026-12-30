@@ -58,6 +58,7 @@ import preflight  # noqa: E402
 import report  # noqa: E402
 import body_lint  # noqa: E402
 import commit_lint  # noqa: E402
+import lead_decision  # noqa: E402
 import no_comment_lint  # noqa: E402
 import policy  # noqa: E402
 import target  # noqa: E402
@@ -2043,7 +2044,12 @@ class Runner:
         if state.get("premise_pending"):
             base = state.get("premise_base")
             prior = base.get("head") if isinstance(base, dict) else None
-            if not self._verified_strengthening(prior=prior):
+            try:
+                new_reds = lead_decision.only_new_reds(
+                    self.wt_path, self.branch, prior, self._worktree_head(), commit_lint.kind)
+            except (ValueError, SyntaxError, OSError, RecursionError, subprocess.SubprocessError):
+                new_reds = False
+            if not new_reds and not self._verified_strengthening(prior=prior):
                 self._hold_tests_wrong("測試前提變更未通過斷言、範圍與重播檢查" + self.ctx.pop("strengthening_error", ""))
                 return
             round_restart.update_state(self.box, self.n, remove=("premise_pending", "premise_base"))
