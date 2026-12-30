@@ -290,7 +290,7 @@ class OfflineLead(unittest.TestCase):
             with self.subTest(fault=fault.__name__):
                 self.sent.clear()
                 self.online = False
-                self.connect().worker_record(788, None, "first", None, "tester")
+                self.connect().worker_record(788, None, self.handoff_body("first"), None, "tester")
                 self.connect().comment(789, "second")
                 self.online = True
                 client = lead_io.LeadIO("org/repo", "lead", box=str(self.box), sleep=self.waits.append,
@@ -304,7 +304,9 @@ class OfflineLead(unittest.TestCase):
                 self.connect().flush()
                 self.assertEqual(kept, 3)
                 self.assertRegex(warning.getvalue(), "帳號|token|401|憑證")
-                self.assertEqual([body.splitlines()[-1] for body in self.sent], ["first", "second", "third"])
+                self.assertEqual(len(self.sent), 3)
+                for text, body in zip(("first", "second", "third"), self.sent):
+                    self.assertIn(text, body.splitlines())
 
     def test_label_lookup_uses_labels(self):
         @issue_views
@@ -336,7 +338,7 @@ class OfflineLead(unittest.TestCase):
             return self.gh(cmd, env, stdin)
 
         client = lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box))
-        client.worker_record(788, 12, "obsolete-review", "a" * 40)
+        client.worker_record(788, 12, self.handoff_body("obsolete-review"), "a" * 40)
         client.comment(788, "next-stage")
         self.online = True
         with contextlib.redirect_stderr(io.StringIO()) as warning:
@@ -430,7 +432,7 @@ class OfflineLead(unittest.TestCase):
             schema = json.loads(Path(argv[argv.index("--schema-file") + 1]).read_text())
             digest = hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
             axis = "tester" if "tester" in name else "spec"
-            (self.box / f"{name}.{digest}.comment.md").write_text(axis)
+            (self.box / f"{name}.{digest}.comment.md").write_text(self.handoff_body(axis))
             return 0, json.dumps(fixture.ok(fixture.finding(axis, checks=[]))[1])
 
         def connect():
@@ -550,7 +552,7 @@ class OfflineLead(unittest.TestCase):
             return self.gh(cmd, env, stdin)
 
         client = lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box))
-        client.worker_record(788, 12, "worker-handoff", None)
+        client.worker_record(788, 12, self.handoff_body("worker-handoff"), None)
         self.online = True
         with contextlib.redirect_stderr(io.StringIO()) as warning:
             try:
@@ -572,7 +574,7 @@ class OfflineLead(unittest.TestCase):
         client = lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box))
         with contextlib.redirect_stderr(io.StringIO()) as warning:
             try:
-                client.worker_record(788, 12, "obsolete-review", "a" * 40)
+                client.worker_record(788, 12, self.handoff_body("obsolete-review"), "a" * 40)
             except lead_io.StaleVerificationError as exc:
                 self.fail(str(exc))
         self.assertIn("PR #12", warning.getvalue())
@@ -604,7 +606,7 @@ class OfflineLead(unittest.TestCase):
             task = Path(argv[argv.index("--task-file") + 1]).read_text()
             schema = json.loads(Path(argv[argv.index("--schema-file") + 1]).read_text())
             digest = hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
-            (self.box / f"{name}.{digest}.comment.md").write_text("final-handoff")
+            (self.box / f"{name}.{digest}.comment.md").write_text(self.handoff_body("final-handoff"))
             return 0, json.dumps(fixture.ok(dict(verdict="pass", fixes=[], summary="可合併"))[1])
 
         self.online = True
@@ -854,7 +856,7 @@ class OfflineLead(unittest.TestCase):
             Path(f"{prefix}.result.json").write_text(json.dumps(result))
             block = task.rsplit("```json", 1)[1].split("```")[0]
             record = dict(json.loads(block), status="ok", next="完成")
-            body = f"{axis}-r1 local-{axis}\n\n```json\n{json.dumps(record)}\n```"
+            body = f"結論：{axis}-r1 local-{axis} https://example.org/issues/7\n\n```json\n{json.dumps(record)}\n```"
             Path(f"{prefix}.comment.md").write_text(body)
             return 0, json.dumps(fixture.ok(result)[1])
 
