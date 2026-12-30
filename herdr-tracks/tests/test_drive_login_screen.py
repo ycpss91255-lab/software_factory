@@ -212,6 +212,19 @@ class LoginScreenTest(unittest.TestCase):
         for count in (1, 2):
             self.assertGreater(sum(s for n, s in self.pauses if n == count), 0)
 
+    def test_prompt_completing_below_quoted_activity(self):
+        quote = "● 工作中的畫面如下：\n\n  • Working (1m 34s • esc to interrupt)\n\n以上是說明文字。\n\n"
+        approval = ("Would you like to run the following command?\n\n  $ git add a.py\n\n"
+                    "› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)")
+        titles = ("Select login", "Choose how", "Select login", "Trust this", "Allow this", "Would you like")
+        for (kind, frame, reason), title in zip([*PROMPTS, ("codex", approval, "approval_prompt")], titles, strict=True):
+            with self.subTest(kind=kind, reason=reason):
+                partial = frame[:frame.index(title) + len(title)]
+                frames = [quote + partial, quote + frame]
+                code, data, reads = self.drive(kind, *frames)
+                self.assertEqual((code, data["status"], data["reason"]), (3, "blocked", reason))
+                self.assertEqual(reads[:2], frames)
+
     def test_reread_until_stable_or_complete(self):
         partial = "Would you like to run the"
         complete = (partial + " following command?\n\n  $ python3 -m unittest\n\n› 1. Yes, proceed (y)\n"
