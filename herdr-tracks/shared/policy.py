@@ -737,12 +737,9 @@ def _broad_add(args, cwd, worktree):
             if not arg or arg.endswith("/") or os.path.basename(arg) in (".", ".."):
                 return True
             path = os.path.join(cwd or "", arg)
-            if os.path.isdir(path):
+            if not os.path.isabs(path) or os.path.isdir(path):
                 return True
-            if not os.path.isabs(path):
-                if ".." in path.split(os.sep):
-                    return True
-            elif worktree:
+            if worktree:
                 root, target = _real(worktree), _real(path)
                 if target == root or not _under(target, root):
                     return True
@@ -767,7 +764,7 @@ def _git_restriction(body, cwd, worktree):
         return "禁止寫入 git config"
     if subcommand == "add":
         if expands or _broad_add(args, cwd, worktree):
-            return "請使用 git add <檔案> 明列路徑，不得整批或互動式暫存"
+            return "請使用 git add <檔案> 明列路徑，不得整批或互動式暫存。切換目錄請用 git -C 指定絕對路徑或以 && 串接 cd"
         return None
     if subcommand != "commit":
         return None
@@ -1125,7 +1122,8 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
     if creates_space(htoks):
         return "deny", SPACE_CONSENT
     if htoks and os.path.basename(htoks[0]) == "git":
-        restriction = _git_restriction(body, ctx.get("go_cwd", cwd), ctx.get("worktree"))
+        worktree = ctx.get("worktree")
+        restriction = _git_restriction(body, ctx.get("go_cwd", cwd or worktree), worktree)
         if restriction:
             return "deny", restriction
     if htoks is None and re.match(r"^herdr\b", body):
