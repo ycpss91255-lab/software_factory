@@ -384,6 +384,23 @@ class PermissionTest(unittest.TestCase):
                 self.assertIn(login, row[2] + row[3])
                 self.assertNotRegex(row[2], "未確認|無法判定")
 
+    def _bypass_report(self, rows):
+        row = next(r for r in rows if r[1] == "ruleset bypass 名單")
+        with mock.patch.object(preflight, "collect", return_value=[row]), \
+                mock.patch.object(sys, "argv", ["preflight.py"]), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as output, \
+                self.assertRaises(SystemExit):
+            preflight.main()
+        return output.getvalue()
+
+    def test_ruleset_bypass_agent_through_role_is_not_passed(self):
+        for actor in ({"actor_type": "RepositoryRole", "actor_id": 4}, {"actor_type": "OrganizationAdmin", "actor_id": 1}):
+            with self.subTest(actor=actor["actor_type"]):
+                rows = self._local(rulesets=[{"id": 1, "bypass_actors": [actor]}], org_admins=("a1", "a2"))
+                report = self._bypass_report(rows)
+                self.assertNotIn("✓ ruleset bypass 名單", report)
+                self.assertNotIn("1/1 通過", report)
+
     def test_ruleset_bypass_unknown(self):
         team = {"actor_type": "Team", "actor_id": 9}
         for rulesets, fail in (
