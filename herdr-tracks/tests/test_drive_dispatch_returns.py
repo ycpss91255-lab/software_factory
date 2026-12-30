@@ -284,7 +284,7 @@ class CodexHookReviewTest(unittest.TestCase):
                 self.assertEqual([args[:2] for args in sent], [("agent", "prompt")], result)
                 self.assertEqual((code, result["status"], result.get("reason")), (3, "blocked", "codex_hook_review"))
 
-    def test_review_screen_followed_by_other_content_allows_one_task(self):
+    def test_quoted_review_allows_one_task_only_with_composer(self):
         quotes = {"menu": self.MENU, "full menu": self.NARROW_STARTUP_MENU,
                   "list": HOOK_REVIEW, "events": self.EVENTS_PAGE,
                   "untrusted hook": self.UNTRUSTED_HOOK_PAGE, "managed hook": self.MANAGED_HOOK_PAGE}
@@ -294,6 +294,10 @@ class CodexHookReviewTest(unittest.TestCase):
             for kind, ending in endings.items():
                 with self.subTest(quote=name, ending=kind):
                     code, result, sent = self.dispatch(f"文件中的提示如下：\n{quote}\n\n{ending}")
+                    if kind == "text":
+                        self.assertEqual(sent, [], result)
+                        self.assertEqual((code, result["status"], result.get("reason")), (3, "blocked", "unknown"))
+                        continue
                     self.assertEqual([args[:2] for args in sent], [("agent", "prompt")], result)
                     self.assertIn(self.task, sent[0][3])
                     self.assertEqual(code, 5, result)
