@@ -99,7 +99,7 @@ class CloseDecisionAuditTest(HookCase):
 
     def test_blocked_without_explanation_stops_close(self):
         io = DecisionAuditIO(handoff.render("交接", block(status="blocked")))
-        self.assert_stopped(io, "blockers|blocked|invalid|缺少阻擋", reported=False)
+        self.assert_stopped(io, "必須列出 blockers 或 decisions", reported=False)
 
     def test_matching_decision_allows_normal_close(self):
         io = DecisionAuditIO(handoff.render("交接", block(dec())), comment_for(dec()))
