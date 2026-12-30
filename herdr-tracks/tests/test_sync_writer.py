@@ -206,6 +206,9 @@ class SyncWriterTest(unittest.TestCase):
         self.assertEqual(self.dispatch(new_file=True, extra="    assert False\n"), [FIRST, SECOND, BUILDER])
         self.assertEqual(self.dispatch(new_file=True), [FIRST, BUILDER])
 
+    def test_unlisted_sync_wording_keeps_confirmation(self):
+        self.assertEqual(self.dispatch(request="僅需併入 main 及同步測試檔。"), [FIRST, SECOND, BUILDER])
+
     def test_merge_synonym_skips_only_for_sync_alone(self):
         request = "只合併 origin/main 並同步測試文件"
         self.assertEqual(self.dispatch(request=request + "，另請新增邊界案例。"), [FIRST, SECOND, BUILDER])
