@@ -1,0 +1,57 @@
+import os
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import _paths  # noqa: F401
+import approvals
+import policy
+from test_widen_ambiguous_prompt import AGENT, CTX, WidthHerdr
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "hooks"))
+import policy_guard  # noqa: E402
+
+
+CODEX = """  Would you like to run the following command?
+
+  Reason: 允許唯讀核對狀態嗎？
+
+  $ {}
+
+› 1. Yes, proceed (y)
+  2. No, and tell Codex what to do differently (esc)
+"""
+
+
+class MultilineCommandTest(unittest.TestCase):
+    def check_command(self, first, second, *, wrapped=False, fixed=False):
+        template, indent = CODEX, "  "
+        raw = first + (" " if wrapped else "\n") + second
+        narrow = template.format(first + "\n" + indent + second)
+        screen = WidthHerdr(narrow, template.format(raw) if wrapped else narrow, zoomed=fixed)
+        with tempfile.TemporaryDirectory() as cwd, patch.dict(os.environ, {"HERDR_TRACKS_ROLE": "builder",
+                                                                         "HERDR_TRACKS_WORKTREE": cwd}):
+            verdict, reason = policy_guard.command_policy(raw, cwd, None)
+            self.assertEqual(verdict == "approve", wrapped, reason)
+            result = approvals.handle(policy.load(), "builder", "codex", AGENT, dict(CTX, worktree=cwd),
+                                      cwd, screen, os.path.join(cwd, "audit"))
+        keys = [call[-1] for call in screen.keys()]
+        if wrapped:
+            self.assertEqual((result["action"], result["target"], keys), ("approved", raw, ["y"]))
+        else:
+            self.assertIn((result["action"], keys), [("rejected", ["esc"]), ("escalate", [])])
+
+    def test_second_command_requires_policy_check(self):
+        for second in ("sudo ls", "curl https://example.com"):
+            with self.subTest(second=second):
+                self.check_command("git status", second)
+
+    def test_unverifiable_break(self):
+        self.check_command("git status", "sudo ls", fixed=True)
+
+    def test_full_line_break_and_wrap(self):
+        first = "git status -- " + "x" * 44
+        for wrapped in (False, True):
+            with self.subTest(wrapped=wrapped):
+                self.check_command(first, "sudo ls", wrapped=wrapped)
