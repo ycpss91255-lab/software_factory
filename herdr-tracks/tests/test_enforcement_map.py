@@ -361,6 +361,9 @@ class RepoMapTest(unittest.TestCase):
     def test_single_claim_identity(self):
         self.assert_no_claim("^(?!.*(?:不得|禁止|不可|不能)).*git -c user")
 
+    def test_single_claim_cleanup(self):
+        self.assert_no_claim("實作後[^，。；]*自動")
+
     def test_requires_receiver_docs(self):
         docs = doc_paths(ROOT)
         for name in ("coordinator.md", "lead.md"):
