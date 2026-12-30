@@ -74,6 +74,16 @@ class GitChangesTest(unittest.TestCase):
             "grep -n 'git add -A' README.md",
         ), {("allow", 0)}, roles)
 
+    def test_add_line_continuations(self):
+        roles = ("lead", "supervisor", "builder", "test_writer")
+        continuation = "\\\n"
+        for quote in ("", '"'):
+            prefix = f"git add {quote}{continuation}"
+            self.check_commands(tuple(
+                f"{prefix}{arg}{quote}" for arg in ("-A", "--all", ".")
+            ), {("deny", 2)}, roles)
+            self.check_commands((f"{prefix}tests/test_demo.py{quote}",), {("allow", 0)}, roles)
+
     def test_add_dot_denied(self):
         self.check_commands((
             "git add .",
