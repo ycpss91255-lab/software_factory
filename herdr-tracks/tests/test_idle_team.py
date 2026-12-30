@@ -160,6 +160,34 @@ class IdleTeam(Base):
         self.cli("resume", "--issue", "7")
         self.assertEqual(self.refreshed_state({"kind": "needs-decision"}), "需要決定")
 
+    def test_resume_retries_saved_command_after_slot_creation_failure(self):
+        self.start_team()
+        self.pause()
+        panes = []
+
+        def fail_before_command(*args, **kwargs):
+            panes.append(self.ens("lead")["pane_id"])
+            raise RuntimeError("尚未送出命令")
+
+        args = ["resume", "--issue", "7", "--state", self.state]
+        self.assertEqual(coordinator.main(args, run=self.fh, launcher=fail_before_command), 1)
+        self.assertEqual(panes, [self.table()["slots"]["lead"]])
+        self.cli("resume", "--issue", "7")
+        self.assertEqual([call[4] for call in self.launched], [self.command])
+        self.assertEqual(self.table()["slots"]["lead"], panes[0])
+        self.assertCountEqual(self.fh.rects(self.tid())[0], panes)
+        self.preserved()
+
+    def test_resume_after_lock_release_before_sweep_runs_saved_command(self):
+        self.start_team()
+        with open(Path(self.box) / "lead-7.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.pause()
+        self.assertEqual(self.table()["slots"], self.slots)
+        self.cli("resume", "--issue", "7")
+        self.assertEqual([call[4] for call in self.launched], [self.command])
+        self.preserved()
+
     def test_resume_before_release_keeps_running_team(self):
         self.start_team()
         with open(Path(self.box) / "lead-7.lock", "w") as lock:
