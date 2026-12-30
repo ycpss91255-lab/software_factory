@@ -93,7 +93,7 @@ class PretestQueueTest(unittest.TestCase):
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         rows = json.loads((self.root / (head + ".json")).read_text())
         self.assertEqual(rows[0]["state"], "failure" if code else "success")
-        return result.stdout + json.dumps(rows[0])
+        return json.dumps(rows[0])
 
     def test_matching_trees_reuse_success_and_report_source(self):
         self.suite()
