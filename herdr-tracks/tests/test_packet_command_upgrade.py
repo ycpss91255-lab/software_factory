@@ -178,6 +178,18 @@ class PacketUpgradeTest(unittest.TestCase):
         self.review.s.io.snap["body"] += "\n補充一段說明。\n"
         self.assert_reviewed_again()
 
+    def test_upgrade_with_changed_pr_diff_reviews_again(self):
+        shell = self.review.s.r.sh
+
+        def changed(argv, **kwargs):
+            code, output = shell(argv, **kwargs)
+            if "diff" in argv and "--name-only" not in argv:
+                output += "+another_value\n"
+            return code, output
+
+        self.review.s.r.sh = changed
+        self.assert_reviewed_again()
+
     def hold_final(self, legacy=False):
         drive = self.review.s.drive
 
