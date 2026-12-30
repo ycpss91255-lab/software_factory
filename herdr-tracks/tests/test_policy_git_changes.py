@@ -181,6 +181,15 @@ class GitChangesTest(unittest.TestCase):
         self.check_commands(("git add -- '$FILES'",), {("allow", 0)}, roles)
         self.check_commands(("git add -- $FILES",), {("deny", 2)}, roles)
 
+    def test_add_pathspec_from_file_denied(self):
+        roles = ("lead", "supervisor", "builder", "test_writer")
+        self.check_commands((
+            "git add --pathspec-from-file=paths.txt",
+            "git add --pathspec-from-file paths.txt",
+            "git add --pathspec-from-file=-",
+            "git add --pathspec-from=paths.txt",
+        ), {("deny", 2)}, roles)
+
     def test_add_indirect_paths_denied(self):
         roles = ("lead", "supervisor", "builder", "test_writer")
         self.check_commands((
