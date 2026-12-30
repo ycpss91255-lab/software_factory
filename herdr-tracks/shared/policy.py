@@ -893,6 +893,89 @@ def _go_test_decision(role, names, body, cwd, worktree):
     return "allow", ""
 
 
+_READERS = frozenset("ls cat head tail wc grep rg diff sort uniq stat file tree sed date".split())
+
+
+def _read_guard(pol, body, ctx, cwd):
+    prefix = re.match(r"^(\w+)\b", body)
+    if "<" not in body and (not prefix or prefix[1] not in _READERS):
+        return None
+    lexer = shlex.shlex(body, posix=True, punctuation_chars="<")
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        words = list(lexer)
+    except ValueError:
+        return "deny", "無法解析讀取目標"
+    args, inputs = [], []
+    tokens = iter(words)
+    for word in tokens:
+        if word == "<":
+            inputs.append(next(tokens, ""))
+        else:
+            args.append(word)
+    cmd = args.pop(0) if args else ""
+    recursive = cmd in ("rg", "tree")
+    paths = []
+    if cmd in _READERS:
+        pattern = cmd in ("grep", "rg", "sed")
+        options = True
+        operands = iter(args)
+        for arg in operands:
+            if options and arg == "--":
+                options = False
+                continue
+            if options and arg.startswith("-") and arg != "-":
+                if cmd in ("grep", "rg") and re.fullmatch(r"-[ABCm]\d*|--(?:after-context|before-context|context|max-count)", arg):
+                    if not arg[-1].isdigit() and not next(operands, "").isdigit():
+                        return "deny", "無法判定搜尋選項的數值"
+                    continue
+                if cmd in ("grep", "rg", "sed") and arg in ("-e", "--regexp", "--expression", "-f", "--file"):
+                    pattern = False
+                    value = next(operands, "")
+                    if arg in ("-f", "--file"):
+                        inputs.append(value)
+                    continue
+                if cmd == "rg" and arg in ("-g", "--glob", "-t", "--type", "-T", "--type-not"):
+                    next(operands, None)
+                    continue
+                if cmd == "grep" and arg in ("-d", "--directories"):
+                    recursive |= next(operands, "") == "recurse"
+                    continue
+                if arg in ("--recursive", "--dereference-recursive", "--directories=recurse", "-drecurse") or re.match(r"^-[^-]*[rR]", arg):
+                    recursive = True
+                if re.fullmatch(r"-[inrvRwlHFEsxqohc]+|--(?:recursive|dereference-recursive|files-with-matches)", arg):
+                    continue
+                pattern = False
+                if "=" in arg:
+                    paths.append(arg.split("=", 1)[1])
+                elif re.match(r"^-[a-zA-Z].", arg) and not arg.startswith("--"):
+                    paths.append(arg[2:])
+                continue
+            if pattern:
+                pattern = False
+                continue
+            paths.append(arg)
+        if recursive and not paths:
+            paths.append(".")
+    if not inputs and not paths:
+        return None
+    roots = _roots(pol["paths"]["deny"], ctx)
+    for target in inputs + paths:
+        path = re.sub(r"^\$(?:HOME\b|\{HOME\})", lambda _: os.path.expanduser("~"), target)
+        if not path or re.search(r"[$*?\[{]|^~(?!/|$)", path):
+            return "deny", "讀取目標含無法判定的展開"
+        path = os.path.expanduser(path)
+        if not os.path.isabs(path):
+            if not cwd:
+                return "deny", "無法判定讀取目標的工作目錄"
+            path = os.path.join(cwd, path)
+        real = _real(path)
+        if any(_under(real, root) or recursive and _under(root, real) for root in roots):
+            return "deny", "讀取範圍含禁止存取的位置（金鑰、CLI 登入與設定檔）"
+    return None
+
+
 def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
     if re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", seg):
         outer_error = "git 指令含控制字元，請移除後再執行"
@@ -964,6 +1047,9 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
             why = _rm_protected(p, ctx)
             if why:
                 return "deny", why
+    denied = _read_guard(pol, body, ctx, ctx.get("go_cwd", cwd))
+    if denied:
+        return denied
     htoks = _canon_tokens(body)
     output = _git_output(pol, role, htoks, ctx, body, outer_error)
     if output:
