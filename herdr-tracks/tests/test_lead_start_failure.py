@@ -47,6 +47,22 @@ class LeadStartFailureTest(unittest.TestCase):
         self.assertEqual(self.io.held, set())
         self.assertNotIn("決策請求", "".join(self.io.issue_comments(7)))
 
+    def test_second_writer_quota_replaces_only_that_writer(self):
+        self.drive = chain_drive()
+        self.drive.on("test-writer", ok(WROTE), (4, {"status": "failed", "error": "額度已用完"}), ok(WROTE))
+        first = self.run_team()
+        self.assert_local(first)
+        self.assertIn("agy", first["detail"])
+        self.assertNotIn("codex", first["detail"])
+        before = len(self.drive.calls)
+        chain = dict(CHAIN["chain"], test_writers=["codex", "agy"])
+        result = self.run_team(dict(CHAIN, chain=chain))
+        self.assertEqual(lead_run.exit_code(result["status"]), 0, result)
+        self.assertEqual(len(set(self.drive.tasks["i7-codex-test-writer"])), 1)
+        kinds = [val(c, "--kind") for c in self.drive.calls[before:] if "test-writer" in val(c, "--name")]
+        self.assertEqual(kinds[-1], "agy")
+        self.assertNotIn("claude", kinds)
+
     def test_both_vendors_exhausted_report_combined_attempts_and_reasons(self):
         roles = dict(CHAIN["roles"], research="codex")
         reasons = ["額度已用完（每日）", "額度已用完（每週）"]
