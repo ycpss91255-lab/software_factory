@@ -186,7 +186,8 @@ class RelayLookupTest(unittest.TestCase):
         self.assertIn("references/rules.md:3", msg)
 
     def test_zero_hits_still_relays(self):
-        msg = coordinator.relay_to_user(f"needs-info #7 {URL}", question=self.Q, lookup=looked(hits=[]))
+        msg = coordinator.relay_to_user(f"needs-info #7 {URL}", question=self.Q, lookup=looked(hits=[]),
+                                        decision_kind="seam_change")
         self.assertIn("無命中", msg)
 
     def test_bypass_missing_lookup_is_refused(self):
@@ -201,7 +202,8 @@ class RelayLookupTest(unittest.TestCase):
                    dict(looked(), sources={"references": 3, "issues": 0})):
             with self.subTest(lk=lk):
                 with self.assertRaises(ValueError):
-                    coordinator.relay_to_user(f"ready-for-human #7 {URL}", question=self.Q, lookup=lk)
+                    coordinator.relay_to_user(f"ready-for-human #7 {URL}", question=self.Q, lookup=lk,
+                                              decision_kind="preference")
 
     def test_bypass_lookup_unrelated_to_question_is_refused(self):
         with self.assertRaises(ValueError):
@@ -211,7 +213,7 @@ class RelayLookupTest(unittest.TestCase):
     def test_needs_coordinator_without_question_stays_internal(self):
         self.assertIn(coordinator.COORDINATOR_ASK, coordinator.relay_to_user(f"needs-coordinator #7 {URL}"))
         with self.assertRaises(ValueError):
-            coordinator.relay_to_user(f"needs-coordinator #7 {URL}", question=self.Q)
+            coordinator.relay_to_user(f"needs-coordinator #7 {URL}", question=self.Q, decision_kind="preference")
 
     def test_cli_relay_refuses_without_matching_lookup(self):
         d = tempfile.mkdtemp()
