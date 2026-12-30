@@ -946,7 +946,7 @@ _READERS = {
     "date": ("RuId:f:r:", "date= file= reference= iso-8601? rfc-email rfc-3339= utc uct universal debug"),
     "tree": ("adflxDFpugsiACnrtvJSQhL:I:P:o:", "gitfile= gitignore filelimit= dirsfirst depthfirst "
              "noreport prune sort= charset= matchdirs ignore-case fromfile"),
-    "diff": ("abBcdEeHinNPpqrsTtuwyZC:D:F:I:L:S:U:W:x:X:", "recursive brief unified? context? exclude= "
+    "diff": ("abBcdEeHilnNPpqrsTtuwyZC:D:F:I:L:S:U:W:x:X:", "recursive brief paginate unified? context? exclude= "
              "width= left-column normal report-identical-files show-c-function expand-tabs tabsize= initial-tab "
              "suppress-blank-empty minimal horizon-lines= speed-large-files ignore-tab-expansion "
              "ignore-trailing-space strip-trailing-cr text suppress-common-lines ed rcs show-function-line= "
