@@ -122,3 +122,22 @@ esac""",
         self.retry()
         self.env["OLD_STATE"] = "OPEN"
         self.check_retained("OPEN|未關閉|開啟|未關聯|仍開")
+
+    def test_retry_only_succeeds_when_branch_is_also_gone(self):
+        self.git("branch", NEW)
+        rc, results = self.cleanup()
+        self.assertEqual(rc, 1)
+        self.assertTrue(any(r["kind"] == "worktree" and r["status"] == "failed" for r in results))
+        self.assertEqual(self.git("rev-parse", NEW), self.env["BASE"])
+        self.git("branch", "-d", NEW)
+        box = self.ws / ".box"
+        box.mkdir(exist_ok=True)
+        layout = box / "team-7.layout.json"
+        layout.write_text("{}")
+        trust = self.ws / "trust.py"
+        trust.write_text("import sys\nprint(sys.argv[sys.argv.index('--path') + 1])\n")
+        rc, results = self.cleanup("--box", box, "--trust-script", trust)
+        self.assertEqual(rc, 0, results)
+        self.assertTrue(any(r["kind"] == "trust" and r["status"] == "done"
+                            and str(self.new) in r["output"] for r in results))
+        self.assertFalse(layout.exists())
