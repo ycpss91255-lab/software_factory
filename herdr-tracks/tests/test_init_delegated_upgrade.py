@@ -197,6 +197,11 @@ class DelegatedUpgrade(WsCase):
                 after = snapshot(self.ws)
                 for path, digest in before.items():
                     self.assertEqual(after.get(path), digest, path)
+                backup = re.search(r"--restore-upgrade (\w+)", output)
+                self.assertIsNotNone(backup, output)
+                self.assertEqual(set(after) - set(before),
+                                 {f".herdr-tracks/upgrade-{backup.group(1)}{suffix}"
+                                  for suffix in (".json", ".failure.json")})
                 self.assertFalse(obstruction.is_dir())
                 self.assertFalse((self.root / "AGENTS.md").read_text().endswith("Updated guide\n"))
 
