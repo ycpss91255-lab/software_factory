@@ -1,4 +1,6 @@
+import re
 import unittest
+from pathlib import Path
 
 import _paths  # noqa: F401
 import report
@@ -27,3 +29,17 @@ class DefectEscalationTest(unittest.TestCase):
         self.assertEqual(report.validate_escalation(complete), [])
         errors = report.validate_escalation(release_request(is_defect=True))
         self.assertRegex(" ".join(errors), "(?i)issue|編號")
+
+
+class CoordinatorInstructionsTest(unittest.TestCase):
+    def test_defect_workflow_before_reporting(self):
+        root = Path(__file__).resolve().parents[2]
+        guide = root / "skills/tdd-workflow/references/coordinator.md"
+        sections = re.split(r"(?m)^#{1,3} ", guide.read_text(encoding="utf-8"))
+        workflow = re.compile(
+            r"根因.*?(?:判斷|判定|確認).*?缺陷.*?(?:查重|重複|既有|已有)"
+            r".*?(?:開|建立|新增)\s*issue.*?(?:派工|分派).*?(?:回報|告知|上報).*?使用者",
+            re.S | re.I,
+        )
+        self.assertTrue(any(workflow.search(section) for section in sections),
+                        "缺少從查根因、判斷缺陷、查重、開 issue、派工到回報使用者的流程")
