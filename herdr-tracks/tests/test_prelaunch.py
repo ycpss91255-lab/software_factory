@@ -99,3 +99,12 @@ class Prelaunch(unittest.TestCase):
         self.assertEqual(rc, 0, status)
         self.assertIn("| #7 | 進行中 |", status)
 
+    def test_handoff_does_not_authorize_unrelated_closed_pr(self):
+        self.team.handoff("tester", "test", None)
+        self.team.prs = [fixtures.pr(2824, "CLOSED", self.team.branch, body="Closes #99")]
+        rc, out = self.call("dispatch", *self.team.args)
+        self.assertNotEqual(rc, 0, out)
+        self.assertFalse(self.team.effects)
+        self.assertIn("2824", out)
+        self.assertRegex(out, "--ignore-pr|--slug")
+
