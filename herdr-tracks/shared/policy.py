@@ -646,17 +646,68 @@ def _interactive_git_option(option):
             or option.startswith("--e") and "--edit".startswith(option))
 
 
-def _interactive_git(toks):
+def _config_write(args):
+    operands = []
+    query = False
+    for arg in args:
+        if arg == "--":
+            operands.extend(args)
+            break
+        if arg in ("--file", "-f", "--blob", "--type", "--default", "--comment"):
+            next(args, None)
+        elif arg.startswith("-"):
+            option = arg.split("=", 1)[0]
+            if re.match(r"^-[lz]*e", option) or any(flag.startswith(option) for flag in (
+                "--add", "--replace-all", "--unset", "--unset-all", "--rename-section",
+                "--remove-section", "--edit",
+            )):
+                return True
+            if option.startswith("--get"):
+                query = True
+        else:
+            operands.append(arg)
+    if query or operands and operands[0] in ("get", "list"):
+        return False
+    return len(operands) > 1 or operands == ["edit"]
+
+
+def _broad_add(args, cwd, worktree):
+    options = True
+    for arg in args:
+        if options and arg == "--":
+            options = False
+        elif options and arg.startswith("-"):
+            if re.match(r"^-[^-]*A", arg) or any(flag.startswith(arg) for flag in ("--all", "--no-ignore-removal")):
+                return True
+        else:
+            path = re.sub(r"^:(?:/|\([^)]*\))", "", arg)
+            if path == ":" or os.path.normpath(path) in (".", "*", "**", "**/*"):
+                return True
+            if worktree and _real(os.path.join(cwd or "", path)) == _real(worktree):
+                return True
+    return False
+
+
+def _git_restriction(toks, cwd, worktree):
     if not toks or os.path.basename(toks[0]) != "git":
         return None
     args = iter(toks[1:])
     for subcommand in args:
-        if subcommand in ("-C", "-c", "--git-dir", "--work-tree", "--namespace"):
+        if subcommand == "-C":
+            cwd = os.path.join(cwd or "", next(args, ""))
+        elif subcommand in ("-c", "--git-dir", "--work-tree", "--namespace"):
             next(args, None)
         elif not subcommand.startswith("-"):
             break
     else:
         return None
+    if subcommand == "config" and _config_write(args):
+        return "禁止寫入 git config"
+    if subcommand == "add":
+        paths = list(args)
+        if _broad_add(paths, cwd, worktree):
+            return "請明列 git add 的檔案路徑，不得整批暫存"
+        args = iter(paths)
     if subcommand not in ("add", "commit"):
         return None
     commit_hint = "禁止互動式提交，請改用 git commit -m <訊息> 或 git commit -F <檔案>"
@@ -1016,9 +1067,9 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
         return "deny", "只允許 git remote -v 列出遠端"
     if creates_space(htoks):
         return "deny", SPACE_CONSENT
-    interactive = _interactive_git(htoks)
-    if interactive:
-        return "deny", interactive
+    restriction = _git_restriction(htoks, cwd, ctx.get("worktree"))
+    if restriction:
+        return "deny", restriction
     if htoks is None and re.match(r"^herdr\b", body):
         return "deny", "herdr 指令無法解析，視為禁止"
     if htoks is None:
