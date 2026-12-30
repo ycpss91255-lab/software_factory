@@ -90,6 +90,8 @@ esac
 echo load_1m=0
 echo mem_total_kb=268435456
 echo mem_available_kb=268435456
+echo swap_total_kb=0
+echo swap_free_kb=0
 echo probe_ok=1
 """)
         self.configure("sf-coordinator")

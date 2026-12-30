@@ -15,6 +15,7 @@ from fake_herdr import FakeHerdr
 from init_helpers import complete_marker, fake_gh_login
 from test_coordinator_cli import CFG
 from test_coordinator_decide import FakeIO, URL
+from test_swap_admission import sample
 
 REPORT = URL + "#issuecomment-19"
 PR = "https://github.com/o/r/pull/12"
@@ -71,6 +72,7 @@ class Digest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.state = str(self.root / "state.json")
+        self.enterContext(patch("resources.local_sample", return_value=sample(0, 0)))
         self.dispatch()
         table = coordinator.StatusTable.load(self.state)
         table.dispatched(8, 101, config="其他案件.toml")
@@ -322,6 +324,14 @@ class Digest(unittest.TestCase):
         _, out, err = self.call("resolve")
         self.assertEqual(len(self.models), 2)
         self.assertFalse(self.decisions() or self.leads)
+
+    def test_resolve_blocks_newly_private_finding(self):
+        self.serve_review(ROOT)
+        with (self.root / "sample.toml").open("a", encoding="utf-8") as config:
+            config.write(f'\n[privacy]\nblocked_words = ["unused", "{ROOT}"]\n')
+        _, out, err = self.call("resolve")
+        self.assertEqual(self.decisions(), [])
+        self.assertIn("blocked_words[1]", out + err)
 
     def test_return_quotes_finding(self):
         self.serve_review(ROOT)

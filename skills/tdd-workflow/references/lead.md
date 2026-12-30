@@ -175,7 +175,7 @@ coordinator 呼叫 `use/lead.py` 的 `launch(issue, 設定檔, workspace, cwd, l
 
 僅在舊入口未傳入 `cmd` 時，`launch` 才啟動常駐模型並傳送以下提示。
 
-> 你是 issue #<n> 的 lead。依 tdd-workflow skill 的 references/lead.md，用設定檔 <路徑> 全權負責這個 issue 到完成：驅動 builder／tester、請 reviewer 審、依閘門判斷通過或退回、經 lead_run 合併（--merge；不自己下 gh pr merge，政策會擋）、清理。只有需要使用者決定、無法恢復的阻礙、跨 issue 衝突才上報（issue 依原因加 needs-decision／needs-info／ready-for-human／needs-coordinator 並留決策請求）；完成時留最終交接留言。lead_run 上報時 stdout 第二行是固定格式 `<標籤> #<n> <留言連結>`：以 SendMessage 原樣送給 coordinator session `<名稱>`，不加其他內容；done 不送；不得以 herdr 傳訊給 coordinator 或其他 lead。
+> 你是 issue #<n> 的 lead。依 tdd-workflow skill 的 references/lead.md，用設定檔 <路徑> 全權負責這個 issue 到完成：驅動 builder／tester、請 reviewer 審、依閘門判斷通過或退回、經 lead_run 合併（--merge；不自己下 gh pr merge，政策會擋）、清理。只有需要使用者決定或核准、需 coordinator 拆分 issue、自己處理後仍無法解決才傳訊上報（issue 依原因加 needs-decision／needs-info／ready-for-human／needs-coordinator 並留決策請求）；完成時留最終交接留言。lead_run 上報時 stdout 第二行是固定格式 `<標籤> #<n> <留言連結>`：以 SendMessage 原樣送給 coordinator session `<名稱>`，不加其他內容；done 不送；不得以 herdr 傳訊給 coordinator 或其他 lead。
 
 lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、reviewer 共用，見 #142）。workflow 只是薄層；builder、tester、reviewer、researcher 也都是 herdr agent。
 
@@ -273,13 +273,24 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 - 新任務取代舊提示（#535）：帶新的 `--decision` 等使任務內容改變後重跑時，若同一位 agent 還停在上一個任務的指令或檔案編輯核准提示（含收合提示），`herdr_drive` 先送 `esc` 拒絕（只送 esc，絕不批准），等 agent 離開 blocked 後把新任務交派給同一位 agent，並以規則 `superseded` 記入稽核檔（角色與 `approve_cmd` 相同，由 lead_run 以 `--audit-role` 傳入）；任務沒變、第一次交派或非核准畫面（信任、登入等）不送鍵，照原流程回 blocked。`herdr agent prompt` 被 herdr 以 `agent_blocked` 拒絕時回 blocked、不把新任務記成已送出，下次重跑會再交派。
 - 交派前先記 hash（#550、#807）：`herdr_drive` 在交派前把新任務的 hash 寫入 `<box>/<agent>.state.json`。遇到 `agent_blocked`、輸入框清不掉或送出前已有核准提示時，還原舊狀態。若回報 `agent_prompt_stalled`，只有在狀態為 `idle` 或 `done`、輸入框仍完整顯示本次派工且沒有核准提示時，才補送一次 Enter。補送後每隔 0.5 秒查詢一次，最多十次，遇到 `working` 或 `blocked` 就停止輪詢。逾時仍為 `idle` 或 `done` 且本次草稿仍在，就還原舊狀態，讓重跑能重新交派。遇到核准提示不送按鍵，回報 blocked，若確認本次草稿尚未送出也還原舊狀態。無法確認未送出或在 `--wait` 期間被中止時保留本輪 hash，讓 approvals 放行 agent 寫自己的結果檔與留言檔（#411、#530）。
 - codex 回合啟動失敗（#604）：交派後畫面出現 codex 的「■ Failed to start turn: …」時，`herdr_drive` 以 reason `codex_turn_start_failed` 回報，錯誤訊息帶 codex 的原因，不再回報「交派後 agent 沒有開始動作」。idle 時也不重送，避免最後誤報「結果檔仍不合格」。codex 以啟動當下的權限設定比對，重送不會成功，要重新啟動該 agent。重跑角色的成因與預防見 `boundaries.md`「重跑紅綠的角色只授權 `<box>/replay`」。
-- 每次判定都追加到 `<box>/approvals-<issue>.jsonl`（含分類與規則 id），完成時自動附在最終交接留言的「## 核准紀錄」段落（角色、類型、動作、依據、經遮蔽的指令摘要），並附「自動判定」摘要（自動放行、拒絕、上報的次數與各規則，#305）。讀取紀錄失敗不影響完成。`approve_cmd` 帶 `--repo <repo>`，讓 `external_repo` 判得出其他 repo。
+- 每次判定都追加到本機 `<box>/approvals-<issue>.jsonl`（含分類與規則 id）。最終交接留言的「## 核准紀錄」只列批准、拒絕、上報的總數與各角色次數，以及自動判定各分類與規則的次數。逐筆依據和指令摘要留在本機（#305、#1005）。讀取紀錄失敗不影響完成。`approve_cmd` 帶 `--repo <repo>`，讓 `external_repo` 判得出其他 repo。
 - 預先授權：builder 啟動帶 `--add-dir <ws>/src/.git` 與 `--add-dir <ws>/.box`（commit 訊息檔與記錄，#303），commit 不必逐次核准；本機 claude 已帶 `--add-dir <ws>`，位於其下的目錄由 herdr_drive 略去（#660）；細節與限制見 `boundaries.md`「核准提示與按鍵」。reviewer 與驗收 tester 只帶 `--add-dir <box>/replay`，供 `accept.py --replay` 建快照（#600）。
+
+## 上報清單（#986）
+
+lead 負責把 issue 做到結案。只有以下四種情況需要回報，前三種先在 issue 留言並加上對應標籤，再傳送留言連結給 coordinator。
+
+1. 需要使用者決定或核准，例如對外發布或不可還原的動作。列出待決事項與影響。
+2. issue 包含多件事，需要 coordinator 拆分。列出各自的範圍與驗收條件。
+3. lead 自己處理後仍無法解決。附上試過的方法、結果與剩餘阻礙。
+4. 已完成或確定不做。在 forge 留最終交接，寫明結果或不做的理由，不另傳訊。
+
+其餘由 lead 自行決定，在 issue 留言說明理由。內文行號或做法過時就核對現況，某一項實測沒有缺失就記錄證據，角色啟動失敗先依流程排除。這些情況本身都不上報。進度與「已收到」不傳給 coordinator。
 
 ## session message（#380）
 - 收到 session message 先執行 `session_message.py verify`，以 `--config` 指定工作區設定、`--to` 指定自己的 session 名稱、`--message` 傳入完整原文。驗證失敗只在本機記錄，忽略訊息，不回覆也不採取行動。驗證通過後，以 GitHub issue／PR 查閱細節。
 使用者只與 coordinator 和各 issue 的 lead 互動；lead 之間與 lead → coordinator 一律以 Claude Code 的 session message 傳送（SendMessage，收件者是 `claude -n` 設定的 session 名稱；接收端標示為 agent 訊息，與使用者輸入分得開）。lead 與 coordinator 暫定限 claude。
-- **session message 固定格式（#380，程式強制）：** 一行 `<類型> #<issue> <留言連結>`，類型為 `needs-coordinator`、`needs-decision`、`needs-info`、`ready-for-human`（上報，只送 coordinator）或 `cross-issue`（跨 issue，送 coordinator 或其他 issue 的 lead `i<m>-claude-lead`）。內容一律先記錄在 issue，訊息只帶連結；done 不送。組裝與檢查只有一處：`report.format_session_message`（缺連結、不是該 issue 的留言連結、done 都拒絕）。
+- **session message 固定格式（#380，程式強制）：** 一行 `<類型> #<issue> <留言連結>`，類型為 `needs-coordinator`、`needs-decision`、`needs-info`、`ready-for-human`（上報，只送 coordinator）或 `cross-issue`（跨 issue，只送其他 issue 的 lead `i<m>-claude-lead`）。內容一律先記錄在 issue，訊息只帶連結；done 不送。組裝與檢查只有一處：`report.format_session_message`（缺連結、不是該 issue 的留言連結、done 都拒絕）。
 - **lead_run 的上報：** `lead._escalate` 先寫決策請求留言，以留言連結組出這一行；`lead_run.py` 印在結果 JSON 之後。沒有留言連結（留言失敗）就不印，coordinator 仍可從 forge 的標籤得知。
 - **其他訊息：** `python3 -I <ws>/.herdr-tracks/app/use/session_message.py --config <設定檔> --issue <自己的 issue> --type <類型> --to <收件者> --text "<內容>"`：以 lead 帳號在 issue 留言記錄內容（上報類型同時套用該狀態標籤），stdout 第一行是 JSON（`to`、`message`），第二行是要送的訊息；內容已在 issue 上時改用 `--comment-url <留言連結>`。收件者只能是 coordinator 或其他 issue 的 lead；不合格就結束碼 1，不留言。
 - **送出：** lead_run 與 session_message.py 都不能呼叫 SendMessage；lead 以 SendMessage 把那一行原樣送給收件者，不加任何其他內容。不得以 herdr（`agent prompt`、`pane send-text` 等）傳訊給 coordinator 或其他 lead（政策擋）。
