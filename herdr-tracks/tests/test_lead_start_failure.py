@@ -4,7 +4,9 @@ import unittest
 import _paths  # noqa: F401
 import lead
 import lead_run
+from test_approve_in_process import ApprovalCase
 from test_lead import FakeIO as LeadFakeIO
+from test_lead_human_stop import LoginScreens
 from test_lead_run import GOOD_BUILD, finding, make, ok
 from test_lead_run_sync_limit import BehindIO
 from test_round_restart_runner import Setup
@@ -166,3 +168,14 @@ class LeadStartFailureTest(unittest.TestCase):
                 self.assertEqual(lead_run.exit_code(result["status"]), 0, result)
                 self.assertEqual(names(self.drive)[len(before)], builder)
                 self.assertEqual(self.drive.tasks[builder][before.count(builder)], task)
+
+
+class LeadCommandStartFailureTest(ApprovalCase):
+    def test_login_report_includes_attempts_and_reason(self):
+        self.screen = LoginScreens([])
+        rc, result = self.cli(_paths.tmpdir())
+        self.assertEqual(rc, lead_run.exit_code("blocked"), result)
+        self.assertEqual(self.screen.labels, ["ready-for-human"])
+        body = next((b for b in self.screen.comments if "決策請求" in b), "")
+        self.assertIn("登入", body)
+        self.assertRegex(body, rf"(?<!\d){self.screen.events.count('login')}\s*次")
