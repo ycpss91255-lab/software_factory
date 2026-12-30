@@ -34,7 +34,7 @@ def statuses(gh, repo, head):
     return [{"sha": head, **row} for page in pages for row in page]
 
 
-def latest(rows, head, account):
+def latest(rows, head, account, context=CONTEXT):
     if not account:
         return None
     for row in rows:
@@ -44,7 +44,7 @@ def latest(rows, head, account):
         if not isinstance(creator, dict):
             return None
         creator = str(creator.get("login") or "")
-        if row.get("sha") == head and row.get("context") == CONTEXT and creator.lower() == account.lower():
+        if row.get("sha") == head and row.get("context") == context and creator.lower() == account.lower():
             return row
     return None
 
@@ -104,8 +104,32 @@ def _prediction(pr, repo, account, head, base, command):
     trees = _run(["git", "rev-parse", head + "^{tree}", base + "^{tree}"])
     if trees.returncode:
         return None
-    key = json.dumps([repo, pr, account, command, trees.stdout])
+    return prediction_key(repo, pr, account, command, trees.stdout)
+
+
+def prediction_key(repo, pr, account, command, trees):
+    key = json.dumps([repo, pr, account, command, trees])
     return hashlib.sha256(key.encode()).hexdigest()
+
+
+def pretest_path(key):
+    return Path(_output("git", "rev-parse", "--git-common-dir")) / "merge-pretest" / key
+
+
+def _pretested(repo, account, key):
+    try:
+        source = pretest_path(key).read_text().strip()
+        if not re.fullmatch(r"[0-9a-f]{40}", source):
+            return None
+        rows = statuses(_gh, repo, source)
+        prior = latest(rows, source, account)
+        row = latest(rows, source, account, "merge-pretest")
+        if prior and not passed(prior):
+            return None
+        if passed(row) and row.get("target_url") == _source_url(repo, source, key):
+            return source, int(row["description"].split("=")[-1])
+    except (ValueError, OSError, subprocess.TimeoutExpired, TypeError):
+        return None
 
 
 def _reuse(repo, head, account, key):
@@ -370,6 +394,13 @@ def main():
         return REMOTE_ERROR
     key = _prediction(args.pr, repo, account, head, base, command)
     reuse = _reuse(repo, head, account, key)
+    predicted = None
+    if key and not reuse:
+        predicted = _pretested(repo, account, key)
+        if predicted:
+            current = latest(statuses(_gh, repo, head), head, account)
+            if not current or passed(current):
+                reuse = predicted
     source = head
     try:
         if reuse:
@@ -397,9 +428,9 @@ def main():
     target = _source_url(repo, source, key) if key and not code else None
     if reuse:
         print(f"沿用來源提交 {source}")
-        if source == head:
+        if source == head and not predicted:
             print(head, CONTEXT, "success", f"test --all (exit 0) tests={count}")
-    if not reuse or source != head:
+    if not reuse or source != head or predicted:
         _publish(repo, head, "failure" if code else "success", code, count, target)
     if target and not reuse:
         _output("git", "update-ref", f"refs/full-suite/{key}", head)
