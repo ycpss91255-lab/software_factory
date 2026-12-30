@@ -18,7 +18,7 @@ RED = """test(policy): red — 引號不平衡要上報（#7）
   python3 -I -m unittest discover -s tests -p test_x.py
 
 失敗輸出摘要：
-  FAIL test_unbalanced  'approve' != 'escalate'
+  FAIL: test_unbalanced  'approve' != 'escalate'
 
 為何因預期原因失敗：
   尚未檢查引號平衡，斷言的是判定值。
