@@ -153,17 +153,25 @@ def agent_removal(cwd, paths):
 
 
 def shell_commands(command):
-    tokens = re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*"|\\.|(?<![^\s;&|])#[^\n]*|&&|\|\||[;&|\n]""", re.S)
+    quoted = r"""'[^']*'|"(?:\\.|[^"\\])*"|\\."""
+    word = rf"""(?:{quoted}|[^\s;&|<>'"\\])+"""
+    redirect = rf"(?:(?<![^\s;&|])\d+)?(?:&>>?|>>?|>&|<&|<>|<|>\|)[ \t]*{word}"
+    tokens = re.compile(
+        rf"{quoted}|(?<![^\s;&|])#[^\n]*|(?P<redirect>{redirect})|&&|\|\||[;&|\n]", re.S
+    )
+    parts = []
     start = 0
     for match in tokens.finditer(command):
         token = match.group()
-        if token.startswith("#"):
-            yield command[start:match.start()], "\n"
-            start = match.end()
-        elif token[0] in ";&|\n":
-            yield command[start:match.start()], token
-            start = match.end()
-    yield command[start:], ""
+        if token[0] in "'\"\\":
+            continue
+        parts.append(command[start:match.start()])
+        start = match.end()
+        if not match.lastgroup:
+            yield " ".join(parts), "\n" if token.startswith("#") else token
+            parts.clear()
+    parts.append(command[start:])
+    yield " ".join(parts), ""
 
 
 def agy_denial(command, cwd):
