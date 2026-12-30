@@ -1053,17 +1053,23 @@ _INIT_REDIRECT = re.compile(
 )
 
 
-def _init_invocations(seg, depth=0):
+def _init_invocations(seg, depth=0, expanded_redirect=False):
     seg = _join_shell_lines(seg)
     if ">" in seg or "<" in seg:
+        expanded_redirect = expanded_redirect or any(
+            match["redirect"] and _SCRIPT_EXPANSION.search(match["redirect"])
+            for match in _INIT_REDIRECT.finditer(seg)
+        )
         seg = _INIT_REDIRECT.sub(lambda match: " " if match["redirect"] else match[0], seg)
     lexer = shlex.shlex(seg, posix=True, punctuation_chars="<>&|")
     lexer.whitespace_split = True
     lexer.commenters = ""
+    words = []
     try:
-        words = list(lexer)
+        words.extend(lexer)
     except ValueError:
-        return
+        if not expanded_redirect:
+            return
     while words and re.match(r"^[A-Za-z_]\w*=", words[0]):
         words.pop(0)
     if not words or depth > 12:
@@ -1071,13 +1077,13 @@ def _init_invocations(seg, depth=0):
     inner = shell_command(words)
     if inner:
         for seg in _split(inner):
-            yield from _init_invocations(seg, depth + 1)
+            yield from _init_invocations(seg, depth + 1, expanded_redirect)
         return
     program = os.path.basename(words[0])
     if program in {"env", "nohup", "time", "nice", "sudo", "exec", "command", "setsid", "timeout", "xargs", "stdbuf"}:
         for i, word in enumerate(words[1:], 1):
             if re.fullmatch(r"python[\d.]*|(?:ba|da|z)?sh|init\.py", os.path.basename(word)):
-                yield from _init_invocations(shlex.join(words[i:]), depth + 1)
+                yield from _init_invocations(shlex.join(words[i:]), depth + 1, expanded_redirect)
                 break
         return
     if re.fullmatch(r"python[\d.]*", program):
@@ -1087,10 +1093,10 @@ def _init_invocations(seg, depth=0):
                 return
             words = words[2 if words[0] in ("-X", "-W") else 1:]
         if words and _SCRIPT_EXPANSION.search(words[0]):
-            yield words
+            yield words, expanded_redirect
             return
     if words and (os.path.basename(words[0]) == "init.py" or "init" in words[0].split("/")[:-1]):
-        yield words
+        yield words, expanded_redirect
 
 
 def _read_only_init(args):
@@ -1156,7 +1162,9 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
         seg = part.strip(" \t")
         if not seg:
             continue
-        for words in _init_invocations(seg):
+        for words, expanded_redirect in _init_invocations(seg):
+            if expanded_redirect:
+                return "deny", "init 重導向目標必須為固定文字，不得含 shell 展開"
             denial = _upgrade_denial(role, cmd, ctx, words)
             if denial:
                 return "deny", denial
