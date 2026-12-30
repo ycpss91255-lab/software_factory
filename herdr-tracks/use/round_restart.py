@@ -16,6 +16,12 @@ class RestartFailed(Exception):
     pass
 
 
+class RestartUnavailable(RestartFailed):
+    def __init__(self, message, slot=None):
+        super().__init__(message)
+        self.slot = slot
+
+
 class RoundImmutable(RestartFailed):
     pass
 
@@ -110,7 +116,7 @@ def _purge(h, tab_id, lrole, retries, issue, slots):
         if not _stale(h, tab_id, lrole, issue, slots):
             return found
     left = "、".join(f"{lrole}（pane {a['pane_id']}）" for a in _stale(h, tab_id, lrole, issue, slots))
-    raise RestartFailed(f"舊 agent 關不掉（已重試 {retries} 次）：{left}；不派工，請人工處理後重跑")
+    raise RestartUnavailable(f"舊 agent 關不掉（已重試 {retries} 次）：{left}；不派工，請處理後重跑", lrole)
 
 
 def start_round(issue, tab, box, rnd, names, run, clock, workspace=None, machine=None, retries=1, target=None):
@@ -128,6 +134,7 @@ def start_round(issue, tab, box, rnd, names, run, clock, workspace=None, machine
     prev_round = prev[0][0] if prev else None
     h = team_layout.Herdr(run, machine, workspace)
     retired = []
+    lrole = None
     try:
         tab_id = h.find_tab(issue, box)
         slots = None
@@ -145,7 +152,8 @@ def start_round(issue, tab, box, rnd, names, run, clock, workspace=None, machine
                 for name, pane in dict.fromkeys(old + _purge(h, tab_id, lrole, retries, issue, slots)):
                     retired.append({"round": prev_round, "axis": axis, "name": name, "pane": pane, "result": "closed"})
     except team_layout.TeamLayoutError as e:
-        raise RestartFailed(f"herdr 呼叫失敗，無法確認舊 agent 已關閉：{_plain(e)[:160]}") from e
+        prefix = f"{lrole}：" if lrole else ""
+        raise RestartUnavailable(f"{prefix}herdr 呼叫失敗，無法確認舊 agent 已關閉：{_plain(e)[:160]}", lrole) from e
     agents = {a: {"id": identity(a, rnd), "name": nm} for a, nm in names.items()}
     rounds = dict(_rounds(state))
     rounds[str(rnd)] = {"started": started, "restarted": True, "agents": agents, "retired": retired, **(target or {})}
@@ -162,7 +170,7 @@ def confirm_fresh(issue, tab, box, rnd, axis, name, run, workspace=None, machine
         tab_id = h.find_tab(issue, box)
         a = next((x for x in h.agents(tab_id) if x.get("name") == name), None) if tab_id is not None else None
     except team_layout.TeamLayoutError as e:
-        raise RestartFailed(f"herdr 呼叫失敗，無法確認 {identity(axis, rnd)} 是新 agent：{_plain(e)[:160]}") from e
+        raise RestartUnavailable(f"herdr 呼叫失敗，無法確認 {identity(axis, rnd)} 是新 agent：{_plain(e)[:160]}") from e
     if a is None:
         return {}
     state = read_state(box, issue)

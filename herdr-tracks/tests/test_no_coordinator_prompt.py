@@ -115,7 +115,7 @@ class NoCoordinatorPromptTest(unittest.TestCase):
             for n in ast.walk(tree):
                 if isinstance(n, ast.Call) and getattr(n.func, "attr", getattr(n.func, "id", "")) == "prompt_agent":
                     seen.add(os.path.basename(p))
-        self.assertEqual(seen, {"lead.py", "coordinator.py", "herdr_drive.py"})
+        self.assertEqual(seen, {"approvals.py", "lead.py", "coordinator.py", "herdr_drive.py"})
 
 
 class BypassTest(unittest.TestCase):
