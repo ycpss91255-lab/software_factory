@@ -25,3 +25,16 @@ class FollowupTest(unittest.TestCase):
                     self.assertRegex(block["next"], r"1\s*項.*issue|lost\.py")
                 else:
                     self.assertNotIn("開後續 issue", block["next"])
+
+    def test_citing_a_rule_issue_is_not_a_followup(self):
+        base = dict(reproduces=True, command="python3 -I x.py", output="KeyError", sha=BASE_SHA)
+        linked = dict(bug(base=base, file="known.py"), issue="後續 issue #123 已追蹤")
+        cited = dict(bug(base=base, file="cited.py"), issue="違反 #415 的註解規則")
+        io = FakeIO([run([linked, cited])])
+        lead.run_issue(7, io)
+        body = io.comments[-1]
+        block = json.loads(body.split("```json")[-1].split("```")[0])
+        self.assertEqual(block["status"], "ok")
+        self.assertIn("cited.py", body)
+        self.assertRegex(block["next"], r"1\s*項.*issue|cited\.py")
+        self.assertNotIn("known.py", block["next"])
