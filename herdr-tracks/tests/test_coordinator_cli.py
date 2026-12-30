@@ -344,7 +344,9 @@ class DispatchClassifyTest(Env):
         return ScreenHerdr(screen, agents=self.AGENTS, tabs=self.TABS)
 
     def test_trust_prompt_is_classified(self):
-        h = self.herdr("Accessing workspace\n1. Yes, I trust this folder\n2. No, exit")
+        h = self.herdr("─" * 110 + "\n Trust this folder?\n\n /w/demo\n\n Files here can run code without asking. "
+                       "Learn more: https://code.claude.com/docs/en/permissions\n\n ❯ No, exit\n"
+                       "   Yes, I trust this folder\n\n enter to confirm · esc to cancel")
         rc, out = cli(self.argv(), launcher=self.failing(), run=h, now=1)
         self.assertEqual(rc, 5)
         res = json.loads(out.splitlines()[0])
@@ -352,7 +354,10 @@ class DispatchClassifyTest(Env):
         self.assertIn("trust.py", res["hint"])
 
     def test_login_prompt_is_classified(self):
-        h = self.herdr("Please sign in to continue")
+        h = self.herdr(" Select login method:\n\n"
+                       " ❯ 1. Claude account with subscription · Individual, Team, or Enterprise\n"
+                       "   2. Anthropic Console account · API usage billing\n"
+                       "   3. 3rd-party platform · Bedrock, Microsoft Foundry, Google Vertex AI")
         rc, out = cli(self.argv(), launcher=self.failing(), run=h, now=1)
         self.assertEqual(json.loads(out.splitlines()[0])["reason"], "login_required")
 
