@@ -84,3 +84,12 @@ class DispatchLintTest(Env):
         batch = ("--issues", "7:demo")
         self.assert_blocked("## 任務目標\n新增查詢\n## 內容\n修改 app.py", "Test seams", "驗收標準", "相關", target=batch)
         self.assert_dispatched(self.NO_SEAMS + self.SEAMS, target=batch)
+
+    def test_label_and_branch_type_select_required_sections(self):
+        body = self.NO_SEAMS + self.SEAMS
+        for kw in ({"labels": ("bug",)}, {"extra": ("--branch-type", "fix")}):
+            with self.subTest(kw=kw):
+                self.assert_blocked(body, "Root cause", "最小範例", **kw)
+        evidence = "https://github.com/o/r/issues/7\n"
+        self.assert_dispatched(body + "## Root cause\n" + evidence + "## 最小範例\n" + evidence, labels=("bug",))
+        self.assert_dispatched(self.NO_SEAMS, labels=("research",))
