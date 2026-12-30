@@ -84,3 +84,16 @@ class InstallGuards(WsCase):
         source = Path(__file__).resolve().parents[2] / "skills/tdd-workflow-init/templates/github"
         name = "pull_request_template.md"
         self.check_warning(".github/" + name, (source / name).read_text(encoding="utf-8"))
+
+    def test_unspecified_model_effort_prompts_with_advice(self):
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+
+        output = io.StringIO()
+        init.interact_all(self.ws, Terminal("\n" * 20), output, home=self.home, env={})
+        transcript = output.getvalue().lower()
+        self.assertRegex(transcript, "model|模型")
+        self.assertIn("effort", transcript)
+        self.assertRegex(transcript, "recommend|suggest|建議")
+        self.assertRegex(transcript, r"(?s)(model|模型|effort).*?[?？]")
