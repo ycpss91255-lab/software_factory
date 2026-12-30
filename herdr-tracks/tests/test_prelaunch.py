@@ -79,3 +79,13 @@ class Prelaunch(unittest.TestCase):
         self.assertFalse(self.team.effects)
         self.assertRegex(out, "base|dispatch|派工")
 
+    def test_alternate_state_is_rejected(self):
+        self.dispatch()
+        self.state = self.team.src / "state.json"
+        for cmd, args in (("dispatch", self.team.args), ("status", ["--ws", str(self.team.ws)])):
+            with self.subTest(command=cmd):
+                rc, out = self.call(cmd, *args)
+                self.assertNotEqual(rc, 0, out)
+                self.assertIn(".box/coord/state.json", out)
+                self.assertFalse(self.state.exists())
+
