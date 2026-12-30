@@ -30,6 +30,9 @@ class LocalSuiteBypassTest(unittest.TestCase):
                 with self.subTest(role=role, command=command):
                     self.assertEqual(self.decide(role, command)[0], "approve")
 
+    def test_discover_case(self):
+        self.check_rejected("python3 -I -m unittest DISCOVER", "python3 -I -m unittest DiScOvEr")
+
     def test_unittest_option_value_is_not_a_target(self):
         self.check_rejected(
             "python3 -I -m unittest -qk test",
