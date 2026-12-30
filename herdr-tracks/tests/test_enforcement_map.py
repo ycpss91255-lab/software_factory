@@ -288,6 +288,20 @@ class RepoMapTest(unittest.TestCase):
             "hook.*(?:仍放行|只警告)",
         )
 
+    def test_classified_templates(self):
+        self.assert_classified(
+            "init-settings.md", "<ws>/[.]github",
+            "模板.*在.*目標 repo.*建立|模板經 PR 進 repo|init_templates.py.*--target <ws>/src",
+        )
+        self.assert_classified(
+            "install.md", "<ws>/[.]github",
+            "模板.*在.*目標 repo.*建立|模板經 PR 進 repo|init_templates.py.*--target <ws>/src",
+        )
+        self.assert_classified(
+            "templates.md", "<ws>/[.]github",
+            "模板.*在.*目標 repo.*建立|模板經 PR 進 repo|init_templates.py.*--target <ws>/src",
+        )
+
     def test_requires_receiver_docs(self):
         docs = doc_paths(ROOT)
         for name in ("coordinator.md", "lead.md"):
