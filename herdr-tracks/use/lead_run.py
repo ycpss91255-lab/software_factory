@@ -58,6 +58,7 @@ import lead_io  # noqa: E402
 import preflight  # noqa: E402
 import report  # noqa: E402
 import body_lint  # noqa: E402
+import commit_lint  # noqa: E402
 import no_comment_lint  # noqa: E402
 import policy  # noqa: E402
 import target  # noqa: E402
@@ -1944,14 +1945,46 @@ class Runner:
         task = self._with_handoff(task, "test", "tester", self.ctx["pr"])
         self._finish_merge_confirmation(head, task, cycle)
 
+    def _merge_writer_head(self, head, task, writer, reds=None):
+        sha = self._worktree_head()
+        if not sha or not re.fullmatch(r"[0-9a-f]{40}", head or "") or sha == head:
+            return None
+        try:
+            log = subprocess.check_output(
+                ["git", "log", "--reverse", "-z", "--format=%H%x00%P%x00%ae%x00%B", f"{head}..{sha}"],
+                cwd=self.wt_path, text=True, stderr=subprocess.PIPE)
+        except (OSError, subprocess.CalledProcessError, UnicodeError):
+            return None
+        fields = log.rstrip("\0").split("\0")
+        if len(fields) % 4:
+            return None
+        identity = re.compile(rf"(?:\d+\+)?{re.escape(writer)}@users\.noreply\.github\.com", re.I)
+        parent, commits = head, []
+        for i in range(0, len(fields), 4):
+            oid, parents, author, message = fields[i:i + 4]
+            if parents != parent or not identity.fullmatch(author):
+                return None
+            kind = commit_lint.kind(message)
+            if kind == "premise":
+                proofs = {line for line in message.splitlines() if line.startswith("Merge-Proof: ")}
+                if len(fields) != 4 or reds or not proofs or not proofs.issubset(task.splitlines()):
+                    return None
+            elif kind != "red" or reds == []:
+                return None
+            commits.append(oid)
+            parent = oid
+        if reds and (len(reds) != len(commits) or set(reds) != set(commits)):
+            return None
+        return sha if parent == sha else None
+
     def _finish_merge_confirmation(self, head, task, cycle, expected=None):
         st = self.writer_steps(cycle)[0]
         try:
             r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
                            task, TESTW_SCHEMA, instance=st["instance"])
         except Waiting:
-            sha = self._worktree_head()
-            if not expected and sha and sha != head:
+            sha = self._merge_writer_head(head, task, st["gh_user"])
+            if not expected and sha:
                 round_restart.update_state(self.box, self.n, pending_merge_push={
                     "pr": self.ctx["pr"], "sha": sha, "task": task, "cycle": cycle, "head": head})
             raise
@@ -1961,9 +1994,9 @@ class Runner:
         feedback = ("tester 已補回遺漏測試，請接續實作並推送：" + "、".join(r["red_commits"])
                     if r["red_commits"] else "tester 已提交合併確認，只需推送目前分支，回報原 PR 與測試證據。")
         feedback = f"核對依據 PR HEAD {head}。" + feedback
-        sha = self._worktree_head()
-        if not sha or sha == head or (expected and sha != expected):
-            self._hold("無法取得 tester 的合併確認提交", "coordinator_decision")
+        sha = self._merge_writer_head(head, task, st["gh_user"], r["red_commits"])
+        if not sha or (expected and sha != expected):
+            self._hold("本機提交與 tester 的合併確認或紅燈清單不符", "coordinator_decision")
             return
         round_restart.update_state(self.box, self.n, pending_merge_push={
             "pr": self.ctx["pr"], "sha": sha, "feedback": feedback})
