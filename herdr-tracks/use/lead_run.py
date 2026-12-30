@@ -2951,6 +2951,13 @@ class Runner:
                 suite_failure = self._verify_suite(head, self.account_of("tester"), rnd)
                 if suite_failure:
                     o = self._check_outcome(suite_failure)
+            if o is None and final and self.ctx.get("resumed_review"):
+                first = self.ctx["resumed_review"]
+                results = [dict(reused_from=rnd, code_review="pass", first_stage=first)]
+                o = dict(ok=True, feedback="", suggestions=first.get("suggestions", []),
+                         pre_existing=first.get("pre_existing", []), problems=[], review_items=[])
+                suite_head = head if "head_sha" in snap or "full_suite_ci_check" in self.R else None
+                o = self._final_review(final, rnd, results, o, suite_head)
             if o is None:
                 tasks = {s["name"]: self.review_task(s["axis"], self.ctx["pr"]) for s in steps}
                 results = self._collect_round(steps, tasks, rnd)
@@ -3063,7 +3070,7 @@ class Runner:
             tmp.write(raw)
         os.replace(tmp.name, path)
         digest = hashlib.sha256(raw).hexdigest()
-        round_restart.record_stage(self.box, self.n, self.ctx["round"], stage, digest)
+        round_restart.record_stage(self.box, self.n, self.ctx["round"], self.ctx["packet_prefix"] + stage, digest)
         self.ctx["packet_digest"] = digest
 
     def _read_packet(self):
@@ -3117,28 +3124,50 @@ class Runner:
             time.sleep(1)
             self._check_review_head(self.ctx["head"])
 
-    def _review_checks(self, data, commands, cached):
+    def _commands_changed(self, checks, commands, completed):
+        expected = list(commands)
+        changed = False
+        for index, check in enumerate(checks):
+            if index >= len(expected) or not isinstance(check, dict):
+                raise DriveFailed("既有審查資料的檢查數量或格式不符")
+            kind, cmd = expected[index]
+            if kind == "unavailable":
+                name, reason = cmd
+                if check != dict(kind=kind, path=name, output=f"未執行：{reason}"):
+                    raise DriveFailed("既有資料與未執行的測試檔不符")
+                continue
+            saved = check.get("command")
+            rc, out = check.get("exit_code"), check.get("output")
+            if (check.get("kind") != kind or not isinstance(saved, list) or not saved
+                    or not all(isinstance(arg, str) for arg in saved)
+                    or type(rc) is not int or not isinstance(out, str)):
+                raise DriveFailed("既有審查資料的指令或結果不符")
+            changed |= saved != cmd
+            if rc and not (kind == "related" and rc == 5):
+                if index + 1 != len(checks):
+                    raise DriveFailed("既有審查資料在失敗後仍有檢查結果")
+                return changed
+            if kind == "paths":
+                expected.extend(self._related_commands(out))
+        if completed and len(checks) != len(expected):
+            raise DriveFailed("既有審查資料缺少檢查結果")
+        return changed
+
+    def _review_checks(self, data, commands):
         empty_files = []
         ran_related = False
         checks = data["checks"]
         for index, (kind, cmd) in enumerate(commands):
-            reuse = cached or index < len(checks)
+            reuse = index < len(checks)
             if kind == "unavailable":
                 name, reason = cmd
                 record = dict(kind=kind, path=name, output=f"未執行：{reason}")
                 if not reuse:
                     checks.append(record)
-                elif index >= len(checks) or checks[index] != record:
-                    raise DriveFailed("既有資料與未執行的測試檔不符")
                 continue
             if reuse:
-                if index >= len(checks):
-                    raise DriveFailed("既有審查資料缺少檢查結果")
                 check = checks[index]
-                rc, out = check.get("exit_code"), check.get("output")
-                if (check.get("kind") != kind or check.get("command") != cmd
-                        or type(rc) is not int or not isinstance(out, str)):
-                    raise DriveFailed("既有審查資料的指令或結果不符")
+                rc, out = check["exit_code"], check["output"]
             else:
                 if kind == "related":
                     try:
@@ -3168,13 +3197,19 @@ class Runner:
     def _prepare_review(self, snap, gates, rnd):
         head = self.ctx["head"]
         self.ctx.pop("packet", None)
+        self.ctx.pop("resumed_review", None)
         if not head:
             return ""
         if not re.fullmatch("[a-f0-9]{40}", head):
             raise DriveFailed("審查缺少完整 head")
         self.ctx["packet"] = Path(self.box) / f"i{self.n}-pr{self.ctx['pr']}-r{rnd}-{head}.json"
         state = round_restart.read_state(self.box, self.n)
-        stages = round_restart.round_record(state, rnd).get("stages", {})
+        record = round_restart.round_record(state, rnd)
+        stages = record.get("stages", {})
+        generation = max((int(m[1]) for key in stages if (m := re.match(r"packet_(\d+)_", key))), default=0)
+        prefix = self.ctx["packet_prefix"] = f"packet_{generation}_" if generation else ""
+        if prefix:
+            stages = {k.removeprefix(prefix): v for k, v in stages.items() if k.startswith(prefix)}
         digest = stages.get("suite_digest") or stages.get("review_digest")
         completed = bool(digest)
         if not completed:
@@ -3205,11 +3240,23 @@ class Runner:
         if pr_gates.is_behavior_change(snap, self.gate_config()) and not self.no_red():
             commands.append(("replay", self._replay_command()))
         commands.append(("paths", git + ["--name-only", "--diff-filter=ACMR", "-z", target]))
-        failure = self._review_checks(data, commands, completed)
+        changed = digest and self._commands_changed(data["checks"], commands, completed)
+        if changed:
+            self.ctx["packet_prefix"] = f"packet_{generation + 1}_"
+            if record["stages"].get("code_review") == "pass":
+                data.setdefault("reviewed_diff", hashlib.sha256(data["checks"][0]["output"].encode()).hexdigest())
+            data["checks"] = []
+            data.pop("failure", None)
+        failure = self._review_checks(data, commands)
+        if (not failure and data.get("reviewed_diff") and record["stages"].get("code_review") == "pass"
+                and data["reviewed_diff"] == hashlib.sha256(data["checks"][0]["output"].encode()).hexdigest()
+                and data.get("body") == snap["body"] and data.get("decisions") == self.ctx["review_decisions"]
+                and data.get("issue") == self.issue_text(self.n)):
+            self.ctx["resumed_review"] = self._first_stage(record)
         if not failure and snap.get("diff") and not data["checks"][0]["output"].strip():
             raise DriveFailed("缺少 PR 差異")
         self._check_review_head(head)
-        if not completed:
+        if not completed or changed:
             if failure:
                 data["failure"] = failure
                 round_restart.record_stage(self.box, self.n, rnd, "check_failure", failure)
