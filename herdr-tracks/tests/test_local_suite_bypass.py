@@ -51,6 +51,14 @@ class LocalSuiteBypassTest(unittest.TestCase):
             "PYTEST_ADDOPTS=herdr-tracks/tests python3 -I -m pytest herdr-tracks/tests/test_a.py",
         )
 
+    def test_pytest_addopts_through_shell_wrapper(self):
+        single = "python3 -I -m pytest herdr-tracks/tests/test_a.py"
+        self.check_rejected(
+            f"PYTEST_ADDOPTS=herdr-tracks/tests bash -c '{single}'",
+            f"bash -c 'PYTEST_ADDOPTS=herdr-tracks/tests {single}'",
+        )
+        self.check_approved(f"X=1 bash -c '{single}'")
+
     def test_unittest_option_value_is_not_a_target(self):
         self.check_rejected(
             "python3 -I -m unittest -qk test",
