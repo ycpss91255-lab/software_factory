@@ -21,6 +21,7 @@ import report  # noqa: E402
 import sandbox  # noqa: E402
 import use_check  # noqa: E402
 
+DECISION_KINDS = ("side_effect", "preference", "scope_change", "seam_change")
 RELAY_ASK = {"needs-decision": "決定", "needs-info": "補充資訊", "ready-for-human": "處理"}
 COORDINATOR_ASK = "需要 coordinator 依 contract 決定"
 STATE_BY_STATUS = {"done": "完成", "blocked": "被擋", "needs-decision": "需要決定"}
@@ -105,7 +106,7 @@ def forward_reply(n, text, run, machine=None, box=None):
     return sent["result"] if "result" in sent else (1, f"agent_blocked: {sent['waiting']}（#356，未送出）")
 
 
-def relay_to_user(line, question=None, lookup=None):
+def relay_to_user(line, question=None, lookup=None, *, decision_kind=None, is_defect=None, defect_issue=None):
     import decisions
     label, n, url = parse_escalation(line)
     if label == "needs-coordinator" and question is None:
@@ -113,6 +114,17 @@ def relay_to_user(line, question=None, lookup=None):
     errs = decisions.check_lookup(question, lookup)
     if errs:
         raise ValueError("轉給使用者前須先查已決議內容（decisions.py lookup）：" + "；".join(errs))
+    if decision_kind not in DECISION_KINDS and is_defect is None:
+        raise ValueError("請標明決定類型 --decision-kind " + "|".join(DECISION_KINDS)
+                         + " 或提供缺陷判斷 --is-defect true|false")
+    fields = {"decision_kind": decision_kind, "defect_issue": defect_issue}
+    if is_defect is not None:
+        fields["is_defect"] = is_defect
+    errs = report.defect_errors(fields)
+    if errs:
+        raise ValueError("；".join(errs))
+    if is_defect:
+        question = f"{question.strip()}（缺陷追蹤：#{defect_issue}）"
     ask = RELAY_ASK.get(label, "決定")
     return f"issue #{n} 需要你{ask}：{str(question).strip()}，請見 {url}\n{decisions.checked_line(lookup)}"
 
@@ -1133,6 +1145,9 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     rl.add_argument("--line", required=True, help="`<上報標籤> #<n> <url>`")
     rl.add_argument("--question", help="要問使用者的事（needs-coordinator 沒給就只寫成 coordinator 依 contract 決定）")
     rl.add_argument("--lookup-file", help="decisions.py lookup 的輸出 JSON")
+    rl.add_argument("--decision-kind", choices=DECISION_KINDS)
+    rl.add_argument("--is-defect", choices=("true", "false"))
+    rl.add_argument("--defect-issue", type=int)
     dc = sub.add_parser("decide", help="把 owner 或 coordinator 的決定記錄到 issue／PR（#377）")
     dc.add_argument("--config", required=True)
     tgt = dc.add_mutually_exclusive_group(required=True)
@@ -1165,7 +1180,9 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             if a.lookup_file:
                 with open(a.lookup_file, encoding="utf-8") as f:
                     lk = json.load(f)
-            print(relay_to_user(a.line, a.question, lk))
+            defect = None if a.is_defect is None else a.is_defect == "true"
+            print(relay_to_user(a.line, a.question, lk, decision_kind=a.decision_kind,
+                                is_defect=defect, defect_issue=a.defect_issue))
         except (OSError, ValueError) as e:
             _emit({"error": str(e)[:300]})
             return 1
