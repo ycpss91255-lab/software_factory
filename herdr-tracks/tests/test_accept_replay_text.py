@@ -78,6 +78,25 @@ class ReplayTaskTextTest(unittest.TestCase):
                 self.assertEqual(policy.decide_command(pol, ROLES[name], replaced, ctx, self.r.cwd)[0],
                                  "deny")
 
+    def test_policy_checks_config_from_dispatch_record(self):
+        pol = policy.load()
+        ctx = {"worktree": self.r.wt_path, "box": self.r.box, "ws": self.r.ws}
+        for name, command, _ in self.configured_commands():
+            alternate = os.path.join(self.r.ws, "alternate.toml")
+            with open(alternate, "w", encoding="utf-8") as settings:
+                settings.write("")
+            with self.subTest(task=name):
+                self.assertEqual(policy.decide_command(pol, ROLES[name], command, ctx, self.r.cwd),
+                                 ("allow", ""))
+            option = f" --config {self.r.config}"
+            for invalid in (command.replace(self.r.config, alternate),
+                            command.replace(self.r.config, "settings.toml"),
+                            command.replace(option, ""),
+                            f"{command}{option}"):
+                with self.subTest(task=name, command=invalid):
+                    self.assertEqual(policy.decide_command(pol, ROLES[name], invalid, ctx, self.r.cwd)[0],
+                                     "deny")
+
     def test_acceptance_tester_no_longer_opens_its_own_verify_worktree(self):
         t = self.r.review_task("tester", 12)
         self.assertNotIn("第二層 slug 用 verify", t)
