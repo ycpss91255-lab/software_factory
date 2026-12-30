@@ -719,6 +719,18 @@ class ReplayMessageLayoutTest(unittest.TestCase):
                     self.assertEqual(status, expected, out)
                     self.assertRegex(out, reason)
 
+    def test_indented_fail_in_assertion_is_not_a_replayed_failure(self):
+        r = ReplayRepo(self)
+        source = TEST_CALC.format(a=1, b=2, want=r"3, msg='output:\n  FAIL: test_inner'")
+        r.write("tests/test_calc.py", source, r.wt)
+        red = r.commit(red_message(DISCOVER, "FAIL: test_inner"), r.wt)
+        r.green(red)
+
+        status, out = r.replay()
+
+        self.assertEqual(status, 1, out)
+        self.assertRegex(out, r"紅燈原因：不符.*test_inner")
+
     def test_fake_result_absent_from_red_output_is_rejected(self):
         summary = "失敗輸出摘要：\n  FAIL: test_subtract (test_calc.T.test_subtract)"
         status, out = self.replay_with(f"指令：{DISCOVER}", summary)
