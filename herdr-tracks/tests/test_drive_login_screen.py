@@ -286,6 +286,26 @@ Antigravity CLI requires permission to read, edit, and execute files here.
                     self.assertEqual((code, data["status"], self.inputs), (3, "blocked", []))
                     self.assertIn(data["reason"], reasons)
 
+    def test_codex_submits_only_after_the_unruled_composer_is_drawn(self):
+        composer = ("› Ask Codex to do anything\n\n"
+                    "  GPT-6.3-Astra low · Context 5% used · weekly 68% left · ~/proj\n"
+                    "  ← for agents · ? for shortcuts")
+        for name, drawing in (("ready", []), ("drawing", ["Loading A", "Loading B"])):
+            with self.subTest(screen=name):
+                screens = iter(drawing)
+                before_input = []
+
+                def read():
+                    frame = next(screens, composer)
+                    if not self.inputs:
+                        before_input.append(frame)
+                        self.assertLess(len(before_input), 12)
+                    return frame
+
+                code, data, _ = self.drive("codex", finish=True, initial_screen=read)
+                self.assertEqual((code, data["status"], self.inputs), (0, "ok", ["prompt"]), data)
+                self.assertIn(composer, before_input)
+
     def test_codex_working_above_unruled_composer_until_result(self):
         tip = "\n  └ Tip: Press ^o to copy the latest agent response as Markdown."
         for elapsed, used, left, extra, path in (
