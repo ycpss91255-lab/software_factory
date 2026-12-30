@@ -88,3 +88,20 @@ class DecisionAuthority(unittest.TestCase):
                 self.assertNotIn("decided", result)
                 if basis.strip():
                     self.assertIn("coordinator", out.getvalue())
+
+
+class DeciderUsage(unittest.TestCase):
+    def test_decider_sessions_count_once(self):
+        import test_usage
+
+        fixture = test_usage.UsageTest()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        fixture.claude("first", role="decider")
+        fixture.claude("second", role="decider", size=20)
+        fixture.claude("build", role="builder")
+        report = fixture.report("--issue", "39")
+        self.assertIn("decider", report["roles"])
+        self.assertEqual(report["roles"]["decider"]["calls"], 2)
+        self.assertEqual(report["roles"]["decider"]["tokens"], 58)
+        self.assertEqual(report["total"]["tokens"], 82)
