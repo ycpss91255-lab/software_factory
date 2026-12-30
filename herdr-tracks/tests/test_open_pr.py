@@ -111,6 +111,37 @@ class Base(unittest.TestCase):
         return rc, (json.loads(lines[0]) if lines else None), lines
 
 
+class LocalPrecheckTest(Base):
+    def rejected(self, description):
+        gh = FakeGh()
+        rc, result, _ = self.run_main(self.argv(body_file=self.write("check.md", description)), gh)
+        self.assertNotEqual(rc, 0, result)
+        self.assertEqual(gh.creates(), [])
+        return result["reason"]
+
+    def test_rejects_sha_from_base_history(self):
+        reason = self.rejected(self.description + f"\n參照 {self.base}\n")
+        self.assertIn(self.base, reason)
+
+    def test_lists_all_local_errors_before_creation(self):
+        orphan = self.commit("test_extra.py", "test(source): red — 其他來源（#395）")
+        body = self.description.replace(self.green[:8], self.base)
+        reason = self.rejected(body + f"\n補充測試 {orphan}\n")
+        for token in (self.base, self.green[:7], orphan[:7]):
+            self.assertIn(token, reason)
+        self.assertIn("對照表", reason)
+        self.assertIn("綠", reason)
+
+    def test_rejects_missing_table_commit(self):
+        reason = self.rejected(self.description.replace(self.green[:8], ""))
+        self.assertIn(self.green[:7], reason)
+
+    def test_rejects_unpaired_red_even_when_listed(self):
+        orphan = self.commit("test_extra.py", "test(source): red — 其他來源（#395）")
+        reason = self.rejected(self.description.replace("## Test seams", f"| 其他 | {orphan} | | |\n\n## Test seams"))
+        self.assertIn(orphan[:7], reason)
+
+
 class CreateTest(Base):
     def assert_branch_label(self, kind, expected):
         gh = FakeGh(branch=f"{kind}/395-session-message-verify")
