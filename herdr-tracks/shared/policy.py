@@ -261,6 +261,11 @@ def _scan_seps(cmd):
         elif ch in "'\"":
             q = ch
             buf.append(ch)
+        elif ch == "#" and (not buf or buf[-1] in (" ", "\t", "<", ">")):
+            i = cmd.find("\n", i)
+            if i == -1:
+                break
+            continue
         elif ch == "\n" or ch == ";":
             segs.append("".join(buf)); buf = []
             seps.append(ch)
