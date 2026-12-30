@@ -16,6 +16,10 @@ def handle(screen, kind="codex"):
 
 
 class PromptScopeTest(unittest.TestCase):
+    def test_option_aligned_line_before_push(self):
+        command = "git add docs/a.md\n  1. note\n  git push origin agent"
+        self.assertEqual(handle(CODEX_SCREEN.format(cmd=command)), ("escalate", []))
+
     def test_agy_denied_command_with_embedded_prompt(self):
         command = (
             "git push origin agent\n"
