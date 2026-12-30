@@ -15,6 +15,7 @@ from urllib.parse import quote
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "shared")]
 import full_suite as suite
+import lead_io
 import resources
 import target
 
@@ -116,7 +117,7 @@ def predict(path, rows, limit, settings):
                 parent = commit
 
 
-def record(repo, account, command, row, issues):
+def record(repo, account, command, row, issues, notifications):
     head, pr = row["head"], row["pr"]
     if row["status"] == "passed":
         trees = row["tree"] + "\n" + row["before"] + "\n"
@@ -134,10 +135,7 @@ def record(repo, account, command, row, issues):
                       "-f", "context=merge-pretest", "-f", "state=failure")
         for issue in issues:
             body = f"結論：PR #{pr} 預合併結果為 {row['status']}，請 lead 核對 {head}。排隊位置不變。"
-            with tempfile.NamedTemporaryFile("w", encoding="utf-8") as note:
-                note.write(body)
-                note.flush()
-                suite._gh("issue", "comment", str(issue["number"]), "--repo", repo, "--body-file", note.name)
+            lead_io.send_generated(notifications, issue["number"], body)
 
 
 def main():
@@ -190,10 +188,11 @@ def main():
         if not valid:
             row["status"] = "skipped"
     changed = tip(repo, branch) != base
+    notifications = lead_io.LeadIO(repo, forge["accounts"]["lead"], box=ws / ".box")
     for row in rows:
         if changed:
             row["status"] = "skipped"
-        record(repo, account, command, row, infos[row["pr"]]["closingIssuesReferences"])
+        record(repo, account, command, row, infos[row["pr"]]["closingIssuesReferences"], notifications)
         print(json.dumps({k: row[k] for k in ("pr", "head", "base", "tree", "status", "failed_tests")}))
     return 0
 
