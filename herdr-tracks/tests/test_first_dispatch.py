@@ -10,7 +10,7 @@ import _paths  # noqa: F401
 import coordinator
 import lead_run
 import round_restart
-from init_helpers import complete_marker, fake_gh_login
+from init_helpers import complete_marker, fake_gh_login, state_file
 from test_expand import FakeGh, issue
 from test_lead_pr_branch import pr
 from test_lead_resume import _block, _comment
@@ -102,6 +102,7 @@ class FirstDispatch(unittest.TestCase):
                 raise RuntimeError("boom")
             return self.command(argv, **kwargs)
 
+        self.assertEqual(self.reaches("launch", dispatch=True), 0)
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err), patch("subprocess.run", command):
             rc = lead_run.main(self.args, home=self.home)
@@ -111,12 +112,14 @@ class FirstDispatch(unittest.TestCase):
         self.assertIn(["issue", "comment"], self.effects)
 
     def test_first_launch_without_conflict_starts_the_team(self):
+        self.assertEqual(self.reaches("launch", dispatch=True), 0)
         self.reaches("worktree", "agent")
 
     def test_first_dispatch_without_conflict_launches_the_lead(self):
         self.assertEqual(self.reaches("launch", dispatch=True), 0)
 
     def test_rerun_after_interruption_before_any_handoff_continues(self):
+        self.assertEqual(self.reaches("launch", dispatch=True), 0)
         self.reaches("worktree", "agent")
         self.assertEqual(self.reaches("launch", dispatch=True), 0)
         self.reaches("agent")
@@ -174,7 +177,7 @@ class FirstDispatch(unittest.TestCase):
         buf = io.StringIO()
         with redirect_stdout(buf), redirect_stderr(buf), patch("subprocess.run", self.command):
             if dispatch:
-                args = ["dispatch", *self.args, "--state", str(self.ws / "state.json")]
+                args = ["dispatch", *self.args, "--state", state_file(str(self.ws))]
                 rc = coordinator.main(args, launcher=self.launch)
             else:
                 try:

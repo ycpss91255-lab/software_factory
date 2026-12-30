@@ -6,7 +6,7 @@ import unittest
 from contextlib import redirect_stdout
 
 import _paths  # noqa: F401
-from init_helpers import complete_marker  # noqa: E402
+from init_helpers import complete_marker, state_file  # noqa: E402
 import coordinator  # noqa: E402
 import report  # noqa: E402
 
@@ -33,7 +33,7 @@ class Env(unittest.TestCase):
         self.cfg = os.path.join(self.tmp, "c.toml")
         with open(self.cfg, "w", encoding="utf-8") as f:
             f.write(CFG)
-        self.state = os.path.join(self.tmp, "s.json")
+        self.state = state_file(self.tmp + "/p_ws")
         complete_marker(self.tmp)
         complete_marker(self.tmp + "/p_ws")
 
@@ -72,7 +72,7 @@ class DispatchTest(Env):
         complete_marker(ws, home=home)
         with patch.dict(os.environ, HOME=home):
             rc, out = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo",
-                           "--ws", "~/p_ws", "--cwd", self.tmp, "--state", self.state], launcher=launcher, now=1)
+                           "--ws", "~/p_ws", "--cwd", self.tmp, "--state", state_file(ws)], launcher=launcher, now=1)
         self.assertEqual(rc, 0, out)
         args = shlex.split(seen["cmd"])
         self.assertIn("--ws", args)
@@ -93,13 +93,13 @@ class DispatchTest(Env):
                 return FakeGh({7: issue(7)})(*args)
             raise RuntimeError("gh 失敗")
         rc, out = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo", "--ws", self.tmp,
-                       "--cwd", self.tmp, "--state", self.state], launcher=launcher, now=1, gh=gh)
+                       "--cwd", self.tmp, "--state", state_file(self.tmp)], launcher=launcher, now=1, gh=gh)
         self.assertEqual(rc, 0, out)
         self.assertEqual(calls, ["launch"])
 
     def test_bad_config_exit_1(self):
         rc, out = cli(["dispatch", "--config", self.tmp + "/none.toml", "--issue", "7", "--slug", "demo", "--ws", self.tmp,
-                       "--cwd", self.tmp, "--state", self.state], launcher=lambda *a, **k: "x", now=1)
+                       "--cwd", self.tmp, "--state", state_file(self.tmp)], launcher=lambda *a, **k: "x", now=1)
         self.assertEqual(rc, 1)
         self.assertIn("error", json.loads(out))
 

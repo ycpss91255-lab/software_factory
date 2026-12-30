@@ -1,12 +1,13 @@
 import json
 import os
+import shutil
 
 import _paths  # noqa: F401
 import coordinator
 import expand
 import resources
 import test_expand
-from init_helpers import fake_gh_login
+from init_helpers import fake_gh_login, state_file
 from test_resources import FakeRun, probe_out
 
 
@@ -94,7 +95,8 @@ class RemoteDispatchTest(test_expand.Env):
         for label, flags in (("zero", ["0"]), ("text", ['"true"']), ("duplicate", ["true", "true"])):
             with self.subTest(label=label):
                 self.launched = []
-                self.state = os.path.join(self.tmp, label + ".json")
+                shutil.rmtree(os.path.join(self.ws, ".box"))
+                self.state = state_file(self.ws)
                 with open(self.cfg, "w", encoding="utf-8") as f:
                     f.write(test_expand.CFG)
                     for flag in flags:

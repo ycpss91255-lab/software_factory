@@ -12,7 +12,7 @@ from unittest.mock import patch
 import _paths  # noqa: F401
 import coordinator
 from fake_herdr import FakeHerdr
-from init_helpers import complete_marker, fake_gh_login
+from init_helpers import complete_marker, fake_gh_login, state_file
 from test_coordinator_cli import CFG
 from test_coordinator_decide import FakeIO, URL
 from test_swap_admission import sample
@@ -71,7 +71,7 @@ class Digest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.state = str(self.root / "state.json")
+        self.state = state_file(str(self.root / "p_ws"))
         self.enterContext(patch("resources.local_sample", return_value=sample(0, 0)))
         self.dispatch()
         table = coordinator.StatusTable.load(self.state)
@@ -92,7 +92,6 @@ class Digest(unittest.TestCase):
         config = self.root / "sample.toml"
         config.write_text(CFG, encoding="utf-8")
         ws = self.root / "p_ws"
-        ws.mkdir()
         complete_marker(str(ws))
         self.herdr = FakeHerdr()
         self.herdr.add_tab("i8")

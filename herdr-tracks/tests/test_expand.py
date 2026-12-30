@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import _paths  # noqa: F401
 import coordinator  # noqa: E402
 import expand  # noqa: E402
-from init_helpers import complete_marker  # noqa: E402
+from init_helpers import complete_marker, state_file  # noqa: E402
 
 CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
        '[coordinator]\nname="coord-main"\n[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nacceptance="acc"\nfinal_reviewer="fin"\nreviewer="rev"\n')
@@ -53,7 +53,7 @@ class Env(unittest.TestCase):
         self.cfg = os.path.join(self.tmp, "c.toml")
         with open(self.cfg, "w", encoding="utf-8") as f:
             f.write(CFG)
-        self.state = os.path.join(self.tmp, "s.json")
+        self.state = state_file(self.ws)
         self.launched = []
         self.fail_launch = set()
         self.gh = FakeGh({})
@@ -86,6 +86,11 @@ class Env(unittest.TestCase):
     def summary(out):
         lines = [json.loads(x) for x in out.splitlines() if x.startswith("{")]
         return next(x["expand"] for x in lines if "expand" in x)
+
+    def abandoned(self):
+        body = "lead 放棄 issue\n\n原因：改由其他 issue 處理\n\n<!-- herdr-tracks:abandon:0123456789ab -->"
+        comments = json.dumps([{"author": {"login": "lead-acct"}, "body": body}])
+        self.enterContext(mock.patch.dict(os.environ, FAKE_ISSUE_COMMENTS=comments))
 
     def states(self):
         return {n: r["state"] for n, r in coordinator.StatusTable.load(self.state).rows.items()}
@@ -267,6 +272,7 @@ class OverlapAndCapacityTest(Env):
         self.assertEqual(rc, 0, out + err)
         self.assertEqual(self.summary(out)["deferred"][0]["blockers"], [7])
         self.herdr = StatefulHerdr(*world(), never={"t8", "p8a"})
+        self.abandoned()
         rc, out, err = self.call("sweep", "--state", self.state, "--done", "7,8", "--close")
         self.assertEqual(rc, 0, out + err)
         with open(self.state, encoding="utf-8") as f:
@@ -287,6 +293,7 @@ class OverlapAndCapacityTest(Env):
         rc, out, err = self.batch("7,10")
         self.assertEqual(rc, 0, out + err)
         self.herdr = StatefulHerdr(*world())
+        self.abandoned()
         rc, out, err = self.call("sweep", "--state", self.state, "--done", "7", "--close")
         self.assertEqual(rc, 0, out + err)
         with open(self.state, encoding="utf-8") as f:
@@ -309,6 +316,7 @@ class OverlapAndCapacityTest(Env):
         rc, out, err = self.batch("7,9,10")
         self.assertEqual(rc, 0, out + err)
         self.assertEqual(self.summary(out)["deferred"][0]["blockers"], [7])
+        self.abandoned()
         rc, out, err = self.call("sweep", "--state", self.state, "--done", "7", "--close")
         self.assertEqual(rc, 0, out + err)
         with open(self.state, encoding="utf-8") as f:

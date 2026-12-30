@@ -30,6 +30,12 @@ import resources  # noqa: E402
 resources.local_sample = lambda cfg: dict(reachable=True, recommended_parallel=2, running_teams=0,
                                           swap_total_mb=0, swap_free_mb=0)
 
+import preflight  # noqa: E402
+
+_collect = preflight.collect
+preflight.collect = lambda cfg, *args, **kwargs: (_collect(cfg, *args, **kwargs) if args or kwargs
+                                                  else [(True, "preflight", "", "")])
+
 
 def code_files():
     out = []

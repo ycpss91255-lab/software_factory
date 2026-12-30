@@ -17,7 +17,7 @@ def setUpModule():
 
 
 class DispatchProgramTest(Env):
-    def dispatch_program(self, **kwargs):
+    def dispatch_program(self, *extra, **kwargs):
         herdr = FakeHerdr()
         run = subprocess.run
 
@@ -29,7 +29,7 @@ class DispatchProgramTest(Env):
         with mock.patch("subprocess.run", fake), mock.patch("resources.local_sample", return_value=sample(0, 0)):
             rc, out = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo",
                            "--ws", self.tmp + "/p_ws", "--cwd", self.tmp,
-                           "--state", self.state, "--workspace", "w2"], **kwargs)
+                           "--state", self.state, "--workspace", "w2", *extra], **kwargs)
         self.assertEqual(rc, 0, out)
         self.assertEqual(json.loads(out)["agent"], "i7-claude-lead")
         return herdr.calls

@@ -118,8 +118,9 @@ class LeadEmptyPane(WsCase):
         complete_marker(self.ws, home=self.home)
         config = root / "config.toml"
         config.write_text(CFG)
-        self.argv = [sys.executable, "-I", str(Path(__file__).resolve().parents[1] / "use/lead_run.py"),
-                     "--config", str(config), "--issue", "7", "--slug", "demo", "--ws", self.ws,
+        entry = (f"import sys; sys.path.insert(0, {str(Path(__file__).resolve().parents[1] / 'use')!r}); import preflight; "
+                 "preflight.collect = lambda cfg: [(True, 'preflight', '', '')]; import lead_run; sys.exit(lead_run.main())")
+        self.argv = [sys.executable, "-I", "-c", entry, "--config", str(config), "--issue", "7", "--slug", "demo", "--ws", self.ws,
                      "--cwd", str(src), "--base", "main", "--no-behavior"]
         box = str(Path(self.ws, ".box"))
         round_restart.update_state(box, 7, rounds={"2": dict(pr=9, head=head, restarted=True)})

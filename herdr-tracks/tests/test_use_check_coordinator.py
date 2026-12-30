@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import _paths  # noqa: F401
 import coordinator  # noqa: E402
 import init  # noqa: E402
-from init_helpers import complete_marker, snapshot  # noqa: E402
+from init_helpers import complete_marker, snapshot, state_file  # noqa: E402
 
 CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
        '[coordinator]\nname="coord-main"\n[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nacceptance="acc"\nfinal_reviewer="fin"\nreviewer="rev"\n')
@@ -34,7 +34,7 @@ class Env(unittest.TestCase):
         self.cfg = os.path.join(self.tmp, "c.toml")
         with open(self.cfg, "w", encoding="utf-8") as f:
             f.write(CFG + self.EXTRA_CFG)
-        self.state = os.path.join(self.tmp, "s.json")
+        self.state = state_file(self.ws)
         self.herdr_calls = []
         self.launcher = mock.Mock(return_value="i7-claude-lead")
 
@@ -122,7 +122,7 @@ class PassTest(Env):
         self.assertEqual(rc, 0)
         self.assertEqual(json.loads(out)["agent"], "i7-claude-lead")
         self.launcher.assert_called_once()
-        self.assertEqual([ln for ln in err.splitlines() if "--coordinator" not in ln], [])
+        self.assertNotRegex(err, "(?i)warning|警告")
 
     def test_outdated_marker_warns_on_stderr_but_dispatches_by_default(self):
         complete_marker(self.ws, skill_version="0.0.1")

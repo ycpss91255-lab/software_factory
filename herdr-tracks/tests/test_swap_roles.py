@@ -9,7 +9,7 @@ from unittest.mock import patch
 import _paths
 import lead_run
 import resources
-from init_helpers import complete_marker
+from init_helpers import complete_marker, dispatched
 from test_approve_in_process import ApprovalCase, Screens
 from test_lead_run import ok
 from test_red_by_tester_chain import WROTE
@@ -98,9 +98,11 @@ class SwapRolesTest(ApprovalCase):
                           + resources_config)
         complete_marker(str(ws), home=str(home))
         out = io.StringIO()
+        args = ["--config", str(config), "--issue", "7", "--slug", "demo",
+                "--ws", str(ws), "--cwd", str(tmp), "--box", str(tmp / "box")]
+        dispatched(args, home=str(home))
         with patch("subprocess.run", self.screen.run), patch("time.sleep", self.wait), redirect_stdout(out):
-            rc = lead_run.main(["--config", str(config), "--issue", "7", "--slug", "demo",
-                                "--ws", str(ws), "--cwd", str(tmp), "--box", str(tmp / "box")], home=str(home))
+            rc = lead_run.main(args, home=str(home))
         return rc, out.getvalue() + "\n".join(self.screen.comments)
 
     def writer_after_quota(self):

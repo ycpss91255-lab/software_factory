@@ -9,6 +9,7 @@ from unittest import mock
 import _paths
 import lead_run
 import test_lead_run as tlr
+from init_helpers import dispatched
 from _snapshot_gh import snapshot_reply
 from test_approvals import CLAUDE_READ_SCREEN
 from test_approve_policy import write_custom_policy
@@ -146,10 +147,11 @@ class ApprovalCase(unittest.TestCase):
         cfg.write_text(config.replace('repo="o/r"', f'repo="{self.screen.repo}"'))
         tlr.complete_marker(ws, home=home)
         out = io.StringIO()
+        args = ["--config", str(cfg), "--issue", "7", "--slug", "demo",
+                "--ws", ws, "--cwd", tmp, "--box", str(Path(tmp, "box")), "--no-behavior"]
+        dispatched(args, home=home)
         with mock.patch("subprocess.run", self.screen.run), mock.patch("time.sleep", side_effect=self.wait), redirect_stdout(out):
-            rc = lead_run.main(["--config", str(cfg), "--issue", "7", "--slug", "demo",
-                                "--ws", ws, "--cwd", tmp, "--box", str(Path(tmp, "box")), "--no-behavior"],
-                               home=home)
+            rc = lead_run.main(args, home=home)
         return rc, json.loads(out.getvalue().splitlines()[0])
 
     def wait(self, seconds):

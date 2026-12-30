@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import _paths
 from _snapshot_gh import snapshot_reply
-from init_helpers import complete_marker, fake_gh_login
+from init_helpers import complete_marker, dispatched, fake_gh_login
 from sandbox_helpers import DOCKERFILE, FakeDocker
 import lead_run
 from test_swap_admission import sample
@@ -101,6 +101,7 @@ class RemoteLead(unittest.TestCase):
         args = ["--config", str(config), "--issue", "7", "--slug", "demo", "--ws", s.r.ws,
                 "--cwd", s.tmp, "--box", s.box, "--base", "agent", "--max-failures", "1"]
         outputs = []
+        dispatched(args, home=s.tmp)
         with (patch.dict(os.environ, HOME=s.tmp),
               patch("resources.local_sample", return_value=sample(0, 0)),
               patch.object(subprocess, "run", probe),

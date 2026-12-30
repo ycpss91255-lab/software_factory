@@ -1,9 +1,10 @@
 import json
+import shutil
 from pathlib import Path
 from unittest.mock import Mock
 
 import _paths  # noqa: F401
-from init_helpers import fake_gh_login
+from init_helpers import fake_gh_login, state_file
 from test_coordinator_cli import Env, cli
 from test_expand import FakeGh, issue as relation_issue
 
@@ -19,7 +20,8 @@ class DispatchLintTest(Env):
 
     def setUp(self):
         super().setUp()
-        self.launch = Mock(return_value="i7-claude-lead")
+        self.state = state_file(self.tmp)
+        self.launch =Mock(return_value="i7-claude-lead")
         self.run = Mock(return_value=(0, "{}"))
         self.since(7)
 
@@ -105,4 +107,6 @@ class DispatchLintTest(Env):
         skip = ("--skip-issue-lint", "舊格式")
         self.assert_blocked("沒有段落的內文", "Test seams", extra=skip)
         self.assert_dispatched(self.SEAMS, *skip)
+        shutil.rmtree(Path(self.tmp, ".box"))
+        state_file(self.tmp)
         self.assert_dispatched("沒有段落的內文", "--no-behavior")

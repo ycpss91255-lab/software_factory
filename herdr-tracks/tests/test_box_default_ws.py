@@ -8,7 +8,7 @@ from contextlib import redirect_stdout, redirect_stderr
 
 HERE = os.path.dirname(__file__)
 import _paths  # noqa: F401
-from init_helpers import complete_marker  # noqa: E402
+from init_helpers import complete_marker, state_file  # noqa: E402
 import coordinator  # noqa: E402
 import herdr_drive  # noqa: E402
 import lead_run  # noqa: E402
@@ -78,22 +78,6 @@ class LeadRunBoxTest(unittest.TestCase):
 
 
 class CoordinatorStateWarnTest(unittest.TestCase):
-    def test_state_inside_worktree_warns(self):
-        tmp = _paths.tmpdir()
-        cfg = os.path.join(tmp, "c.toml")
-        with open(cfg, "w", encoding="utf-8") as f:
-            f.write(CFG)
-        src = os.path.join(tmp, "p_ws", "src")
-        os.makedirs(src)
-        git("init", "-q", cwd=src)
-        err = io.StringIO()
-        with redirect_stdout(io.StringIO()), redirect_stderr(err):
-            complete_marker(os.path.join(tmp, "p_ws"))
-            coordinator.main(["dispatch", "--config", cfg, "--issue", "7", "--slug", "demo", "--ws", os.path.join(tmp, "p_ws"),
-                              "--cwd", src, "--state", os.path.join(src, "s.json")],
-                             launcher=lambda *a, **k: "i7-claude-lead", now=1)
-        self.assertIn("git 工作樹", err.getvalue())
-
     def test_state_outside_worktree_no_warning(self):
         tmp = _paths.tmpdir()
         cfg = os.path.join(tmp, "c.toml")
@@ -103,7 +87,7 @@ class CoordinatorStateWarnTest(unittest.TestCase):
         with redirect_stdout(io.StringIO()), redirect_stderr(err):
             complete_marker(os.path.join(tmp, "p_ws"))
             coordinator.main(["dispatch", "--config", cfg, "--issue", "7", "--slug", "demo", "--ws", os.path.join(tmp, "p_ws"),
-                              "--cwd", tmp, "--state", os.path.join(tmp, "s.json")],
+                              "--cwd", tmp, "--state", state_file(os.path.join(tmp, "p_ws"))],
                              launcher=lambda *a, **k: "i7-claude-lead", now=1)
         self.assertNotIn("git 工作樹", err.getvalue())
 

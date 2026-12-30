@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import _paths  # noqa: F401
 import coordinator  # noqa: E402
 import lead_run  # noqa: E402
-from init_helpers import complete_marker, fake_gh_login  # noqa: E402
+from init_helpers import complete_marker, fake_gh_login, state_file  # noqa: E402
 
 EXAMPLE = os.path.join(os.path.dirname(__file__), "..", "config.example.toml")
 PLACEHOLDER = re.compile(r"^example-[a-z0-9-]+$")
@@ -47,7 +47,7 @@ class ExampleUsableTest(unittest.TestCase):
         launcher = mock.Mock(return_value="i7-claude-lead")
         out, err = io.StringIO(), io.StringIO()
         argv = ["dispatch", "--config", EXAMPLE, "--issue", "7", "--slug", "demo", "--ws", self.ws,
-                "--cwd", os.path.join(self.ws, "src"), "--state", os.path.join(self.tmp, "s.json")]
+                "--cwd", os.path.join(self.ws, "src"), "--state", state_file(self.ws)]
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = coordinator.main(argv, run=lambda argv: (0, '{"result": {"agents": []}}'), launcher=launcher, now=100)
         self.assertEqual(rc, 0, out.getvalue() + err.getvalue())

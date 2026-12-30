@@ -5,7 +5,7 @@ import unittest
 from contextlib import redirect_stdout
 
 import _paths  # noqa: F401
-from init_helpers import complete_marker  # noqa: E402
+from init_helpers import complete_marker, dispatched, state_file  # noqa: E402
 import approvals  # noqa: E402
 import coordinator  # noqa: E402
 import herdr_drive  # noqa: E402
@@ -138,7 +138,7 @@ class DispatchTest(unittest.TestCase):
         buf = io.StringIO()
         with redirect_stdout(buf):
             rc = coordinator.main(["dispatch", "--config", p, "--issue", "7", "--slug", "demo", "--ws", tmp + "/p_ws",
-                                   "--cwd", tmp, "--state", os.path.join(tmp, "s.json")], launcher=launcher, now=1)
+                                   "--cwd", tmp, "--state", state_file(tmp + "/p_ws")], launcher=launcher, now=1)
         return rc, buf.getvalue(), seen
 
     def test_dispatch_passes_coordinator_name_to_launcher(self):
@@ -170,7 +170,7 @@ class DispatchTest(unittest.TestCase):
         err = io.StringIO()
         with redirect_stdout(io.StringIO()), redirect_stderr(err):
             coordinator.main(["dispatch", "--config", p, "--issue", "7", "--slug", "demo", "--ws", tmp + "/p_ws", "--cwd", tmp,
-                              "--state", os.path.join(tmp, "s.json"), "--coordinator", "x"],
+                              "--state", state_file(tmp + "/p_ws"), "--coordinator", "x"],
                              launcher=lambda *a, **k: "i7-claude-lead", now=1)
             lead_run.main(["--config", p, "--issue", "7", "--slug", "demo", "--ws", tmp, "--cwd", tmp, "--dry-run",
                            "--coordinator", "x"])
@@ -281,8 +281,9 @@ class MainEndToEndTest(unittest.TestCase):
                 mock.patch.object(lead_run.lead, "run_issue_safe", fake_run), \
                 redirect_stdout(out), redirect_stderr(io.StringIO()):
             complete_marker(tmp + "/p_ws", lint_since=None)
-            rc = lead_run.main(["--config", p, "--issue", "7", "--slug", "demo", "--ws", tmp + "/p_ws", "--cwd", tmp,
-                                "--no-behavior"], run=lambda *a, **k: (0, "main", ""))
+            args = ["--config", p, "--issue", "7", "--slug", "demo", "--ws", tmp + "/p_ws", "--cwd", tmp, "--no-behavior"]
+            dispatched(args)
+            rc = lead_run.main(args, run=lambda *a, **k: (0, "main", ""))
         return rc, out.getvalue().splitlines(), fio
 
     def test_escalation_stdout_has_fixed_line_after_request_recorded(self):

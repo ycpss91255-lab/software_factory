@@ -8,7 +8,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from init_helpers import WsCase, complete_marker, fake_gh_login
+from init_helpers import WsCase, complete_marker, fake_gh_login, state_file
 from test_use_check_coordinator import CFG
 from test_swap_admission import sample
 
@@ -71,7 +71,7 @@ class DispatchCase(SpaceCase):
         self.enterContext(patch.dict(os.environ, HOME=self.home, HERDR_WORKSPACE_ID="w1"))
 
     def dispatch(self):
-        return coordinator.main(["dispatch", *self.args, "--state", os.path.join(self.tmp, "state.json")], now=100)
+        return coordinator.main(["dispatch", *self.args, "--state", state_file(self.ws)], now=100)
 
     def assert_workspace(self, workspace):
         self.assertEqual(len(self.tabs), 1)
