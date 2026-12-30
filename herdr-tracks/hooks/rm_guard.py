@@ -153,94 +153,44 @@ def agent_removal(cwd, paths):
 
 
 AGY_UNSUPPORTED = "無法判斷 rm 的目標。請單獨執行 rm，並使用絕對路徑；受版控的檔案請用 git rm"
-AGY_EXECUTORS = set(("sudo env xargs command exec find sh bash dash zsh ksh eval time nice nohup timeout "
-                     "doas builtin busybox runuser setsid watch stdbuf flock ionice chroot coproc "
-                     "taskset setarch unshare prlimit chrt").split())
-AGY_CONTROL = set("{ } cd pushd popd exit if then else elif fi while until for do done case esac select function !".split())
-
-
-def shell_commands(command):
-    quoted = r"""'[^']*'|"(?:\\.|[^"\\])*"|\\."""
-    word = rf"""(?:{quoted}|[^\s;&|()<>'"\\\x60])+"""
-    redirect = rf"\d*(?:&>>?|>>?|>&|<&|<>|<|>\|)[ \t]*{word}"
-    tokens = re.compile(rf"#[^\n]*|<<|(?P<redirect>{redirect})|{word}|&&|\|\||\S|\n", re.S)
-    words = []
-    for match in tokens.finditer(command):
-        token = match.group()
-        if match.lastgroup or token.startswith("#"):
-            continue
-        token = re.sub(r"\\(\\|\n)", lambda m: "" if m[1] == "\n" else m[0], token)
-        if not token:
-            continue
-        if token[0] in ";&|()<>\n\x60":
-            yield words, token
-            words = []
-        else:
-            words.append(token)
-    yield words, ""
-
-
-def git_runs_command(args):
-    index = 0
-    while index < len(args) and args[index].startswith("-"):
-        index += 2 if args[index] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace") else 1
-    if index >= len(args):
-        return False
-    action = next((arg for arg in args[index + 1:] if not arg.startswith("-")), None)
-    return (args[index], action) in {("submodule", "foreach"), ("bisect", "run")}
+AGY_RM = re.compile(r"(?<![\w.-])rm(?![\w./-])")
+AGY_UNQUOTE = str.maketrans("", "", "\\'\"")
+AGY_READ = {"grep", "echo", "printf", "cat", "ls", "head", "tail", "wc"}
+AGY_PLAIN = {"git", "test", "mkdir", "touch", "true"}
 
 
 def agy_denial(command, cwd):
+    spelling = command.replace("\\\n", "").translate(AGY_UNQUOTE)
+    if not AGY_RM.search(spelling) and not AGY_RM.search(command.translate(AGY_UNQUOTE)):
+        return None
+    if re.search(r"""['"\\$\x60(){}<>|&#*?\[\]~!]|[^\S \t\n]""", command.replace("&&", "")):
+        return AGY_UNSUPPORTED
     base = Path(cwd) if isinstance(cwd, str) else None
+    segments = re.split(r"&&|;|\n", command)
     paths = []
-    unsupported = False
-    first = True
-    leading_cd = False
-    chain_ended = False
-    for words, separator in shell_commands(command):
-        unsupported |= separator not in ("", "&&", ";", "\n")
+    for index, segment in enumerate(segments):
+        words = segment.split()
         if not words:
-            continue
-        unsupported |= any(re.search(r"[$*?{}\[\]~]", w) for w in words)
-        try:
-            args = shlex.split(" ".join(words))
-        except ValueError:
-            unsupported = True
-            args = []
-        head = os.path.basename(args[0] if args else words[0])
-        if first and words[0] == "cd" and separator == "&&" and len(args) == 2 and not args[1].startswith("-"):
-            leading_cd = True
-            if base is not None:
-                base = Path(os.path.normpath(base / args[1]))
-        else:
-            unsupported |= head in AGY_CONTROL or ("cd" in words and (head in AGY_EXECUTORS or "=" in head))
-        first = False
-        uncertain_cwd = chain_ended
-        chain_ended |= leading_cd and separator in (";", "\n")
-        if not any(w == "rm" or w.endswith("/rm") for w in words):
-            continue
-        index = 0
-        while index < len(args) and words[index] in ("if", "then", "elif", "else", "while", "until", "do", "{", "!"):
-            index += 1
-        while index < len(args) and re.match(r"[A-Za-z_][A-Za-z_0-9]*=", words[index]):
-            index += 1
-        if index < len(args) and os.path.basename(args[index]) == "git":
-            if git_runs_command(args[index + 1:]):
-                return AGY_UNSUPPORTED
-            continue
-        if head in AGY_EXECUTORS and args[1:3] == ["git", "rm"]:
-            continue
-        if unsupported or head in AGY_EXECUTORS or "=" in head:
             return AGY_UNSUPPORTED
-        if head == "rm":
-            if uncertain_cwd:
-                return AGY_UNSUPPORTED
-            targets = rm_paths(["rm", *args[1:]])
+        head = words[0]
+        if head == "rm" or head.endswith("/rm"):
+            targets = rm_paths(["rm", *words[1:]])
             if not targets:
                 return AGY_UNSUPPORTED
             paths.extend(targets)
+        elif head == "cd":
+            if index or len(words) != 2 or words[1].startswith("-"):
+                return AGY_UNSUPPORTED
+            if len(segments) < 2 or ";" in command or "\n" in command:
+                return AGY_UNSUPPORTED
+            if base is not None:
+                base = Path(os.path.normpath(base / words[1]))
+        elif head == "git" and (words[1:2] == ["rm"] or (words[1:2] == ["-C"] and words[3:4] == ["rm"])):
+            continue
+        elif head not in AGY_READ and (head not in AGY_PLAIN or AGY_RM.search(segment)):
+            return AGY_UNSUPPORTED
     if paths:
-        return AGY_UNSUPPORTED if unsupported else agy_rm_denial(base, paths)
+        return agy_rm_denial(base, paths)
 
 
 def agy_rm_denial(base, paths):
