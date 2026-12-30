@@ -88,6 +88,15 @@ class WatchSuiteTest(unittest.TestCase):
         self.assertNotIn("疑似卡住", waiting)
         self.assertRegex(waiting, r"等待完整測試.*(?:56[1-3]|9\s*(?:分|m|:)\s*2[1-3])")
 
+    def test_suite_started_by_lead_run_waits(self):
+        self.cmd += ["--account", "final"]
+        proc = self.start_suite()
+        self.watch(0)
+        waiting = self.watch(562)
+        self.assertIsNone(proc.poll())
+        self.assertNotIn("疑似卡住", waiting)
+        self.assertIn("等待完整測試", waiting)
+
     def test_other_pr_cannot_hide_stall(self):
         proc = self.start_suite(pr="14")
         self.watch(0)
