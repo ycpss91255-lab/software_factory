@@ -685,6 +685,23 @@ MACHINE_UNSUPPORTED = ("dispatch 暫不支援 --machine（#497）：lead 只會�
 BATCH_OPTIONS = ("config", "ws", "cwd", "base", "branch_type", "machine", "workspace", "box")
 
 
+def _dispatch_problems(a, cfg, accounts, gh):
+    import lead_run
+    from lead_run import body_lint
+
+    if a.no_behavior or body_lint.is_exempt(a.issue, body_lint.issue_lint_since(a.ws)):
+        return []
+    read = gh or _default_gh(cfg)
+    data = json.loads(read("issue", "view", str(a.issue), "-R", cfg["forge"]["repo"],
+                           "--json", "body,labels,comments"))
+    labels = {label["name"] for label in data["labels"]}
+    trusted = {accounts[key] for key in ("lead", "admin") if accounts.get(key)}
+    records = ({"author": (c.get("author") or {}).get("login"), "body": c["body"]} for c in data["comments"])
+    body = lead_run.supplemented_issue(data["body"], records, trusted)
+    return lead_run.issue_problems(body, a.branch_type == "fix", "research" in labels,
+                                   "bug" in labels, a.skip_issue_lint is None)
+
+
 def _default_gh(cfg):
     import lead_io
     io = lead_io.LeadIO(cfg["forge"]["repo"], cfg["forge"]["accounts"]["lead"])
@@ -802,7 +819,7 @@ def run_expand(a, run, launcher, ts, gh, resources):
                 if o.get(k) is not None:
                     argv += ["--" + k.replace("_", "-"), o[k]]
             try:
-                rc = main(argv, run=run, launcher=launcher, now=ts, test_host=next(assignments, None))
+                rc = main(argv, run=run, launcher=launcher, now=ts, gh=gh, test_host=next(assignments, None))
             except Exception as e:  # noqa: BLE001
                 _emit({"error": str(e)[:300], "blocked": n})
                 rc = 1
@@ -1143,6 +1160,14 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             except Exception:  # noqa: BLE001
                 _emit({"blocked": a.issue, "error": "無法計算名額，請檢查資源設定與取樣"})
                 return 1
+        try:
+            problems = _dispatch_problems(a, cfg, resolved["accounts"], gh)
+        except Exception as exc:  # noqa: BLE001
+            _emit({"blocked": a.issue, "error": f"無法檢查 issue：{exc}"})
+            return 1
+        if problems:
+            _emit({"blocked": a.issue, "error": "請 coordinator 補齊後重新派工", "problems": problems})
+            return 1
         if launcher is None:
             import lead
             use_check.warn_space_fallback(pre)
