@@ -181,6 +181,20 @@ class GitChangesTest(unittest.TestCase):
         self.check_commands(("git add -- '$FILES'",), {("allow", 0)}, roles)
         self.check_commands(("git add -- $FILES",), {("deny", 2)}, roles)
 
+    def test_add_literal_dollar_in_other_quoting_forms(self):
+        roles = ("lead", "supervisor", "builder", "test_writer")
+        self.check_commands((
+            "git add docs/\\$schema.md",
+            'git add "docs/\\$schema.md"',
+        ), {("allow", 0)}, roles)
+        self.check_commands((
+            "git add \"'$FILES'\"",
+            "git add \\\\$FILES",
+            "git add -- '$A'$B",
+            "git add $'.'",
+            'git add $"."',
+        ), {("deny", 2)}, roles)
+
     def test_add_pathspec_from_file_denied(self):
         roles = ("lead", "supervisor", "builder", "test_writer")
         self.check_commands((
