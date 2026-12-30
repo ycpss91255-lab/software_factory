@@ -72,6 +72,17 @@ class SecretReads(unittest.TestCase):
             with self.subTest(option=option):
                 self.assertDenied(f"git grep {option}'cat ../../../../.ssh/config' x")
 
+    def test_git_diff_option_arity(self):
+        secret = "../../../../.ssh/config"
+        for options in ("-wI 'a$'", "--word-diff-regex 'a$'", "--line-prefix '$ '"):
+            with self.subTest(options=options):
+                result = self.check_command(f"git diff --stat {options} HEAD~2")
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+                self.assertDenied(f"git diff {options} {secret} notes")
+        for options in ("-w", "--stat", "-M", "-G'a$'", "-wG'a$'", "--ignore-matching-lines='a$'"):
+            with self.subTest(options=options):
+                self.assertDenied(f"git diff {options} {secret} notes")
+
     def test_git_diff_no_index(self):
         (self.wt / "linked").symlink_to(self.home / ".ssh/config")
         for target in ("notes", "../../../.box/report"):
