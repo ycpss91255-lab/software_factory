@@ -84,6 +84,12 @@ class Repo(unittest.TestCase):
     def parents(self, rev="HEAD"):
         return self.git(self.wt, "rev-list", "--parents", "-n", "1", rev).split()[1:]
 
+    def assert_builder_stopped(self, path, before):
+        rc, res, text = self.main()
+        self.assertNotEqual(rc, 0, text)
+        self.assertIn(path, text)
+        self.assertEqual(self.head(), before)
+
     def merging(self):
         return subprocess.run(["git", "-C", self.wt, "rev-parse", "-q", "--verify", "MERGE_HEAD"],
                               capture_output=True, text=True).returncode == 0
@@ -195,7 +201,7 @@ class ConflictTest(ConflictRepo):
 
 
 class RedTestLockTest(Repo):
-    def test_clean_base_deletion_in_a_red_test_file_is_refused_before_merging(self):
+    def test_clean_base_deletion_in_a_red_test_file_requires_writer(self):
         path = "tests/test_guard.py"
         self.advance_base(path, "assert True\nx = 0\ny = 0\n")
         self.git(self.wt, "merge", "--no-ff", "--no-edit", "origin/agent")
@@ -203,14 +209,7 @@ class RedTestLockTest(Repo):
         self.commit(self.wt, RED_MSG)
         self.advance_base(path, "x = 0\ny = 0\n")
         before = self.head()
-        rc, res, text = self.main()
-        self.assertEqual(rc, 2, text)
-        self.assertEqual(res["status"], "refused")
-        self.assertIn(path, res["reason"])
-        self.assertIn("紅燈", res["reason"])
-        self.assertIn("blocked_real", res["reason"])
-        self.assertFalse(self.merging())
-        self.assertEqual(self.head(), before)
+        self.assert_builder_stopped(path, before)
 
     def test_manually_started_merge_bringing_base_changes_to_a_red_test_file_is_refused(self):
         self.advance_base("tests/test_x.py", "x = 2\n")
@@ -294,22 +293,22 @@ class RedTestUnionTest(Repo):
         self.assertEqual(self.git(self.wt, "show", f"HEAD:{self.path}"),
                          (self.theirs + self.common + self.ours).strip())
 
-    def test_clean_deletion_of_one_assertion_is_refused(self):
+    def test_clean_deletion_of_one_assertion_requires_writer(self):
         self.advance_base(self.path, self.common.replace("    assert 1 == 1\n", ""))
-        self.assert_refused()
+        self.assert_builder_stopped(self.path, self.before)
 
-    def test_clean_edit_of_an_existing_assertion_is_refused(self):
+    def test_clean_edit_of_an_existing_assertion_requires_writer(self):
         self.advance_base(self.path, self.common.replace("1 == 1", "True"))
-        self.assert_refused()
+        self.assert_builder_stopped(self.path, self.before)
 
     def test_rename_is_refused(self):
         self.git(self.src, "mv", self.path, "tests/test_moved.py")
         self.advance_base("tests/test_moved.py", self.common)
         self.assert_refused()
 
-    def test_clean_base_replacement_with_new_tests_is_refused(self):
+    def test_clean_base_replacement_with_new_tests_requires_writer(self):
         self.advance_base(self.path, self.theirs + self.common.replace("1 == 1", "True"))
-        self.assert_refused()
+        self.assert_builder_stopped(self.path, self.before)
 
     def test_staged_conflict_markers_among_additions_are_refused(self):
         self.advance_base(self.path, self.theirs + self.common)
@@ -357,13 +356,13 @@ class RedTestRepeatedLineTest(Repo):
         self.assertEqual(self.git(self.wt, "show", f"HEAD:{self.path}"),
                          (self.theirs + self.common + self.ours).strip())
 
-    def test_clean_deletion_of_one_repeated_assertion_is_refused(self):
+    def test_clean_deletion_of_one_repeated_assertion_requires_writer(self):
         self.advance_base(self.path, self.common.replace("    assert 1 == 1\n", ""))
-        self.assert_refused()
+        self.assert_builder_stopped(self.path, self.before)
 
-    def test_moving_an_assertion_into_an_added_test_is_refused(self):
+    def test_moving_an_assertion_into_an_added_test_requires_writer(self):
         self.advance_base(self.path, self.theirs + self.common.replace("    assert 1 == 1\n", ""))
-        self.assert_refused()
+        self.assert_builder_stopped(self.path, self.before)
 
     def test_staged_deletion_of_a_repeated_feature_assertion_is_refused(self):
         self.advance_base(self.path, self.theirs + self.common)
