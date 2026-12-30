@@ -24,6 +24,12 @@ class LocalSuiteBypassTest(unittest.TestCase):
                     self.assertRegex(why, r"單一測試檔|逐檔|單檔|-p\s+")
                     self.assertIn("相關", why)
 
+    def test_unittest_filter_without_target_is_rejected(self):
+        self.check_rejected(
+            "python3 -I -m unittest -k test",
+            "cd herdr-tracks/tests && python3 -I -m unittest -k test",
+        )
+
     def test_wrapped_suite_is_rejected(self):
         self.check_rejected(
             f"set -o pipefail; {DISCOVER} -q 2>&1 | tail -n 5",
