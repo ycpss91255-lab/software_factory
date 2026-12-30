@@ -2540,7 +2540,7 @@ class Runner:
             try:
                 team_layout.mark_finished(f"i{self.n}", self.box, ["researcher"],
                                           workspace=self.workspace, run=self.herdr_run)
-            except team_layout.TeamLayoutError as e:
+            except (team_layout.TeamLayoutError, OSError) as e:
                 print(f"警告：把研究位置標為已完成失敗：{e}", file=sys.stderr)
         return None
 
