@@ -201,10 +201,10 @@ def _claude_command(lines):
     incomplete = {"type": "command", "claude": True, "command": ""}
     q = start = None
     for i in reversed(range(len(rows))):
-        if rows[i] == title:
+        if lines[i].rstrip() == " " + title:
             start = i
             break
-        if rows[i] == question:
+        if lines[i].rstrip() == " " + question:
             if q is not None:
                 break
             q = i
@@ -222,6 +222,13 @@ def _claude_command(lines):
         if len(body) >= 2 and re.fullmatch("╌+", body[1]) and body[1] not in body[2:-1]:
             return incomplete
         return None
+    for i in reversed(range(q)):
+        if re.fullmatch("─+", rows[i]):
+            if start is not None and start < i:
+                return incomplete
+            break
+        if lines[i].rstrip() == " " + question:
+            return incomplete
     tail = list(filter(None, rows[q + 1:]))
     if tail[:2] != ["❯ 1. Yes", "2. No"]:
         return incomplete if start is not None or tail[:1] == ["❯ 1. Yes"] else None
@@ -248,9 +255,13 @@ def _claude_command(lines):
         if len(body) < 3 or body[-1] != body[0]:
             return incomplete
         body = body[1:-1]
+        if not all(row.startswith("│ ") for row in body[1:]):
+            return incomplete
     elif not all(row.startswith("│ ") for row in body):
         return incomplete
     block = [row.removeprefix("│ ").strip() for row in body]
+    if any(question in row or re.search(r"(?:❯\s*)?\b(?:1\. Yes|2\. No)\b", row) for row in block):
+        return incomplete
     if not block or any(re.search(r"…|(?<!\S)\.\.\.|\.\.\.(?!\S)|^Hook |^╌", row) for row in block):
         return incomplete
     command, ambiguous = _join_command(block)
