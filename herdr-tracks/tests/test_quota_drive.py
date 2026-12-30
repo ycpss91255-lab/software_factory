@@ -152,6 +152,40 @@ class QuotaDriveTest(unittest.TestCase):
         self.assertEqual((code, result["status"]), (0, "ok"), result)
         self.assertEqual(run.sent, ["prompt", "prompt"])
 
+    def test_stalled_prompt_with_quota_resumes_without_a_fix(self):
+        run = QuotaDrive("agy", box_screen())
+        messages = []
+
+        def on_prompt(message):
+            messages.append(message)
+            if len(messages) == 1:
+                run.screen = AGY
+                return STALLED
+            Path(sent_result_path(message)).write_text("{}")
+            return "{}"
+
+        run.on_prompt = on_prompt
+        self.assert_quota(*run.run(max_fixes=0))
+        self.assertEqual(run.sent, ["prompt"])
+        run.screen = box_screen()
+        command = run.command
+
+        def with_worker(argv, **kwargs):
+            if argv[:3] == ["herdr", "pane", "process-info"]:
+                info = {"foreground_processes": [{"name": "agy", "pid": worker.pid}]}
+                out = json.dumps({"result": {"process_info": info}})
+                return subprocess.CompletedProcess(argv, 0, out, "")
+            return command(argv, **kwargs)
+
+        run.command = with_worker
+        with subprocess.Popen(["agy", "-c", "import sys; sys.stdin.read()"], executable=sys.executable,
+                              stdin=subprocess.PIPE, cwd=run.root,
+                              env={"GH_TOKEN": "dummy", "HERDR_TRACKS_AGENT": "1"}) as worker:
+            code, result = run.run(max_fixes=0)
+        self.assertEqual((code, result["status"]), (0, "ok"), result)
+        self.assertEqual(run.sent, ["prompt", "prompt"])
+        self.assertNotIn("上一次結果不合格", messages[1])
+
     def test_quoted_quota_screen_above_input_box_allows_dispatch(self):
         quote = f"文件中的提示如下：\n{AGY}\n\n以上為畫面說明。\n\n"
         for kind, idle in (("codex", CODEX_IDLE), ("claude", box_screen())):
