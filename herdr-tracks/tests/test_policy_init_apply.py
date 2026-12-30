@@ -149,6 +149,11 @@ class UpgradePolicyTest(unittest.TestCase):
     def test_continued_comment_preserves_upgrade_denial(self):
         self.assert_upgrade_context_denied("ls \\\n# it's\n{} #'", ("sh", "bash"))
 
+    def test_continuation_at_any_boundary_preserves_upgrade_denial(self):
+        for template in ("ls \\\n\\\n# it's\n{} #'", "ls;\\\n# it's\n{} #'", "ls &&\\\n# it's\n{} #'", "\\\n# it's\n{} #'",
+                         "echo $\\\n'a\\'' ; {} #'", "echo $\\\n$'a\\' ; {} #' \\'"):
+            self.assert_upgrade_context_denied(template, ("sh", "bash"))
+
     def test_pid_before_quote_preserves_upgrade_denial(self):
         self.assert_upgrade_context_denied(r"echo $$'a\' ; {} #' \'", ("sh", "bash"))
 
