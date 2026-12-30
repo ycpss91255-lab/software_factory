@@ -84,7 +84,10 @@ class WriterConflictTest(Repo):
         self.stage(base)
         self.expect(2, "refused")
         self.assertEqual(self.head(), self.before)
+        self.restart_for_writer([self.path])
         self.stage(both)
+        self.expect(0, "resolved")
+        self.as_builder()
         self.expect(0, "merged")
         self.assertEqual(self.parents(), [self.before, self.target])
         self.assertEqual(self.git(self.wt, "show", "HEAD:" + self.path), both.strip())
@@ -102,11 +105,17 @@ class WriterConflictTest(Repo):
         self.git(self.wt, "merge", "--no-ff", "--no-commit", "origin/agent")
         self.assert_not_committed()
         self.git(self.wt, "merge", "--abort")
-        self.assert_builder_stopped(self.path, self.before)
-        for content in (self.common + self.ours, base, base + self.ours):
+        for content in (self.common + self.ours, base):
             with self.subTest(content=content):
+                self.assert_builder_stopped(self.path, self.before)
                 self.stage(content)
-                self.assert_not_committed()
+                self.expect(2, "refused")
+                self.assertEqual(self.head(), self.before)
+                if self.merging():
+                    self.git(self.wt, "merge", "--abort")
+        self.assert_builder_stopped(self.path, self.before)
+        self.stage(base + self.ours)
+        self.assert_not_committed()
         self.git(self.wt, "merge", "--abort")
         self.git(self.wt, "merge", "--no-ff", "--no-commit", "origin/agent")
         self.assert_not_committed()
