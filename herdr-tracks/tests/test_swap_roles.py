@@ -140,3 +140,25 @@ class SwapRolesTest(ApprovalCase):
             self.completed(_paths.tmpdir())
         start = self.events.index("missing")
         self.assertEqual(self.events[start + 1:start + 5], [173, "wait", 820, "tester"], self.events)
+
+    def test_missing_submitted_tester_is_not_restarted_when_swap_stays_low(self):
+        self.free = self.after = 820
+        self.recovered = 211
+        self.slow = "tester"
+        wait = self.wait
+
+        def lose_tester(seconds):
+            wait(seconds)
+            if self.events[-1:] == ["running"]:
+                tester = next(a for a in self.screen.agents if a["name"].endswith("-tester"))
+                self.screen.agents.remove(tester)
+                self.events.append("missing")
+
+        with patch.object(self, "wait", lose_tester):
+            rc, result = self.cli(_paths.tmpdir())
+        self.assertIn("missing", self.events)
+        self.assertFalse(any(a["name"].endswith("-tester") for a in self.screen.agents), self.events)
+        self.assertNotEqual(rc, 0)
+        detail = json.dumps(result, ensure_ascii=False) + "\n".join(self.screen.comments)
+        self.assertIn("211", detail)
+        self.assertIn("512", detail)
