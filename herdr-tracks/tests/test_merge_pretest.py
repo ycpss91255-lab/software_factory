@@ -1,9 +1,11 @@
+import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 
@@ -63,6 +65,15 @@ class Check(unittest.TestCase):
         self.assertFalse(Path('item1').exists() and (root / 'fail').exists())
 
 unittest.main()
+"""
+
+WAITER = """import socket, sys
+sys.path.insert(0, sys.argv[1])
+import final_queue
+key, box, issue, pr, head = sys.argv[2:]
+with socket.socket(socket.AF_UNIX) as lock:
+    final_queue.acquire(lock, key, box, int(issue), int(pr), head)
+    sys.stdin.read()
 """
 
 
@@ -158,6 +169,45 @@ final_reviewer = "final"
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), '')
         self.assertEqual(list((self.root / 'events').iterdir()), [])
+
+    def enqueue(self, key, box, issue, pr, head, **options):
+        proc = subprocess.Popen([sys.executable, '-I', '-c', WAITER, str(CLI.parent), key, str(box),
+                                 str(issue), str(pr), head], text=True, **options)
+        self.addCleanup(proc.wait, 15)
+        state = box / f'lead-{issue}.state.json'
+        deadline = time.monotonic() + 10
+        while not state.exists() or not {'final_ticket', 'active_final'} & json.loads(state.read_text()).keys():
+            self.assertLess(time.monotonic(), deadline, '等待者沒有寫入狀態檔')
+            time.sleep(0.05)
+        return proc
+
+    def test_waiting_order(self):
+        self.prepare()
+        repo = f'demo/{self.root.name}'
+        self.config.write_text(self.config.read_text().replace('demo/project', repo))
+        key = hashlib.sha256(f'{repo.lower()}:agent'.encode()).hexdigest()
+        box = self.root / '.box'
+        other = self.root / 'other'
+        other.mkdir()
+        owner = self.enqueue(key, other, 90, 9, self.base, stdin=subprocess.PIPE)
+        try:
+            gone = self.enqueue(key, box, 20, 2, self.heads[2], stdin=subprocess.DEVNULL)
+            gone.kill()
+            gone.wait(15)
+            for issue, pr in [(30, 3), (10, 1)]:
+                self.enqueue(key, box, issue, pr, self.heads[pr], stdin=subprocess.DEVNULL)
+            env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ['PATH'],
+                       HOME=str(self.root), TMPDIR=str(self.root), GH_TOKEN='fixture')
+            result = subprocess.run([sys.executable, '-I', str(CLI), '--config', str(self.config),
+                                     '--max-parallel', '2'], cwd=self.src, env=env,
+                                    capture_output=True, text=True, timeout=45)
+        finally:
+            owner.stdin.close()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = [json.loads(line) for line in result.stdout.splitlines()]
+        self.assertCountEqual([(r['pr'], r['status']) for r in rows], [(1, 'passed'), (3, 'passed')])
+        contents = [json.loads(p.read_text())[2] for p in (self.root / 'events').iterdir()]
+        self.assertCountEqual(contents, [['item3'], ['item1', 'item3']])
 
     def test_parallel_prefixes(self):
         self.prepare()
