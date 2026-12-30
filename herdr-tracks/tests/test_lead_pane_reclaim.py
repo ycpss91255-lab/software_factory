@@ -80,3 +80,13 @@ class PaneReclaimTest(layout.Base):
         self.assertNotIn(self.panes[FIRST], self.live_at_retry)
         self.assertIn("tester 未建立", self.prompt)
         self.assertEqual(lead_run.exit_code(result["status"]), 2, result)
+
+    def test_reclaims_only_idle_writers_with_results_and_completes_without_lead(self):
+        for second in ("done", "missing", "working", "blocked"):
+            with self.subTest(second=second):
+                result = self.run_full(second)
+                self.assertEqual(self.events, ["tester", "tester"], result)
+                self.assertNotIn(self.panes[FIRST], self.live_at_retry)
+                if second != "done":
+                    self.assertIn(self.panes[SECOND], self.live_at_retry)
+                self.assertEqual(lead_run.exit_code(result["status"]), 0, result)
