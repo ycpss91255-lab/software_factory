@@ -320,6 +320,16 @@ class SecretReads(unittest.TestCase):
             with self.subTest(template=template, target="../.."):
                 self.assertDenied(f"cd {self.box} && " + template.format("../.."))
 
+    def test_git_diff_slash_search_between_directories(self):
+        (self.home / ".ssh").mkdir()
+        for directory in (self.box / "tree", self.wt / "first", self.wt / "second"):
+            directory.mkdir()
+        for command in (f"cd {self.box} && git diff -S / . tree notes", "git diff -S / HEAD -- first second"):
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        self.assertDenied(f"cd {self.box} && git diff -S / . ../.. notes")
+
     def test_git_blame_contents(self):
         (self.wt / "linked").symlink_to(self.home / ".ssh/config")
         for target in ("notes", "../../../.box/report"):
