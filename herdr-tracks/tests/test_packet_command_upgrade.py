@@ -151,6 +151,23 @@ class PacketUpgradeTest(unittest.TestCase):
         for name, sent in finished.items():
             self.assertEqual(set(drive.tasks[name]), sent, f"{name} 收到不同的任務，會重新審查")
 
+    def assert_reviewed_again(self):
+        tasks = self.review.s.drive.tasks
+        before = {name: set(sent) for name, sent in tasks.items()}
+        self.cli()
+        for role in ("review-spec", "review-standards", "tester"):
+            renewed = [name for name, sent in tasks.items()
+                       if role in name and set(sent) - before.get(name, set())]
+            self.assertTrue(renewed, f"{role} 沒有重新審查變動後的內容")
+
+    def test_upgrade_with_changed_issue_reviews_again(self):
+        self.review.s.io.body += "\n新增一項需求。\n"
+        self.assert_reviewed_again()
+
+    def test_upgrade_with_changed_pr_body_reviews_again(self):
+        self.review.s.io.snap["body"] += "\n補充一段說明。\n"
+        self.assert_reviewed_again()
+
     def hold_final(self, legacy=False):
         drive = self.review.s.r.drive
 
