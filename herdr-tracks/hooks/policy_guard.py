@@ -5,10 +5,12 @@ import os
 from pathlib import Path
 import re
 import shlex
+import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
 import policy  # noqa: E402
+import single_issue  # noqa: E402
 from policy import SPACE_CONSENT, _canon_tokens, _mask_data, _split, creates_space, mentions_space_creation, shell_command
 
 GIT_VALUE_OPTIONS = {
@@ -143,7 +145,11 @@ def _unwrap(words):
     return words
 
 
-def _substitutions(command, start=0, end=None, depth=0, *, split_groups=False):
+EXPANSION = "__substitution__"
+BODY_RULE = single_issue.RULE + "請用 --body-file 指定固定路徑。"
+
+
+def _substitutions(command, start=0, end=None, depth=0, *, split_groups=False, mark_vars=False):
     if depth > MAX_SHELL_DEPTH:
         raise ValueError("命令替換層數超過檢查上限")
     quote = None
@@ -160,11 +166,14 @@ def _substitutions(command, start=0, end=None, depth=0, *, split_groups=False):
         if quote != "'" and (char == "`" or command.startswith("$(", i)):
             closer = "`" if char == "`" else ")"
             offset = 1 if char == "`" else 2
-            body, children, i = _substitutions(command, i + offset, closer, depth + 1, split_groups=split_groups)
+            body, children, i = _substitutions(command, i + offset, closer, depth + 1,
+                                               split_groups=split_groups, mark_vars=mark_vars)
             nested.extend(children)
             nested.append(body)
-            outer.append("__substitution__")
+            outer.append(EXPANSION)
             continue
+        if mark_vars and quote != "'" and char == "$" and re.match(r"[\w{@*#?$!-]", command[i+1:i+2]):
+            char = EXPANSION
         if quote is None:
             if char in "'\"":
                 quote = char
@@ -193,6 +202,209 @@ def _pr_args(args):
         else:
             break
     return args
+
+
+class DynamicBody(ValueError):
+    pass
+
+
+def _body(args, cwd):
+    values = []
+    options = iter(args)
+    for arg in options:
+        flag, eq, value = arg.partition("=")
+        if flag in ("-F", "--body-file", "-b", "--body"):
+            value = value if eq else next(options, "")
+        elif arg.startswith(("-F", "-b")):
+            flag, value = arg[:2], arg[2:]
+        else:
+            continue
+        if EXPANSION in value:
+            raise DynamicBody
+        if flag in ("-F", "--body-file"):
+            path = Path(cwd, value)
+            if value == "-" or not path.is_file():
+                raise ValueError
+            value = path.read_text(encoding="utf-8")
+        values.append(value)
+    if len(values) > 1:
+        raise ValueError
+    return values[0] if values else None
+
+
+def _merge_check(args, cwd, command, repo, issue):
+    if os.getenv("HERDR_TRACKS_AGENT") != "1" or os.getenv("HERDR_TRACKS_ROLE") != "admin" or not issue:
+        return single_issue.RULE
+    number = next((a for a in args if a.isdecimal()), None)
+    if not number or not repo:
+        return single_issue.RULE
+    env = os.environ.copy()
+    user = re.search(r"gh auth token --user ([\w.-]+)", command)
+    if user:
+        env["GH_TOKEN"] = subprocess.check_output(
+            ["gh", "auth", "token", "--user", user[1]], cwd=cwd, text=True, timeout=10,
+            stderr=subprocess.DEVNULL).strip()
+    if not env.get("GH_TOKEN"):
+        return single_issue.RULE
+    fields = "body,headRefName,baseRefName,closingIssuesReferences,commits"
+    pr = json.loads(subprocess.check_output(
+        ["gh", "pr", "view", number, "-R", repo, "--json", fields], cwd=cwd, env=env,
+        timeout=30, stderr=subprocess.DEVNULL))
+    if not isinstance(pr, dict) or any(k not in pr for k in fields.split(",")) or not isinstance(pr["commits"], list):
+        return single_issue.RULE
+    if pr["closingIssuesReferences"] == []:
+        pr["defaultBranchRef"] = json.loads(subprocess.check_output(
+            ["gh", "repo", "view", repo, "--json", "defaultBranchRef"], cwd=cwd, env=env,
+            timeout=30, stderr=subprocess.DEVNULL)).get("defaultBranchRef")
+    extra = _body(args, cwd)
+    for i, arg in enumerate(args):
+        flag, eq, value = arg.partition("=")
+        if flag in ("--subject", "-t"):
+            subject = value if eq else args[i + 1]
+        elif arg.startswith("-t"):
+            subject = arg[2:]
+        else:
+            continue
+        if EXPANSION in subject:
+            return BODY_RULE
+        extra = subject + "\n" + (extra or "")
+    if extra:
+        pr["commits"].append({"body": extra})
+    return single_issue.validate(pr, issue, repo)
+
+
+def _api_request(args):
+    method = path = ""
+    fields = []
+    options = iter(args)
+    for arg in options:
+        flag, eq, value = arg.partition("=")
+        if flag in API_VALUE_OPTIONS:
+            if not eq:
+                next(options, None)
+        elif flag in ("-X", "--method"):
+            method = value if eq else next(options)
+        elif arg.startswith("-X"):
+            method = arg[2:]
+        elif flag in ("-f", "-F", "--field", "--raw-field", "--input"):
+            fields.append((flag, value if eq else next(options)))
+        elif arg.startswith(("-f", "-F")):
+            fields.append((arg[:2], arg[2:]))
+        elif not arg.startswith("-") and not path:
+            path = arg.partition("?")[0].rstrip("/")
+    write = method.upper() not in ("GET", "HEAD") if method else bool(fields)
+    return path, fields, write
+
+
+def _merge_file(cwd, name):
+    path = Path(cwd, name)
+    if name == "-" or EXPANSION in name or not path.is_file():
+        raise ValueError
+    return path.read_text(encoding="utf-8")
+
+
+def _merge_messages(fields, cwd):
+    keys = ("commit_title", "commit_message")
+    for flag, field in fields:
+        if flag == "--input":
+            payload = json.loads(_merge_file(cwd, field))
+            if not isinstance(payload, dict):
+                raise ValueError
+            for key in keys:
+                if key in payload:
+                    yield payload[key]
+            continue
+        key, _, value = field.partition("=")
+        if EXPANSION in key:
+            raise ValueError
+        if key in keys:
+            if flag in ("-F", "--field") and value.startswith("@"):
+                value = _merge_file(cwd, value[1:])
+            yield value
+
+
+def _pr_check(words, cwd, command):
+    repo = os.getenv("HERDR_TRACKS_REPO", "")
+    issue = os.getenv("HERDR_TRACKS_ISSUE")
+    if words[1:2] == ["api"]:
+        args = words[2:]
+        path, fields, write = _api_request(args)
+        if not write:
+            return ""
+        if EXPANSION in path:
+            resource = re.search(r"(?:^|/)repos/([^/]+)/(.+)", path)
+            if not resource:
+                return single_issue.RULE
+            owner, rest = resource.groups()
+            first, _, tail = rest.partition("/")
+            if EXPANSION not in owner or first not in ("issues", "pulls"):
+                if not tail or (EXPANSION in owner and EXPANSION in first and
+                                tail.partition("/")[0] not in ("issues", "pulls")):
+                    return single_issue.RULE
+                rest = tail
+            kind = rest.partition("/")[0]
+            if EXPANSION in kind or (kind == "pulls" and EXPANSION in rest):
+                return single_issue.RULE
+        if re.search(r"/pulls(?:/\d+(?:/merge)?)?$", path):
+            if path.endswith("/merge"):
+                messages = _merge_messages(fields, cwd)
+                return _merge_check([path.split("/")[-2], "--body", "\n".join(messages)], cwd, command, repo, issue)
+            values = [a.partition("=")[2] for _, a in fields if a.startswith("body=")]
+            if len(values) != 1:
+                return single_issue.RULE
+            if EXPANSION in values[0]:
+                return BODY_RULE
+            return single_issue.validate({"body": values[0]}, issue, repo)
+        if path.rsplit("/", 1)[-1] == "graphql":
+            queries = [field.partition("=")[2].strip() for _, field in fields if field.startswith("query=")]
+            if len(queries) != 1 or any(flag == "--input" for flag, _ in fields):
+                return single_issue.RULE
+            query = queries[0]
+            if not query or query.startswith("@") or EXPANSION in query:
+                return single_issue.RULE
+            if re.search(r"\b(?:(?:create|update|merge|enqueue)PullRequest|enablePullRequestAutoMerge)\b", query):
+                return single_issue.RULE
+    if words[1:2] == ["pr"]:
+        args = _pr_args(words[2:])
+        if args[:1] == ["merge"]:
+            return _merge_check(args[1:], cwd, command, repo, issue)
+        if args[:1] in (["create"], ["new"], ["edit"]):
+            body = _body(args[1:], cwd)
+            if body is not None or args[0] != "edit":
+                return single_issue.validate({"body": body}, issue, repo)
+    return ""
+
+
+def pr_denial(command, cwd=None, depth=0):
+    if depth > MAX_SHELL_DEPTH:
+        return single_issue.RULE
+    try:
+        outer, nested, _ = _substitutions(_mask_data(command), split_groups=True, mark_vars=True)
+        for body in nested:
+            reason = pr_denial(body, cwd, depth + 1)
+            if reason:
+                return reason
+        for segment in _split(outer):
+            words = _canon_tokens(segment)
+            while words and words[0] in SHELL_PREFIXES:
+                words = _canon_tokens(shlex.join(words[1:]))
+            words = _unwrap(words)
+            if not words:
+                continue
+            inner = shell_command(words)
+            if inner:
+                reason = pr_denial(inner, cwd, depth + 1)
+            elif words[0] == "gh":
+                reason = _pr_check(words, cwd or os.getcwd(), command)
+            else:
+                continue
+            if reason:
+                return reason
+    except DynamicBody:
+        return BODY_RULE
+    except (ValueError, TypeError, IndexError, AttributeError, OSError, subprocess.SubprocessError, StopIteration):
+        return single_issue.RULE
+    return None
 
 
 def _decide(command, depth, *, space_only=False):
@@ -368,13 +580,18 @@ def main():
         data = json.load(sys.stdin)
     except ValueError:
         return 0
+    if sys.argv[1:] == ["--agy"]:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from gh_explicit_account import agy_command, agy_deny
+        reason = pr_denial(agy_command(data), data.get("cwd"))
+        return agy_deny(reason) if reason else 0
     if not isinstance(data, dict) or data.get("tool_name") != "Bash":
         return 0
     tool_input = data.get("tool_input")
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str):
         return 0
-    reason = space_denial(command)
+    reason = space_denial(command) or pr_denial(command, data.get("cwd"))
     if os.environ.get("HERDR_TRACKS_AGENT") == "1":
         if not reason:
             _, reason = decide(command)

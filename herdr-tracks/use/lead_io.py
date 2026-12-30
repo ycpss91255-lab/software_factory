@@ -5,6 +5,7 @@ import uuid
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 from datetime import datetime
@@ -21,6 +22,8 @@ import handoff  # noqa: E402
 import herdr_drive  # noqa: E402
 import report  # noqa: E402
 import resources  # noqa: E402
+import round_restart  # noqa: E402
+import target  # noqa: E402
 
 LEAD_DECIDES = ("approve", "reject", "return", "merge")
 LABEL_COLOR = "d93f0b"
@@ -41,12 +44,7 @@ def recorded_comments(io, issue, *, bodies=False):
     invalidate_issue_if_cached(io, issue)
     read = io.issue_comments if bodies else io.issue_comment_records
     pending = list(io._pending_comments(issue)) if hasattr(io, "_pending_comments") else []
-    try:
-        records = list(read(issue))
-    except GhError as exc:
-        if not pending or not transient(exc):
-            raise
-        records = []
+    records = list(read(issue))
     return records + ([r["body"] for r in pending] if bodies else pending)
 
 
@@ -296,8 +294,8 @@ def _is_escalation(body, task_hash):
     return bool(b and not handoff.validate(b) and b["status"] == "blocked" and b["task_hash"] == task_hash)
 
 
-def _current_round(io, issue, recs):
-    trusted = set(getattr(io, "decision_authors", None) or ())
+def _current_round(io, issue, recs, decision_authors=None):
+    trusted = set(getattr(io, "decision_authors", None) or decision_authors or ())
     after = (decisions.trusted_decisions(recs, trusted) or [(-1,)])[-1][0] if trusted else -1
     for i in range(len(recs) - 1, after, -1):
         if recs[i]["author"] != getattr(io, "gh_user", None):
@@ -560,6 +558,8 @@ class LeadIO:
                     author=author, key=key or uuid.uuid4().hex)
         if not self.box:
             return self._deliver(item, False)
+        if action == "issue" and getattr(self, "decision_authors", None):
+            item["decision_authors"] = sorted(self.decision_authors)
         return self.flush(item)
 
     def _outbox(self):
@@ -662,6 +662,14 @@ class LeadIO:
             if kind == "review":
                 existing = self._gh("api", f"repos/{self.repo}/pulls/{n}/reviews", "--paginate",
                                     "--jq", ".[].body")[1]
+            elif kind == "issue" and (block := handoff.parse(body)) and not handoff.validate(block) and (
+                    block["phase"] == "report" and block["status"] == "blocked" and block["issue"] == n):
+                records = self.issue_comment_records(n, fresh=True)
+                current = _current_round(self, n, records, row.get("decision_authors"))
+                for record in reversed(current):
+                    if _is_escalation(record["body"], block["task_hash"]):
+                        return record.get("url", "")
+                existing = [record["body"] for record in records]
             else:
                 existing = self.issue_comments(n, fresh=True)
             if isinstance(existing, str):
@@ -743,10 +751,19 @@ class LeadIO:
         return label in names or (label == "needs-decision" and any(n in report.LEGACY_LABELS for n in names))
 
     def has_comment(self, issue, task_hash):
-        recs = _current_round(self, issue, recorded_comments(self, issue))
-        return any(_is_escalation(r["body"], task_hash) for r in recs)
+        def matches(records):
+            return any(_is_escalation(r["body"], task_hash) for r in _current_round(self, issue, records))
+
+        try:
+            records = recorded_comments(self, issue)
+        except GhError as exc:
+            if transient(exc) and matches(list(self._pending_comments(issue))):
+                return True
+            raise
+        return matches(records)
 
     def escalation_comment_url(self, issue, task_hash):
+        self.flush()
         out = self._gh("issue", "view", str(issue), "-R", self.repo, "--json", "comments",
                        "--jq", "[.comments[] | {author: .author.login, body: .body, url: .url}]")[1]
         data = _parse_json(out or "[]", "gh issue view")
@@ -813,13 +830,50 @@ class LeadIO:
     def ignored_on_branch(self, issue):
         return {p.get("number") for p in self._branch_prs(issue)} & set(self.ignore_prs)
 
+    def first_dispatch_error(self, ws, issue):
+        state = round_restart.read_state(self.box, issue)
+        if state.get("created_branch") == self.branch:
+            return
+        for comment in self.issue_comments(issue, fresh=True):
+            block = handoff.parse(comment)
+            if block and not handoff.validate(block) and block.get("issue") == issue:
+                return
+        prs = self._branch_prs(None)
+        hint = f"分支 {self.branch} 已被使用，請更換 --slug"
+        if prs:
+            try:
+                current = self._current_pr(issue, prs)
+            except MergeError:
+                current = None
+            rounds = state.get("rounds")
+            records = list(rounds.values()) if isinstance(rounds, dict) else []
+            records.append(state.get("pending_sync"))
+            if current and any(isinstance(record, dict) and record.get("pr") == current["number"] for record in records):
+                return
+            return hint + "（PR " + "、".join(f"#{p['number']}" for p in prs) + "）"
+        src = target.path(ws)
+        if not os.path.exists(os.path.join(src, ".git")):
+            return
+        ref = f"refs/heads/{self.branch}"
+        for args, missing in ((["show-ref", "--verify", "--quiet", ref], 1),
+                              (["ls-remote", "--exit-code", "--heads", "origin", ref], 2)):
+            try:
+                result = subprocess.run(["git", *args], cwd=src, capture_output=True, timeout=30,
+                                        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+            except (OSError, subprocess.TimeoutExpired):
+                return f"無法檢查分支 {self.branch}（git {args[0]}）"
+            if result.returncode == 0:
+                return hint
+            if result.returncode != missing:
+                return f"無法檢查分支 {self.branch}（git {args[0]} 結束碼 {result.returncode}）"
+
     def _branch_prs(self, issue, cached=False):
         head = ["--head", self.branch] if self.branch else []
         args = ("pr", "list", "-R", self.repo, "--state", "all", "--limit", "100", *head,
                 "--json", "number,state,body,headRefOid,headRefName")
         out = self._cached(*args, fallback=None)[0] if cached else self._gh(*args)[1]
         pat = re.compile(rf"(?:Closes|Fixes|Resolves|Refs)\s+#{issue}\b", re.I)
-        hits = [p for p in _parse_json(out or "[]", "gh pr list") if pat.search(p.get("body") or "")]
+        hits = [p for p in _parse_json(out or "[]", "gh pr list") if issue is None or pat.search(p.get("body") or "")]
         if self.branch:
             hits = [p for p in hits if p.get("headRefName") == self.branch]
         return hits
@@ -851,6 +905,10 @@ class LeadIO:
 
     def pr_state(self, issue):
         hits = [p for p in self._branch_prs(issue, cached=True) if p.get("number") not in self.ignore_prs]
+        return self._current_pr(issue, hits)
+
+    @staticmethod
+    def _current_pr(issue, hits):
         if not hits:
             return None
         live = [p for p in hits if p.get("state") != "CLOSED"]
