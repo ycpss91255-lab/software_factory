@@ -356,6 +356,15 @@ def codex_composer_start(lines):
     return None
 
 
+def agy_composer(text):
+    lines = text.rstrip().splitlines()
+    spans = _input_spans(lines, re.compile(r"^>(?!\s*\d+\.)"))
+    if not spans:
+        return False
+    top, end = spans[-1]
+    return end == top + 2 and end >= len(lines) - 3 and bool(_RULE.match(lines[top]))
+
+
 def working_screen(text):
     lines = text.rstrip().splitlines()
     start = codex_composer_start(lines)
@@ -396,19 +405,14 @@ def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_
         call(["agent", "send-keys", target, value])
 
     key = CLEAR_INPUT_KEY.get(kind)
-    if kind == "agy":
-        scr = read()
-        if parse_prompt(scr, kind):
-            return {"waiting": "approval_prompt"}
-        if resending or (partial_draft and partial_draft(scr)):
-            key = "ctrl+u"
-            resending = True
-    if key or (require_input_box and kind == "codex"):
+    if key or kind == "agy" or (require_input_box and kind == "codex"):
         sleep = sleep or time.sleep
         n = 0
         previous = None
         while True:
             scr = read() or ""
+            if kind == "agy" and parse_prompt(scr, kind):
+                return {"waiting": "approval_prompt", "screen": scr} if require_input_box else {"waiting": "approval_prompt"}
             reason = classify_block(scr, kind=kind)["reason"]
             if reason != "unknown":
                 waiting = "approval_prompt" if reason == "outside_cwd" else reason
@@ -417,12 +421,17 @@ def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_
                 lines = scr.rstrip().splitlines()
                 if lines and (lines[-1].strip() == "›" or codex_composer_start(lines) is not None):
                     break
-            box = input_box(scr) if key else None
             if partial_draft and not n and partial_draft(scr):
                 resending = True
+            if kind == "agy":
+                if resending:
+                    key = "ctrl+u"
+                elif not require_input_box or agy_composer(scr):
+                    break
+            box = input_box(scr) if key else None
             if resending and (box is None or (not n and not box) or (box and not partial_draft(scr))):
                 return {"waiting": "input_not_cleared"}
-            if require_input_box and (scr or previous is not None) and box is None:
+            if require_input_box and (kind == "agy" or scr or previous is not None) and box is None:
                 if previous == scr:
                     return {"waiting": reason, "screen": scr}
                 previous = scr
