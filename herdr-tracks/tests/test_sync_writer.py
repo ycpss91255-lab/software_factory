@@ -17,7 +17,7 @@ BUILDER = "i7-codex-builder"
 
 class SyncWriterTest(unittest.TestCase):
     def dispatch(self, *, request=SYNC, available=True, extra="", kind="premise"):
-        io = CapIO()
+        io = self.io = CapIO()
         io.comment(7, decisions.coordinator_comment("return", "#976", request, "2026-12-30"))
         drive = chain_drive([ok(dict(GOOD_BUILD, status="blocked_real", blockers=["stop"]))])
         drive.on("test-writer", ok(dict(WROTE, summary="僅同步測試文件", red_commits=[])))
@@ -62,3 +62,13 @@ class SyncWriterTest(unittest.TestCase):
         self.assertEqual(self.dispatch(kind="red"), both)
         self.assertEqual(self.dispatch(request="併入 origin/main 並同步測試文件，另請新增邊界案例。"), both)
         self.assertEqual(self.dispatch(), [FIRST, BUILDER])
+
+    def skip_basis(self):
+        return [record["body"] for record in self.io.records[1:]
+                if "premise" in record["body"] and "origin/main" in record["body"]]
+
+    def test_skipped_confirmation_records_its_basis_on_the_issue(self):
+        self.dispatch(extra="    assert VERSION == 'v2'\n")
+        self.assertEqual(self.skip_basis(), [])
+        self.dispatch()
+        self.assertEqual(len(self.skip_basis()), 1, "略過第二位時 issue 沒有依據留言")
