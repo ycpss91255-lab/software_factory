@@ -1,0 +1,78 @@
+import subprocess
+from pathlib import Path
+
+import _paths
+import lead_run
+from init_helpers import fake_gh_login
+from test_accept_replay import IDENT
+from test_expand import Env, issue
+from test_lead_run import FakeHerdr, FakeIO, RESOLVED
+
+
+def setUpModule():
+    fake_gh_login()
+
+
+class ResumeBuilderTest(Env):
+    def setUp(self):
+        super().setUp()
+        self.gh.issues[7] = issue(7)
+        self.command("dispatch", "--config", self.cfg, "--slug", "demo",
+                     "--ws", self.ws, "--cwd", self.tmp)
+        self.root = Path(self.ws, "worktree", "7", "demo")
+        self.root.mkdir(parents=True)
+        self.git("init", "-b", "agent")
+        self.git("commit", "--allow-empty", "-m", "baseline")
+        self.git("update-ref", "refs/remotes/origin/agent", "HEAD")
+        self.git("switch", "-c", "feat/7-demo")
+
+    def command(self, *args):
+        rc, out, err = self.call(*args, "--issue", "7", "--state", self.state)
+        self.assertEqual(rc, 0, out + err)
+
+    def git(self, *args):
+        return subprocess.check_output(["git", *IDENT, *args], cwd=self.root, text=True,
+                                       stderr=subprocess.STDOUT).strip()
+
+    def resume(self):
+        self.command("pause", "--reason", "等待確認")
+        self.command("resume")
+
+    def task(self):
+        tasks = []
+
+        def drive(argv):
+            self.assertTrue(argv[argv.index("--name") + 1].endswith("-builder"))
+            tasks.append(Path(argv[argv.index("--task-file") + 1]).read_text())
+            raise KeyboardInterrupt
+
+        def shell(argv, timeout=None):
+            self.assertEqual(argv[0], "git")
+            result = subprocess.run(argv, cwd=self.root, capture_output=True, text=True, timeout=timeout)
+            return result.returncode, result.stdout
+
+        io = FakeIO()
+        runner = lead_run.Runner(io, drive, shell, io.pr_snapshot, RESOLVED, 7, "demo", "o/r",
+                                 self.ws, self.tmp, str(Path(self.ws, ".box")), "herdr_drive.py",
+                                 "w1", base="agent", config=self.cfg, herdr_run=FakeHerdr())
+        with self.assertRaises(KeyboardInterrupt):
+            runner.verify(7)
+        return tasks[0]
+
+    def test_resume_attaches_branch_progress_only_after_pause(self):
+        original = self.task()
+        tracked = self.root / "subtotal.py"
+        tracked.write_text("total = 1\n")
+        self.git("add", tracked.name)
+        self.git("commit", "-m", "feat(calc): 新增小計（#7）", "-m", "測試結果：Ran 17 tests\nOK (skipped=2)")
+        head = self.git("rev-parse", "HEAD")
+        tracked.write_text("total = 2\n")
+        (self.root / "pending.txt").touch()
+        self.assertEqual(original, self.task())
+        self.resume()
+        task = self.task()
+        with self.subTest(marker="分支提交"):
+            self.assertTrue(head[:7] in task or "新增小計" in task, "缺少分支提交")
+        for marker in ("Ran 17 tests", "OK (skipped=2)", tracked.name, "pending.txt"):
+            with self.subTest(marker=marker):
+                self.assertTrue(marker in task, f"缺少 {marker}")
