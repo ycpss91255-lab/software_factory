@@ -273,6 +273,17 @@ time.sleep(9)
                     self.stop()
                     self.pids = []
 
+    def test_killed_agent_stops_nested_command_in_separate_shell_session(self):
+        agent = "import subprocess, sys; subprocess.run(sys.argv[1:], start_new_session=True)"
+        self.start_nested(total=30, launcher=[
+            sys.executable, "-I", "-c", agent, "sh", "-c", '"$@"; exit $?', "sh",
+        ])
+        stat = Path(f"/proc/{self.pids[0]}/stat").read_text()
+        self.pids.append(int(stat.rsplit(") ", 1)[1].split()[1]))
+        self.proc.kill()
+        self.proc.wait(timeout=2)
+        self.wait_for(lambda: not any(map(running, self.pids)), 4)
+
     def test_plain_command_total_timeout_stops_nested_and_keeps_log(self):
         self.start_nested(total=2)
         self.wait_for(lambda: self.proc.poll() is not None, 5)
