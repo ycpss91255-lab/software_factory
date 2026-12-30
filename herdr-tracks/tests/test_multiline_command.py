@@ -69,6 +69,22 @@ class MultilineCommandTest(unittest.TestCase):
     def test_claude_second_command(self):
         self.check_command("git status", "sudo ls", kind="claude")
 
+    def test_claude_confirmed_wrap_is_approved(self):
+        first = "git status -- " + "x" * 44
+        second = "herdr-tracks/use"
+        raw = first + " " + second
+        screen = WidthHerdr(CLAUDE.format(first + "\n   " + second), CLAUDE.format(raw))
+        with tempfile.TemporaryDirectory() as cwd, patch.dict(os.environ, {
+                "HERDR_TRACKS_ROLE": "builder", "HERDR_TRACKS_WORKTREE": cwd}):
+            verdict, reason = policy_guard.command_policy(raw, cwd, None)
+            self.assertEqual(verdict, "approve", reason)
+            result = approvals.handle(policy.load(), "builder", "claude", AGENT, dict(CTX, worktree=cwd),
+                                      cwd, screen, os.path.join(cwd, "audit"))
+        self.assertEqual((result["action"], result["target"]), ("approved", raw))
+        keys = [call[-1] for call in screen.keys()]
+        self.assertEqual(len(keys), 1)
+        self.assertNotIn("esc", keys)
+
     def test_two_read_only_commands_with_confirmed_break(self):
         raw = "git status\ngit status"
         with self.subTest(source="prompt"), tempfile.TemporaryDirectory() as cwd:
