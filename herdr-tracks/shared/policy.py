@@ -965,8 +965,41 @@ _FILE_OPTIONS = {
 }
 
 
+def _conservative_targets(cmd, args):
+    candidates = set(args)
+    for arg in args:
+        if cmd == "file" and ":" in arg:
+            candidates.update(arg.partition("=")[2].split(":") if "=" in arg else arg.split(":"))
+        if not arg.startswith("-"):
+            continue
+        if arg.startswith("--"):
+            name = arg.partition("=")[0]
+            programs = {"rg": ("--pre", "--hostname-bin"), "sort": ("--compress-program",)}
+            if name != "--" and any(option.startswith(name) for option in programs.get(cmd, ())):
+                raise getopt.GetoptError("無法確認外部程式的讀取目標")
+        if "=" in arg:
+            candidates.add(arg.partition("=")[2])
+        if arg.startswith("--"):
+            continue
+        for index, flag in enumerate(arg[1:-1], 2):
+            if index > 128:
+                raise getopt.GetoptError("無法判定過長的選項組合")
+            value = arg[index:]
+            candidates.add(value)
+            if cmd == "file" and flag == "m":
+                candidates.update(value.split(":"))
+            if not flag.isalnum():
+                break
+    recursive = cmd in ("diff", "grep", "ls", "rg", "tree")
+    if recursive and not any(not arg.startswith("-") for arg in args):
+        candidates.add(".")
+    return [], sorted(candidates), recursive, recursive
+
+
 def _reader_targets(cmd, args):
     short, long = _READERS[cmd]
+    if cmd in ("diff", "grep"):
+        short += "0123456789"
     flags = long.split() + ["help", "version"]
     normalized = []
     for arg in args:
@@ -977,7 +1010,10 @@ def _reader_targets(cmd, args):
         if cmd in ("head", "tail", "grep") and re.fullmatch(r"-\d+", arg):
             arg = ("-C" if cmd == "grep" else "-n") + arg[1:]
         normalized.append(arg)
-    options, paths = getopt.gnu_getopt(normalized, short, [flag.rstrip("?") for flag in flags])
+    try:
+        options, paths = getopt.gnu_getopt(normalized, short, [flag.rstrip("?") for flag in flags])
+    except getopt.GetoptError:
+        return _conservative_targets(cmd, args)
     recursive = cmd in ("rg", "tree")
     follow = cmd == "diff"
     pattern = cmd in ("grep", "rg", "sed")
