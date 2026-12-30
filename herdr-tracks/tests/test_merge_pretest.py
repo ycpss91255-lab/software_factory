@@ -156,6 +156,96 @@ final_reviewer = "final"
         self.code = result.returncode
         return {r['pr']: r for r in rows}
 
+    def predict_for_suite(self, expected='passed'):
+        self.prepare(conflict=expected == 'conflict', merged=expected == 'skipped')
+        gh = self.root / 'gh'
+        gh.write_text(GH.replace("    print('[[]]')", """    url = next(a for a in args if '/statuses' in a)
+    sha = url.split('/')[-1 if 'POST' in args else -2]
+    path = root / ('statuses-' + sha)
+    rows = json.loads(path.read_text()) if path.exists() else []
+    if 'POST' in args:
+        row = dict(args[i+1].split('=', 1) for i, a in enumerate(args) if a == '-f')
+        row['creator'] = dict(login=os.environ['GH_TOKEN'])
+        path.write_text(json.dumps([row] + rows))
+        print(json.dumps(row))
+    else:
+        print(json.dumps([rows]))"""))
+        if expected == 'failed':
+            (self.root / 'fail').touch()
+        rows = self.predict()
+        self.pr = 1 if expected == 'failed' else 2
+        self.assertEqual(rows[self.pr]['status'], expected)
+        (self.root / 'fail').unlink(missing_ok=True)
+        if self.pr == 2:
+            self.git('merge', '--no-ff', '-m', 'first', self.heads[1])
+            (self.root / 'base').write_text(self.git('rev-parse', 'HEAD'))
+        self.git('checkout', '-q', '--detach', self.heads[self.pr])
+        if expected == 'passed':
+            self.git('merge', '--no-ff', '-m', 'sync', 'agent')
+            self.assertEqual(self.git('rev-parse', 'HEAD^{tree}'), rows[2]['tree'])
+
+    def verify_suite(self, reuse=False):
+        head = self.git('rev-parse', 'HEAD')
+        info = self.root / str(self.pr)
+        info.write_text(json.dumps(dict(json.loads(info.read_text()), headRefOid=head, state='OPEN')))
+        env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ['PATH'],
+                   HOME=str(self.root), TMPDIR=str(self.root), GH_TOKEN='fixture')
+        result = subprocess.run([sys.executable, '-I', str(CLI.with_name('full_suite.py')),
+                                 '--config', str(self.config), '--account', 'final',
+                                 '--pr', str(self.pr), '--head', head, '--worktree', str(self.src)],
+                                env=env, cwd=self.src, capture_output=True, text=True, timeout=45)
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        self.assertEqual(len(list((self.root / 'events').iterdir())), len(self.events) + int(not reuse), output)
+        if reuse:
+            self.assertIn('沿用來源提交 ' + self.heads[self.pr], result.stdout)
+        else:
+            self.assertNotIn('沿用來源提交', output)
+        return output
+
+    def test_suite_reuses_prediction_after_merge(self):
+        self.predict_for_suite()
+        self.verify_suite(reuse=True)
+
+    def test_suite_changed_content(self):
+        self.predict_for_suite()
+        (self.src / 'item2').write_text('new')
+        self.git('commit', '-am', 'change')
+        self.verify_suite()
+
+    def test_suite_changed_base(self):
+        self.predict_for_suite()
+        (self.root / 'base').write_text(self.base)
+        self.verify_suite()
+
+    def test_suite_other_publisher(self):
+        self.predict_for_suite()
+        path = self.root / ('statuses-' + self.heads[2])
+        rows = json.loads(path.read_text())
+        rows[0]['creator']['login'] = 'other'
+        path.write_text(json.dumps(rows))
+        self.verify_suite()
+
+    def test_suite_failed(self):
+        self.predict_for_suite('failed')
+        self.verify_suite()
+
+    def test_suite_conflict(self):
+        self.predict_for_suite('conflict')
+        self.verify_suite()
+
+    def test_suite_skipped(self):
+        self.predict_for_suite('skipped')
+        self.verify_suite()
+
+    def test_suite_corrupt_record(self):
+        self.predict_for_suite()
+        path = self.root / ('statuses-' + self.heads[2])
+        rows = json.loads(path.read_text())
+        rows[0]['description'] = 'test --all (exit 0) tests=?'
+        path.write_text(json.dumps(rows))
+        self.assertRegex(self.verify_suite(), r'損毀|損壞|無效|格式錯誤|無法解析|invalid|corrupt|malformed')
+
     def test_ignore_expired_ticket(self):
         self.prepare()
         ticket = dict(key=os.urandom(32).hex(), number=1, pr=1, head=self.heads[1])
