@@ -166,6 +166,11 @@ class ReplayableRedTest(unittest.TestCase):
                 self.assertEqual(status, 1, out)
                 self.assertRegex(out, r"(?m)^\s+- .*失敗輸出摘要.*FAIL: ")
 
+    def test_pytest_failed_after_plain_assertion_is_accepted(self):
+        summary = "失敗輸出摘要：\n  AssertionError: assert 0 == 1\n  FAILED tests/test_x.py::test_outer"
+        status, out = self.lint(red_with("指令：python3 -m pytest", summary))
+        self.assertEqual(status, 0, out)
+
     def test_runner_failure_lines_are_accepted(self):
         for command, line in (
             (COMMAND, "FAIL: test_outer (test_x.T.test_outer)"),
