@@ -176,7 +176,10 @@ class Merge:
                 continue
             added, deleted, path = row.split("\t", 2)
             if path in locked - self.red_conflicts and (deleted != "0" or added == "0"):
-                hit.add(path)
+                if deleted != "-" and self.rev(f"{tree}:{path}"):
+                    self.red_conflicts.add(path)
+                else:
+                    hit.add(path)
         if hit:
             raise Refused("紅燈 commit 的測試檔有衝突或非純新增變更：" + "、".join(sorted(hit))
                           + "；builder 不決定紅燈測試檔的合併結果，不合併。已開始的 merge 以 git merge --abort 還原，"
