@@ -174,7 +174,11 @@ class FirstDispatch(unittest.TestCase):
         buf = io.StringIO()
         with redirect_stdout(buf), redirect_stderr(buf), patch("subprocess.run", self.command):
             if dispatch:
-                args = ["dispatch", *self.args, "--state", str(self.ws / "state.json")]
+                record = self.ws / ".box" / "i7-single-topic.json"
+                record.parent.mkdir(exist_ok=True)
+                record.write_text(json.dumps({"single": True, "body": ISSUE, "comments": self.comments}),
+                                  encoding="utf-8")
+                args = ["dispatch",*self.args, "--state", str(self.ws / "state.json")]
                 rc = coordinator.main(args, launcher=self.launch)
             else:
                 try:
