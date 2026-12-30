@@ -92,7 +92,7 @@ class AuditTest(unittest.TestCase):
         self.assertFalse(r["complete"])
 
     def test_unauthorized_and_invalid_reported(self):
-        b = block(dec(by="builder"), "只是一句話")
+        b = block(dec(by="builder"), {"id": "incomplete"})
         r = decisions.audit([b], [])
         self.assertEqual(r["unauthorized"], ["d1"])
         self.assertEqual(len(r["invalid"]), 1)
@@ -116,6 +116,16 @@ class CliTest(unittest.TestCase):
             r = subprocess.run([sys.executable, "-I", TOOL, "audit", "--comments-file", p],
                                capture_output=True, text=True)
         return r.returncode, json.loads(r.stdout)
+
+    def test_legacy_strings_are_counted_without_skipping_objects(self):
+        comments = [handoff.render("交接", block("已核准", dec())), handoff.render("覆核", block("已退回"))]
+        for extra, missing in (([], ["d1"]), ([comment_for(dec())], [])):
+            with self.subTest(missing=missing):
+                rc, out = self.run_cli(comments + extra)
+                self.assertEqual(out["invalid"], [])
+                self.assertEqual(out["missing"], missing)
+                self.assertEqual(out.get("string_count"), 2)
+                self.assertEqual((rc, out["complete"]), (int(bool(missing)), not missing))
 
     def test_cli_exit_codes(self):
         b = block(dec())
