@@ -398,9 +398,27 @@ class AgyRelativeRmTest(unittest.TestCase):
                 self.assertIn(str(self.repo), reason)
 
     def test_tilde_cannot_hide_worktree_target(self):
+        entry = Path(__file__).resolve().parents[1] / "hooks" / "gh_explicit_account.py"
         for command in ("rm ~/sub/file", "cd ~/sub && rm file"):
             with self.subTest(command=command):
-                self.assertDenied(self.invoke(command, cwd=str(self.root)))
+                call = {"name": "run_command", "args": {"CommandLine": command}}
+                result = subprocess.run(
+                    [sys.executable, "-I", entry, "--agy"], cwd=self.root,
+                    input=json.dumps({"cwd": str(self.root), "toolCall": call}), text=True,
+                    capture_output=True, timeout=10, env={"HOME": str(self.root)},
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertDenied(result.stdout)
+
+    def test_backticks_and_globs_with_rm_require_rewrite(self):
+        for command, cwd in (
+            ("echo `rm file`", self.repo),
+            ("rm su?/file", self.root),
+            ("rm [s]ub/file", self.root),
+        ):
+            with self.subTest(command=command):
+                output = self.invoke(command, cwd=str(cwd))
+                self.assertEqual(self.assertDenied(output), self.unsupported_reason)
 
     def test_rm_as_data_is_ignored(self):
         for command in ("grep rm file", "git rm file", "echo form"):
