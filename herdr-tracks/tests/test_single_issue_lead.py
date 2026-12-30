@@ -22,8 +22,10 @@ def lead_guard(base, refs, body=fixture.GOOD_BODY):
         reply = read(*args)
         if args[:2] != ("pr", "view"):
             return reply
-        return json.dumps(dict(json.loads(reply), body=body, baseRefName=base, headRefName="fix/7-demo",
-                               closingIssuesReferences=[{"number": n} for n in refs]))
+        info = dict(json.loads(reply), body=body, baseRefName=base, headRefName="fix/7-demo",
+                    closingIssuesReferences=[{"number": n} for n in refs])
+        fields = args[args.index("--json") + 1].split(",")
+        return json.dumps({key: info[key] for key in fields if key in info})
 
     pr.gh = runner.io.gh = gh
     runner.snapshot = lambda number: lead_run.fetch_snapshot(runner.io, "o/r", number)
