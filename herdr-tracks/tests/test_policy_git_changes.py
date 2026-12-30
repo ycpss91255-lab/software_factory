@@ -184,6 +184,18 @@ class GitChangesTest(unittest.TestCase):
         roles = ("lead", "supervisor", "builder", "test_writer")
         self.check_commands(("git add 'docs/guide{en}.md'",), {("allow", 0)}, roles)
 
+    def test_add_literal_braces_in_other_quoting_forms(self):
+        roles = ("lead", "supervisor", "builder", "test_writer")
+        self.check_commands((
+            'git add "docs/guide{en}.md"',
+            "git add docs/guide\\{en\\}.md",
+        ), {("allow", 0)}, roles)
+        self.check_commands((
+            'git add "docs/guide{en}.md" {.,README.md}',
+            "git add {'.',README.md}",
+            "git add ''{.,README.md}",
+        ), {("deny", 2)}, roles)
+
     def test_add_shell_expanded_or_short_exclude_paths_denied(self):
         roles = ("lead", "supervisor", "builder", "test_writer")
         self.check_commands((
