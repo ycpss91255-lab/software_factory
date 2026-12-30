@@ -176,3 +176,30 @@ print("tests=1")
             name = f"test_done_{index}"
             self.assertRegex(output, rf"{name}.*{seconds}|{seconds}.*{name}")
         self.assertNotRegex(output, rf"test_fast.*{seconds}|{seconds}.*test_fast")
+
+    def start_nested(self, total):
+        (self.root / "outer.py").write_text("""
+import subprocess, sys
+print("outer-marker", flush=True)
+subprocess.run([sys.executable, "inner.py"])
+""")
+        (self.root / "inner.py").write_text("""
+import os, signal, time
+from pathlib import Path
+for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+    signal.signal(sig, signal.SIG_IGN)
+Path("ready.tmp").write_text(f"{os.getppid()} {os.getpid()}")
+os.replace("ready.tmp", "ready")
+time.sleep(9)
+""")
+        self.start("python3 -I outer.py", total=total)
+        ready = self.root / "ready"
+        self.wait_for(ready.exists, 4)
+        self.pids = [int(pid) for pid in ready.read_text().split()]
+
+    def test_closed_terminal_stops_nested_command(self):
+        self.start_nested(total=30)
+        os.killpg(self.proc.pid, signal.SIGHUP)
+        self.wait_for(lambda: self.proc.poll() is not None, 4)
+        self.assertNotEqual(self.proc.returncode, 0)
+        self.assertEqual([pid for pid in self.pids if running(pid)], [])
