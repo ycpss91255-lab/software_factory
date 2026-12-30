@@ -12,6 +12,8 @@
 
 `report.validate_escalation` 強制檢查副作用上報的缺陷判斷。請求決定（`needs_decision`）涉及副作用時，填 `decision_kind: side_effect` 與布林值 `is_defect`。任何決定若填 `is_defect: true`，須附正整數 `defect_issue`。純偏好或取捨可省略這兩個缺陷欄位。
 
+轉問前先分類。涉及副作用時，執行 `coordinator.py relay` 要加 `--decision-kind side_effect`，再依判斷加 `--is-defect false` 或 `--is-defect true --defect-issue 42`（將 42 換成追蹤編號）。純偏好可用 `--decision-kind preference`。直接呼叫 `relay_to_user` 時使用對應的 `decision_kind`、`is_defect`、`defect_issue` 關鍵字參數。程式依標示檢查，無法從問題文字判斷是否漏標副作用。
+
 ## 單一上報的摘要與決定（#874）
 
 在工作區根目錄沿用 dispatch 的狀態檔。以下以第 874 號議題為例。
