@@ -320,6 +320,12 @@ class RepoMapTest(unittest.TestCase):
             "^1[.] .*加標籤",
         )
 
+    def test_classified_leak(self):
+        self.assert_classified(
+            "privacy.md", "留言.*(?:刪|上報|通報)|(?:上報|通報|禁止刪除).*留言",
+            "留言要刪除|刪除重發",
+        )
+
     def test_requires_receiver_docs(self):
         docs = doc_paths(ROOT)
         for name in ("coordinator.md", "lead.md"):
