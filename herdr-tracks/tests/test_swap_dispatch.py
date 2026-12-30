@@ -69,6 +69,54 @@ class SwapDispatchTest(Env):
         self.assertIn("--reason", output)
 
 
+    def test_suggested_pause_runs_and_skips_team_with_running_lead(self):
+        import fcntl
+        import json
+        import os
+        import shlex
+
+        box = self.tmp + "/p_ws/.box"
+        os.makedirs(box, exist_ok=True)
+        table = coordinator.StatusTable()
+        agents, tabs = [], []
+        for issue in (81, 83):
+            table.dispatched(issue, 1, config=self.cfg, box=box)
+            tab = f"w1:t{issue}"
+            tabs.append(dict(tab_id=tab, label=f"i{issue}"))
+            agents.append(dict(name=f"i{issue}-claude-lead", agent_status="idle",
+                               tab_id=tab, pane_id=f"{tab}:p1"))
+        table.save(self.state)
+
+        def run(argv):
+            return 0, json.dumps({"result": {"agents": agents, "tabs": tabs}})
+
+        with open(f"{box}/lead-83.lock", "w", encoding="utf-8") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            rc, output = self.dispatch_sample(available=1024, run=run)
+        self.assertNotEqual(rc, 0, output)
+        self.assertNotIn("--issue 83", output)
+
+        def texts(value):
+            if isinstance(value, dict):
+                value = list(value.values())
+            if isinstance(value, list):
+                return [text for item in value for text in texts(item)]
+            return [value] if isinstance(value, str) else []
+
+        lines = []
+        for line in output.splitlines():
+            try:
+                lines += [part for text in texts(json.loads(line)) for part in text.splitlines()]
+            except ValueError:
+                lines.append(line)
+        commands = [line.partition("coordinator.py pause")[2].partition("`")[0]
+                    for line in lines if "coordinator.py pause" in line]
+        self.assertEqual(len(commands), 1, output)
+        rc, detail = cli(["pause", *shlex.split(commands[0])], run=lambda argv: (1, ""))
+        self.assertEqual(rc, 0, detail)
+        rc, detail = cli(["pauses", "--state", self.state])
+        self.assertEqual([row.get("issue") for row in json.loads(detail)], [81], detail)
+
     def dispatch_sample(self, available=15220, psi=0.0, free=77, **kwargs):
         host = dict(sample(8192, free), mem_total_mb=32054, mem_available_mb=available,
                     mem_available_pct=round(available * 100 / 32054, 1), psi_mem_some_avg10=psi)
