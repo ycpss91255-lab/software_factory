@@ -180,6 +180,19 @@ class LoginScreenTest(unittest.TestCase):
         code, data, _ = self.drive("claude", frame, initial_screen=frame)
         self.assertEqual((code, data["status"], self.inputs), (3, "blocked", []))
 
+    def test_incomplete_trust_screens_before_dispatch(self):
+        title = "Quick safety check: Is this a project you created or one you trust?"
+        first = "❯ No, exit"
+        frames = {
+            "wrapped_title": title.replace("one you", "one\nyou"),
+            "first_option": f"{title}\n{first}",
+            "folder_first_option": TRUST.split(first, 1)[0] + first,
+        }
+        for stage, frame in frames.items():
+            with self.subTest(stage=stage):
+                code, data, _ = self.drive("claude", frame, initial_screen=frame)
+                self.assertEqual((code, data["status"], self.inputs), (3, "blocked", []))
+
     def test_working_until_result(self):
         for field in ("login", "name"):
             with self.subTest(field=field):
