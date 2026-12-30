@@ -284,11 +284,28 @@ def check_remote_box(a):
             or any(part.endswith((" ", ".")) or re.search(r'[<>:"|?*%!&^\x00-\x1f]', part)
                    for part in box.parts[1:])):
         sys.exit("--remote-box 必須是遠端 cwd 底下的專用相對路徑")
-    probe = ssh_run(f'if /I "%CD%"=="{home}" git -C "{relative}" rev-parse --is-inside-work-tree', timeout=15)
+    def probe_git(path):
+        return ssh_run(f'if /I "%CD%"=="{home}" git -C "{path}" rev-parse --is-inside-work-tree', timeout=15)
+
+    path = relative
+    probe = probe_git(path)
+    while (home / path != cwd and probe.returncode == 128
+           and probe.stderr.startswith("fatal: cannot change to ") and probe.stderr.strip().endswith("No such file or directory")):
+        path = path.parent
+        probe = probe_git(path)
+    require_outside_git(probe)
+    if path != relative:
+        created = ssh_run(f'if /I "%CD%"=="{home}" mkdir "{relative}"', timeout=15)
+        if created.returncode:
+            sys.exit("無法建立 --remote-box")
+        require_outside_git(probe_git(relative))
+    a.remote_box = relative.as_posix()
+
+
+def require_outside_git(probe):
     if probe.returncode != 128 or not re.fullmatch(
             r"fatal: not a git repository(?: \(or any of the parent directories\): \.git)?", probe.stderr.strip()):
         sys.exit("--remote-box 位於 Git 工作樹內或無法確認遠端目錄狀態")
-    a.remote_box = relative.as_posix()
 
 
 _TYPES = {"object": dict, "array": list, "string": str, "boolean": bool}
