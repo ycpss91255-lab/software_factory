@@ -209,6 +209,184 @@ class OfflineLead(unittest.TestCase):
     def pending(self):
         return [p for p in (self.box / "outbox").rglob("*") if p.is_file()]
 
+    def test_first_reconnect_notifies_once(self):
+        labels = []
+        comments = []
+        url = "https://github.com/org/repo/issues/788#issuecomment-81"
+
+        @issue_views
+        def forge(cmd, env=None, stdin=None):
+            if self.online:
+                if cmd[1:3] == ["issue", "comment"]:
+                    comments.append(dict(author="lead", body=stdin, url=url))
+                    return 0, url
+                if cmd[1:3] == ["issue", "edit"]:
+                    labels.append(cmd[cmd.index("--add-label") + 1])
+                    return 0, ""
+                if cmd[1:3] == ["issue", "view"]:
+                    if "comments" in cmd:
+                        return 0, json.dumps(comments)
+                    if "labels" in cmd:
+                        return 0, json.dumps(labels)
+            return self.gh(cmd, env, stdin)
+
+        def connect():
+            client = lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box),
+                                    sleep=self.waits.append, verifier=lambda n: dict(
+                                        blocker="請確認範圍", reason="coordinator_decision"))
+            client.decision_authors = {"owner"}
+            return client
+
+        self.online = True
+        connect().issue_comment_records(788)
+        self.online = False
+        offline = lead.run_issue(788, connect())
+        self.online = True
+        first = lead.run_issue(788, connect())
+        again = lead.run_issue(788, connect())
+        notice = f"needs-coordinator #788 {url}"
+        self.assertEqual([r.get("session_message") for r in (offline, first, again)], [None, notice, notice])
+        self.assertEqual(len(comments), 1)
+
+    def reporting(self, comments, labels, lose=lambda op: False):
+        @issue_views
+        def forge(cmd, env=None, stdin=None):
+            op = cmd[1:3]
+            if self.online and op in (["issue", "comment"], ["issue", "edit"]) and lose(op[1]):
+                self.online = False
+            if self.online:
+                if op == ["issue", "comment"]:
+                    url = f"https://github.com/org/repo/issues/788#issuecomment-{len(comments) + 1}"
+                    comments.append(dict(author="lead", body=stdin, url=url))
+                    return 0, url
+                if op == ["issue", "edit"]:
+                    labels.append(cmd[cmd.index("--add-label") + 1])
+                    return 0, ""
+                if op == ["issue", "view"] and "comments" in cmd:
+                    return 0, json.dumps(comments)
+                if op == ["issue", "view"] and "labels" in cmd:
+                    return 0, json.dumps(labels)
+            return self.gh(cmd, env, stdin)
+
+        client = lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box), sleep=self.waits.append,
+                                verifier=lambda n: dict(blocker="請確認範圍", reason="coordinator_decision"))
+        client.decision_authors = {"owner"}
+        return client
+
+    def test_uncached_offline_report_preserves_existing_remote_report(self):
+        comments, labels = [], []
+        self.online = True
+        lead.run_issue(788, self.reporting(comments, labels))
+        marker = lead.escalation_hash("coordinator_decision", "請確認範圍")
+        self.assertEqual(sum(marker in comment["body"] for comment in comments), 1)
+
+        self.box = self.box / "fresh"
+        self.online = False
+        lead.run_issue(788, self.reporting(comments, labels))
+        self.online = True
+        lead.run_issue(788, self.reporting(comments, labels))
+        self.reporting(comments, labels).flush()
+        self.assertEqual(sum(marker in comment["body"] for comment in comments), 1)
+
+    def test_uncached_offline_report_flushed_before_rerun_preserves_remote_report(self):
+        comments, labels = [], []
+        self.online = True
+        lead.run_issue(788, self.reporting(comments, labels))
+        marker = lead.escalation_hash("coordinator_decision", "請確認範圍")
+        self.assertEqual(sum(marker in comment["body"] for comment in comments), 1)
+
+        self.box = self.box / "fresh"
+        self.online = False
+        lead.run_issue(788, self.reporting(comments, labels))
+        self.online = True
+        self.reporting(comments, labels).flush()
+        self.assertEqual(sum(marker in comment["body"] for comment in comments), 1)
+
+    def test_uncached_offline_report_replayed_once(self):
+        comments, labels = [], []
+        for _ in range(2):
+            lead.run_issue(788, self.reporting(comments, labels))
+        self.online = True
+        self.reporting(comments, labels).flush()
+        marker = lead.escalation_hash("coordinator_decision", "請確認範圍")
+        self.assertEqual(sum(marker in comment["body"] for comment in comments), 1)
+
+    def test_uncached_offline_report_queued_once_behind_other_comment(self):
+        comments, labels = [], []
+        self.reporting(comments, labels).comment(788, "待送留言")
+        for _ in range(2):
+            lead.run_issue(788, self.reporting(comments, labels))
+        self.online = True
+        self.reporting(comments, labels).flush()
+        marker = lead.escalation_hash("coordinator_decision", "請確認範圍")
+        self.assertEqual(sum(marker in comment["body"] for comment in comments), 1)
+
+    def test_connection_lost_during_replay_notifies_after_recovery(self):
+        for lost in ("comment", "edit"):
+            with self.subTest(lost=lost), tempfile.TemporaryDirectory() as box:
+                self.box = Path(box)
+                comments, labels = [], []
+                self.online = True
+                self.reporting(comments, labels).issue_comment_records(788)
+                self.online = False
+                lead.run_issue(788, self.reporting(comments, labels))
+                self.online = True
+                try:
+                    interrupted = lead.run_issue(788, self.reporting(comments, labels, lambda op: op == lost))
+                except lead_io.GhError as exc:
+                    self.assertTrue(lead_io.transient(exc))
+                    interrupted = {}
+                self.assertFalse(self.online)
+                self.assertIsNone(interrupted.get("session_message"))
+                self.online = True
+                recovered = lead.run_issue(788, self.reporting(comments, labels))
+                self.assertEqual(recovered.get("session_message"),
+                                 "needs-coordinator #788 https://github.com/org/repo/issues/788#issuecomment-1")
+                self.assertEqual(len(comments), 1)
+
+    def test_same_report_after_decision_notifies_with_new_comment(self):
+        comments, labels = [], []
+        url = "https://github.com/org/repo/issues/788#issuecomment-"
+        self.online = True
+        before = lead.run_issue(788, self.reporting(comments, labels))
+        self.assertEqual(before.get("session_message"), f"needs-coordinator #788 {url}1")
+        comments.append(dict(author="owner", body="決定：維持範圍\n\n[decision:owner-1]", url=f"{url}2"))
+        labels.clear()
+        self.reporting(comments, labels).issue_comment_records(788)
+        self.online = False
+        offline = lead.run_issue(788, self.reporting(comments, labels))
+        self.assertIsNone(offline.get("session_message"))
+        self.online = True
+        after = lead.run_issue(788, self.reporting(comments, labels))
+        self.assertEqual(after.get("session_message"), f"needs-coordinator #788 {url}3")
+        self.assertEqual(len(comments), 3)
+
+    def test_uncached_offline_record_does_not_duplicate_remote_marker(self):
+        for name, record in (
+            ("lint-exempt", lambda c: c.record_lint_exempt(788, 900)),
+            ("skip-issue-lint", lambda c: c.record_skip_issue_lint(788, "舊格式")),
+        ):
+            with self.subTest(name=name):
+                self.sent.clear()
+                self.online = True
+                record(lead_io.LeadIO("org/repo", "lead", run=self.gh, box=str(self.box / name)))
+                self.assertEqual(len(self.sent), 1)
+                self.online = False
+                with tempfile.TemporaryDirectory() as fresh:
+                    def connect():
+                        return lead_io.LeadIO("org/repo", "lead", run=self.gh, box=fresh,
+                                              sleep=self.waits.append)
+
+                    connect().comment(788, "待送留言")
+                    try:
+                        record(connect())
+                    except lead_io.GhError as exc:
+                        self.assertTrue(lead_io.transient(exc))
+                    self.online = True
+                    connect().flush()
+                    record(connect())
+                    self.assertEqual(sum(f"herdr-tracks:{name}:" in body for body in self.sent), 1)
+
     def test_pending_record_restart(self):
         for offline in (False, True):
             with self.subTest(offline=offline):

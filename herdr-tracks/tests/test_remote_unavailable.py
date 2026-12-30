@@ -25,8 +25,9 @@ class RemoteUnavailableTest(test_expand.Env):
                 f.write(f'[[resources.hosts]]\nname="{name}"\ntest_host=true\nssh_target="{name}.invalid"\n')
 
     def resources(self, cfg, **kwargs):
-        local = dict(name="local", local=True, reachable=True, recommended_parallel=5)
-        remote = [dict(sample, name=name, local=False) for name, sample in self.samples.items()]
+        no_swap = dict(swap_total_mb=0, swap_free_mb=0)
+        local = dict(no_swap, name="local", local=True, reachable=True, recommended_parallel=5)
+        remote = [dict(no_swap, **sample, name=name, local=False) for name, sample in self.samples.items()]
         return expand.capacity(cfg, collect=lambda c: {"hosts": [local] + remote}, **kwargs)
 
     def launcher(self, n, *args, **kwargs):

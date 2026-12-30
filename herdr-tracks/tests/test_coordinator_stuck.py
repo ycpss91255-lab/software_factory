@@ -11,7 +11,7 @@ import coordinator  # noqa: E402
 
 URL = "https://example.invalid/o/r/issues/7#issuecomment-9"
 WORK = "• Editing herdr-tracks/use/x.py\n  12:01:05 wrote 3 lines\n✻ Thinking… (32s · esc to interrupt)\n> █\n"
-APPROVAL = ("Would you like to run the following command?\n\n  $ git push origin feat/7-x\n\n"
+APPROVAL = ("  Would you like to run the following command?\n\n  $ git push origin feat/7-x\n\n"
             "› 1. Yes, proceed (y)\n  2. No (esc)\n")
 
 

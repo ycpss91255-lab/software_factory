@@ -18,7 +18,7 @@ CTX = {"worktree": "/w/demo_ws/.worktree/feat-1-x", "box": "/w/demo_ws/.box", "w
        "skill": "/s/skill", "config_dir": "/c"}
 CWD = CTX["worktree"]
 
-CODEX_SCREEN = """Would you like to run the following command?
+CODEX_SCREEN = """  Would you like to run the following command?
 
   $ {cmd}
 
@@ -80,7 +80,7 @@ class ParseTest(unittest.TestCase):
         self.assertIsNone(approvals.parse_prompt(""))
 
     def test_command_prompt_without_command_is_unparsed_command(self):
-        p = approvals.parse_prompt("Would you like to run the following command?\n\n› 1. Yes (y)\n")
+        p = approvals.parse_prompt("  Would you like to run the following command?\n\n› 1. Yes (y)\n")
         self.assertEqual(p["type"], "command")
         self.assertEqual(p["command"], "")
 
@@ -204,10 +204,10 @@ class HandleTest(unittest.TestCase):
 
 
 class SendGuardTest(unittest.TestCase):
-    def test_only_three_keys_can_be_sent(self):
-        self.assertEqual(set(approvals.ALLOWED_KEYS), {"y", "4", "esc"})
+    def test_only_single_approval_and_cancel_keys_can_be_sent(self):
+        self.assertEqual(set(approvals.ALLOWED_KEYS), {"y", "4", "esc", "1"})
         h = FakeHerdr("")
-        for bad in ("p", "1", "2", "enter", "ctrl-c"):
+        for bad in ("p", "2", "3", "enter", "ctrl-c"):
             with self.assertRaises(ValueError):
                 approvals._send(h, "p9", bad)
         self.assertEqual(h.keys(), [])

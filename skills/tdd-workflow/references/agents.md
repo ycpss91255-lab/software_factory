@@ -18,6 +18,8 @@
 
 ## 對照表
 
+agy 的指令提示畫面取自 #932，按鍵欄列出 `approvals.py` 的設定。實機按鍵驗證紀錄請查 PR #951。
+
 | 項目 | claude | codex | agy |
 |---|---|---|---|
 | `--kind` | `claude` | `codex` | `agy` |
@@ -25,11 +27,11 @@
 | 啟動後狀態 | `idle` | `idle` | `idle` |
 | `prompt --wait` 完成狀態 | `done` | `done` | `done` |
 | 完成偵測 | `agent wait` 或 `get` 回 `done`／`idle` | 同左 | 同左 |
-| 會 blocked 的情況 | ① 第一次進入未信任的資料夾（信任提示）② 讀工作目錄外的檔案 | 要在沙箱外執行指令（例如網路） | 本機實測未遇到（讀工作目錄外檔案、`uname -a` 都直接執行） |
-| blocked 畫面特徵 | ① `Quick safety check: Is this a project you created or one you trust?` ＋ `❯ No, exit / Yes, I trust this folder` ② `Allow this read outside the working directories?` ＋ 四個選項 | `Would you like to run the following command?` ＋ `$ <指令>` ＋ `1. Yes, proceed (y)` | — |
-| 單次批准按鍵 | ② 按 `4`（Yes, but ask again next time），**不需 Enter** ① 不要代按，由使用者決定 | `y`（單次）；`p` 會變成「之後都不再詢問」，不可用 | — |
-| 拒絕按鍵 | `Esc`；`3` 為「No, ask again next time」 | `Esc`（會要求 codex 改做法） | — |
-| 絕對不要按 | ② 的 `1`（永遠允許）與 `2`（永遠封鎖）；Enter 預設落在 `1` | `p` | — |
+| 會 blocked 的情況 | ① 第一次進入未信任的資料夾（信任提示）② 讀工作目錄外的檔案 | 要在沙箱外執行指令（例如網路） | 指令待核准時仍可能顯示 `done`（#932） |
+| blocked 畫面特徵 | ① `Quick safety check: Is this a project you created or one you trust?` ＋ `❯ No, exit / Yes, I trust this folder` ② `Allow this read outside the working directories?` ＋ 四個選項 | `Would you like to run the following command?` ＋ `$ <指令>` ＋ `1. Yes, proceed (y)` | `Requesting permission for:` ＋ 指令 ＋ `Run this command?` ＋ `> 1. Yes, run command` |
+| 單次批准按鍵 | ② 按 `4`（Yes, but ask again next time），**不需 Enter** ① 不要代按，由使用者決定 | `y`（單次）；`p` 會變成「之後都不再詢問」，不可用 | `1`（僅執行本次指令） |
+| 拒絕按鍵 | `Esc`；`3` 為「No, ask again next time」 | `Esc`（會要求 codex 改做法） | `Esc` |
+| 絕對不要按 | ② 的 `1`（永遠允許）與 `2`（永遠封鎖）；Enter 預設落在 `1` | `p` | `2`（本次對話永遠允許）、`3`（寫入 settings.json） |
 
 - 廠牌：claude 為 Anthropic、codex 為 OpenAI、agy 為 Google。**reviewer 與 builder 須使用不同廠牌**：#308 的 `coding≠review` 已由 #429 退場，改為最後把關 `final_review` 與 `coding` 不同廠牌、`test_writers` 至少一位不同（#414），第一段 code reviewer 可與 builder 同廠牌；預檢與 `roles.py` 強制，規則見 `config.md`「新 TDD 鏈路的角色（#414）」。
 
@@ -43,7 +45,11 @@
 
 ## 注意事項
 
-- **按鍵一律經 `approvals.py`（#205）**：上表的按鍵是實測紀錄；lead 不得手動送，由 `approvals.py` 依政策判定後只送 `y`、`4`、`esc`，見 `boundaries.md`。
+- **按鍵一律經 `approvals.py`（#205、#932）**：lead 不得手動送鍵。程式依政策與 CLI 種類選用上表的單次批准鍵，拒絕時送 `esc`。agy 的 `1` 不可用於 claude。
+- 依 [#952 的提示判讀決議](https://github.com/ycpss91255-lab/software_factory/issues/952#issuecomment-8209045089)，只處理目前 CLI 的固定欄位問句與畫面底部的選單。選單後只容許空行與已知頁尾。遇到多個同欄問句、指令內嵌問句或編號選項時，上報且不送鍵。
+  - codex 的問句和 `$ ` 前有兩格空白，第一個選項的 `›` 在第一欄，其餘選項前有兩格空白。問句折行時第二行也縮排兩格。
+  - claude 讀取目錄外檔案時，問句和 `❯` 從第一欄開始，選項 2 至 4 縮排兩格。有上下框線的樣本整組右移一格，見 `herdr-tracks/tests/test_approvals.py:29` 與 `herdr-tracks/tests/test_no_prompt_suggestion.py:134`。
+  - agy 的三個標題與第一個選項的 `>` 從第一欄開始，指令首行縮排三格，選項 2 至 4 與導覽頁尾縮排兩格，見 `herdr-tracks/tests/test_agy_screen.py:11`。
 
 - **claude 一律關閉提示建議（#356，程式強制）**：提示建議會在輸入框放入沒人送出的預測文字（例如像 coordinator 指示的句子）。本機的 claude 啟動路徑都帶 `--settings {"promptSuggestionEnabled":false}`，pane 初始化另設 `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false`（遠端 PowerShell 只設環境變數：舊版 PowerShell 會吃掉 JSON 引號，claude 收到不合法的 `--settings` 會直接結束）；對 agent 送訊息一律經 `herdr_drive.prompt_agent`：claude 先讀畫面，共用辨識器（`approval_prompt.parse_prompt`）認得核准提示就不按鍵也不送（driver 回 blocked；任務內容改變時的舊任務提示例外，只送 `esc` 拒絕後交派，#535）；輸入框有字就重複 `ctrl+u` 並重讀，清空才 `agent prompt`（實測每行要兩次：清內容、刪換行），上限內清不掉就不送（reason `input_not_cleared`）；讀畫面判斷狀態或找回報前以 `strip_input_box` 去掉輸入框內未送出的文字。不對 coordinator `agent prompt`（#368）；lead 也不回傳 coordinator，狀態以 forge 為準（#371，見 `coordinator.md`「狀態來源：forge」）；codex／agy 的輸入框未實測，不清空也不剝除。
 
@@ -51,7 +57,7 @@
 - `agent prompt --wait --until blocked --until done` 可同時等待兩種結果。
 - claude 的信任資料夾提示是持久的信任決定，driver 遇到只回報 `blocked`（結束碼 3），由使用者處理。
 - 在跑其他 workflow 的 herdr 環境裡，`herdr agent list` 會列出所有 agent，操作時只針對自己建立的名稱。
-- agy 的批准機制沒有實測到，若日後遇到 blocked，請把畫面特徵補進此表。
+- agy 在交派前與 `idle`／`done` 時會檢查畫面。偵測到指令核准提示就回報 `blocked` 和 `approval_prompt`，停止交派或補送任務（#932）。
 
 ## model 與 effort 旗標（以各 CLI 的 `--help` 實查，2026-12-03）
 
@@ -78,7 +84,10 @@
 - codex 一律帶 `--no-daemon`（#417）：不帶 `-c` 也不帶 `--no-daemon` 的互動 codex 會接上機器上已在執行的共用 app-server daemon（可能由別的 shell 啟動、版本不同），工具指令繼承 daemon 的環境而不是 pane 的，`GH_TOKEN`、`HERDR_TRACKS_AGENT`、`HERDR_TRACKS_ISSUE`、`GIT_*` 都傳不進去：gh 可能以錯誤帳號執行，依環境變數判定範圍的政策也會失效（#408 查出）。`--no-daemon` 讓 codex 在本程序執行 app-server。實測（codex-cli 0.173.0，2026-12-07，丟棄式非 git 目錄，pane 先設好三個變數，只印 set／unset）：帶 `--no-daemon` → 三個都 `set`，rollout 記為 `cli_version 0.173.0`、`source cli`；不帶 → 三個都 `unset`，rollout 記為 `cli_version 0.174.0`、`source vscode`（即共用 daemon）。codex 更新後 daemon 行為若改變，測試抓不到，以此實測方式重驗。
 - codex 一律帶 `-c check_for_update_on_startup=false`（#659）：有新版時啟動會先停在「Update available」選單，派工因此停住。只影響派工啟動的 codex，不改 `~/.codex/config.toml`。實測（codex-cli 0.177.3，可更新到 0.178.0，2026-12-17）：不帶時出現選單，帶了直接進入輸入畫面。codex 日後改名或移除該設定時測試抓不到，以此方式重驗。
 - agy 未帶 `--add-dir` 時，寫入工作區外（例如 `<ws>/.box`）會跳「Reason: outside workspace／Allow creation of this file?」；帶 `--add-dir <dir>` 後寫入該目錄不再提示（1.5.25 實測，#410）。
-- agy 的批准機制與按鍵沒有實測確認，`approvals.py` 不代 agy 按鍵（遇到只上報）；日後實測後把畫面特徵與按鍵補進 `approvals.py` 的 `APPROVE_KEY` 與此表。
+- agy 指令提示（#932）的 `Command`、`Requesting permission for:` 和 `Run this command?` 必須從第一欄開始。`Command` 下方的分隔線後須有空行，理由可省略。舊格式沒有分隔線時，下一行須以 `Reason: ` 開頭。`approvals.py` 讀取後兩個標題之間的指令，略過指令前後的空行。指令中間有空行、出現省略記號、折行內容等於提示標題，或缺少 `4. No, cancel` 時，上報且不送鍵。
+- 畫面顯示指令標題與問句時，即使狀態為 `done`，也停止派送或補送任務。四個選項尚未完整顯示，或游標未選中 `1. Yes, run command` 時，上報且不送鍵。
+- 依 [agy 1.6.5 的兩欄畫面](https://github.com/ycpss91255-lab/software_factory/pull/951#issuecomment-8198023445)判讀縮排。首行須以三個空格開頭。後續行只要有縮排就上報，包括另起一行的指令與縮排不足三格的情況。無縮排的接續行以一個空格接回，不要求加寬 pane。若前行已達分隔線寬度、僅剩一格而接續行以全形字開頭，或前行以 `/`、`-` 結尾，無法確認是否切斷單字，上報且不送鍵。
+- 完整指令依政策單次批准（`1`）、拒絕（`Esc`）或上報，並留下稽核紀錄。上報附 pane 位置、提示理由與可完整辨識的指令。實測畫面與按鍵見 [PR #951](https://github.com/ycpss91255-lab/software_factory/pull/951#issuecomment-8197453100)。
 
 ## reviewer 與 tester 的結果格式（#306）
 

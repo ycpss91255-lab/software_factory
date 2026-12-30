@@ -47,10 +47,11 @@ class RemoteCapacityTest(unittest.TestCase):
     def test_unavailable_hosts_contribute_nothing(self):
         hosts = [dict(name=n, ssh_target=n + ".invalid", test_host=True) for n in ("one", "two")]
         cfg = {"resources": {"hosts": hosts}}
-        local = dict(name="local", local=True, reachable=True, recommended_parallel=5)
+        no_swap = dict(swap_total_mb=0, swap_free_mb=0)
+        local = dict(no_swap, name="local", local=True, reachable=True, recommended_parallel=5)
         for state in ("offline", "overloaded"):
             with self.subTest(state=state):
-                samples = [local] + [dict(name=h["name"], local=False, reachable=state != "offline",
+                samples = [local] + [dict(no_swap, name=h["name"], local=False, reachable=state != "offline",
                                           state=state, recommended_parallel=4) for h in hosts]
                 cap = expand.capacity(cfg, collect=lambda c: {"hosts": samples})
                 self.assertEqual(cap["slots"], 0)

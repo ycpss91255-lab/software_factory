@@ -18,7 +18,7 @@ class PidsCapacity(test_expand.Env):
     def sample(self, maximum):
         def probe(argv, stdin, timeout):
             data = ("probe_ok=1\ncpu_cores=16\nload_1m=0\nmem_total_kb=32823296\n"
-                    "mem_available_kb=20887552\ncpu_busy_pct=5\n")
+                    "mem_available_kb=20887552\nswap_total_kb=0\nswap_free_kb=0\ncpu_busy_pct=5\n")
             if maximum is not None:
                 data += f"pids_max={maximum}\npids_current=4901\n"
             return 0, data, ""
@@ -76,7 +76,8 @@ class PidsCapacity(test_expand.Env):
     def probe_shell(self, folder, maximum):
         pids = "" if maximum is None else f"echo pids_max={maximum}\necho pids_current=4901\n"
         self.program(folder, "sh", "echo cpu_cores=16\necho load_1m=0\necho mem_total_kb=32823296\n"
-                                   f"echo mem_available_kb=20887552\necho cpu_busy_pct=5\n{pids}echo probe_ok=1\n")
+                                   "echo mem_available_kb=20887552\necho swap_total_kb=0\necho swap_free_kb=0\n"
+                                   f"echo cpu_busy_pct=5\n{pids}echo probe_ok=1\n")
 
     def dry_run(self, maximum):
         self.probe_shell(Path(self.tmp), maximum)

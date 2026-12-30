@@ -27,6 +27,7 @@ import fcntl
 import shutil
 import socket
 import subprocess
+import tarfile
 import sys
 import tempfile
 import threading
@@ -568,7 +569,9 @@ def _pull_rows(io, repo, pr, head, key, fields):
 
 def fetch_snapshot(io, repo, pr, worktree=None):
     view = ("pr", "view", str(pr), "-R", repo, "--json")
-    info = json.loads(io.gh(*view, "title,body,headRefOid"))
+    info = json.loads(io.gh(*view, "title,body,headRefOid,baseRefName,headRefName,closingIssuesReferences"))
+    if info.get("closingIssuesReferences") == []:
+        info["defaultBranchRef"] = json.loads(io.gh("repo", "view", repo, "--json", "defaultBranchRef")).get("defaultBranchRef")
     head = info.get("headRefOid")
     if not head:
         raise RuntimeError("缺少 PR headRefOid")
@@ -610,7 +613,8 @@ def fetch_snapshot(io, repo, pr, worktree=None):
                     raise
     if json.loads(io.gh(*view, "headRefOid")).get("headRefOid") != head:
         raise IncompleteSnapshot("commits", head, len(entries), len(entries), "讀取 PR 期間 headRefOid 改變")
-    return {"number": pr, "head_sha": head, "statuses": [],
+    return {"number": pr, "head_sha": head, "statuses": [], "repo": repo,
+            **{k: info[k] for k in ("baseRefName", "headRefName", "closingIssuesReferences", "defaultBranchRef") if k in info},
             "title": info.get("title", ""), "body": info.get("body", ""), "commits": commits, "diff": diff, "sources": sources,
             "files": [{"path": f["path"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0)}
                       for f in info.get("files", [])],
@@ -655,6 +659,11 @@ _ANY_PR = object()
 
 
 class Runner:
+    _description_rule = (
+        "PR 描述建立後不得編輯（#224）。對照表、缺口與項數的補充以 PR 留言為準，留言齊全就視為完成。"
+        "不得因決定要求補齊 PR 描述而退回，仍以 PR 留言判斷。\n"
+    )
+
     autonomous = False
     test_host = None
 
@@ -926,7 +935,7 @@ class Runner:
                     pending_screen, consecutive = None, 0
                     save_wait(previous, previous_action, waited, pending_screen, consecutive)
             scr = data.get("screen", "")
-            prompt = approvals.parse_prompt(scr)
+            prompt = approvals.parse_prompt(scr, kind)
             prompt_id = hashlib.sha256(json.dumps(prompt, sort_keys=True).encode()).hexdigest() if prompt else None
             if self.autonomous and (data.get("reason") in ("login_required", "trust_folder")
                                     or (prompt and prompt["type"] == "trust")):
@@ -1013,7 +1022,7 @@ class Runner:
             return result
         if rc == 3:
             scr = data.get("screen", "")
-            if approvals.parse_prompt(scr) is not None:
+            if approvals.parse_prompt(scr, kind) is not None:
                 if kind not in approvals.APPROVE_KEY:
                     raise WorkerNeedsHuman(f"{name} 停在核准提示，但 approvals.py 不支援 {kind} 的核准按鍵"
                                            f"（只支援 {', '.join(sorted(approvals.APPROVE_KEY))}），不產生 approve_cmd；"
@@ -1437,6 +1446,7 @@ class Runner:
         if self.ctx.get("head"):
             common += (f"審查對象：PR head {self.ctx['head']}（patch-id {self.ctx.get('patch_id') or '未知'}）；只審這個 head，"
                        "交接留言的 head_sha 填它；PR head 已不是它就停止並回報，不沿用先前的結果。\n")
+        common += self._description_rule
         if self.ctx.get("review_context"):
             common += self.ctx["review_context"] + "\n"
         if axis == "spec":
@@ -1480,6 +1490,10 @@ class Runner:
                 "實際跑過、確認因預期行為缺失而失敗；不 push、不開 PR（builder 綠燈後推送）。\n"
                 f"提交一律：先 git add <測試檔>，訊息寫進 {msg}，再執行 {commit}"
                 "（身分固定為 test_writer 帳號的 noreply 信箱，只接受測試檔，主旨用 red 或 premise）。")
+        backup = round_restart.read_state(self.box, self.n).get("writer_backup")
+        if backup and backup.get("drafts"):
+            head += (f"\n未提交的測試草稿存於 <box>/{backup['dir']}/index.patch 與 work.patch，"
+                     "請只取下列測試的差異，自行決定沿用或捨棄：\n" + "\n".join(backup["drafts"]))
         if prev:
             head += (f"\n你是全新的 agent，負責確認前一位（{prev}）的測試：逐一檢查是否只經 Test seams、預期值是否獨立、"
                      "是否涵蓋驗收標準。涵蓋不足就補寫並以紅燈 commit 提交。")
@@ -1522,6 +1536,7 @@ class Runner:
     def _writer_backup(self, cycle, restore=False):
         state = round_restart.read_state(self.box, self.n)
         saved = state.get("writer_backup")
+        drafts = (saved or {}).get("drafts", [])
         if not saved and state.get("writer_clean_cycle") == cycle:
             return True
 
@@ -1529,7 +1544,7 @@ class Runner:
             return subprocess.check_output(["git", *args], cwd=self.wt_path, env=env, stderr=subprocess.PIPE)
 
         def mark(phase):
-            record = dict(cycle=cycle, dir=folder.name, phase=phase,
+            record = dict(cycle=cycle, dir=folder.name, phase=phase, drafts=drafts,
                           decision=round_restart.decision_key(self.owner_decisions()))
             round_restart.update_state(self.box, self.n, writer_backup=record)
 
@@ -1569,6 +1584,9 @@ class Runner:
             work = folder / "work.patch"
             if restore:
                 mark("restoring")
+                if drafts:
+                    staged = folder / "product-index.patch"
+                    work = folder / "product-work.patch"
                 if staged.stat().st_size:
                     git("apply", "--index", "--whitespace=nowarn", str(staged))
                 if work.stat().st_size:
@@ -1583,6 +1601,13 @@ class Runner:
                         "--no-renames", "--src-prefix=a/", "--dst-prefix=b/")
                 staged.write_bytes(git(*diff, "HEAD"))
                 work.write_bytes(git(*diff, tree, env=env))
+                cfg = configured_paths(getattr(self, "config", None))
+                names = git(*diff, "--name-only", "-z", "HEAD") + git(*diff, "--name-only", "-z", tree, env=env)
+                drafts = sorted({os.fsdecode(p) for p in names.split(b"\0") if p and is_test_path(os.fsdecode(p), cfg)})
+                if drafts:
+                    exclude = [f":(exclude,literal){p}" for p in drafts]
+                    (folder / "product-index.patch").write_bytes(git(*diff, "HEAD", "--", *exclude))
+                    (folder / "product-work.patch").write_bytes(git(*diff, tree, "--", *exclude, env=env))
                 mark("saving")
                 if work.stat().st_size:
                     git("apply", "-R", "--whitespace=nowarn", str(work))
@@ -1593,10 +1618,13 @@ class Runner:
                     raise OSError
                 mark("ready")
             return True
-        except (OSError, subprocess.CalledProcessError) as exc:
+        except (OSError, subprocess.CalledProcessError, ValueError) as exc:
             action = "還原" if restore else "存檔"
             location = f"<box>/{folder.name}" if folder else "worktree"
-            self._hold(f"實作{action}失敗（{type(exc).__name__}），請核對 {location} 與工作樹。", "unrecoverable")
+            detail = ""
+            if restore and isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
+                detail = exc.stderr.decode(errors="replace").strip()
+            self._hold(f"實作{action}失敗（{type(exc).__name__}），{detail}請核對 {location} 與工作樹。", "unrecoverable")
             return False
 
     def _merge_blocks_writer(self):
@@ -1637,6 +1665,135 @@ class Runner:
         if head:
             round_restart.update_state(self.box, self.n, premise_base={"cycle": cycle, "head": head})
 
+    def _sync_request(self, latest):
+        target = re.escape(self.base or "")
+        request = rf"決定：只(?:併入|合併) origin/{target} 並同步測試文件。?"
+        content, marker, _ = latest.rpartition("\n[decision:")
+        content = content.rstrip().removesuffix("\n記錄：coordinator 依使用者在對話中的決定記錄")
+        _, field, acceptance = content.partition("\n驗收條件：")
+        return bool(self.base and re.search(rf"^{request}\n類型：return$", latest, re.M)
+                    and re.findall(r"^決定：", latest, re.M) == ["決定："]
+                    and marker and field and acceptance == "不變")
+
+    def _matches_regeneration(self, git, start, pending):
+        command = configured_command(self.config, key="sync")
+        if not command:
+            return False
+        with tempfile.TemporaryDirectory(dir=self.box) as tmp:
+            root = Path(tmp).resolve()
+            with tempfile.TemporaryFile(dir=self.box) as stream:
+                subprocess.run(["git", "-C", self.wt_path, "archive", "--format=tar", start],
+                               stdout=stream, stderr=subprocess.PIPE, timeout=30, check=True)
+                stream.seek(0)
+                with tarfile.open(fileobj=stream) as archive:
+                    archive.extractall(root, filter="data")
+            subprocess.run(command, cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=30, check=True)
+            for commit, path, mode in pending:
+                target = root / path
+                if target.resolve() != target or not target.is_file():
+                    return False
+                if bool(target.stat().st_mode & 0o100) != (mode == b"100755"):
+                    return False
+                if target.read_bytes() != git("cat-file", "blob", f"{commit}:{path}"):
+                    return False
+            return True
+
+    def _verified_sync(self, start):
+        def git(*args):
+            return subprocess.check_output(
+                ["git", "-C", self.wt_path, *args], stderr=subprocess.PIPE, timeout=30
+            )
+
+        def interval(spec):
+            line, _, count = spec.partition(b",")
+            size = int(count or b"1")
+            begin = int(line) - bool(size)
+            return begin, begin + size
+
+        def hunks(parent, revision, path):
+            diff = git("--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color",
+                       "-U0", parent, revision, "--", path)
+            parts = re.split(rb"^@@ -([\d,]+) \+([\d,]+) @@[^\n]*\n", diff, flags=re.M)
+            if diff and len(parts) == 1:
+                raise ValueError("變更缺少可核對的文字差異")
+            return [(interval(old), interval(new), body)
+                    for old, new, body in zip(parts[1::3], parts[2::3], parts[3::3])]
+
+        def matches_base(parent, commit, path):
+            changes = hunks(parent, commit, path)
+            if not changes:
+                raise ValueError("無法核對本輪變更")
+            upstream = {(old, body) for old, _, body in hunks(ancestor, base, path)}
+            branch = hunks(ancestor, parent, path)
+            for (begin, end), _, body in changes:
+                offset = 0
+                for (_, original_end), (left, right), _ in branch:
+                    if end <= left:
+                        break
+                    if begin < right:
+                        return False
+                    offset = original_end - right
+                if ((begin + offset, end + offset), body) not in upstream:
+                    return False
+            return True
+
+        try:
+            head = self._worktree_head()
+            if not head or head == start:
+                return False
+            base = git("rev-parse", "--verify", f"refs/remotes/origin/{self.base}^{{commit}}").decode().strip()
+            cfg = configured_paths(self.config)
+            ancestor = git("merge-base", start, base).decode().strip()
+            pending = []
+            parent = start
+            for row in git("log", "--reverse", "--format=%H %P%x09%s", f"{start}..{head}").splitlines():
+                ids, subject = row.decode().split("\t", 1)
+                commit, previous = ids.split()
+                if previous != parent or not re.match(r"^test\([^)]+\): premise\s+[—-]\s+\S", subject):
+                    return False
+                files = git("diff", "--raw", "--no-renames", "-z", parent, commit).split(b"\0")[:-1]
+                if not files:
+                    return False
+                for meta, path in zip(files[::2], files[1::2]):
+                    if not is_test_path(path.decode(), cfg):
+                        return False
+                    if meta.endswith(b" A") and meta.startswith((b":000000 100644 ", b":000000 100755 ")):
+                        if not hunks(parent, commit, path):
+                            return False
+                        if (git("--literal-pathspecs", "ls-tree", ancestor, "--", path)
+                                or git("--literal-pathspecs", "diff", "--raw", base, commit, "--", path)):
+                            pending.append((commit, path.decode(), meta.split()[1]))
+                        continue
+                    if not meta.startswith((b":100644 100644 ", b":100755 100755 ")) or not meta.endswith(b" M"):
+                        return False
+                    if not matches_base(parent, commit, path):
+                        pending.append((commit, path.decode(), meta.split()[1]))
+                parent = commit
+            if parent != head:
+                return False
+            for commit, path, _ in pending:
+                owned = hunks(ancestor, start, path)
+                removed = hunks(start, commit, path)
+                if not removed or any(max(a, c) < min(b, d) for (a, b), _, _ in removed
+                                      for _, (c, d), _ in owned):
+                    return False
+            if pending and not self._matches_regeneration(git, start, pending):
+                return False
+            source = "或 [sync] command 在輪次起點的重產結果" if pending else ""
+            body = (f"結論：第 1 位已完成純同步，略過其餘測試撰寫者。\n\n"
+                    f"依據：{self.issue_link()}\n"
+                    f"{start}..{head} 全為 premise，逐筆變更與 origin/{self.base}（{base}）{source}相符。")
+            digest = hashlib.sha256(body.encode()).hexdigest()[:16]
+            record = f"{body}\n\n[decision:lead-{digest}]"
+            if lead_io.send_generated(self.io, self.n, record):
+                return True
+            queued = getattr(self.io, "_pending_comments", None)
+            return bool(queued and any(row.get("body") == record and row.get("author") == self.io.gh_user
+                                       for row in queued(self.n)))
+        except (OSError, subprocess.SubprocessError, ValueError, tarfile.TarError):
+            return False
+
     def _writers(self, cycle=1, feedback=None):
         if self._merge_blocks_writer() or not self._writer_backup(cycle):
             return
@@ -1646,7 +1803,10 @@ class Runner:
         if (rec or {}).get("verdict") and isinstance(rec.get("agents"), dict):
             self.finish_reviewers([a for a in rec["agents"] if a in round_restart.AXES + (round_restart.FINAL,)])
         prev = None
-        for st in self.writer_steps(cycle):
+        steps = self.writer_steps(cycle)
+        cap = self.ctx.get("cap") or {}
+        sync_start = cap.get("sync_start") if cap.get("sync_cycle") == cycle and not feedback else None
+        for st in steps:
             if self._merge_blocks_writer():
                 return
             r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
@@ -1656,6 +1816,8 @@ class Runner:
                            + "。處理後須帶新的 --decision 重開一輪，直接重跑會沿用舊結果。",
                            "unrecoverable")
                 return
+            if prev is None and len(steps) > 1 and sync_start and self._verified_sync(sync_start):
+                break
             prev = st["name"]
         if self._merge_blocks_writer():
             return
@@ -1705,6 +1867,7 @@ class Runner:
         rc, out = self.sh(argv, timeout=120)
         if rc != 0:
             raise DriveFailed(f"建立 worktree 失敗：{out[:300]}")
+        round_restart.update_state(self.box, self.n, created_branch=self.branch)
 
     def _resolve_red(self, files):
         cycle = self.ctx.get("writer_cycle", 1)
@@ -2157,9 +2320,13 @@ class Runner:
             if changed:
                 return
             cap.update(decision=key, head=head, done=False)
+            cap.pop("sync_start", None)
+            cap.pop("sync_cycle", None)
             changes = {"sync_rounds": 1} if cap.get("sync") else {}
             if self.writes_red():
                 cycle = state.get("writer_cycle", 1) + 1
+                if self._sync_request(latest) and self._worktree_head() == head:
+                    cap.update(sync_start=head, sync_cycle=cycle)
                 changes.update(writer_cycle=cycle, writer_base=cycle, tests_wrong_hold=None,
                                writer_feedback=state.get("writer_feedback") if state.get("tests_wrong_hold") else None)
                 saved = state.get("writer_backup")
@@ -3036,6 +3203,10 @@ class Runner:
                 raise GitHubWaiting("running", f"等待 PR 快照：{e}") from e
             detail = str(e) if isinstance(e, IncompleteSnapshot) else type(e).__name__
             return f"合併前讀取 PR #{pr} 快照失敗（{detail}），無法重檢交接留言或提交狀態，不合併"
+        if "closingIssuesReferences" in snap:
+            reason = pr_gates.single_issue.validate(snap, self.n, self.repo)
+            if reason:
+                return reason
         g = pr_gates.gate_handoff(snap, cfg)
         if g["status"] == "fail":
             return f"合併前重檢交接留言未通過：{g['name']} {g['detail']}"
@@ -3095,6 +3266,7 @@ class Runner:
         if self.ctx.get("head"):
             task += (f"審查對象：PR head {self.ctx['head']}（patch-id {self.ctx.get('patch_id') or '未知'}）；只審這個 head，"
                      "PR head 已不是它就停止並回報。\n")
+        task += self._description_rule
         if self.ctx.get("review_context"):
             task += self.ctx["review_context"] + "\n"
         task += ("【第一段審查與驗收 tester 的結果】\n"
@@ -4039,7 +4211,9 @@ def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reas
                 if starting:
                     io.require_delivery = True
                     try:
-                        err = startup_records(io, a, resolved, lint_since, skip_reason)
+                        err = None if a.abandon is not None else io.first_dispatch_error(a.ws, a.issue)
+                        if not err:
+                            err = startup_records(io, a, resolved, lint_since, skip_reason)
                         if not err and hasattr(io, "_pending_comments") and any(io._pending_comments(a.issue)):
                             io.flush()
                     except lead_io.TemporaryGhError as exc:
