@@ -1,5 +1,9 @@
 from contextlib import redirect_stderr
 from io import StringIO
+import json
+import os
+from pathlib import Path
+from unittest.mock import patch
 
 import _paths  # noqa: F401
 import team_layout as layout
@@ -70,6 +74,41 @@ class ResearcherSlotTest(Base):
         self.assertNotIn("blocker", result, result)
         self.assertEqual(len(warnings_before_writer), 2)
         self.assertRegex(warnings_before_writer[0], "警告.*boom")
+
+    def test_research_table_write_error_warns_and_allows_second_writer(self):
+        io = Issue(GOOD_ISSUE + EXAMPLE, [])
+        drive = SlotDrive(self.fh, self.box)
+        drive.on("research", ok(dict(status="done", summary=ROOT, blockers=[], approvals=[])))
+        writers = []
+        errors = StringIO()
+        replace = os.replace
+        failed = False
+
+        def replace_once(src, dst, **kwargs):
+            nonlocal failed
+            if not failed and dst == layout.table_path(self.box, 7):
+                if "researcher" in json.loads(Path(src).read_text(encoding="utf-8")).get("finished", []):
+                    failed = True
+                    raise OSError("research table write failed")
+            return replace(src, dst, **kwargs)
+
+        def dispatch(argv):
+            if "--research" in argv:
+                pane = layout.ensure_slot("i7", "researcher", self.box, research=True, run=self.fh)["pane_id"]
+                self.fh.add_agent(val(argv, "--name"), pane)
+                return FakeDrive.__call__(drive, argv)
+            response = drive(argv)
+            if "test-writer" in val(argv, "--name"):
+                writers.append(self.table()["slots"])
+            return response
+
+        runner, _, _ = make(self.tmp, resolved=TEAM, branch_type="fix", io=io,
+                            drive=dispatch, herdr_run=self.fh)
+        with redirect_stderr(errors), patch("os.replace", replace_once):
+            result = runner.verify(7)
+        self.assertRegex(errors.getvalue(), "警告.*research table write failed")
+        self.assertNotIn("blocker", result, result)
+        self.assertIn("tester#3", writers[1])
 
     def research_runner(self, io, answer, status="idle"):
         drive = SlotDrive(self.fh, self.box)
