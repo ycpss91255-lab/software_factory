@@ -277,6 +277,11 @@ class RepoMapTest(unittest.TestCase):
             "preflight.md", "測試.*docker|假 docker",
         )
 
+    def test_classified_trust_writer(self):
+        self.assert_classified(
+            "init-settings.md", "hook.*信任|trusted_hash",
+        )
+
     def test_requires_receiver_docs(self):
         docs = doc_paths(ROOT)
         for name in ("coordinator.md", "lead.md"):
