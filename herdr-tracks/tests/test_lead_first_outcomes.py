@@ -10,7 +10,7 @@ from test_lead_run import GOOD_BUILD, ok
 from test_red_by_tester_chain import WROTE, chain_drive
 from test_review_handoff_gate import BAD, GOOD
 
-SEAM = dict(GOOD_BUILD, status="tests_wrong", pr="", needs_decision="scope",
+SEAM = dict(GOOD_BUILD, status="tests_wrong", pr="", needs_decision="seam",
             blockers=["新增 Test seam，任務目標與驗收標準維持原樣"])
 DECIDED = "沿用既有輸出格式"
 
