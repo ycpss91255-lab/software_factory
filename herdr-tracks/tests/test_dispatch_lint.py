@@ -106,6 +106,11 @@ class DispatchLintTest(Env):
         self.since(8)
         self.assert_blocked("舊格式", "單一", "判斷", "記錄", record_current=False)
 
+    def test_exempt_multiple_topics(self):
+        self.since(8)
+        self.topic_record("舊格式", single=False)
+        self.assert_blocked("舊格式", "拆分", record_current=False)
+
     def test_missing_sections_reported_before_launch(self):
         body = "## 任務目標\n新增查詢\n## 內容\n修改 app.py"
         self.since(8)
