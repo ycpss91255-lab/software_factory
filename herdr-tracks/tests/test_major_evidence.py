@@ -1,11 +1,13 @@
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 import _paths
 import lead
 import lead_run
 from test_lead_resilience import FakeIO, URL
-from test_major_ack import record
+from test_approve_in_process import ApprovalCase
+from test_major_ack import Delivery, record
 
 
 class EvidenceTest(unittest.TestCase):
@@ -34,3 +36,15 @@ class EvidenceTest(unittest.TestCase):
         saved = (box / "escalation-7.jsonl").read_text(encoding="utf-8")
         for target in targets:
             self.assertIn(target, saved)
+
+
+class DeliveryEvidenceTest(ApprovalCase):
+    def test_notification_alone_keeps_batch_pending(self):
+        tmp = self.scenario({})
+        self.screen = Delivery(self.audit, 127)
+        response = {"status": "blocked", "session_message": "needs-coordinator #7 " + URL + "#issuecomment-9"}
+        with patch.object(lead, "_escalate", return_value=response) as notify:
+            _, result = self.cli(tmp)
+        notify.assert_called_once()
+        self.assertCountEqual([r["target"] for r in result.get("escalations", [])],
+                              ["sudo ls", "sudo id"])
