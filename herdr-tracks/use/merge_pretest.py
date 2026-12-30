@@ -14,6 +14,7 @@ from urllib.parse import quote
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "shared")]
+import final_queue
 import full_suite as suite
 import lead_io
 import resources
@@ -22,9 +23,11 @@ import target
 
 def waiting(ws):
     tickets = []
+    snapshots = {}
     for path in (ws / ".box").glob("lead-*.state.json"):
-        ticket = json.loads(path.read_text()).get("final_ticket")
-        if ticket:
+        state = json.loads(path.read_text())
+        if final_queue.position(state, snapshots) is not None:
+            ticket = state["final_ticket"]
             tickets.append((ticket["number"], ticket["pr"]))
     return [int(pr) for _, pr in sorted(tickets)]
 
