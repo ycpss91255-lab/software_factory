@@ -253,6 +253,39 @@ class LoginScreenTest(unittest.TestCase):
         self.assertEqual((code, data["status"], self.inputs), (0, "ok", ["prompt"]), data)
         self.assertEqual(data["result"], {"value": 42})
 
+    def test_codex_and_agy_prompts_before_dispatch(self):
+        codex = """  Folder access
+  /w/demo
+  Trust this folder? Codex can read, edit, and run files
+  here, subject to your permission settings. Folder
+  settings can run code automatically, even without a
+  model request. Continue only if you trust these files.
+  Your trust decision will be saved.
+› 1. Trust and continue
+  2. Back to Agent Command Center
+  enter continue · esc back · ^c quit"""
+        agy = """Accessing workspace:
+
+/w/demo
+
+Do you trust the contents of this project?
+
+Antigravity CLI requires permission to read, edit, and execute files here.
+
+> Yes, I trust this folder
+  No, exit
+
+  ↑/↓ Navigate · enter Confirm"""
+        partial = {"codex": codex.split("› 1.", 1)[0].rstrip(), "agy": agy.split("Antigravity", 1)[0].rstrip()}
+        for kind, trust in (("codex", codex), ("agy", agy)):
+            for stage, frame, reasons in (("login", LOGIN[kind], ("login_required",)),
+                                          ("trust", trust, ("trust_folder",)),
+                                          ("partial_trust", partial[kind], ("trust_folder", "unknown"))):
+                with self.subTest(kind=kind, stage=stage):
+                    code, data, _ = self.drive(kind, frame, initial_screen=frame)
+                    self.assertEqual((code, data["status"], self.inputs), (3, "blocked", []))
+                    self.assertIn(data["reason"], reasons)
+
     def test_codex_working_above_unruled_composer_until_result(self):
         tip = "\n  └ Tip: Press ^o to copy the latest agent response as Markdown."
         for elapsed, used, left, extra, path in (
