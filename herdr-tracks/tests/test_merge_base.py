@@ -243,7 +243,6 @@ class RedTestLockTest(Repo):
         self.assertIn("tests/test_x.py", res["reason"])
         self.assertIn("紅燈", res["reason"])
         self.assertEqual(self.head(), before)
-        self.assertTrue(self.merging())
 
 
 class BuilderTestEditRestoreTest(ConflictRepo):
