@@ -680,10 +680,11 @@ def _broad_add(args, cwd, worktree):
             if re.match(r"^-[^-]*A", arg) or any(flag.startswith(arg) for flag in ("--all", "--no-ignore-removal")):
                 return True
         else:
-            path = re.sub(r"^:(?:/|\([^)]*\))", "", arg)
-            if path == ":" or os.path.normpath(path) in (".", "*", "**", "**/*"):
+            if arg.startswith((":", "~")) or any(c in arg for c in "*?[$`{}"):
                 return True
-            if worktree and _real(os.path.join(cwd or "", path)) == _real(worktree):
+            if os.path.normpath(arg) == ".":
+                return True
+            if worktree and _real(os.path.join(cwd or "", arg)) == _real(worktree):
                 return True
     return False
 
