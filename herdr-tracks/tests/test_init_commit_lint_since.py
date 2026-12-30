@@ -82,3 +82,19 @@ class CommitLintSinceTest(WsCase):
         self.path.write_text(json.dumps(old), encoding="utf-8")
         self.assertEqual(self.apply()["state"], "done")
         self.assertEqual(self.read(), dict(data, shas=sorted([self.first, self.second, latest])))
+
+
+    def test_invalid_snapshot_conflicts_without_overwrite(self):
+        self.assertEqual(self.apply()["state"], "done")
+        data = self.read()
+        invalid = [
+            dict(data, version=value) for value in (True, str(data["version"]), 1.5)
+        ] + [
+            dict(data, shas=value) for value in
+            (self.first, [self.first, "a" * 39], ["a" * 41], ["z" * 40], [None])
+        ]
+        for raw in ["{", "{}", *map(json.dumps, invalid)]:
+            with self.subTest(raw=raw):
+                self.path.write_text(raw, encoding="utf-8")
+                self.assertEqual(self.apply()["state"], "conflict")
+                self.assertEqual(self.path.read_text(encoding="utf-8"), raw)
