@@ -16,7 +16,7 @@ CHECKS = ["scope", "gates", "reversible", "external_writes", "tests_only", "test
           "assertions", "skip", "red_names", "replay"]
 
 
-def real_change(case, runner, scenario):
+def real_change(case, runner, scenario, prelude=""):
     repo = ReplayRepo(case)
     wt = runner.wt_path
     Path(wt).parent.mkdir(parents=True, exist_ok=True)
@@ -25,7 +25,7 @@ def real_change(case, runner, scenario):
     repo.git("branch", "-m", "feat/7-demo", cwd=wt)
     repo.git("update-ref", "refs/remotes/origin/agent", "base")
     path = "tests/test_calc.py"
-    source = TEST_CALC.format(a=1, b=2, want=3)
+    source = prelude + TEST_CALC.format(a=1, b=2, want=3)
     mock = "        from unittest.mock import Mock\n        value = Mock(return_value=3)()\n"
     assertion = "        self.assertEqual(value, 3)\n"
     repo.write(path, source + mock + assertion, wt)
@@ -93,6 +93,36 @@ class LeadWhitelistFlow(unittest.TestCase):
         self.assertIs(json.loads(result.stdout)["allowed"], True)
         self.assertTrue(log.exists())
         self.assertEqual(log.read_text().splitlines(), expected)
+
+    def test_strengthen_tests_reports_missing_dispatched_config_before_testing(self):
+        root = Path(_paths.tmpdir())
+        local = root / "local"
+        log = root / "runs"
+        script = root / "runner.py"
+        script.write_text(f"from pathlib import Path\nPath({str(log)!r}).touch()\n")
+        config = root / "settings.toml"
+        config.write_text("[test]\ncommand = " + json.dumps([sys.executable, "-I", str(script)]))
+        lead, _, _ = make(str(root), config=str(config))
+        real_change(self, lead, "valid", prelude=f"from pathlib import Path\nPath({str(local)!r}).touch()\n")
+        command = [sys.executable, "-I", str(Path(_paths._ROOT) / "use" / "lead_decision.py"),
+                   "--category", "strengthen_tests", "--worktree", lead.wt_path,
+                   "--branch", lead.branch, "--base", "origin/agent", "--box", lead.box]
+        env = os.environ.copy()
+        env.pop("HERDR_TRACKS_CONFIG", None)
+        Path(lead.box).mkdir(exist_ok=True)
+        control = subprocess.run(command, capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual(control.returncode, 0, control.stdout or control.stderr)
+        self.assertTrue(local.exists())
+        local.unlink()
+
+        lead._replay()
+        config.unlink()
+        result = subprocess.run(command, capture_output=True, text=True, env=env, timeout=30)
+        output = result.stdout + result.stderr
+        self.assertFalse(local.exists(), output)
+        self.assertFalse(log.exists(), output)
+        self.assertNotEqual(result.returncode, 0, output)
+        self.assertRegex(output, r"設定檔|settings\.toml|(?i:config|no such file)")
 
     def exercise(self, category, passed):
         io = RecordsIO()
