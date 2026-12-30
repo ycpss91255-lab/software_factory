@@ -498,6 +498,11 @@ def manual_herdr(words, depth=0):
             command.append(token)
             if len(command) == 2:
                 break
+    if command == ["pane", "run"]:
+        if depth >= 12:
+            return True
+        return any(manual_herdr(_canon_tokens(segment), depth + 1)
+                   for arg in words[1:] if "herdr" in arg.lower() for segment in _split(arg))
     return not command or not command[0] or command in (["machine", "add"], ["machine", "reconnect"])
 
 
