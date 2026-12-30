@@ -38,3 +38,17 @@ class CodexIdleTest(unittest.TestCase):
     def test_quoted_quota_above_idle_codex_allows_dispatch(self):
         quote = f"文件中的提示如下：\n{AGY}\n\n以上為畫面說明。\n\n"
         self.assert_dispatch_once(quote + IDLE + STATUS)
+
+    def test_idle_dispatch_with_warnings_after_shortcuts(self):
+        screen = """• DONE
+
+
+› Ask Codex to do anything
+
+  GPT-6.3 Astra low · Context 59% used · weekly 43% left · ~/ws/worktree/9/demo ·
+  fix/9-demo · +289 -20
+  ← for agents · ? for shortcuts                                         ⚠ 2 warnings · f2 to view
+"""
+        for prefix in ("", f"文件中的提示如下：\n{AGY}\n\n以上為畫面說明。\n\n"):
+            with self.subTest(quoted_quota=bool(prefix)):
+                self.assert_dispatch_once(prefix + screen)
