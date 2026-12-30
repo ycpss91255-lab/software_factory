@@ -63,6 +63,17 @@ class DispatchPublishTest(unittest.TestCase):
                 self.assertEqual([c for c in push_clauses(msg)
                                   if re.search(granted, c) and not re.search(denied, c)], [])
 
+    def test_only_builder_is_authorized_to_open_one_pr_to_integration_branch(self):
+        target = r"向整合分支開一個\s*PR\b"
+        for role in ("builder", "codex-builder-r2", "claude-builder"):
+            with self.subTest(role=role):
+                self.assertRegex(dispatch(role), rf"已授權[^。！？；不未禁勿]*open_pr\.py[^。！？；不未禁勿]*{target}")
+        for role in ("test-writer", "tester", "review-spec", "review-standards", "review-final"):
+            with self.subTest(role=role):
+                msg = dispatch(role)
+                self.assertNotIn("open_pr.py", msg)
+                self.assertNotRegex(msg, target)
+
     def test_push_permission_depends_on_role(self):
         grant = r"(?<![不未])(?:授權|允許|可(?:以)?|必須|須依|應依)[^。，]*(?:推送|push\b)"
         with self.subTest(role="builder"):
