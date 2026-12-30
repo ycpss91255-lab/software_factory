@@ -68,3 +68,18 @@ class WorkspacePolicyTest(WsCase):
         ):
             with self.subTest(command=command):
                 self.assertIsNone(self.denial("Bash", command=command))
+
+    def test_claude_file_tools_are_judged_by_real_target(self):
+        (self.root / ".herdr-tracks/identity").mkdir(exist_ok=True)
+        (self.root / ".box").mkdir(exist_ok=True)
+        (self.root / "alias").symlink_to(self.root / ".herdr-tracks")
+        for tool, key, name, args in (
+            ("Write", "file_path", "note.md", dict(content="x")),
+            ("Edit", "file_path", "note.md", dict(old_string="a", new_string="b")),
+            ("MultiEdit", "file_path", "note.md", dict(edits=[dict(old_string="a", new_string="b")])),
+            ("NotebookEdit", "notebook_path", "note.ipynb", dict(new_source="x")),
+        ):
+            with self.subTest(tool=tool, target="alias"):
+                self.assertTrue(self.denial(tool, **{key: f"{self.ws}/alias/identity/{name}"}, **args))
+            with self.subTest(tool=tool, target=".box"):
+                self.assertIsNone(self.denial(tool, **{key: f"{self.ws}/.box/{name}"}, **args))
