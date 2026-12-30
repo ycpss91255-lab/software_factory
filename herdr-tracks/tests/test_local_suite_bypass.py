@@ -79,6 +79,23 @@ class LocalSuiteBypassTest(unittest.TestCase):
             self.check_approved(f"{command} herdr-tracks/tests/test_a.py")
         self.check_rejected("python3 -I -m pytest --override-ini=addopts= herdr-tracks/tests/test_a.py")
 
+    def test_pytest_flags_without_values_preserve_targets(self):
+        target = "herdr-tracks/tests/test_a.py"
+        for option in (
+            "--strict", "--nf", "--new-first", "--sw", "--stepwise", "--sw-skip", "--stepwise-skip",
+            "--sw-reset", "--stepwise-reset", "--full-trace", "--pdb", "--trace", "--setup-show",
+            "--setup-only", "--setup-plan", "--noconftest", "--keep-duplicates", "--runxfail",
+            "--collect-in-virtualenv", "--continue-on-collection-errors", "--doctest-modules",
+            "--doctest-ignore-import-errors", "--doctest-continue-on-failure", "--trace-config",
+            "--no-showlocals", "--xfail-tb", "--no-fold-skipped", "--force-short-summary",
+            "--disable-plugin-autoload",
+        ):
+            command = f"python3 -I -m pytest {option}"
+            self.check_rejected(command, f"{command} herdr-tracks/tests")
+            self.check_approved(f"{command} {target}", f"python3 -I -m pytest {target} {option}")
+        for option in ("--junit-prefix", "--log-date-format", "--log-disable", "--doctest-glob", "--report-chars"):
+            self.check_rejected(f"python3 -I -m pytest {option} {target}")
+
     def test_pytest_arguments_file_is_rejected(self):
         self.check_rejected("python3 -I -m pytest @herdr-tracks/tests/args.py")
 
