@@ -140,6 +140,10 @@ class UpgradePolicyTest(unittest.TestCase):
         for suffix in ("", " #'"):
             self.assert_upgrade_context_denied("ls # it's\n{}" + suffix, ("sh", "bash"))
 
+    def test_comment_ending_or_double_quote_cannot_hide_next_upgrade_command(self):
+        for template in ("ls # path\\\n{}", "ls # say \"hi\n{} #\""):
+            self.assert_upgrade_context_denied(template, ("sh", "bash"))
+
     def test_ansi_c_escaped_quote_cannot_hide_next_upgrade_command(self):
         for suffix in ("", " #'"):
             self.assert_upgrade_context_denied(r"echo $'a\'' ; {}" + suffix, ("sh", "bash"))
