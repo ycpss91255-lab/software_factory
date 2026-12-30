@@ -265,6 +265,20 @@ class WriterConflictTest(Repo):
         feature, _, _ = self.command_lists()
         self.reject_partial_list(feature.rstrip() + "  # status-line\n")
 
+    def test_writer_refusal_identifies_uncomparable_assertion(self):
+        self.common = ("def test_total(self):\n"
+                       "    self.assertTrue(actual)\n"
+                       "    self.assertEqual(actual, count)\n")
+        feature = self.common.replace("count", "count + left")
+        base = self.common.replace("count", "count + right")
+        self.start(RED_MSG, base, feature)
+        self.expect(3, "red_conflict")
+        self.as_writer()
+        self.stage(self.common.replace("count", "count + left + right"))
+        reason = self.expect(2, "refused")["reason"]
+        self.assertIn("test_total", reason)
+        self.assertRegex(reason, r"(?<!\d)3(?!\d)")
+
     def test_clean_base_edit_of_a_premise_test_still_merges(self):
         self.common = "import sys\n" + "\n" * 6 + self.common
         base = self.common.replace("import sys", "import os")
