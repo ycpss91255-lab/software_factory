@@ -98,7 +98,8 @@ def gate_closes(pr):
 
 SHA_TOKEN = re.compile(r"(?<![0-9A-Za-z])[0-9a-f]{7,40}(?![0-9A-Za-z])")
 DECISION_PREFIXES = "|".join(re.escape(prefix) for _, prefix in DECIDERS.values())
-DECISION_ID = re.compile(rf"(?<![0-9A-Za-z_-])(?:{DECISION_PREFIXES})[0-9a-f]{{10}}(?![0-9A-Za-z])")
+DECISION_ID = re.compile(
+    rf"(?<![0-9A-Za-z_-])(?:(?:{DECISION_PREFIXES})[0-9a-f]{{10}}|lead-[0-9a-f]{{16}})(?![0-9A-Za-z])")
 DESC_SECTIONS = ("事件", "Commit 對照表", "Test seams", "未涵蓋", "檢查結果")
 EVIDENCE_HEAD_RX = re.compile(r"^##\s*(?:Red|Green) evidence\b", re.I | re.M)
 
