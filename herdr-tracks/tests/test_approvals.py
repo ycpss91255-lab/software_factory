@@ -339,6 +339,15 @@ class HandleTest(unittest.TestCase):
         self.assertEqual(h.keys(), [("p9", "1")])
         self.assertEqual(result["target"], command)
 
+    def test_hook_indented_second_line_escalates_without_keys(self):
+        first = "python3 -m unittest discover -s tests -p test_a_rather_long_file_name_xx.py"
+        for indent in ("  ", "    "):
+            with self.subTest(indent=len(indent)):
+                screen = self.hook_screen(f"│ {first}\n │ {indent}sudo ls", "確認測試範圍")
+                result, h = self.run_handle(screen, kind="claude")
+                self.assertEqual(h.keys(), [])
+                self.assertEqual(result["action"], "escalate")
+
     def test_hook_rejection_below_indented_quote_sends_reason(self):
         quoted = self.hook_screen("python3 -m unittest discover -s tests", "確認測試範圍")
         quoted = "引用畫面：\n" + "".join(f"    {line}\n" for line in quoted.splitlines()) + "\n"
