@@ -146,6 +146,9 @@ class WorkspacePolicyTest(WsCase):
     def test_tree_output_outside_protected_paths_is_allowed(self):
         self.assertIsNone(self.denial("Bash", command="tree -o .box/list.txt .box"))
 
+    def test_git_bundle_output_counts_as_write_target(self):
+        self.assert_protected("git bundle create .herdr-tracks/identity/i762-builder.json HEAD")
+
     def test_github_download_options_count_as_write_targets(self):
         folder = ".herdr-tracks/identity"
         for command in (
