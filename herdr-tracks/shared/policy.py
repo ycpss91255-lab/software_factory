@@ -244,16 +244,30 @@ def _scan(cmd):
     return [s.strip() for s in segs if s.strip()], balanced
 
 
-def _scan_seps(cmd):
+def _scan_seps(cmd, shell=None):
     segs, seps, buf, q, i, subst = [], [], [], None, 0, False
+    word_start = True
+    ambiguous = False
+    comment_end = -1
     while i < len(cmd):
         ch = cmd[i]
         if q != "'" and (cmd.startswith("$(", i) or ch == "`"):
             subst = True
         if ch == "\\" and q != "'" and i + 1 < len(cmd):
+            if cmd[i + 1] != "\n":
+                word_start = False
             buf.append(ch + cmd[i + 1])
             i += 2
             continue
+        if not q and i > comment_end and ch == "#" and word_start:
+            comment_end = cmd.find("\n", i)
+            if comment_end == -1:
+                comment_end = len(cmd)
+            if cmd[comment_end - 1] == "\\":
+                ambiguous = True
+        if not q and i > comment_end and shell in ("sh", "dash") and cmd.startswith("&>", i):
+            ambiguous = True
+        word_start = not q and ch in " \t\n;|&<>()"
         if q:
             buf.append(ch)
             if ch == q:
@@ -276,7 +290,7 @@ def _scan_seps(cmd):
             buf.append(ch)
         i += 1
     segs.append("".join(buf))
-    return segs, seps, q is None and not subst
+    return segs, seps, q is None and not subst and not ambiguous
 
 
 _HEREDOC = re.compile(
@@ -967,17 +981,18 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
         if cwd and any(_under(_real(tgt), r) for r in _roots(pol["paths"]["write"], ctx)):
             return "allow", ""
         return "uncovered", f"cd 只允許切到可寫範圍內的路徑：{cd.group(1)[:80]}；請上報"
-    wrapped = re.match(r"^(?:\S*/)?(?:ba|da|z)?sh\s+-\w*c\w*\s+(\S.*)$", body, re.S)
+    wrapped = re.match(r"^(?:\S*/)?(?P<shell>(?:ba|da|z)?sh)\s+-\w*c\w*\s+(\S.*)$", body, re.S)
     if wrapped:
+        ctx = dict(ctx, shell=wrapped["shell"])
+        raw = wrapped.group(2)
         try:
-            toks = shlex.split(wrapped.group(1))
+            toks = shlex.split(raw)
         except ValueError:
             return "uncovered", "shell -c 的指令字串無法解析，視為禁止，請上報"
         if len(toks) != 1:
             return "uncovered", "shell -c 後面有多餘參數，視為禁止，請上報"
         if names:
             ctx = dict(ctx, repo_commands_blocked=True)
-        raw = wrapped.group(1)
         error = outer_error or _git_expansion_error(raw)
         if "\\" in raw and not _GIT_WRAPPER.fullmatch(raw):
             error = "雙引號包裝的指令不可含反斜線，請改用單引號包裝或直接執行"
@@ -1055,10 +1070,10 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
     worst = ("allow", "")
     rank = {"allow": 0, "uncovered": 1, "deny": 2}
     masked = _mask_data(cmd)
-    parts, seps, balanced = _scan_seps(masked)
+    parts, seps, balanced = _scan_seps(masked, ctx.get("shell"))
     segs = [s.strip() for s in parts if s.strip()]
     if not balanced:
-        worst = ("uncovered", "指令的引號不平衡、含指令展開（$( ) 或反引號）或 heredoc 未結束，無法逐段判斷；視為禁止，請上報")
+        worst = ("uncovered", "指令的引號不平衡、含指令展開（$( ) 或反引號）、heredoc 未結束或切段有歧義，無法逐段判斷；視為禁止，請上報")
     if "<<" in masked:
         worst = ("uncovered", "請分開執行並使用單一 heredoc，結束標記單獨一行")
     compound = _compound_deny(pol, role, segs) if len(segs) > 1 else None
