@@ -3577,6 +3577,8 @@ class Runner:
         vr = self.ctx.pop("verdict_round", None)
         gk = self.ctx.pop("gate_key", None)
         state = round_restart.read_state(self.box, self.n)
+        if "final_arrival" in state or "final_ticket" in state:
+            state = round_restart.update_state(self.box, self.n, remove=("final_arrival", "final_ticket"))
         rec = round_restart.round_record(state, vr) if vr else {}
         if gk:
             counted = state.get("handoff_failures") if isinstance(state.get("handoff_failures"), list) else []

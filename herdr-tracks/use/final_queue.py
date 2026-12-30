@@ -69,7 +69,8 @@ def owner(key):
 def acquire(lock, key, box, issue, pr, head):
     address = b"\0herdr-final-" + key.encode()
     identity = dict(key=key, head=head, pr=pr)
-    old = round_restart.read_state(box, issue).get("final_ticket") or {}
+    state = round_restart.read_state(box, issue)
+    old = state.get("final_ticket") or state.get("final_arrival") or {}
     with _guard() as root:
         live = _live(root, key)
         number = max(time.time_ns(), max(live, default=0) + 1)
@@ -80,7 +81,8 @@ def acquire(lock, key, box, issue, pr, head):
         fcntl.flock(record, fcntl.LOCK_EX)
     with record:
         waiting = None
-        round_restart.update_state(box, issue, remove=("active_final",), final_ticket=dict(identity, number=number),
+        ticket = dict(identity, number=number)
+        round_restart.update_state(box, issue, remove=("active_final", "final_arrival"), final_ticket=ticket,
                                    waiting_pid=os.getpid(), waiting_for_pr=None)
         while True:
             with _guard() as root:
@@ -99,5 +101,5 @@ def acquire(lock, key, box, issue, pr, head):
                 waiting = current
                 round_restart.update_state(box, issue, waiting_for_pr=current)
             time.sleep(0.2)
-    round_restart.update_state(box, issue, remove=("final_ticket",), active_final=identity,
+    round_restart.update_state(box, issue, remove=("final_ticket",), active_final=identity, final_arrival=ticket,
                                waiting_for_pr=None, waiting_pid=None)
