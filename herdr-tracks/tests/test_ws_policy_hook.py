@@ -167,6 +167,22 @@ class WorkspacePolicyTest(WsCase):
         command = "python3 -I -m unittest discover -s herdr-tracks/tests -p test_example.py"
         self.assertIsNone(self.denial("Bash", cwd=cwd, session=session, command=command))
 
+    def test_worker_can_filter_unit_test_output(self):
+        cwd = self.root / "worktree/923/ws-policy-hook"
+        cwd.mkdir(parents=True)
+        session = dict(HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ISSUE="923", HERDR_TRACKS_WS=self.ws,
+                       HERDR_TRACKS_AGENT_NAME="sf-i923-builder")
+        run = "python3 -I -m unittest discover -s herdr-tracks/tests -p test_example.py 2>&1"
+        tests = f"set -o pipefail; {run}"
+        for command in (f"{run} | tail -n 5", f"{tests} | tail -n 5"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.denial("Bash", cwd=cwd, session=session, command=command))
+        target = f"{self.ws}/.herdr-tracks/identity/i762-builder.json"
+        for command in (f"{tests} | tee {target}", f"{tests} | tail -n 5 > {target}",
+                        f"set -o pipefail; cp a.json {target}"):
+            with self.subTest(command=command):
+                self.assertTrue(self.denial("Bash", cwd=cwd, session=session, command=command))
+
     def test_lead_cannot_run_unverified_code_through_unittest(self):
         lead = dict(HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ISSUE="923")
         for session in ({}, lead):
