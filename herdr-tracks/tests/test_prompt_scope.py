@@ -211,11 +211,17 @@ class PromptScopeTest(unittest.TestCase):
             ("denied", trust + "\n" + denied, ("rejected", [("p9", "esc")])),
             ("unwrapped command", CODEX_SCREEN.format(cmd="git grep 'label Yes, I trust this folder'"),
              ("approved", [("p9", "y")])),
-            ("wrapped command", CODEX_SCREEN.format(cmd="git grep 'label\n    Yes, I trust this folder'"),
-             ("approved", [("p9", "y")])),
         ):
             with self.subTest(name=name):
                 self.assertEqual(handle(screen), expected)
+        with self.subTest(name="wrapped command"):
+            command = "git grep 'label Yes, I trust this folder'"
+            pane = WidthHerdr(CODEX_SCREEN.format(cmd="git grep 'label\n    Yes, I trust this folder'"),
+                              CODEX_SCREEN.format(cmd=command))
+            with mock.patch.object(approvals, "_sleep", lambda seconds: None):
+                result = approvals.handle(policy.load(), "builder", "codex", AGENT, CTX, CWD, pane, None)
+            self.assertEqual((result["action"], result["target"], pane.keys()),
+                             ("approved", command, [(WIDTH_PANE, "y")]))
 
     def test_numbered_command_text_cannot_replace_prompt(self):
         command = (
