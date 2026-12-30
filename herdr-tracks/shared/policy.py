@@ -1082,63 +1082,57 @@ def _unsafe_links(directory, roots, recursive):
     return False
 
 
-def _git_diff_pathspec(arg, cwd):
-    if not (glob.has_magic(arg) or arg.startswith((":(", ":!", ":^"))):
-        return False
-    if os.path.isabs(arg) or ".." in arg.split("/") or arg.startswith(("~", "$")):
-        return False
-    return not os.path.lexists(os.path.join(cwd or "", arg))
+_GIT_READ_OPTIONS = {
+    "diff": ("O", "GSI", "BCMU"),
+    "blame": ("S", "L", "MC"),
+    "grep": ("fO", "ABCem", ""),
+}
+_GIT_BLOCKED_LONG = ("--no-index", "--contents", "--ext-diff", "--output", "--open-files-in-pager")
 
 
-def _git_short_file(verb, arg, tokens):
-    file_flag, required, optional = {
-        "blame": ("S", "LS", "MC"),
-        "grep": ("f", "ABCefm", "O"),
-    }[verb]
-    for index, flag in enumerate(arg[1:], 2):
-        if flag in optional:
-            break
-        if flag in required:
-            value = arg[index:] or next(tokens, "")
-            return value if flag == file_flag else None
-    return None
-
-
-def _git_read_targets(args, cwd):
+def _git_blocked_option(verb, args):
+    blocked, required, optional = _GIT_READ_OPTIONS[verb]
     tokens = iter(args)
-    verb = next(tokens, "")
-    while verb == "-C":
-        directory = next(tokens, "")
-        if directory:
-            cwd = os.path.join(cwd or "", directory)
-        verb = next(tokens, "")
-    paths = []
-    if verb not in ("diff", "blame", "grep"):
-        return paths, False, cwd
-    options = True
     for arg in tokens:
-        if options and arg == "--":
-            options = False
+        if arg == "--":
+            break
+        if arg.startswith("--"):
+            name = arg.partition("=")[0]
+            if any(option.startswith(name) for option in _GIT_BLOCKED_LONG):
+                return True
+        elif arg.startswith("-"):
+            for index, flag in enumerate(arg[1:], 2):
+                if flag in blocked:
+                    return True
+                if flag in optional:
+                    break
+                if flag in required:
+                    if index == len(arg):
+                        next(tokens, None)
+                    break
+    return False
+
+
+def _git_read_guard(pol, args, ctx, cwd):
+    while args[:1] == ["-C"] and len(args) >= 2:
+        cwd = os.path.join(cwd or "", args[1])
+        args = args[2:]
+    if not args or args[0] not in _GIT_READ_OPTIONS:
+        return None
+    verb, *operands = args
+    if _git_blocked_option(verb, operands):
+        return "deny", "Git 選項可存取外部檔案或執行外部程式"
+    roots = _roots(pol["paths"]["deny"], ctx)
+    for arg in operands:
+        target = arg.partition("=")[2] if arg.startswith("--") and "=" in arg else arg
+        target = re.sub(r"^\$(?:HOME\b|\{HOME\})", lambda _: os.path.expanduser("~"), target)
+        path = os.path.join(cwd or "", os.path.expanduser(target))
+        if not target or not os.path.exists(path):
             continue
-        if verb == "diff":
-            if options and arg in ("-G", "-S", "-I", "--output"):
-                next(tokens, None)
-            elif options and arg.startswith("-"):
-                if arg.startswith("-O"):
-                    paths.append(arg[2:] or next(tokens, ""))
-            elif "--no-index" not in args and _git_diff_pathspec(arg, cwd):
-                continue
-            else:
-                paths.append(arg)
-        elif options and arg.startswith("-") and not arg.startswith("--"):
-            target = _git_short_file(verb, arg, tokens)
-            if target is not None:
-                paths.append(target)
-        elif options and verb == "blame":
-            name, equal, value = arg.partition("=")
-            if name.startswith("--") and any(opt.startswith(name) for opt in ("--contents", "--ignore-revs-file")):
-                paths.append(value if equal else next(tokens, ""))
-    return paths, verb == "diff", cwd
+        real = _real(path)
+        if any(_under(real, root) or (verb == "diff" and _under(root, real)) for root in roots):
+            return "deny", "Git 讀取範圍含禁止存取的位置"
+    return None
 
 
 def _read_guard(pol, body, ctx, cwd):
@@ -1168,7 +1162,9 @@ def _read_guard(pol, body, ctx, cwd):
     follow = False
     paths = []
     if cmd == "git":
-        paths, recursive, cwd = _git_read_targets(args, cwd)
+        denied = _git_read_guard(pol, args, ctx, cwd)
+        if denied:
+            return denied
     elif cmd in _READERS:
         try:
             files, paths, recursive, follow = _reader_targets(cmd, args)
@@ -1180,8 +1176,7 @@ def _read_guard(pol, body, ctx, cwd):
     roots = _roots(pol["paths"]["deny"], ctx)
     for target in inputs + paths:
         path = re.sub(r"^\$(?:HOME\b|\{HOME\})", lambda _: os.path.expanduser("~"), target)
-        check = re.sub(r"[@^]\{[\w./:+-]*\}", "", path) if cmd == "git" else path
-        if not path or re.search(r"[$\{]|^~(?!/|$)", check):
+        if not path or re.search(r"[$\{]|^~(?!/|$)", path):
             return "deny", "讀取目標含無法判定的展開"
         path = os.path.expanduser(path)
         if not os.path.isabs(path):
