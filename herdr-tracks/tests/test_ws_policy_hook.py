@@ -186,6 +186,20 @@ class WorkspacePolicyTest(WsCase):
         with self.subTest(source="a.json"):
             self.assertIsNone(self.denial("Bash", command="ln -s ../a.json .box/a.json"))
 
+    def test_link_reaching_workspace_state_in_same_command_is_denied(self):
+        target = ".herdr-tracks/identity/i762-builder.json"
+        (self.root / target).parent.mkdir(exist_ok=True)
+        (self.root / target).write_text("{}")
+        (self.root / ".box").mkdir(exist_ok=True)
+        for command in (
+            f"ln -s . up && cp a.json up/{target}",
+            f"cp -l {target} .box/x.json && echo y > .box/x.json",
+        ):
+            with self.subTest(command=command):
+                self.assert_protected(command)
+        with self.subTest(command="cp"):
+            self.assertIsNone(self.denial("Bash", command=f"cp {target} .box/x.json && echo y > .box/x.json"))
+
     def test_monitor_commands_are_checked_like_bash(self):
         with self.subTest(command="cp"):
             self.assert_protected("cp a.json .herdr-tracks/identity/i762-builder.json", tool="Monitor")
