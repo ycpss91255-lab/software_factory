@@ -86,8 +86,9 @@ class Repo(unittest.TestCase):
 
     def assert_builder_stopped(self, path, before):
         rc, res, text = self.main()
-        self.assertNotEqual(rc, 0, text)
-        self.assertIn(path, text)
+        self.assertEqual((rc, res.get("status"), res.get("files")), (3, "red_conflict", [path]), text)
+        self.assertNotIn("blocked_real", text)
+        self.assertTrue(self.merging())
         self.assertEqual(self.head(), before)
 
     def merging(self):
