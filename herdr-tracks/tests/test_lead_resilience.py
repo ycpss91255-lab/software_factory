@@ -3,13 +3,10 @@ import json
 import os
 import sys
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
-from unittest import mock
+from contextlib import redirect_stderr
 
 import _paths  # noqa: F401
-from init_helpers import complete_marker  # noqa: E402
 import lead  # noqa: E402
-import lead_run  # noqa: E402
 import report  # noqa: E402
 
 URL = "https://example.invalid/org/repo/issues/7"
@@ -256,32 +253,6 @@ class RunIssueSafeTest(unittest.TestCase):
         with self.assertRaises(Wait):
             lead.run_issue_safe(7, io, passthrough=(Wait,), err=_io.StringIO())
         self.assertEqual(io.comments, [])
-
-
-class MainGuardTest(unittest.TestCase):
-    CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
-           '[workspace]\ndefault_branch="main"\n'
-           '[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nacceptance="acc"\nfinal_reviewer="fin"\nreviewer="rev"\n')
-
-    def test_main_never_exits_1_silently_on_unexpected_exception(self):
-        tmp = _paths.tmpdir()
-        cfg = os.path.join(tmp, "c.toml")
-        with open(cfg, "w", encoding="utf-8") as f:
-            f.write(self.CFG)
-        fake = FakeIO([RuntimeError("boom")])
-        fake.first_dispatch_error = mock.Mock(return_value=None)
-        out, err = _io.StringIO(), _io.StringIO()
-        with mock.patch.object(lead_run, "src_trust_block", return_value=None), \
-                mock.patch.object(lead_run.lead_io, "LeadIO", return_value=fake), \
-                mock.patch.object(lead_run.Runner, "bind", lambda self, io: None), \
-                redirect_stdout(out), redirect_stderr(err):
-            complete_marker(tmp + "/p_ws")
-            rc = lead_run.main(["--config", cfg, "--issue", "7", "--slug", "demo", "--ws", tmp + "/p_ws", "--cwd", tmp,
-                                "--no-behavior"], run=lambda *a, **k: (0, "main", ""))
-        self.assertEqual(rc, lead_run.exit_code("blocked"))
-        self.assertEqual(json.loads(out.getvalue().splitlines()[0])["status"], "blocked")
-        self.assertIn("RuntimeError", err.getvalue())
-        self.assertTrue(fake.comments)
 
 
 class SeamMessageTest(unittest.TestCase):

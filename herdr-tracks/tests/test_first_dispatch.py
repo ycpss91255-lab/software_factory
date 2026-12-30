@@ -93,6 +93,20 @@ class FirstDispatch(unittest.TestCase):
         self.assertEqual(self.effects, list(effects), (rc, message))
         return rc
 
+    def test_main_never_exits_1_silently_on_unexpected_exception(self):
+        def command(argv, **kwargs):
+            if any(str(arg).endswith("worktree-add.sh") for arg in argv):
+                raise RuntimeError("boom")
+            return self.command(argv, **kwargs)
+
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err), patch("subprocess.run", command):
+            rc = lead_run.main(self.args, home=self.home)
+        self.assertEqual(rc, lead_run.exit_code("blocked"))
+        self.assertEqual(json.loads(out.getvalue().splitlines()[0])["status"], "blocked")
+        self.assertIn("RuntimeError", err.getvalue())
+        self.assertIn(["issue", "comment"], self.effects)
+
     def test_first_launch_without_conflict_starts_the_team(self):
         self.reaches("worktree", "agent")
 
