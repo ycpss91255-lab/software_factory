@@ -47,6 +47,16 @@ class NoEditGuardTest(unittest.TestCase):
                 self.assertEqual(rc, 2)
                 self.assertIn("coordinator.py decide", err)
 
+    def test_api_option_values_cannot_hide_label_removal(self):
+        path = "repos/o/r/issues/5/labels"
+        for option in ("-q .a/b", "--jq .a/b", "-t a/b", "-f k=a/b", "-F k=a/b"):
+            with self.subTest(option=option):
+                rc, err = run_hook(f"gh api -X DELETE {option} {path}/needs-decision")
+                self.assertEqual(rc, 2)
+                self.assertIn("coordinator.py decide", err)
+        add = f"gh api -H 'Accept: application/vnd.github+json' {path} -f 'labels[]=bug'"
+        self.assertEqual(run_hook(add)[0], 0)
+
     def test_edit_cannot_remove_escalation_labels(self):
         for cmd in ("gh issue edit 5 --remove-label needs-decision",
                     "gh pr edit 5 --remove-label=needs-info",
