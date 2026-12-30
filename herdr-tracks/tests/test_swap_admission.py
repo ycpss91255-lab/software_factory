@@ -44,6 +44,30 @@ class SwapAdmissionTest(unittest.TestCase):
         self.assertGreaterEqual(host["swap_free_mb"], 0)
         self.assertLessEqual(host["swap_free_mb"], host["swap_total_mb"])
 
+    def test_wait_for_recovery_is_bounded(self):
+        wait = getattr(resources, "wait_until_admit", None)
+        self.assertTrue(callable(wait), "wait_until_admit")
+        low, healthy = sample(8192, 0), sample(8192, 8192)
+        for name, before, admitted in (("ready", 0, True), ("recovers", 2, True), ("expires", 50, False)):
+            with self.subTest(name=name):
+                now, naps = [0], []
+                states = iter([low] * before + [healthy])
+
+                def sleep(seconds):
+                    naps.append(seconds)
+                    now[0] += seconds
+
+                ok, reason = wait(lambda: next(states), {}, timeout=60, interval=20,
+                                  sleep=sleep, clock=lambda: now[0])
+                self.assertEqual(ok, admitted)
+                self.assertLessEqual(now[0], 60)
+                if name == "ready":
+                    self.assertEqual(naps, [])
+                else:
+                    self.assertGreater(now[0], 0)
+                if not admitted:
+                    self.assertIn("swap", reason.lower())
+
     def test_swap_threshold(self):
         cfg = {"resources": {"swap_free_low_mb": 512}}
         self.assertEqual(resources.can_admit(sample(0, 0), cfg), (True, "ok"))
