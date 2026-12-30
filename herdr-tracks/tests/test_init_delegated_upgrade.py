@@ -196,3 +196,30 @@ class DelegatedUpgrade(WsCase):
                     self.assertEqual(after.get(path), digest, path)
                 self.assertFalse(obstruction.is_dir())
                 self.assertFalse((self.root / "AGENTS.md").read_text().endswith("Updated guide\n"))
+
+    def test_upgrade_changes_only_delegated_files(self):
+        self.grant()
+        guide = "skills/tdd-workflow-init/templates/ws/AGENTS.md"
+        updates = {
+            ".herdr-tracks/app/policy.default.toml": self.app / "policy.default.toml",
+            ".agents/skills/tdd-workflow/SKILL.md": self.source / "skills/tdd-workflow/SKILL.md",
+            "AGENTS.md": self.source / guide,
+        }
+        for source in updates.values():
+            source.write_text(source.read_text() + "\n# updated\n")
+        self.release("1.2.0")
+        before = self.state()
+        self.cli("--delegated-upgrade")
+        after = self.state()
+        for path in updates:
+            self.assertTrue((self.root / path).read_text().endswith("\n# updated\n"), path)
+        changed = {path for path in before if after.get(path) != before[path]}
+        delegated = {*updates, "CLAUDE.md", ".agents/" + guide, ".herdr-tracks/app/VERSION",
+                     ".herdr-tracks/harness.json", ".herdr-tracks/init.json"}
+        self.assertLessEqual(changed, {f"{self.root.name}/{path}" for path in delegated})
+        log = self.root / ".herdr-tracks/upgrades.jsonl"
+        files = json.loads(log.read_text().splitlines()[-1])["files"]
+        self.assertLessEqual(set(updates), set(files))
+        for path in files:
+            key = f"{self.root.name}/{path}"
+            self.assertNotEqual(after.get(key), before.get(key), path)
