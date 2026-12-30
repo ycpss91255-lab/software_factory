@@ -84,6 +84,24 @@ class GitChangesTest(unittest.TestCase):
             ), {("deny", 2)}, roles)
             self.check_commands((f"{prefix}tests/test_demo.py{quote}",), {("allow", 0)}, roles)
 
+    def test_add_line_continuation_positions(self):
+        roles = ("lead", "supervisor", "builder", "test_writer")
+        self.check_commands((
+            "git add --a\\\nll",
+            "git add .\\\n/",
+            "git add \\\n\\\n-A",
+            "git add README.md \\\n-A",
+            "git add \\\n:/",
+            "cd tests && git add \\\n..",
+            "cd tests && git add .\\\n.",
+            "sh -c 'git add \\\n-A'",
+        ), {("deny", 2)}, roles)
+        self.check_commands((
+            "git add \\\n  tests/test_demo.py \\\n  README.md",
+            "git add tests/\\\ntest_demo.py",
+            "cd tests && git add \\\ntest_demo.py",
+        ), {("allow", 0)}, roles)
+
     def test_add_attached_redirections(self):
         roles = ("lead", "supervisor", "builder", "test_writer")
         self.check_commands((
