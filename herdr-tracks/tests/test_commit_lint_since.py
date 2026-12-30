@@ -81,3 +81,25 @@ class CommitLintSince(unittest.TestCase):
         self.assertIn("對應 seam", invalid["detail"])
         for error in errors:
             self.assertNotIn(error, invalid["detail"])
+
+    def test_unusable_snapshot_reports_reason_and_keeps_replay_checks(self):
+        red = self.commit()
+        errors = commit_lint.check(RED)
+        self.assertEqual(len(errors), 2, errors)
+        for case, reason in [
+            ("missing", "未設定|找不到|不存在|缺少|沒有起算點"),
+            ("broken", "損毀|損壞|格式|解析|無法讀取"),
+            ("unknown", "SHA|物件|找不到提交|提交不存在"),
+        ]:
+            with self.subTest(case=case):
+                if case == "broken":
+                    self.setting.write_text("{")
+                elif case == "unknown":
+                    self.snapshot(red["sha"], "f" * 40)
+                result = self.gate(red)
+                self.assertEqual(result["status"], "fail")
+                detail = result["detail"]
+                for error in errors:
+                    self.assertIn(error, detail)
+                    detail = detail.replace(error, "")
+                self.assertRegex(detail, reason)
