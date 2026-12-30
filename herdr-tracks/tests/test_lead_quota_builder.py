@@ -3,6 +3,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import _paths
+from test_lead_quota import QuotaScreens
 from test_lead_restart import ScriptedCase, ScriptedScreens
 
 NOW = 1700000000
@@ -40,3 +41,13 @@ class LeadQuotaBuilderTest(ScriptedCase):
         self.assertEqual(self.screen.events, [])
         self.assertEqual(self.screen.labels, [])
         self.assertEqual(self.screen.keys, [])
+
+    def test_rerun_before_recorded_reset_does_not_dispatch_same_vendor(self):
+        self.screen = QuotaScreens(365 * 86400)
+        tmp = _paths.tmpdir()
+        for attempt in ("first", "rerun"):
+            with self.subTest(attempt=attempt):
+                rc, result = self.run_lead(tmp)
+                self.assertIn(rc, (2, 3), result)
+                self.assertEqual(self.screen.early, [])
+                self.assertEqual(len(self.screen.attempts), 1)
