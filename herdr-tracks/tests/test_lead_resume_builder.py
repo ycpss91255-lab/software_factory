@@ -96,6 +96,15 @@ class ResumeBuilderTest(Env):
         with self.subTest(modified=settings.name):
             self.assertTrue(settings.name in task, "缺少未提交的 settings.ini")
 
+    def test_first_task_uses_files_present_at_resume(self):
+        before = self.root / "before-resume.txt"
+        after = self.root / "after-resume.txt"
+        before.touch()
+        self.resume()
+        before.rename(after)
+        task = self.task()
+        self.assertEqual([p.name for p in (before, after) if p.name in task], [before.name])
+
     def test_resume_snapshot_stays_fixed_until_next_resume(self):
         draft = self.root / "draft.csv"
         draft.write_text("price\n")
