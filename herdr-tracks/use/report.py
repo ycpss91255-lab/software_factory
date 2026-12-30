@@ -149,6 +149,14 @@ def validate_escalation(e):
     if not _URL.match(str(e["url"])):
         errs.append("url 必須是連結")
     if e["kind"] == "needs_decision":
+        defect = e.get("is_defect")
+        if e.get("decision_kind") == "side_effect" or "is_defect" in e:
+            if not isinstance(defect, bool):
+                errs.append("請以布林值 is_defect 判斷是否為缺陷")
+        if defect is True:
+            number = e.get("defect_issue")
+            if not _is_int(number) or number <= 0:
+                errs.append("缺陷須附正整數 issue 編號 defect_issue")
         opts = e.get("options")
         if not isinstance(opts, list) or not opts:
             errs.append("needs_decision 必須列出選項")
