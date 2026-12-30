@@ -40,7 +40,8 @@ i<n> tab
 - 已完成的位置（#566）：位置表的 `finished` 列出步驟已完成、本輪不會再用的位置（lead、builder 永不列入）。`retire_finished(tab, box, keys, names=())` 把 keys 標為已完成並立即關掉 pane、自 `slots`／`column` 移除，names 為不在位置表的同名 agent（依名稱關 pane）；只關閉本次傳入的 keys，位置表中其他已完成的位置留給 `ensure_slot`（#588）。`mark_finished(tab, box, keys)` 只把 keys 標為已完成、不關閉（#588）；`ensure_slot` 為某個 key 建立新 pane 時把它自 `finished` 移除，每輪重複的 reviewer key 不沿用上一輪的標記；`ensure_slot` 右欄滿載時也先收掉 `finished` 內的位置再重算，空間足夠時不動。agent 狀態為 `blocked`（等人處理）的不收、留在 `finished`；每次收掉或不收都寫入 `<box>/team-<n>.layout.log`。狀態檔與結果檔不刪（`herdr_drive` 以結果檔快取，收掉的 agent 重跑仍回傳原結果、不重開 pane）。`lead_run` 以它收寫測試的 tester（`tester#2` 起），新一輪寫測試開始前以 `mark_finished` 標記上一輪 review 的位置，時機見 `lead.md`。例如高 48 行時，右欄已有 builder、驗收 tester 和已完成的 tester#2，加入 reviewer-final 才收掉 tester#2。
 - pane 自己消失：下次 `ensure` 依表補回原順序。補在最上方時，herdr 只能向右、向下切，所以先切在最上方 pane 之下再 `pane swap`。
 - 位置表損毀、結構不合或不存在：不信任它，從 herdr 現況重建（agent 名稱 `i<n>-<cli>-<role>` 對到角色；沒有 agent 時 lead 取最左上的 pane），並把原因寫入 `<box>/team-<n>.layout.log`，回傳的 `warnings` 也會帶出。
-- tab 已不存在：舊表作廢，重建 tab。lead 位消失（但 tab 還在）不自動重建，回報錯誤給人處理。
+- tab 已不存在：舊表作廢，重建 tab。
+- tab 還在但 lead 位消失（#841）：重新派工時，若要求的是 lead 位且能確認版面，`ensure_slot` 會在原分頁左上角補回 lead，保留其他 pane。若要求其他角色或無法安全補位，則回報錯誤並保留原分頁。
 - 整組關閉（#233）：coordinator 的 `close_verified` 帶 `--box`（或 `--ws`）時一併刪除位置表與記錄檔；也可 `team_layout.py forget --issue <n> --box <box>`。
 
 ## 命令列
