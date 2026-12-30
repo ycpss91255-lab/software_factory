@@ -587,11 +587,25 @@ _HERDR_QUERIES = {
     ("machine", "list"), ("agent", "list"), ("agent", "get"), ("agent", "read"),
     ("pane", "list"), ("pane", "read"), ("tab", "list"), ("workspace", "list"),
 }
+_SEARCH_FLAGS = {
+    "-n", "-i", "-F", "-w", "-v", "-l", "-c", "-H", "-h", "-o", "-e",
+    "--line-number", "--ignore-case", "--fixed-strings", "--word-regexp",
+    "--invert-match", "--files-with-matches", "--count", "--with-filename", "--only-matching",
+}
+_QUERY_FLAGS = {
+    "grep": _SEARCH_FLAGS | {"-E", "-r", "-R", "--recursive", "--extended-regexp"},
+    "rg": _SEARCH_FLAGS | {"-S", "--smart-case", "--hidden", "--no-heading", "--files"},
+    "git": {"--oneline", "--grep", "--all", "--no-merges", "--first-parent", "--no-patch",
+            "--name-only", "--name-status", "--stat", "--short", "--porcelain", "--cached",
+            "-n", "-i", "-F", "-w", "-l", "-e", "-s"},
+}
 
 
 def _unsafe_forward(args):
     content = " ".join(args).strip(" \t")
-    normalized = re.sub(r"""['"\\\r\n]""", "", content)
+    normalized = re.sub(r"\\\r?\n", "", content)
+    normalized = re.sub(r"[\r\n]", " ", normalized)
+    normalized = re.sub(r"""['"\\]""", "", normalized)
     normalized = re.sub(r"(?<!\S)-S(?=\S)", "-S ", normalized)
     if not _HERDR_WORD.search(normalized):
         return False
@@ -610,11 +624,15 @@ def _unsafe_forward(args):
         return False
     if words[0] == "herdr":
         return words[1:] not in (["--help"], ["--version"]) and tuple(words[1:3]) not in _HERDR_QUERIES
-    if words[0] == "git":
-        return len(words) < 2 or words[1] not in {"log", "grep", "show", "diff", "status", "ls-files"}
-    if words[0] == "rg" and any(arg.split("=")[0] == "--pre" for arg in words[1:]):
+    if words[0] in {"which", "echo"}:
+        return False
+    flags = _QUERY_FLAGS.get(words[0])
+    if flags is None:
         return True
-    return words[0] not in {"grep", "rg", "which", "echo"}
+    if words[0] == "git":
+        if len(words) < 2 or words[1] not in {"log", "grep", "show", "diff", "status", "ls-files"}:
+            return True
+    return any(arg.startswith("-") and arg != "--" and arg not in flags for arg in words[1:])
 
 
 def manual_herdr(words, depth=0):
