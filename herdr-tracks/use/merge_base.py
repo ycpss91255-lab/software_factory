@@ -198,7 +198,10 @@ class Merge:
         files = sorted(self.red_conflicts)
         if self.unmerged_red() or self.out("diff", "--name-only", "-z", "--", *files):
             raise Refused("紅燈測試檔尚未完整暫存")
-        return self.out("ls-files", "--stage", "-z", "--", *files)
+        return self.red_index()
+
+    def red_index(self):
+        return self.out("ls-files", "--stage", "-z", "--", *sorted(self.red_conflicts))
 
     def unmerged_red(self):
         return self.red_conflicts.intersection(self.unmerged())
@@ -207,7 +210,7 @@ class Merge:
         path = Path(self.out("rev-parse", "--absolute-git-dir").strip()) / "red-conflict.json"
         key = [self.rev("HEAD"), target, sorted(self.red_conflicts), (path.parent / "MERGE_HEAD").stat().st_ctime_ns]
         if starting:
-            state = {"merge": key, "outside": self.outside_snapshot()}
+            state = {"merge": key, "outside": self.outside_snapshot(), "initial": self.red_index()}
             path.write_text(json.dumps(state), encoding="utf-8")
             raise RedConflict(sorted(self.red_conflicts))
         if not path.exists():
@@ -223,7 +226,7 @@ class Merge:
                 self.check_tests(file)
             path.write_text(json.dumps(state), encoding="utf-8")
             return {"status": "resolved", "files": sorted(self.red_conflicts)}
-        if "resolved" not in state and self.unmerged_red() == self.red_conflicts:
+        if "resolved" not in state and state.get("initial") == self.red_index():
             raise RedConflict(sorted(self.red_conflicts))
         if state.get("resolved") != self.resolution():
             raise Refused("紅燈測試檔與 tester 交接版本不符")
