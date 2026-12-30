@@ -148,3 +148,14 @@ class FinalOnlyRedoTest(unittest.TestCase):
                 self.exits.clear()
                 self.decide(kind, "遠端測試環境已恢復，請接續審查。")
                 self.assert_only(self.run_lead()[1], "review-final")
+
+    def test_resume_tester_keeps_decision_across_remote_retry(self):
+        self.stop_without_slot("tester")
+
+        self.exits[self.io.head] = (full_suite.REMOTE_RETRY, NO_RESULT)
+        before = len(self.drive.calls)
+        with self.assertRaisesRegex(lead_run.Waiting, "running"):
+            self.resume_slot("return")
+        self.exits.clear()
+        self.run_lead()
+        self.assert_only(names(self.drive)[before:], "tester", "review-final")
