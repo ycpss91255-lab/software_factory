@@ -81,6 +81,15 @@ class IdleTeam(Base):
         self.pause()
         self.released()
 
+    def test_pause_records_released_agents_and_positions(self):
+        self.start_team()
+        self.pause()
+        layout = Path(tl.table_path(self.box, 7))
+        saved = "\n".join(path.read_text() for path in Path(self.box).iterdir() if path.is_file() and path != layout)
+        for role, pane in self.slots.items():
+            self.assertIn(role, saved)
+            self.assertRegex(saved, rf"\b{pane}\b")
+
     def test_close_after_work(self):
         self.defer("builder")
 
