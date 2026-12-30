@@ -97,7 +97,7 @@ Windows 的 gh 把 token 存在系統 keyring（Credential Manager），只有�
 
 issue team（一個 issue 開啟的所有 herdr agent）啟動前的輕量預檢，由 `use/use_check.py` 實作。`lead_run.py` 與 `coordinator.py dispatch` 在設定檔驗證後、任何啟動動作前，**呼叫同一個 `use_check.gate()`**，判定只有這一處；`--dry-run` 也受管。
 
-與上面的完整環境檢查（`preflight.py`）分開、不重複：use 預檢只讀 `<ws>/.herdr-tracks/init.json`（`init.py` 寫入的標記）、`<ws>/src/AGENTS.md` 的雜湊（#333，只警告）、全域 skill 資料夾裡有沒有同名 skill（#388）、設定檔的工作區路徑（#656）與新鏈路帳號（#432）、`<ws>` 層 harness 與目標 repo 內殘留的 harness（#626），不跑任何項目的 check，不查模板、遠端；信任只讀紀錄並警告。標記內容與實際環境是否一致，由 `init.py` dry-run 與 `preflight.py` 負責。
+與上面的完整環境檢查（`preflight.py`）分開、不重複：use 預檢只讀 `<ws>/.herdr-tracks/init.json`（`init.py` 寫入的標記）、`<ws>/src/AGENTS.md` 的雜湊（#333，只警告）、全域 skill 資料夾裡有沒有同名 skill（#388）、設定檔的工作區路徑（#656）與新鏈路帳號（#432）、`<ws>` 層 harness 與目標 repo 內殘留的 harness（#626），不跑任何項目的 check，不查模板、遠端。資料夾信任缺漏時顯示警告。codex hook 未受信任時，若角色或新鏈路使用 codex，預檢會擋下啟動（結束碼 6），否則顯示警告。標記內容與實際環境是否一致，由 `init.py` dry-run 與 `preflight.py` 負責。
 
 | 情況 | 結果 |
 |---|---|
