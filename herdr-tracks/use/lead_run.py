@@ -2337,7 +2337,7 @@ class Runner:
         if not rc:
             getattr(self.io, "github_waits", {}).pop(operation, None)
             return
-        detail = re.sub(r"\b[\w+.-]+://[^\s']+", "<URL>", herdr_drive.redact(out), flags=re.I).strip()
+        detail = re.sub(r"\b[\w+.-]+://\S+?(?=':?(?:\s|$)|\s|$)", "<URL>", herdr_drive.redact(out)).strip()
         detail = _SECRET_KV.sub(r"\1\2<REDACTED>", detail)
         diagnostic = re.sub(r"refs/\S+|couldn't find remote ref .*", "", detail, flags=re.I)
         auth = re.search(r"returned error: 40[13]\b|authentication failed|permission denied|"
