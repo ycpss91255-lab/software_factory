@@ -55,3 +55,13 @@ class CodexIdleTest(unittest.TestCase):
 
     def test_idle_dispatch_with_status_without_shortcut_hint(self):
         self.assert_dispatch_once(IDLE + STATUS.split("  ← for agents")[0])
+
+    def test_quoted_quota_above_any_idle_input_allows_dispatch(self):
+        quote = f"文件中的提示如下：\n{AGY}\n\n以上為畫面說明。\n\n"
+        screens = {"partial_status": IDLE + "\n  weekly 48% left\n  ← for agents · ? for shortcuts\n",
+                   "no_status": IDLE,
+                   "no_shortcut_hint": IDLE + STATUS.split("  ← for agents")[0],
+                   "empty_input": "• DONE\n\n› "}
+        for name, screen in screens.items():
+            with self.subTest(screen=name):
+                self.assert_dispatch_once(quote + screen)
