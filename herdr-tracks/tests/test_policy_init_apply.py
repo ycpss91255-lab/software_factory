@@ -154,6 +154,11 @@ class UpgradePolicyTest(unittest.TestCase):
                 verdict, reason = policy.decide_command(self.pol, role, cmd, CTX, CWD)
                 self.assertNotEqual(verdict, "allow", reason)
 
+    def test_sh_dollar_quote_preserves_remote_denial(self):
+        cmd = self.sh_dollar_quote_command("git remote show demo")
+        for role in policy.ROLES:
+            self.assert_decision(role, cmd, "deny")
+
     def sh_quoted_parameter_command(self, command):
         script = f"""echo "${{x:-'}}"; {command}; echo "'}}" """
         return f"sh -c {shlex.quote(script)}"
