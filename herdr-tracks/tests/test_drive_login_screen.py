@@ -216,6 +216,30 @@ class LoginScreenTest(unittest.TestCase):
                     if reason == "login_required":
                         self.assertEqual(reads, [frame])
 
+    def test_claude_login_wraps_at_other_words_as_the_pane_widens(self):
+        frames = {64: """ Select login method:
+
+ ❯ 1. Claude account with subscription · Individual, Team, or
+      Enterprise
+   2. Anthropic Console account · API usage billing
+   3. 3rd-party platform · Bedrock, Microsoft Foundry, Google
+      Vertex AI""",
+                  70: """ Select login method:
+
+ ❯ 1. Claude account with subscription · Individual, Team, or
+      Enterprise
+   2. Anthropic Console account · API usage billing
+   3. 3rd-party platform · Bedrock, Microsoft Foundry, Google Vertex
+      AI"""}
+        for columns, frame in frames.items():
+            quote = f"文件中的畫面範例：\n```text\n{frame}\n```\n以上是說明文字。"
+            for screen, reason in ((frame, "login_required"), (quote, "unknown")):
+                with self.subTest(columns=columns, reason=reason):
+                    code, data, reads = self.drive("claude", screen)
+                    self.assertEqual((code, data["status"], data["reason"]), (3, "blocked", reason))
+                    if reason == "login_required":
+                        self.assertEqual(reads, [frame])
+
     def test_removal_confirmation_is_not_login(self):
         frame = ("Bash command\n\n"
                  "  rm -r <workdir>/login-home <workdir>/login-trust\n\n"
