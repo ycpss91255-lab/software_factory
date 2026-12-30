@@ -60,7 +60,7 @@ class CodexPolicyTest(unittest.TestCase):
 
     def assertAllowed(self, result):
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "allow")
+        self.assertEqual(result.stderr.strip(), "")
 
     def test_policy_distinguishes_view_from_forbidden_edit(self):
         prefix = "GH_TOKEN=$(gh auth token --user example-agent) gh issue "

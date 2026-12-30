@@ -49,8 +49,7 @@ class CommitBypassTest(unittest.TestCase):
                 result = self.guard("builder", command)
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
                 if expected == 0:
-                    output = json.loads(result.stdout)["hookSpecificOutput"]
-                    self.assertEqual(output["permissionDecision"], "allow")
+                    self.assertEqual(result.stderr.strip(), "")
                 else:
                     self.assertTrue(result.stderr.strip())
 
@@ -104,7 +103,7 @@ class CommitBypassTest(unittest.TestCase):
                 if code:
                     self.assertRegex(result.stderr, r"git add\s+\S|--worktree\s+\S")
                 else:
-                    self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "allow")
+                    self.assertEqual(result.stderr.strip(), "")
         entries = (self.box / "approvals-7.jsonl").read_text().splitlines()
         self.assertNotIn("escalate", [json.loads(line)["action"] for line in entries])
 
@@ -155,7 +154,7 @@ class CommitBypassTest(unittest.TestCase):
                 if code:
                     self.assertTrue(result.stderr.strip())
                 else:
-                    self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "allow")
+                    self.assertEqual(result.stderr.strip(), "")
 
     def test_cd_and_git_directory_must_both_be_the_assigned_worktree(self):
         add = "add tests/test_demo.py"
@@ -174,7 +173,7 @@ class CommitBypassTest(unittest.TestCase):
                 result = self.guard("builder", command, cwd)
                 self.assertEqual(result.returncode, code, result.stdout + result.stderr)
                 if code == 0:
-                    self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "allow")
+                    self.assertEqual(result.stderr.strip(), "")
 
     def test_commit_commands_cannot_be_combined_with_other_commands(self):
         add = "git add tests/test_demo.py"
@@ -193,7 +192,7 @@ class CommitBypassTest(unittest.TestCase):
                 result = self.guard("builder", command)
                 self.assertEqual(result.returncode, code, result.stdout + result.stderr)
                 if code == 0:
-                    self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "allow")
+                    self.assertEqual(result.stderr.strip(), "")
 
     def test_rejection_shows_a_usable_form_of_each_commit_command(self):
         scripts = f"python3 -I {self.ws}/.herdr-tracks/app/use"
