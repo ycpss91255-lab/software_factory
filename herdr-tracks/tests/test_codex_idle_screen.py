@@ -74,6 +74,14 @@ class CodexIdleTest(unittest.TestCase):
         self.assertEqual(run.sent, [], result)
         self.assertEqual((code, result["status"], result["reason"]), (3, "blocked", reason), result)
 
+    def test_nonempty_input_without_status_gets_no_input(self):
+        screens = {"paragraphs": "› 第一段\n\n  第二段",
+                   "numbered_list": "› 前一個任務\n\n  1. 第一項\n  2. 第二項",
+                   "single_line": "› 未送出的內容"}
+        for name, screen in screens.items():
+            with self.subTest(screen=name):
+                self.assert_blocked_without_input(screen, "unknown")
+
     def test_single_line_draft_still_dispatches_once(self):
         self.assert_dispatch_once("• DONE\n\n› 未送出的內容\n" + self.CONTEXT_FIRST)
 
