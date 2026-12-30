@@ -176,6 +176,11 @@ class GitChangesTest(unittest.TestCase):
             "grep -n 'git add .' README.md",
         ), {("allow", 0)}, roles)
 
+    def test_add_literal_dollar_filename_and_variable(self):
+        roles = ("lead", "supervisor", "builder", "test_writer")
+        self.check_commands(("git add -- '$FILES'",), {("allow", 0)}, roles)
+        self.check_commands(("git add -- $FILES",), {("deny", 2)}, roles)
+
     def test_add_indirect_paths_denied(self):
         roles = ("lead", "supervisor", "builder", "test_writer")
         self.check_commands((
