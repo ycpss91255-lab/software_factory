@@ -76,6 +76,12 @@ def output_allowed(prog, args, cwd, writable):
             args = args[2:]
         if args and args[0].startswith("-") and args[0] not in ("--version", "--help"):
             return False
+        if args[:1] == ["grep"] and any(
+                arg.startswith("-O") or arg.partition("=")[0] == "--open-files-in-pager" for arg in args[1:]):
+            return False
+        if args[:1] == ["config"] and any(arg.lower().startswith("alias.") for arg in args[1:]):
+            if not any(arg in ("--get", "--get-all", "--get-regexp", "get") for arg in args[1:]):
+                return False
         if args[:1] in (["clone"], ["mv"], ["worktree"], ["init"]):
             if not all(writable(arg, cwd) for arg in args[1:] if not arg.startswith("-")):
                 return False
@@ -143,7 +149,7 @@ def shell_allowed(command, cwd, writable):
         elif prog not in uncovered.READ_ONLY | uncovered.LOCAL_WRITE:
             return False
         elif prog == "rg":
-            if any(arg.partition("=")[0] == "--pre" for arg in args):
+            if any(arg.partition("=")[0] in ("--pre", "--hostname-bin") for arg in args):
                 return False
         elif prog == "xxd":
             if len(reads) > 1 and not writable(reads[-1], cwd):
