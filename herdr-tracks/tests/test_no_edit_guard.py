@@ -63,6 +63,14 @@ class NoEditGuardTest(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("coordinator.py decide", err)
 
+    def test_repo_flag_before_edit_cannot_bypass_escalation_removal(self):
+        for group in ("issue -R o/r", "pr --repo o/r", "issue --repo=o/r"):
+            with self.subTest(group=group):
+                rc, err = run_hook(f"gh {group} edit 5 --remove-label needs-decision")
+                self.assertEqual(rc, 2)
+                self.assertIn("coordinator.py decide", err)
+                self.assertEqual(run_hook(f"gh {group} edit 5 --remove-label bug")[0], 0)
+
     def test_edits_blocked_with_reason_in_and_out_of_agent_pane(self):
         for agent in (True, False):
             for cmd in DENIED:
