@@ -9,8 +9,8 @@ WT = "/w/ws/worktree/1/demo"
 
 
 class GitChangesTest(unittest.TestCase):
-    def check_commands(self, commands, expected):
-        for role in ("builder", "test_writer"):
+    def check_commands(self, commands, expected, roles=("builder", "test_writer")):
+        for role in roles:
             for command in commands:
                 with self.subTest(role=role, command=command):
                     result = subprocess.run(
@@ -29,6 +29,24 @@ class GitChangesTest(unittest.TestCase):
             "git config --remove-section alias",
         ), {("deny", 2)})
         self.check_commands(("git config --get core.editor",), {("allow", 0), ("uncovered", 3)})
+
+    def test_config_write_forms_denied_for_agent_roles(self):
+        roles = ("coordinator", "lead", "supervisor", "builder", "tester", "test_writer", "reviewer", "researcher")
+        self.check_commands((
+            "git config set core.editor true",
+            "git config unset core.editor",
+            "git config rename-section alias other",
+            "git config --replace-all core.editor true",
+            "git config --edit",
+            "/usr/bin/git config core.editor true",
+            "sh -c 'git config core.editor true'",
+        ), {("deny", 2)}, roles)
+        self.check_commands((
+            "git config get core.editor",
+            "git config --list",
+            "git config core.editor",
+        ), {("allow", 0), ("uncovered", 3)}, roles)
+        self.check_commands(("grep -n 'git config core.editor true' README.md",), {("allow", 0)}, roles)
 
     def test_add_all_denied(self):
         self.check_commands((
