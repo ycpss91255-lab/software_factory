@@ -149,6 +149,27 @@ class FinalOnlyRedoTest(unittest.TestCase):
                 self.decide(kind, "遠端測試環境已恢復，請接續審查。")
                 self.assert_only(self.run_lead()[1], "review-final")
 
+    def test_new_decision_after_remote_error_in_final_redo(self):
+        for kind in ("return", "approve"):
+            with self.subTest(kind=kind):
+                self.stop_at_final((NOT_RUN, "full_suite"), status={})
+                self.exits[self.io.head] = (full_suite.REMOTE_ERROR, NO_RESULT)
+                self.assertEqual(self.redo(), [])
+                self.exits.clear()
+                self.decide(kind, "遠端測試環境已恢復，請接續最後審查。")
+                self.assert_only(self.run_lead()[1], "review-final")
+
+    def test_changed_head_after_remote_error_reviews_again(self):
+        for kind in ("return", "approve"):
+            with self.subTest(kind=kind):
+                self.start()
+                self.exits["b" * 40] = (full_suite.REMOTE_ERROR, NO_RESULT)
+                self.run_lead()
+                self.exits.clear()
+                self.io.head = "9" * 40
+                self.decide(kind, "遠端測試環境已恢復，請接續審查。")
+                self.assertTrue([name for name in self.run_lead()[1] if "review-spec" in name])
+
     def test_resume_tester_keeps_decision_across_remote_retry(self):
         self.stop_without_slot("tester")
 
