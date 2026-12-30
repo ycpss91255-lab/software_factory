@@ -76,3 +76,23 @@ class SwapRolesTest(ApprovalCase):
         detail = out.getvalue() + "\n".join(self.screen.comments)
         self.assertIn("820", detail)
         self.assertIn("947", detail)
+
+    def test_busy_cpu_allows_start_and_low_swap_does_not_interrupt_poll(self):
+        drive = self.screen.drive
+        self.free = 820
+
+        def running(argv):
+            name = argv[argv.index("--name") + 1]
+            if name.endswith("-tester") and "running" not in self.events:
+                self.events.append("running")
+                self.free = 173
+                return 5, json.dumps(dict(status="running", agent_status="working"))
+            result = drive(argv)
+            self.free = 820
+            return result
+
+        self.screen.drive = running
+        self.completed(_paths.tmpdir())
+        start = self.events.index("running")
+        self.assertEqual(self.events[start - 1:start + 2], [820, "running", "tester"], self.events)
+        self.assertNotIn("wait", self.events)
