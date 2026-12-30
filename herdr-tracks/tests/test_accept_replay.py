@@ -420,6 +420,28 @@ class ReplayRedReasonTest(unittest.TestCase):
                     self.assertIn("紅燈原因：符合（test_demo）", out)
                     self.assertNotRegex(out, r"紅燈原因：.*test_inner")
 
+    def test_pytest_bracketed_directory_matches_on_replay(self):
+        r = ReplayRepo(self)
+        path = "tests/[unit]/test_calc.py"
+        r.write(path, "def test_demo(): assert False\n", r.wt)
+        summary = f"FAILED {path}::test_demo - assert False"
+        red = r.commit(red_message("python3 -I -m pytest", summary), r.wt)
+        r.green(red, rel="fixed", body="done\n")
+        r.write("python3", (
+            "#!/bin/sh\n"
+            '[ "$*" = "-I -m pytest" ] || exit 2\n'
+            "if [ -f fixed ]; then exit 0; fi\n"
+            f"echo '{summary}'\nexit 1\n"
+        ), r.root)
+        stub = Path(r.root, "python3")
+        stub.chmod(0o755)
+        with mock.patch.object(sys, "executable", str(stub)):
+            status, out = r.replay()
+        self.assertIn("紅 退出碼 1", out)
+        self.assertIn("綠 退出碼 0", out)
+        self.assertEqual(status, 0, out)
+        self.assertIn("紅燈原因：符合（test_demo）", out)
+
     def test_pytest_result_after_wrapped_assertion_is_the_only_name_compared(self):
         for named, quoted, expected in (("test_demo", "test_inner", 0), ("test_other", "test_demo", 1)):
             with self.subTest(named=named):
