@@ -1755,7 +1755,12 @@ class Runner:
                     f"依據：{self.issue_link()}\n"
                     f"{start}..{head} 全為 premise，逐筆變更與 origin/{self.base}（{base}）{source}相符。")
             digest = hashlib.sha256(body.encode()).hexdigest()[:16]
-            return bool(lead_io.send_generated(self.io, self.n, f"{body}\n\n[decision:lead-{digest}]"))
+            record = f"{body}\n\n[decision:lead-{digest}]"
+            if lead_io.send_generated(self.io, self.n, record):
+                return True
+            queued = getattr(self.io, "_pending_comments", None)
+            return bool(queued and any(row.get("body") == record and row.get("author") == self.io.gh_user
+                                       for row in queued(self.n)))
         except (OSError, subprocess.SubprocessError, ValueError, tarfile.TarError):
             return False
 
