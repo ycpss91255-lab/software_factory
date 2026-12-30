@@ -11,6 +11,16 @@ def dispatch(role):
                              f"{base}.448def3792afeefa.result.json")
 
 
+def dispatch_agent(name):
+    base = f"/ws/.box/{name}"
+    return hd.submit_message(f"{base}.task.md", f"{base}.schema.json",
+                             f"{base}.448def3792afeefa.result.json")
+
+
+def push_clauses(msg):
+    return [c for c in re.split(r"[。！？；，\n]", msg) if re.search(r"推送|push\b|push_branch\.py", c)]
+
+
 class DispatchPublishTest(unittest.TestCase):
     def test_publication_ban_names_comments_and_reviews(self):
         for role in ("codex-builder", "test-writer", "codex-review-spec"):
@@ -29,6 +39,29 @@ class DispatchPublishTest(unittest.TestCase):
                 for clause in clauses:
                     self.assertIn("留言", clause)
                     self.assertRegex(clause, r"(?<![-\w])review(?![-\w])")
+
+    def test_push_permission_covers_every_agent_name_form(self):
+        denied = r"不|未|沒有|無|禁止|請勿"
+        granted = r"授權|允許|可以|必須"
+        for name in ("i1031-codex-builder", "i1031-claude-builder"):
+            with self.subTest(agent=name):
+                msg = dispatch_agent(name)
+                self.assertRegex(msg, r"已授權|授權你|授權 builder")
+                self.assertIn("push_branch.py", msg)
+                self.assertIn("origin", msg)
+                self.assertRegex(msg, r"功能分支|feature|工作分支")
+        for name in ("sf-i1031-test-writer-r2", "i1031-codex-test-writer", "i1031-claude-test-writer-r2"):
+            with self.subTest(agent=name):
+                clauses = push_clauses(dispatch_agent(name))
+                self.assertTrue([c for c in clauses if re.search(denied, c)])
+                self.assertEqual([c for c in clauses if re.search(granted, c) and not re.search(denied, c)], [])
+        for name in ("sf-i1031-tester", "i1031-codex-tester-r2", "i1031-codex-review-spec",
+                     "sf-i1031-review-standards-r2", "sf-i1031-review-final-r2"):
+            with self.subTest(agent=name):
+                msg = dispatch_agent(name)
+                self.assertNotIn("push_branch.py", msg)
+                self.assertEqual([c for c in push_clauses(msg)
+                                  if re.search(granted, c) and not re.search(denied, c)], [])
 
     def test_push_permission_depends_on_role(self):
         grant = r"(?<![不未])(?:授權|允許|可(?:以)?|必須|須依|應依)[^。，]*(?:推送|push\b)"
