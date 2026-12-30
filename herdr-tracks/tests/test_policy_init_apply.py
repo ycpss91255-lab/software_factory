@@ -143,6 +143,11 @@ class UpgradePolicyTest(unittest.TestCase):
                     self.assert_decision(role, cmd, "deny")
                     self.assert_decision(role, f"sh -c '{cmd}'", "deny")
 
+    def test_read_only_init_with_home_relative_workspace_stays_allowed(self):
+        for role in policy.ROLES:
+            for option in ("", " --json"):
+                self.assert_decision(role, f"{self.entry} --ws ~/demo_ws{option}", "allow")
+
     def test_mentioning_upgrade_options_without_running_init_is_allowed(self):
         for option in ("--delegated-upgrade", "--grant-upgrade"):
             for role in policy.ROLES:
