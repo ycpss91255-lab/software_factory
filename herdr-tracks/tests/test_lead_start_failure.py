@@ -263,6 +263,52 @@ class StartFailedScreens(Screens):
 
 
 class LeadCommandStartFailureTest(ApprovalCase):
+    def start_failure(self, role, **records):
+        self.tmp = self.scenario({})
+        for key, value in records.items():
+            path = Path(self.tmp, "p_ws/.herdr-tracks/settings", f"role_{key}.json")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(dict(key=f"role_{key}", value=value)))
+        self.calls, self.failing, drive = [], {role}, self.screen.drive
+
+        def dispatch(argv):
+            name = val(argv, "--name").split("-", 2)[2]
+            self.calls.append((name, val(argv, "--kind")))
+            if name in self.failing:
+                self.failing.remove(name)
+                return GONE[0], json.dumps(GONE[1])
+            return drive(argv)
+
+        self.screen.drive = dispatch
+        rc, result = self.cli(self.tmp)
+        self.assertEqual((rc, result.get("reason")), (2, "start_failed"), result)
+        self.assertEqual(self.calls[-1][0], role)
+        self.config = Path(self.tmp, "c.toml").read_text()
+        return result
+
+    def rerun(self, **roles):
+        table, rest = self.config.split("[forge]", 1)
+        for key, value in roles.items():
+            lines = [line for line in table.splitlines() if not line.startswith(f"{key}=")]
+            lines.insert(lines.index("[roles]") + 1, f'{key}="{value}"')
+            table = "\n".join(lines) + "\n"
+        cfg = Path(self.tmp, "c.toml")
+        cfg.write_text(table + "[forge]" + rest)
+        before, out = len(self.calls), io.StringIO()
+        args = ["--config", str(cfg), "--issue", "7", "--slug", "demo", "--ws", str(Path(self.tmp, "p_ws")),
+                "--cwd", self.tmp, "--box", str(Path(self.tmp, "box")), "--no-behavior"]
+        with mock.patch("subprocess.run", self.screen.run), mock.patch("time.sleep", self.wait), redirect_stdout(out):
+            rc = lead_run.main(args, home=str(Path(self.tmp, "home")))
+        return rc, out.getvalue(), self.calls[before:]
+
+    def test_cli_reviewer_switch_without_init_record_reuses_finished_review(self):
+        self.start_failure("review-standards")
+        self.assertIn(("review-spec", "codex"), self.calls)
+        rc, out, calls = self.rerun(code_review="claude")
+        self.assertEqual(rc, 0, out)
+        self.assertIn(("review-standards", "claude"), calls)
+        self.assertNotIn(("review-spec", "claude"), calls)
+
     def test_cli_switches_failed_reviewer_with_init_record(self):
         tmp = self.scenario({})
         ws = Path(tmp, "p_ws")
