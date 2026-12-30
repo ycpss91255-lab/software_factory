@@ -266,6 +266,12 @@ class RepoMapTest(unittest.TestCase):
             "config.md", "(?:lead|coordinator).{0,20}容器|容器.{0,20}(?:lead|coordinator)",
         )
 
+    def test_classified_worktree_layout(self):
+        self.assert_classified(
+            "preflight.md", "worktree.*(?:slug|目錄|路徑)",
+            "目錄名.*分支名一致|目錄名必須是分支名",
+        )
+
     def test_requires_receiver_docs(self):
         docs = doc_paths(ROOT)
         for name in ("coordinator.md", "lead.md"):
