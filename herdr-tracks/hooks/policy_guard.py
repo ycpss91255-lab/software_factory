@@ -254,8 +254,9 @@ def _pr_check(words, cwd, command):
     issue = os.getenv("HERDR_TRACKS_ISSUE")
     if words[1:2] == ["api"]:
         args = words[2:]
+        endpoint = r"/pulls(?:/(?:\d+|\$\w+|\$\{[^/]+\})(?:/merge)?)?/?$"
         path = next((a.partition("?")[0].rstrip("/") for a in args
-                     if re.search(r"/pulls(?:/\d+(?:/merge)?)?/?$", a.partition("?")[0])), "")
+                     if re.search(endpoint, a.partition("?")[0])), "")
         if path and _check_api(args)[0] == "deny":
             if path.endswith("/merge"):
                 messages = [a.partition("=")[2] for a in args if a.startswith(("commit_title=", "commit_message="))]
