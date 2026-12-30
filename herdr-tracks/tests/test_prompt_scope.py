@@ -7,6 +7,7 @@ import approval_prompt
 import approvals
 import policy
 from test_agy_prompt import PROMPT
+from test_widen_ambiguous_prompt import AGENT, PANE as WIDTH_PANE, WidthHerdr
 from test_approvals import CLAUDE_READ_SCREEN, CLAUDE_TRUST_SCREEN, CODEX_SCREEN, CTX, CWD, FakeHerdr
 from test_collapsed_ambiguous_prompt import CTX as GRID_CTX, PANE, GridHerdr
 
@@ -89,7 +90,11 @@ class PromptScopeTest(unittest.TestCase):
         wrapped = "git grep 'label\n    Quick safety check: example'"
         expected = ("approved", [("p9", "y")])
         self.assertEqual(handle(CODEX_SCREEN.format(cmd=command)), expected)
-        self.assertEqual(handle(CODEX_SCREEN.format(cmd=wrapped)), expected)
+        pane = WidthHerdr(CODEX_SCREEN.format(cmd=wrapped), CODEX_SCREEN.format(cmd=command))
+        with mock.patch.object(approvals, "_sleep", lambda seconds: None):
+            result = approvals.handle(policy.load(), "builder", "codex", AGENT, CTX, CWD, pane, None)
+        self.assertEqual((result["action"], result["target"], pane.keys()),
+                         ("approved", command, [(WIDTH_PANE, "y")]))
 
     def test_agy_marker_above_prompt(self):
         screen = PROMPT.format(command="git status")

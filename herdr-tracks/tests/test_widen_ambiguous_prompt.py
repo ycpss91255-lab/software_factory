@@ -56,6 +56,8 @@ PILOT_D_WIDE = """
 FULL_CMD = ("GH_TOKEN=$(gh auth token --user reviewer-acct-01) gh api "
             "repos/owner-lab-01/software_factory_x/issues/comments/7460038093 --jq '{issue_url,body}'")
 
+PILOT_D_UNWRAPPED = PILOT_D_WIDE.replace("api\n  repos/", "api repos/").replace("--jq\n  '", "--jq '")
+
 PILOT_B_NARROW = """
   Would you like to run the following command?
 
@@ -190,11 +192,11 @@ class WidenAndRereadTest(unittest.TestCase):
                                 os.path.join(self.tmp, "approvals-403.jsonl"))
 
     def expected(self, role="reviewer"):
-        return approvals.classify_prompt(self.pol, role, parse_prompt(PILOT_D_WIDE), dict(CTX, agent=AGENT),
+        return approvals.classify_prompt(self.pol, role, approvals.parse_prompt(PILOT_D_UNWRAPPED), dict(CTX, agent=AGENT),
                                          CTX["worktree"])
 
     def test_ambiguous_prompt_is_widened_and_judged_by_policy(self):
-        h = WidthHerdr()
+        h = WidthHerdr(wide=PILOT_D_UNWRAPPED)
         res = self.run_handle(h)
         self.assertEqual(self.expected()[0], "approve")
         self.assertEqual(res["action"], "approved", res)
@@ -240,7 +242,7 @@ class WidenAndRereadTest(unittest.TestCase):
     def test_left_column_widens_right_and_restores_after_reread(self):
         for need_cols, code, keys in ((118, 0, [(PANE, "y")]), (SPLIT_W + 1, 3, [])):
             with self.subTest(exit_code=code):
-                h = WidthHerdr(left=None, right="w1:p8", need_cols=need_cols)
+                h = WidthHerdr(wide=PILOT_D_UNWRAPPED, left=None, right="w1:p8", need_cols=need_cols)
                 rc = approvals.main(["handle", "--agent", AGENT, "--kind", "codex", "--role", "reviewer",
                                      "--cwd", CTX["worktree"], "--worktree", CTX["worktree"],
                                      "--audit-file", os.path.join(self.tmp, "approvals.jsonl")], herdr=h)
