@@ -75,6 +75,13 @@ class SecretReads(unittest.TestCase):
                     result = self.check_command(f"{prefix} {target}")
                     self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
+    def test_git_external_diff_and_search_text(self):
+        self.assertDenied("git blame --ext-diff notes")
+        for command in ("git blame --no-ext-diff notes", "git diff -G -O HEAD", "git diff -SfOo HEAD"):
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+
     def test_git_grep_expanded_home_arguments(self):
         secret = self.home / ".ssh/config"
         secret.parent.mkdir()
