@@ -16,6 +16,13 @@ def handle(screen, kind="codex"):
 
 
 class PromptScopeTest(unittest.TestCase):
+    def test_two_aligned_questions(self):
+        earlier = CODEX_SCREEN.format(cmd="git push origin agent")
+        current = CODEX_SCREEN.format(cmd="git add docs/a.md")
+        screen = earlier + current
+        self.assertEqual(handle(screen), ("escalate", []))
+        self.assertEqual(approval_prompt.parse_prompt(screen, "codex")["type"], "conflict")
+
     def test_numbered_line_before_push(self):
         command = "git add docs/a.md\n    1. note\n    git push origin agent"
         self.assertEqual(handle(CODEX_SCREEN.format(cmd=command)), ("escalate", []))
