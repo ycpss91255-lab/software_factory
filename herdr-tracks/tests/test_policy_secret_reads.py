@@ -188,6 +188,24 @@ class SecretReads(unittest.TestCase):
                 with self.subTest(prefix=prefix, name=name):
                     self.assertDenied(f"{prefix} {name}")
 
+    def test_unlisted_options_keep_recursive_checks(self):
+        secret = self.home / ".ssh"
+        secret.mkdir()
+        (secret / "config").touch()
+        for name, target in (("clean", self.wt / "notes"), ("directory", secret), ("file", secret / "config")):
+            (self.wt / name / "nested").mkdir(parents=True)
+            (self.wt / name / "nested/link").symlink_to(target)
+        for prefix in ("diff -rl clean", "diff --paginate -r clean"):
+            with self.subTest(prefix=prefix):
+                result = self.check_command(f"{prefix} clean")
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+            for target in ("directory", "file", "~"):
+                with self.subTest(prefix=prefix, target=target):
+                    self.assertDenied(f"{prefix} {target}")
+        for option in (f"-lX{secret}/config", f"--paginate --exclude-from={secret}/config"):
+            with self.subTest(option=option):
+                self.assertDenied(f"diff {option} notes notes")
+
     def test_directory_diff_follows_direct_links(self):
         secret = self.home / ".ssh"
         secret.mkdir()
