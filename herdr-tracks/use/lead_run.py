@@ -757,6 +757,9 @@ class Runner:
         out = []
         for k, cli in enumerate(writers, 1):
             seq = (cycle - 1) * len(writers) + k
+            saved = self.review_kinds.get(f"test_writer-{seq + 1}")
+            if saved:
+                cli = saved["kind"]
             name = (herdr_space.agent_name(self.code, self.n, "test-writer", seq) if self.code else
                     f"i{self.n}-{cli}-test-writer" + ("" if seq == 1 else f"-r{seq}"))
             out.append({"name": name, "kind": cli,
@@ -910,7 +913,8 @@ class Runner:
         task_id = hashlib.sha256(logical_task.encode()).hexdigest()
         failures = round_restart.read_state(self.box, self.n).get("start_failures", {})
         prior = failures.get(slot, {})
-        if prior.get("task") != task_id:
+        if prior.get("task") != task_id and not (prior.get("restart") and prior["round"] == self.ctx["round"]
+                                                and prior["pr"] == self.ctx["pr"]):
             prior = {}
         retry = self.R.get("review_retries", {}).get(slot)
         if retry and (not prior or retry["kind"] != kind):
@@ -1069,36 +1073,49 @@ class Runner:
         error = data.get("error") or f"herdr_drive 結束碼 {rc}"
         if rc != 4 or error.startswith("結果檔仍不合格"):
             raise DriveFailed(error)
-        chain = self.R.get("chain") or {}
-        configured = set(self.roles.values()) | set(chain.get("test_writers", []))
-        configured.update(chain.get(k) for k in ("acceptance", "code_review", "final_review"))
         exhausted = set(prior.get("exhausted", []))
         quota = "額度已用完" in error or "額度耗盡" in error or data.get("code") == "quota_exhausted"
         if quota:
             exhausted.add(kind)
-        candidates = (configured & set(roles.AGENTS)) - exhausted - {kind}
-        if role == "test_writer":
-            candidates.clear()
-        if self.two_stage() and self.R.get("same_vendor_override") is None:
-            if slot == "builder":
-                candidates.discard(self.kind_of(round_restart.FINAL))
-                if len(chain.get("test_writers", [])) == 1:
-                    candidates.difference_update(chain["test_writers"])
-            elif slot == "reviewer-final":
-                candidates.discard(self.roles["coding"])
-        alternatives = sorted(candidates)
+        options = self._start_options(slot, kind, exhausted, instance)
+        alternatives = options["alternatives"]
         attempts += retries + 1
         reason = handoff._AGENT_NAME.sub(slot, herdr_drive.redact(error))
         reasons = list(dict.fromkeys([*prior.get("reasons", []), reason]))
-        failures[slot] = dict(task=task_id, attempts=attempts, reasons=reasons, exhausted=sorted(exhausted),
-                              alternatives=alternatives, original=chain.get(REVIEW_SETTINGS.get(slot)),
-                              round=self.ctx["round"], pr=self.ctx["pr"])
+        failures[slot] = dict(options, task=task_id, attempts=attempts, reasons=reasons, exhausted=sorted(exhausted))
         round_restart.update_state(self.box, self.n, start_failures=failures)
-        detail = f"{slot} 已試 {attempts} 次：{'；'.join(reasons)}"
+        label = f"第 {options['index'] + 1} 位 test_writer" if role == "test_writer" else slot
+        detail = f"{label} 已試 {attempts} 次：{'；'.join(reasons)}"
         if quota and not alternatives:
             raise DriveFailed(detail)
         switch = f"或換用設定中的 {'、'.join(alternatives)}" if alternatives else ""
         raise StartFailed(f"{detail}。請 lead 以同一任務重跑{switch}")
+
+    def _start_options(self, slot, kind, exhausted=(), instance=None):
+        chain = self.R.get("chain") or {}
+        writers = chain.get("test_writers", [])
+        configured = set(self.roles.values()) | set(writers)
+        configured.update(chain.get(k) for k in REVIEW_SETTINGS.values())
+        candidates = (configured & set(roles.AGENTS)) - set(exhausted) - {kind}
+        original = chain.get(REVIEW_SETTINGS.get(slot))
+        index = None
+        if slot.startswith("test_writer-"):
+            original = writers
+            index = (instance - 2) % len(writers)
+            cycle = (instance - 2) // len(writers) + 1
+            others = {s["kind"] for s in self.writer_steps(cycle) if s["instance"] != instance}
+            candidates -= others
+            if others <= {self.roles["coding"]} and self.R.get("same_vendor_override") is None:
+                candidates.discard(self.roles["coding"])
+        if self.two_stage() and self.R.get("same_vendor_override") is None:
+            if slot == "builder":
+                candidates.discard(self.kind_of(round_restart.FINAL))
+                if len(writers) == 1:
+                    candidates.difference_update(writers)
+            elif slot == "reviewer-final":
+                candidates.discard(self.roles["coding"])
+        return dict(kind=kind, alternatives=sorted(candidates), original=original, index=index,
+                    round=self.ctx["round"], pr=self.ctx["pr"])
 
     def _screen_seen(self, name, screen):
         st = round_restart.read_state(self.box, self.n)
@@ -2763,7 +2780,19 @@ class Runner:
         except DriveFailed as e:
             return self._stop(f"驅動 agent 失敗：{e}", e.reason)
         except round_restart.RestartUnavailable as e:
-            return self._stop(f"每輪重啟失敗：{e}。請 lead 確認舊角色已關閉後重跑或換家", "start_failed")
+            detail = f"每輪重啟失敗：{e}。請 lead 確認舊角色已關閉後重跑"
+            if e.slot in REVIEW_SETTINGS:
+                axis = e.slot.removeprefix("reviewer-")
+                failures = round_restart.read_state(self.box, self.n).get("start_failures", {})
+                prior = failures.get(e.slot, {})
+                if prior.get("round") != self.ctx["round"] or prior.get("pr") != self.ctx["pr"]:
+                    prior = {}
+                options = self._start_options(e.slot, self.kind_of(axis), prior.get("exhausted", []))
+                failures[e.slot] = dict(prior, **options, restart="task" not in prior)
+                round_restart.update_state(self.box, self.n, start_failures=failures)
+                if options["alternatives"]:
+                    detail += "或換用設定中的 " + "、".join(options["alternatives"])
+            return self._stop(detail, "start_failed")
         except RestartFailed as e:
             return self._stop(f"每輪重啟檢查失敗：{e}", "coordinator_decision")
 
@@ -4035,6 +4064,37 @@ def sandbox_blocked(sbx, a, repo, cfg):
     return sandbox.SANDBOX_BLOCKED_EXIT
 
 
+def resolve_retries(cfg, ws, state):
+    pending = state.get("start_failures", {})
+    completed = state.get("review_kinds", {})
+    retries = {}
+    given = cfg.get("roles", {})
+    for slot, record in [*pending.items(), *completed.items()]:
+        original = record.get("original")
+        key = "test_writers" if slot.startswith("test_writer-") else REVIEW_SETTINGS.get(slot)
+        if not original or not key or key not in given:
+            continue
+        requested = given[key]
+        index = record.get("index")
+        if index is not None:
+            if not isinstance(requested, list) or len(requested) != len(original):
+                continue
+            if any(a != b for i, (a, b) in enumerate(zip(requested, original)) if i != index):
+                continue
+            requested = requested[index]
+        if requested not in roles.AGENTS or requested in record.get("exhausted", []):
+            continue
+        if requested != record.get("kind") and requested not in record.get("alternatives", []):
+            continue
+        given[key] = original
+        if record is pending.get(slot) and requested != (original[index] if index is not None else original):
+            retries[slot] = dict(kind=requested, original=original, index=index,
+                                 round=record["round"], pr=record["pr"])
+    resolved = roles.resolve_all(cfg, ws)
+    resolved["review_retries"] = retries
+    return resolved
+
+
 def main(argv=None, run=None, home=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", required=True)
@@ -4083,16 +4143,7 @@ def main(argv=None, run=None, home=None):
         with open(a.config, "rb") as f:
             cfg = tomllib.load(f)
         box = a.box or herdr_drive.default_box(a.ws)
-        pending = round_restart.read_state(box, a.issue).get("start_failures", {})
-        retries = {}
-        for slot, key in REVIEW_SETTINGS.items():
-            failure = pending.get(slot, {})
-            requested = cfg.get("roles", {}).get(key)
-            if requested in roles.AGENTS and requested in failure.get("alternatives", []) and failure.get("original"):
-                cfg["roles"][key] = failure["original"]
-                retries[slot] = dict(kind=requested, round=failure["round"], pr=failure["pr"])
-        resolved = roles.resolve_all(cfg, a.ws)
-        resolved["review_retries"] = retries
+        resolved = resolve_retries(cfg, a.ws, round_restart.read_state(box, a.issue))
         if not isinstance(cfg.get("merge", {}), dict):
             raise ValueError("[merge] 必須是表格")
     except (OSError, ValueError, tomllib.TOMLDecodeError) as e:

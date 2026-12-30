@@ -17,7 +17,9 @@ class RestartFailed(Exception):
 
 
 class RestartUnavailable(RestartFailed):
-    pass
+    def __init__(self, message, slot=None):
+        super().__init__(message)
+        self.slot = slot
 
 
 class RoundImmutable(RestartFailed):
@@ -114,7 +116,7 @@ def _purge(h, tab_id, lrole, retries, issue, slots):
         if not _stale(h, tab_id, lrole, issue, slots):
             return found
     left = "、".join(f"{lrole}（pane {a['pane_id']}）" for a in _stale(h, tab_id, lrole, issue, slots))
-    raise RestartUnavailable(f"舊 agent 關不掉（已重試 {retries} 次）：{left}；不派工，請人工處理後重跑")
+    raise RestartUnavailable(f"舊 agent 關不掉（已重試 {retries} 次）：{left}；不派工，請處理後重跑", lrole)
 
 
 def start_round(issue, tab, box, rnd, names, run, clock, workspace=None, machine=None, retries=1, target=None):
