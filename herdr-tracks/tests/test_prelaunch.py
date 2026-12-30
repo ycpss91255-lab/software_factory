@@ -1,4 +1,5 @@
 import io
+import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
@@ -117,3 +118,20 @@ class Prelaunch(unittest.TestCase):
         self.assertNotEqual(rc, 0, out)
         self.assertFalse(self.team.effects)
         self.assertRegex(out, "herdr|preflight|預檢")
+
+    def test_plan_is_visible_before_launch_without_preview(self):
+        shown = []
+        launch = self.team.launch
+
+        def record(*args, **kwargs):
+            shown.append(sys.stdout.getvalue())
+            return launch(*args, **kwargs)
+
+        self.team.launch = record
+        rc, out = self.call("dispatch", *self.team.args)
+        if rc == 0:
+            self.assertRegex(shown[0], r'"dry_run"\s*:\s*true')
+            self.assertIn("fix/7-demo", shown[0])
+        else:
+            self.assertFalse(self.team.effects)
+            self.assertIn("--dry-run", out)
