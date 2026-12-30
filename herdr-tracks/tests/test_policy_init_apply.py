@@ -165,6 +165,10 @@ class UpgradePolicyTest(unittest.TestCase):
             for role in policy.ROLES:
                 self.assert_decision(role, f"grep -n '<(init.py {option})' herdr-tracks/init/init.py", "allow")
 
+    def test_command_substitution_cannot_run_upgrade_commands(self):
+        for template in ("echo $({})", 'echo "$({})"', "echo `{}`"):
+            self.assert_upgrade_context_denied(template, ("sh", "bash"))
+
     def test_redirect_touching_entry_or_upgrade_flag_is_denied(self):
         for role in policy.ROLES:
             for redirect in (">/dev/null", "</dev/null"):
