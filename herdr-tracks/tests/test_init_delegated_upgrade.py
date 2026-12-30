@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 
-from init_helpers import WsCase, snapshot, trust_codex_hooks
+from init_helpers import WsCase, complete_marker, snapshot, trust_codex_hooks
 
 
 class DelegatedUpgrade(WsCase):
@@ -22,6 +22,7 @@ class DelegatedUpgrade(WsCase):
         self.config.write_text('[workspace]\ndefault_branch = "agent"\n')
         self.git("init", "-b", "agent")
         self.release("1.0.0")
+        complete_marker(self.ws, skill_version="1.0.0", drop=("ws-harness",))
         self.cli("--only", "ws-harness", "--apply", "--yes", agent=False)
         trust_codex_hooks(self.home, self.ws)
         self.release("1.1.0")
