@@ -1031,6 +1031,21 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
     if role in {"builder", "test_writer"} and _local_suite(htoks, body, ctx.get("pytest_addopts", False)):
         return "deny", ("完整測試由最後把關執行，請只跑相關的單一測試檔，discover 用 -p 指定檔名。"
                         "測試指令政策見 herdr-tracks/policy.default.toml，單檔限制見 shared/policy.py（#850）。")
+    if role in ("reviewer", "tester") and re.match(r"^python3?\s+(?:-I\s+)?\S*accept\.py\s+--replay\s", canon):
+        if HERE not in sys.path:
+            sys.path.insert(0, HERE)
+        from replay_config import checked_config, dispatched_config
+        words = canon.split()
+        try:
+            box = words[words.index("--box") + 1]
+            worktree = words[words.index("--worktree") + 1]
+            if box != ctx.get("box") or worktree != ctx.get("worktree"):
+                return "deny", "重跑須使用派工指定的工作樹與 box"
+            supplied = words[words.index("--config") + 1] if "--config" in words else None
+            expected = ctx.get("config") or dispatched_config(box, worktree)
+            checked_config(expected, supplied)
+        except (IndexError, ValueError, OSError) as exc:
+            return "deny", f"重跑設定檔核對失敗：{exc}"
     redirected = _redirect(pol, seg, ctx, cwd)
     if redirected:
         return redirected

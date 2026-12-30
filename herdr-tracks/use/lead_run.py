@@ -874,6 +874,50 @@ class Runner:
         identity = [agent.get(k) for k in ("pane_id", "agent_session", "started_at")]
         return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
+    def _drive_with_quota(self, argv, kind):
+        path = Path(self.box) / f"quota-{kind}.json"
+        deadline = time.time() + lead_io.RATE_LIMIT_TIMEOUT
+        while True:
+            try:
+                record = json.loads(path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                record = None
+            if record is not None:
+                reset = record["reset_at"]
+                if reset is not None and reset > deadline:
+                    raise WorkerNeedsHuman(f"{kind} 額度用完，恢復時間 {reset}，請確認後再接續")
+                delay = reset - time.time() if reset is not None else 0
+                if delay > 0:
+                    print(f"{kind} 額度用完，等待至 {reset}", file=sys.stderr, flush=True)
+                    self.set_quota_until(reset)
+                    try:
+                        time.sleep(delay)
+                    finally:
+                        self.set_quota_until(None)
+                    continue
+            rc, data = self.parse_drive(*self.drive(argv))
+            quota = rc == 3 and data.get("reason") == "quota"
+            if not quota and (not record or rc not in (0, 5) or data.get("cached")):
+                return rc, data
+            with path.with_suffix(".lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                if not quota:
+                    if path.exists() and json.loads(path.read_text(encoding="utf-8")) == record:
+                        path.unlink()
+                    return rc, data
+                screen = data.get("screen")
+                digest = hashlib.sha256(screen.encode()).hexdigest() if screen else None
+                if digest and record and digest == record.get("screen_hash") and reset is not None:
+                    raise WorkerNeedsHuman(f"{kind} 額度仍未恢復，畫面恢復時間 {reset}")
+                reset = data.get("reset_at")
+                with tempfile.NamedTemporaryFile("w", dir=self.box, delete=False) as stream:
+                    json.dump(dict(kind=kind, reset_at=reset, screen_hash=digest), stream)
+                os.replace(stream.name, path)
+            if reset is None:
+                raise WorkerNeedsHuman(f"{kind} 額度用完，恢復時間 未知，請確認後再接續")
+            if reset <= time.time():
+                raise WorkerNeedsHuman(f"{kind} 額度仍未恢復，畫面恢復時間 {reset}")
+
     def _drive_step(self, name, kind, gh_user, role, task, schema, poll_s, instance):
         if self.code:
             rnd = self.ctx.get("round") or 1
@@ -970,7 +1014,7 @@ class Runner:
                                  screen=screen, consecutive=count)
             round_restart.update_state(self.box, self.n, prompt_waits=pending)
         while True:
-            rc, data = self.parse_drive(*self.drive(argv))
+            rc, data = self._drive_with_quota(argv, kind)
             error = data.get("error") or ""
             if rc == 4 and (data.get("code") == "agent_pane_busy"
                             or "agent_pane_busy" in error or "交派後 agent 沒有開始動作" in error):
@@ -1533,6 +1577,12 @@ class Runner:
                  "--base", f"origin/{self.base}", "--box", self.box]
         if self.ctx.get("head"):
             parts += ["--head", self.ctx["head"]]
+        if self.config:
+            config = os.path.abspath(self.config)
+            round_restart.update_state(self.box, self.n, replay={
+                "worktree": os.path.realpath(self.wt_path), "config": os.path.realpath(config),
+            })
+            parts += ["--config", config]
         return parts
 
     def _replay(self):
@@ -4114,7 +4164,15 @@ class Runner:
             if text:
                 self.send_handoff(herdr_drive.redact(text), "清理有失敗項目" if rc else "已執行清理")
             if rc != 0:
-                raise lead_io.RequestError(f"清理有失敗項目（結束碼 {rc}）：{msg[:200]}")
+                try:
+                    failures = [f"{r['kind']} {r['name']}：{r['output']}" for r in json.loads(msg)["results"]
+                                if r["status"] == "failed"]
+                except (ValueError, KeyError, TypeError):
+                    detail = msg[:200]
+                else:
+                    detail = "；".join(failures) or "沒有失敗明細"
+                detail = detail.replace(str(self.ws).rstrip("/") + "/", "")
+                raise lead_io.RequestError(f"清理有失敗項目（結束碼 {rc}）：{herdr_drive.redact(detail)}")
             try:
                 ws = getattr(self, "ws", None)
                 if ws is None and Path(self.box).name == ".box":
