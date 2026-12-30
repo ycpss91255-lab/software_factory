@@ -72,6 +72,11 @@ class DispatchLintTest(Env):
         body = self.NO_SEAMS + self.SEAMS
         self.assert_blocked(body, "單一", "判斷", "記錄", record_current=False)
 
+    def test_multiple_topics(self):
+        body = self.NO_SEAMS + self.SEAMS
+        self.topic_record(body, single=False)
+        self.assert_blocked(body, "拆分", record_current=False)
+
     def test_missing_sections_reported_before_launch(self):
         body = "## 任務目標\n新增查詢\n## 內容\n修改 app.py"
         self.since(8)
