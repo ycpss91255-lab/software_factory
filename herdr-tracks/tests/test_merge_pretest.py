@@ -29,7 +29,15 @@ elif args[:2] == ['pr', 'view']:
 elif any('/branches/' in arg for arg in args):
     tip = (root / 'base').read_text()
     print(tip if '--jq' in args else json.dumps(dict(commit=dict(sha=tip))))
-elif args[:2] == ['issue', 'comment'] or any(arg.endswith('/comments') for arg in args):
+elif args[:2] == ['issue', 'view']:
+    print(json.dumps(dict(body='', labels=[], comments=[])))
+elif args[:2] == ['issue', 'comment']:
+    source = args[args.index('--body-file') + 1]
+    body = sys.stdin.read() if source == '-' else Path(source).read_text()
+    with (root / '.box' / 'comments.jsonl').open('a') as log:
+        print(json.dumps([int(args[2]), body]), file=log)
+    print(f'https://github.com/demo/project/issues/{args[2]}#issuecomment-123')
+elif any(arg.endswith('/comments') for arg in args):
     print('{}')
 elif any('/statuses' in arg for arg in args):
     print('[[]]')
@@ -169,6 +177,27 @@ final_reviewer = "final"
         rows = self.predict()
         self.assertEqual([rows[n]['status'] for n in (1, 2, 3)], ['passed', 'conflict', 'passed'])
         self.assertCountEqual(self.contents, [['item1'], ['item1', 'item3']])
+
+    def test_notify_lead(self):
+        for status, pr in [('failed', 1), ('conflict', 2)]:
+            with self.subTest(status=status):
+                self.setUp()
+                self.prepare(conflict=status == 'conflict')
+                issue = 100 + pr
+                path = self.root / str(pr)
+                info = json.loads(path.read_text())
+                info.update(body=f'Closes #{issue}', closingIssuesReferences=[dict(number=issue)])
+                path.write_text(json.dumps(info))
+                if status == 'failed':
+                    (self.root / 'fail').touch()
+                log = self.root / '.box' / 'comments.jsonl'
+                log.touch()
+                rows = self.predict()
+                self.assertEqual(rows[pr]['status'], status)
+                comments = [json.loads(line) for line in log.read_text().splitlines()]
+                self.assertEqual([n for n, body in comments], [issue])
+                self.assertRegex(comments[0][1], rf'PR\s*#?{pr}\b')
+                self.assertIn(status, comments[0][1])
 
     def test_duplicate(self):
         self.prepare()
