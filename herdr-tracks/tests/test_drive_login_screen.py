@@ -197,6 +197,24 @@ class LoginScreenTest(unittest.TestCase):
                 code, data, _ = self.drive(kind, quote)
                 self.assertEqual((code, data["status"], data["reason"]), (3, "blocked", "unknown"))
 
+    def test_login_screens_wrapped_in_a_narrow_pane(self):
+        wrapped = {"claude": [("Team, or Enterprise", "Team,\n      or Enterprise"),
+                              ("Microsoft Foundry, Google", "Microsoft Foundry,\n      Google")],
+                   "codex": [("Enterprise plans", "Enterprise\nplans")],
+                   "agy": [("not signed in.", "not\n signed in.")]}
+        for kind, breaks in wrapped.items():
+            frame = LOGIN[kind]
+            for wide, narrow in breaks:
+                self.assertIn(wide, frame)
+                frame = frame.replace(wide, narrow)
+            quote = f"文件中的畫面範例：\n```text\n{frame}\n```\n以上是說明文字。"
+            for screen, reason in ((frame, "login_required"), (quote, "unknown")):
+                with self.subTest(kind=kind, reason=reason):
+                    code, data, reads = self.drive(kind, screen)
+                    self.assertEqual((code, data["status"], data["reason"]), (3, "blocked", reason))
+                    if reason == "login_required":
+                        self.assertEqual(reads, [frame])
+
     def test_removal_confirmation_is_not_login(self):
         frame = ("Bash command\n\n"
                  "  rm -r <workdir>/login-home <workdir>/login-trust\n\n"
