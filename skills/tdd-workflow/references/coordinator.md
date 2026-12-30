@@ -12,7 +12,7 @@
 
 `report.validate_escalation` 強制檢查副作用上報的缺陷判斷。請求決定（`needs_decision`）涉及副作用時，填 `decision_kind: side_effect` 與布林值 `is_defect`。任何決定若填 `is_defect: true`，須附正整數 `defect_issue`。純偏好或取捨可省略這兩個缺陷欄位。
 
-轉問 `needs-decision` 時，須提供決定類型或缺陷判斷，兩者都沒填就退回。純偏好或取捨填 `--decision-kind preference`，不用填缺陷欄位。範圍與測試介面變更分別填 `scope_change`、`seam_change`。副作用填 `--decision-kind side_effect` 並附 `--is-defect false` 或 `--is-defect true --defect-issue 42`（將 42 換成追蹤編號）。直接呼叫 `relay_to_user` 時使用對應的 `decision_kind`、`is_defect`、`defect_issue` 關鍵字參數。
+`needs-decision`、`needs-info`、`ready-for-human` 與 `needs-coordinator` 轉問使用者時，須提供決定類型或缺陷判斷，兩者都沒填就退回。`needs-coordinator` 未附問題時只通知 coordinator，不必分類。純偏好或取捨填 `--decision-kind preference`，不用填缺陷欄位。範圍與測試介面變更分別填 `scope_change`、`seam_change`。副作用填 `--decision-kind side_effect` 並附 `--is-defect false` 或 `--is-defect true --defect-issue 42`（將 42 換成追蹤編號）。直接呼叫 `relay_to_user` 時使用對應的 `decision_kind`、`is_defect`、`defect_issue` 關鍵字參數。
 
 ## 單一上報的摘要與決定（#874）
 

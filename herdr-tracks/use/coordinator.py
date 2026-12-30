@@ -114,7 +114,7 @@ def relay_to_user(line, question=None, lookup=None, *, decision_kind=None, is_de
     errs = decisions.check_lookup(question, lookup)
     if errs:
         raise ValueError("轉給使用者前須先查已決議內容（decisions.py lookup）：" + "；".join(errs))
-    if label == "needs-decision" and decision_kind not in DECISION_KINDS and is_defect is None:
+    if decision_kind not in DECISION_KINDS and is_defect is None:
         raise ValueError("請標明決定類型 --decision-kind " + "|".join(DECISION_KINDS)
                          + " 或提供缺陷判斷 --is-defect true|false")
     fields = {"decision_kind": decision_kind, "defect_issue": defect_issue}
