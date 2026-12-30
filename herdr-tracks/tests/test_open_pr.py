@@ -203,6 +203,12 @@ class LocalPrecheckTest(Base):
     def test_accepts_numbers_and_words_that_are_not_shas(self):
         self.created(self.description + "\n日期 20261231，用語 defaced\n")
 
+    def test_accepts_ten_digit_numbers_that_need_no_decision_prefix(self):
+        for text in ("執行時間戳為 1234567890", f"參照 https://github.com/{REPO}/issues/395#issuecomment-1234567890",
+                     "依決定 coordinator-1234567890"):
+            with self.subTest(text=text):
+                self.created(self.description + f"\n{text}\n")
+
     def test_accepts_document_change_when_red_requirement_is_unknown(self):
         self.git("reset", "-q", "--hard", self.base)
         document = self.commit("guide.md", "docs(guide): 補充說明（#395）")
