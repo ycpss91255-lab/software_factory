@@ -89,3 +89,23 @@ class IdleTeam(Base):
         self.assertIn(lead, self.fh.rects(self.tid())[0])
         self.assertEqual(sum(lead in call and self.command in " ".join(call)
                              for call in self.fh.calls), 1)
+
+    def test_finished_review_releases_slots_and_reuses_builder(self):
+        slots = self.team(("builder", "tester", "reviewer-spec", "reviewer-standards", "reviewer-final"))
+        roles = list(slots)[2:]
+        for role, pane in slots.items():
+            self.fh.add_agent(f"i7-claude-{role}", pane)
+            self.fh.agents[-1]["agent_status"] = "done" if role in roles else "idle"
+        tl.mark_finished("i7", self.box, roles, run=self.fh)
+        kept = {key: slots[key] for key in ("lead", "builder")}
+        self.assertEqual(self.table()["slots"], kept)
+        self.assertCountEqual(self.fh.rects(self.tid())[0], kept.values())
+        self.assertEqual(self.ens("builder")["pane_id"], slots["builder"])
+        self.assertEqual(len(self.fh.agents), 2)
+        log = Path(tl.log_path(self.box, 7)).read_text()
+        for role in roles:
+            self.assertIn(role, log)
+            self.assertIn(slots[role], log)
+            kept[role] = self.ens(role)["pane_id"]
+            self.assertNotEqual(kept[role], slots[role])
+        self.assert_review_columns(kept, ("reviewer-final",))
