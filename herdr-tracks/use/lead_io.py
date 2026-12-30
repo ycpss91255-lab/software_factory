@@ -315,6 +315,7 @@ class LeadIO:
                  verifier=None, fixer=None, cleaner=None, box=None):
         self.repo, self.gh_user = repo, gh_user
         self._run = run or _default_run
+        self._requires_config = self._run is _default_run
         self._sleep = sleep or time.sleep
         self.set_quota_until = None
         self._clock = clock or time.monotonic
@@ -633,6 +634,8 @@ class LeadIO:
 
     def _check_public_body(self, body):
         if not self.privacy_config:
+            if self._requires_config:
+                raise ValueError("缺少工作區設定來源，停止送出留言")
             return
         with open(self.privacy_config, "rb") as f:
             privacy = tomllib.load(f).get("privacy", {})
