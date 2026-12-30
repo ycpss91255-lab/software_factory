@@ -33,6 +33,17 @@ class SegmentTest(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0 if "allow" in expected else 2, result.stderr)
 
+    def test_non_bash_redirect(self):
+        for shell in ("sh", "dash"):
+            self.check(f"{shell} -c 'echo a &>/dev/null unknown_demo_tool x'", "uncovered")
+            self.check(f"{shell} -c 'echo a &>/dev/null git push --force'", "uncovered", "deny")
+            self.check(f"{shell} -c 'echo a &>/dev/null'", "uncovered")
+            self.check(f"""{shell} -c 'echo "&>/dev/null"'""", "allow")
+            self.check(f"{shell} -c \"echo '&>/dev/null'\"", "allow")
+            self.check(f"{shell} -c 'echo a >/dev/null'", "allow")
+        self.check("bash -c 'echo a &>/dev/null unknown_demo_tool x'", "allow")
+        self.check("echo a &>/dev/null", "allow")
+
     def test_comment_ending_in_backslash(self):
         self.check("echo x #\\\nunknown_demo_tool x", "uncovered")
         self.check("echo x # text\\\ngit push --force", "uncovered", "deny")
