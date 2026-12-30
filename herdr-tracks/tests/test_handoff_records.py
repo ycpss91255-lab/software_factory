@@ -1,11 +1,32 @@
 import json
 import unittest
 
-from test_gates import G, pr
+from test_gates import F, G, REFACTOR_MSG, commit, pr
 from test_policy_record import NEW, OLD, check, decision
 
 
 class HandoffRecordsTest(unittest.TestCase):
+    def test_only_current_review_and_test_blockers_stop_resubmission(self):
+        url = "https://example.org/issues/7"
+
+        def report(role, phase, head, blockers):
+            block = dict(phase=phase, role=role, issue=7, pr=8, head_sha=head,
+                         status="blocked" if blockers else "ok", next="", task_hash="",
+                         blockers=blockers, decisions=[])
+            return dict(author="lead", body=f"結論：交接見 {url}\n\n```json\n{json.dumps(block)}\n```")
+
+        snapshot = dict(pr(), createdAt=NEW, number=8, head_sha=F)
+        snapshot["commits"].append(commit("refactor(x): （REFACTOR）整理（#7）", None, F, REFACTOR_MSG))
+        snapshot["body"] = snapshot["body"].replace("\n\n## Test seams", f"\n| 整理 | {F} | |\n\n## Test seams")
+        fixed = report("builder", "fix", F, [])
+        for role, phase in (("reviewer", "review"), ("tester", "test")):
+            with self.subTest(role=role):
+                blockers = [f"blocker 輸入錯誤 {url}"]
+                current = report(role, phase, F, blockers)
+                check(dict(snapshot, comments=[fixed, current, decision("b1", "blocker 輸入錯誤")]), 0)
+                check(dict(snapshot, comments=[fixed, current]), 1)
+                check(dict(snapshot, comments=[report(role, phase, G, blockers), fixed]), 0)
+
     def test_each_item_requires_its_own_record(self):
         url = "https://example.org/issues/7"
         items = [("b1", "return", "blocker 輸入錯誤"),
