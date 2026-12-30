@@ -147,9 +147,10 @@ def main():
     parser.add_argument("--queue")
     parser.add_argument("--max-parallel", type=int)
     args = parser.parse_args()
+    args.config = args.config.resolve()
     cfg = tomllib.loads(args.config.read_text())
     workspace = cfg.get("workspace", {})
-    ws = Path(workspace.get("ws_dir", args.config.resolve().parent)).expanduser().resolve()
+    ws = Path(workspace.get("ws_dir", args.config.parent)).expanduser().resolve()
     queue = waiting(ws) if args.queue is None else list(map(int, args.queue.split(",")))
     if any(n <= 0 for n in queue) or (args.max_parallel is not None and args.max_parallel < 1):
         parser.error("PR 編號與平行數必須是正整數")
@@ -192,6 +193,7 @@ def main():
             row["status"] = "skipped"
     changed = tip(repo, branch) != base
     notifications = lead_io.LeadIO(repo, forge["accounts"]["lead"], box=ws / ".box")
+    notifications.privacy_config = args.config
     for row in rows:
         if changed:
             row["status"] = "skipped"
