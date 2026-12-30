@@ -296,6 +296,18 @@ class WriterConflictTest(Repo):
             "subject": both.replace("(names,", "(['init', 'left', 'right'],"),
         }, both)
 
+    def test_writer_refusal_identifies_list_missing_an_item(self):
+        feature, base, both = self.command_lists()
+        self.start(RED_MSG, base, feature)
+        self.expect(3, "red_conflict")
+        self.as_writer()
+        for name, content in {"original item": both.replace("'init', ", ""), "base item": feature}.items():
+            with self.subTest(missing=name):
+                self.stage(content)
+                reason = self.expect(2, "refused")["reason"]
+                self.assertIn("test_commands", reason)
+                self.assertRegex(reason, r"(?<!\d)4(?!\d)")
+
     def test_clean_base_edit_of_a_premise_test_still_merges(self):
         self.common = "import sys\n" + "\n" * 6 + self.common
         base = self.common.replace("import sys", "import os")
