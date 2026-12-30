@@ -49,6 +49,19 @@ class HarnessUpgradeTest(WsCase):
         self.assertEqual(init.exit_code(self.go(dry_run=False, consent=True)), 0)
         self.assertEqual(self.read(self.agents), self.new_agents())
 
+    def test_marker_without_fingerprint_requires_version_bump(self):
+        path = init.marker_path(self.ws)
+        marker = json.loads(self.read(path))
+        marker["items"][NAME].pop("fingerprint", None)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(marker, f)
+        self.item.version -= 1
+        plan = self.go(dry_run=False, consent=True)
+        self.assertEqual((init.exit_code(plan), self.read(self.agents) == OLD), (1, True))
+        self.item.version += 1
+        self.assertEqual(init.exit_code(self.go(dry_run=False, consent=True)), 0)
+        self.assertEqual(self.read(self.agents), self.new_agents())
+
     def test_unmodified_old_file_is_listed_as_an_update_and_written_after_consent(self):
         plan = self.go()
         self.assertEqual(row(plan)["state"], "missing")
