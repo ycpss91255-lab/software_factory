@@ -1065,9 +1065,48 @@ def _unsafe_links(directory, roots, recursive):
     return False
 
 
+def _git_read_targets(args, cwd):
+    tokens = iter(args)
+    verb = next(tokens, "")
+    while verb == "-C":
+        directory = next(tokens, "")
+        if directory:
+            cwd = os.path.join(cwd or "", directory)
+        verb = next(tokens, "")
+    paths = []
+    if verb not in ("diff", "blame", "grep"):
+        return paths, False, cwd
+    options = True
+    for arg in tokens:
+        if options and arg == "--":
+            options = False
+            continue
+        if verb == "diff":
+            if options and arg in ("-G", "-S", "-I", "--output"):
+                next(tokens, None)
+            elif options and arg.startswith("-"):
+                if arg.startswith("-O"):
+                    paths.append(arg[2:] or next(tokens, ""))
+            elif not options and "--no-index" not in args and glob.has_magic(arg) and "/" not in arg:
+                continue
+            else:
+                paths.append(arg)
+        elif options and verb == "blame":
+            name, equal, value = arg.partition("=")
+            if name.startswith("--") and any(opt.startswith(name) for opt in ("--contents", "--ignore-revs-file")):
+                paths.append(value if equal else next(tokens, ""))
+            elif arg.startswith("-S"):
+                paths.append(arg[2:] or next(tokens, ""))
+        elif options and verb == "grep":
+            match = re.fullmatch(r"-[^-]*?f(.*)", arg)
+            if match:
+                paths.append(match[1] or next(tokens, ""))
+    return paths, verb == "diff", cwd
+
+
 def _read_guard(pol, body, ctx, cwd):
     prefix = re.match(r"^(\w+)\b", body)
-    if "<" not in body and (not prefix or prefix[1] not in _READERS):
+    if "<" not in body and (not prefix or prefix[1] not in _READERS and prefix[1] != "git"):
         return None
     syntax = r"""'(?:[^']*)'|"(?:\\.|[^"\\])*"|\\.|<"""
     marked = re.sub(syntax, lambda m: "\0" if m[0] == "<" else m[0], body)
@@ -1091,7 +1130,9 @@ def _read_guard(pol, body, ctx, cwd):
     recursive = False
     follow = False
     paths = []
-    if cmd in _READERS:
+    if cmd == "git":
+        paths, recursive, cwd = _git_read_targets(args, cwd)
+    elif cmd in _READERS:
         try:
             files, paths, recursive, follow = _reader_targets(cmd, args)
         except getopt.GetoptError:
@@ -1102,7 +1143,8 @@ def _read_guard(pol, body, ctx, cwd):
     roots = _roots(pol["paths"]["deny"], ctx)
     for target in inputs + paths:
         path = re.sub(r"^\$(?:HOME\b|\{HOME\})", lambda _: os.path.expanduser("~"), target)
-        if not path or re.search(r"[$\{]|^~(?!/|$)", path):
+        check = re.sub(r"[@^]\{[\w./:+-]*\}", "", path) if cmd == "git" else path
+        if not path or re.search(r"[$\{]|^~(?!/|$)", check):
             return "deny", "讀取目標含無法判定的展開"
         path = os.path.expanduser(path)
         if not os.path.isabs(path):
@@ -1213,14 +1255,14 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
             why = _rm_protected(p, ctx)
             if why:
                 return "deny", why
-    for directory in ctx.get("read_dirs", (cwd,)):
-        denied = _read_guard(pol, body, ctx, directory)
-        if denied:
-            return denied
     htoks = _canon_tokens(body)
     output = _git_output(pol, role, htoks, ctx, body, outer_error)
     if output:
         return output
+    for directory in ctx.get("read_dirs", (cwd,)):
+        denied = _read_guard(pol, body, ctx, directory)
+        if denied:
+            return denied
     if re.match(r"^(?:node\b|git\s+(?:fetch|ls-remote)\b)", body):
         command = re.sub(r"[ \t]+2>&1\Z", "", seg)
         if ctx.get("repo_commands_blocked") or not _repo_command(command, ctx, cwd):
