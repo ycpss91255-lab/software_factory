@@ -9,6 +9,7 @@ from contextlib import redirect_stdout
 sys.path.insert(0, os.path.dirname(__file__))
 import _paths  # noqa: F401
 import coordinator  # noqa: E402
+import decisions  # noqa: E402
 import handoff  # noqa: E402
 import lead  # noqa: E402
 import lead_io  # noqa: E402
@@ -140,6 +141,18 @@ class CloseDecisionAuditTest(HookCase):
             with self.subTest(body=body):
                 io = DecisionAuditIO(handoff.render("交接", block(dec(id="marker-82"))), body)
                 self.assert_stopped(io, "marker-82", reported=False)
+
+    def test_outbox_decision_passes_audit(self):
+        body = comment_for(dec()).rstrip() + "\n\n<!-- outbox:1234567890abcdef -->\n"
+        audit = decisions.audit([block(dec())], [body])
+        self.assertTrue(audit["complete"], audit)
+
+    def test_outbox_decision_allows_normal_close(self):
+        body = comment_for(dec()).rstrip() + "\n\n<!-- outbox:1234567890abcdef -->\n"
+        io = DecisionAuditIO(handoff.render("交接", block(dec())), body)
+        result = lead.close_team(7, io, "merged", 12, "abc1234", False)
+        self.assertEqual(result["status"], "done")
+        self.assertEqual(io.log, ["close_agents", "cleanup", "comment"])
 
     def test_matching_decision_allows_normal_close(self):
         io = DecisionAuditIO(handoff.render("交接", block(dec())), comment_for(dec()))
