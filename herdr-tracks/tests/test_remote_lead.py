@@ -13,6 +13,7 @@ from _snapshot_gh import snapshot_reply
 from init_helpers import complete_marker
 from sandbox_helpers import DOCKERFILE, FakeDocker
 import lead_run
+from test_swap_admission import sample
 import test_remote_suite as remote
 from test_two_stage_review import LeadIO, called, two_stage
 
@@ -96,6 +97,7 @@ class RemoteLead(unittest.TestCase):
                 "--cwd", s.tmp, "--box", s.box, "--base", "agent", "--max-failures", "1"]
         outputs = []
         with (patch.dict(os.environ, HOME=s.tmp),
+              patch("resources.local_sample", return_value=sample(0, 0)),
               patch.object(subprocess, "run", probe),
               patch.object(lead_run.team_layout, "subprocess_run", s.fh),
               patch.object(lead_run.lead_io, "LeadIO", return_value=forge),
