@@ -5,15 +5,18 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(__file__))
 import _paths  # noqa: F401
 import coordinator  # noqa: E402
+import decisions  # noqa: E402
 import handoff  # noqa: E402
 import lead  # noqa: E402
 import lead_io  # noqa: E402
 import lead_run  # noqa: E402
 from init_helpers import complete_marker  # noqa: E402
+from test_decisions import block, comment_for, dec  # noqa: E402
 from test_lead import CMT, FakeIO as LeadFakeIO  # noqa: E402
 from test_lead_io import FakeRun  # noqa: E402
 from test_lead_resume import OPEN, ResumeIOForRunner, _block, _comment  # noqa: E402
@@ -64,6 +67,129 @@ class HookCase(unittest.TestCase):
         self._saved = list(lead.CLEANUP_HOOKS)
         self.addCleanup(lambda: lead.CLEANUP_HOOKS.__setitem__(slice(None), self._saved))
         lead.CLEANUP_HOOKS.clear()
+
+
+class DecisionAuditIO(TeamIO):
+    def __init__(self, *bodies):
+        super().__init__()
+        self.bodies = bodies
+
+    def issue_comments(self, issue, fresh=False):
+        return list(self.bodies) if issue == 7 else []
+
+    def issue_comment_records(self, issue, fresh=False):
+        return [{"author": "lead", "body": body} for body in self.issue_comments(issue, fresh)]
+
+
+class CloseDecisionAuditTest(HookCase):
+    def assert_stopped(self, io, reason, **options):
+        result = lead.close_team(7, io, "merged", 12, "abc1234", **options)
+        self.assertNotEqual(result["status"], "done")
+        self.assertNotIn("close_agents", io.log)
+        self.assertNotIn("cleanup", io.log)
+        self.assertRegex(json.dumps([result, io.comments], ensure_ascii=False), reason)
+
+    def test_missing_decision_stops_before_cleanup_even_on_retry(self):
+        for reported in (False, True):
+            with self.subTest(reported=reported):
+                io = DecisionAuditIO(handoff.render("交接", block(dec(id="missing-74"))), comment_for(dec()))
+                self.assert_stopped(io, "missing-74", reported=reported)
+
+    def test_bypass_matching_marker_does_not_authorize_builder(self):
+        io = DecisionAuditIO(handoff.render("交接", block(dec(by="builder"))), comment_for(dec()))
+        self.assert_stopped(io, "無權|未授權|unauthorized", reported=False)
+
+    def test_blocked_without_explanation_stops_close(self):
+        io = DecisionAuditIO(handoff.render("交接", block(status="blocked")))
+        self.assert_stopped(io, "必須列出 blockers 或 decisions", reported=False)
+
+    def test_bypass_unmerged_close_is_audited_too(self):
+        for outcome in ("closed", "abandoned"):
+            with self.subTest(outcome=outcome):
+                io = DecisionAuditIO(handoff.render("交接", block(dec(id="missing-74"))))
+                result = lead.close_team(7, io, outcome, 12, "abc1234", False, reason="需求取消")
+                self.assertNotEqual(result["status"], "done")
+                self.assertNotIn("close_agents", io.log)
+                self.assertNotIn("cleanup", io.log)
+                self.assertRegex(json.dumps([result, io.comments], ensure_ascii=False), "missing-74")
+
+    def test_bypass_unreadable_comments_do_not_count_as_audited(self):
+        class Unreadable(DecisionAuditIO):
+            def issue_comments(self, issue, fresh=False):
+                raise lead_io.GhError("留言讀取被拒")
+
+        io = Unreadable()
+        try:
+            status = lead.close_team(7, io, "merged", 12, "abc1234", False)["status"]
+        except lead_io.GhError:
+            status = "raised"
+        self.assertNotEqual(status, "done")
+        self.assertNotIn("close_agents", io.log)
+        self.assertNotIn("cleanup", io.log)
+
+    def test_legacy_strings_do_not_disable_object_checks(self):
+        body = handoff.render("交接", block("已確認", dec(id="object-81")))
+        self.assert_stopped(DecisionAuditIO(body), "object-81", reported=False)
+
+    def test_legacy_strings_allow_close_with_valid_object(self):
+        io = DecisionAuditIO(handoff.render("交接", block("已確認", dec())), comment_for(dec()))
+        result = lead.close_team(7, io, "merged", 12, "abc1234", False)
+        self.assertEqual(result["status"], "done")
+        self.assertIn("cleanup", io.log)
+
+    def test_malformed_decision_comment_cannot_pass_with_marker_alone(self):
+        for body in ("[decision:marker-82]", "supervisor 決定（2026-12-03）\n\n[decision:marker-82]"):
+            with self.subTest(body=body):
+                io = DecisionAuditIO(handoff.render("交接", block(dec(id="marker-82"))), body)
+                self.assert_stopped(io, "marker-82", reported=False)
+
+    def test_outbox_decision_passes_audit(self):
+        for length in (32, 64):
+            with self.subTest(length=length):
+                body = comment_for(dec()).rstrip() + f"\n\n<!-- outbox:{'1a' * (length // 2)} -->\n"
+                audit = decisions.audit([block(dec())], [body])
+                self.assertTrue(audit["complete"], audit)
+
+    def test_outbox_decision_allows_normal_close(self):
+        for length in (32, 64):
+            with self.subTest(length=length):
+                body = comment_for(dec()).rstrip() + f"\n\n<!-- outbox:{'1a' * (length // 2)} -->\n"
+                io = DecisionAuditIO(handoff.render("交接", block(dec())), body)
+                result = lead.close_team(7, io, "merged", 12, "abc1234", False)
+                self.assertEqual(result["status"], "done")
+                self.assertEqual(io.log, ["close_agents", "cleanup", "comment"])
+
+    def test_crlf_decision_allows_normal_close(self):
+        body = comment_for(dec()).replace("\n", "\r\n")
+        io = DecisionAuditIO(handoff.render("交接", block(dec())), body)
+        result = lead.close_team(7, io, "merged", 12, "abc1234", False)
+        self.assertEqual(result["status"], "done", io.comments)
+        self.assertEqual(io.log, ["close_agents", "cleanup", "comment"])
+
+    def test_lead_record_matches_supervisor_decision(self):
+        io = lead_io.LeadIO("org/repo", "lead")
+        d = dec(by="supervisor")
+        with patch.object(io, "comment") as post:
+            io.record_decision(7, d)
+        body = post.call_args.args[1]
+        audit = decisions.audit([block(d)], [body])
+        self.assertTrue(audit["complete"], audit)
+
+    def test_bypass_lead_record_does_not_prove_other_deciders(self):
+        sender = lead_io.LeadIO("org/repo", "lead")
+        with patch.object(sender, "comment") as post:
+            sender.record_decision(7, dec(id="lead-93"))
+        body = post.call_args.args[1]
+        for by in ("admin", "coordinator"):
+            with self.subTest(by=by):
+                io = DecisionAuditIO(handoff.render("交接", block(dec(id="lead-93", by=by))), body)
+                self.assert_stopped(io, "lead-93", reported=False)
+
+    def test_matching_decision_allows_normal_close(self):
+        io = DecisionAuditIO(handoff.render("交接", block(dec())), comment_for(dec()))
+        result = lead.close_team(7, io, "merged", 12, "abc1234", False)
+        self.assertEqual(result["status"], "done")
+        self.assertEqual(io.log, ["close_agents", "cleanup", "comment"])
 
 
 class ClosedUnmergedTest(HookCase):
