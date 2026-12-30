@@ -198,6 +198,25 @@ class HandleTest(unittest.TestCase):
                 entry = self.entries()[-1]
                 self.assertEqual((entry["target"], entry["verdict"]), (target, "deny"))
 
+    def test_claude_hook_reason_is_sent_to_agent_after_rejection(self):
+        probe = "/w/demo_ws/.box/tmp/i1000-tw2"
+        h = FakeHerdr(claude_hook_screen(f"rm -rf {probe}", probe, f"{probe}/probe"))
+
+        def herdr(*args):
+            result = h(*args)
+            if args == ("pane", "send-keys", "p9", "esc"):
+                h.screen = "已取消指令\n"
+            return result
+
+        approvals.handle(self.pol, "test_writer", "claude", "i7-codex-builder", CTX, CWD, herdr, self.audit)
+        self.assertEqual(h.keys(), [("p9", "esc")])
+        after = h.calls[h.calls.index(("pane", "send-keys", "p9", "esc")) + 1:]
+        sent = [c[3] for c in after if c[:2] == ("agent", "prompt") and c[2] in ("i7-codex-builder", "p9")]
+        self.assertEqual(len(sent), 1)
+        reason = f"rm 目標 {probe} 涉及 Git 工作樹 {probe}/probe"
+        self.assertIn(reason, sent[0])
+        self.assertRegex(sent[0].replace(reason, ""), r"改用|改以|改成|保留|略過|跳過|替代|不要刪|避免刪|留待|不要自行刪|留給")
+
     def test_claude_hook_overrides_allowed_command(self):
         screen = """ Bash command
  Run tests
