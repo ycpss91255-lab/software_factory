@@ -42,3 +42,21 @@ class LeadQuotaTest(ScriptedCase):
         self.assertEqual(self.screen.attempts[0], self.screen.attempts[1])
         self.assertEqual(self.screen.events, [])
         self.assertEqual(self.screen.keys, [])
+
+    def test_escalate_unknown_or_distant_reset(self):
+        for delay in (None, 365 * 86400):
+            with self.subTest(delay=delay):
+                self.screen = QuotaScreens(delay)
+                with patch("time.time", lambda: 1700000000 + self.screen.waited):
+                    rc, result = self.cli(_paths.tmpdir())
+                self.assertIn(rc, (2, 3), result)
+                self.assertIn("needs-coordinator", self.screen.labels)
+                report = json.dumps([result, self.screen.comments], ensure_ascii=False)
+                self.assertIn("codex", report.lower())
+                self.assertRegex(report, r"(?i)quota|額度")
+                if delay is None:
+                    self.assertRegex(report, r"(?i)unknown|未知|不明")
+                else:
+                    self.assertRegex(report, rf"2024|{1700000000 + self.screen.reset}")
+                self.assertEqual(self.screen.early, [])
+                self.assertEqual(self.screen.keys, [])
