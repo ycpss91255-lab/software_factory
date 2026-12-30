@@ -110,3 +110,16 @@ class CommitLintSinceTest(WsCase):
     def test_snapshot_records_the_rule_version_accepted_by_the_gate(self):
         self.assertEqual(self.apply()["state"], "done")
         self.assertEqual(self.read()["version"], 1)
+
+    def test_outdated_snapshot_is_kept_until_the_remote_can_be_read(self):
+        outdated = json.dumps({"version": 0, "shas": [self.first]})
+        self.path.write_text(outdated, encoding="utf-8")
+        plan = self.cli()
+        self.assertEqual(plan.returncode, 3, plan.stdout + plan.stderr)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), outdated)
+        absent = str(self.remote / "absent")
+        self.git(self.repo, "remote", "set-url", "origin", absent)
+        row = self.apply()
+        self.assertEqual(row["state"], "missing")
+        self.assertIn(absent, row["detail"])
+        self.assertEqual(self.path.read_text(encoding="utf-8"), outdated)
