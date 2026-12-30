@@ -229,6 +229,34 @@ class HandleTest(unittest.TestCase):
                 self.assertEqual(h.keys(), [("p9", "1")])
                 self.assertEqual(result["target"], f"rm -rf {home} {trust}")
 
+    def test_hook_decision_is_logged_once(self):
+        denied = "rm -rf /w/demo_ws/src/vendor"
+        allowed = "python3 -m unittest discover -s tests"
+        for border in ("╌", "─"):
+            screen = self.hook_screen(allowed, "確認測試範圍", border)
+            for action, verdict, target, shown in (
+                ("approved", "allow", allowed, screen),
+                ("rejected", "deny", denied, self.hook_screen(denied, "確認刪除範圍", border)),
+                ("escalate", "uncovered", None, screen.replace("   2. No\n", "")),
+            ):
+                with self.subTest(border=border, action=action):
+                    before = len(self.entries()) if os.path.exists(self.audit) else 0
+                    h = FakeHerdr(shown)
+
+                    def herdr(*args):
+                        result = h(*args)
+                        if args[:2] == ("pane", "send-keys"):
+                            h.screen = "一般輸出\n"
+                        return result
+
+                    result = approvals.handle(self.pol, "builder", "claude", "i7-codex-builder",
+                                              CTX, CWD, herdr, self.audit)
+                    self.assertEqual(result["action"], action)
+                    logged = self.entries()[before:]
+                    self.assertEqual([(e["action"], e["verdict"]) for e in logged], [(action, verdict)])
+                    if target:
+                        self.assertEqual(logged[0]["target"], target)
+
     def test_allowed_codex_command_sends_y_and_logs(self):
         res, h = self.run_handle(CODEX_SCREEN.format(cmd="python3 -m unittest discover -s tests"))
         self.assertEqual(res["action"], "approved")
