@@ -39,6 +39,13 @@ class LocalSuiteBypassTest(unittest.TestCase):
             "python3 -I -m pytest --showlocals herdr-tracks/tests/test_a.py",
         )
 
+    def test_shell_expansion(self):
+        for runner in ("unittest", "pytest"):
+            for pattern in ("test_*.py", "test_?.py", "test_[ab].py", "test_{a,b}.py"):
+                command = f"python3 -m {runner} {pattern}"
+                self.check_rejected(f"cd herdr-tracks/tests && {command}", f"bash -c '{command}'")
+        self.check_approved("python3 -m unittest test_a.py")
+
     def test_unittest_option_value_is_not_a_target(self):
         self.check_rejected(
             "python3 -I -m unittest -qk test",
