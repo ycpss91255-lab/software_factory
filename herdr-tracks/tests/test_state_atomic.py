@@ -65,6 +65,31 @@ class StateAtomicTest(unittest.TestCase):
         (box / f"i840-claude-tester.{TASK_HASH}.result.json").write_text("{}")
         self.dispatch(box)
 
+    def interrupt(self, box, herdr, fsync):
+        (box / "task.md").write_text("dispatch")
+        (box / "schema.json").write_text("{}")
+        argv = ["herdr_drive.py", "--name", "i840-claude-tester", "--task-file", str(box / "task.md"),
+                "--schema-file", str(box / "schema.json"), "--tab", "i840", "--kind", "claude",
+                "--box", str(box), "--cwd", str(box), "--poll-s", "20", "--max-fixes", "1"]
+        with (mock.patch.object(sys, "argv", argv), mock.patch.object(drive, "ensure_agent"),
+              mock.patch.object(drive, "herdr", side_effect=herdr),
+              mock.patch.object(drive, "agent_status", return_value="idle"),
+              mock.patch.object(drive, "screen", return_value=""),
+              mock.patch.object(drive, "box_in_worktree", return_value=False),
+              mock.patch.object(drive.time, "sleep"), mock.patch.object(os, "fsync", side_effect=fsync),
+              redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()),
+              self.assertRaises(KeyboardInterrupt), self.assertRaises(SystemExit)):
+            drive.main()
+
+    def test_interrupted_completion_keeps_submitted_state(self):
+        box = Path(_paths.tmpdir())
+        state = box / "i840-claude-tester.state.json"
+        submitted = {"hash": TASK_HASH, "phase": "submitted", "fixes": 0}
+        state.write_text(json.dumps(submitted))
+        (box / f"i840-claude-tester.{TASK_HASH}.result.json").write_text("{}")
+        self.interrupt(box, lambda *args, **kwargs: {}, KeyboardInterrupt)
+        self.assertEqual(json.loads(state.read_bytes()), submitted)
+
 
 class OutboxAtomicTest(unittest.TestCase):
     def setUp(self):
