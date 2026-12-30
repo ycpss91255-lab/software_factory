@@ -38,6 +38,17 @@ class SecretReads(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertTrue(result.stderr.strip())
 
+    def test_literal_less_than(self):
+        for literal in ("'<'", '"<"', r"\<"):
+            for prefix, safe, forbidden in (("grep", "notes", "~/.ssh/config"),
+                                             ("grep -rn", ".", "~/.claude"),
+                                             ("sort -t", "notes", "~/.ssh/config")):
+                command = f"{prefix} {literal} {safe}"
+                with self.subTest(command=command):
+                    self.assertEqual(self.check_command(command).stdout.strip(), "allow")
+                with self.subTest(command=command, forbidden=forbidden):
+                    self.assertDenied(f"{command} {forbidden}")
+
     def test_protected_reads_across_roles(self):
         for role in ("builder", "lead", "tester", "test_writer", "reviewer", "coordinator",
                      "researcher", "supervisor", "admin"):
