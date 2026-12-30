@@ -102,6 +102,17 @@ class GitChangesTest(unittest.TestCase):
             "cd tests && git add \\\ntest_demo.py",
         ), {("allow", 0)}, roles)
 
+    def test_add_attached_read_write_redirection(self):
+        roles = ("lead", "supervisor", "builder", "test_writer")
+        self.check_commands((
+            "git add .<>/dev/null",
+            "git add --all<>/dev/null",
+            "sh -c 'git add .<>/dev/null'",
+            "cd tests && git add ..<>/dev/null",
+            "git add . <>/dev/null",
+        ), {("deny", 2)}, roles)
+        self.check_commands(("git add tests/test_demo.py<>/dev/null",), {("allow", 0)}, roles)
+
     def test_add_attached_redirections(self):
         roles = ("lead", "supervisor", "builder", "test_writer")
         self.check_commands((
