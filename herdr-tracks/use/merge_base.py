@@ -144,7 +144,7 @@ class Merge:
             if rc != 0 and not (self.rev("MERGE_HEAD") and self.unmerged()):
                 raise Failed(f"git merge 失敗：{(err or out).strip()[:300]}")
         if self.red_conflicts:
-            result = self.handoff(target, not heads)
+            result = self.handoff(target, not heads, tree)
             if result:
                 return result
         elif self.role == "test_writer":
@@ -228,18 +228,22 @@ class Merge:
     def unmerged_red(self):
         return self.red_conflicts.intersection(self.unmerged())
 
-    def handoff(self, target, starting):
+    def handoff(self, target, starting, tree):
         path = Path(self.out("rev-parse", "--absolute-git-dir").strip()) / "red-conflict.json"
         key = [self.rev("HEAD"), target, sorted(self.red_conflicts), (path.parent / "MERGE_HEAD").stat().st_ctime_ns]
         if starting:
             state = {"merge": key, "outside": self.outside_snapshot(), "initial": self.red_index()}
             path.write_text(json.dumps(state), encoding="utf-8")
             raise RedConflict(sorted(self.red_conflicts))
-        if not path.exists():
-            raise Refused("缺少紅燈衝突交接記錄：" + "、".join(sorted(self.red_conflicts)))
-        state = json.loads(path.read_text(encoding="utf-8"))
-        if state["merge"] != key:
-            raise Refused("紅燈交接不屬於目前的合併")
+        state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        if state.get("merge") != key:
+            reason = "紅燈交接不屬於目前的合併" if state else "缺少紅燈衝突交接記錄"
+            if self.role == "builder":
+                changed = self.names("diff", "--cached", "--name-only", "--no-renames", tree)
+                edited = self.red_conflicts.intersection(changed) - self.unmerged_red()
+                if edited:
+                    self.abort_test_edit(reason, sorted(edited))
+            raise Refused(reason + "：" + "、".join(sorted(self.red_conflicts)))
         if self.role == "test_writer":
             if "resolved" in state or state["outside"] != self.outside_snapshot():
                 raise Refused("已交接或 tester 改動了紅燈衝突以外的檔案")
@@ -250,11 +254,15 @@ class Merge:
             return {"status": "resolved", "files": sorted(self.red_conflicts)}
         if "resolved" not in state and state.get("initial") == self.red_index():
             raise RedConflict(sorted(self.red_conflicts))
-        if state.get("resolved") != self.resolution():
+        if state.get("resolved") != self.red_index() or self.out("diff", "--name-only", "-z", "--", *sorted(self.red_conflicts)):
             self.abort_test_edit("紅燈測試檔與 tester 交接版本不符", sorted(self.red_conflicts))
         return None
 
     def abort_test_edit(self, reason, files):
+        staged = self.names("diff", "--cached", "--name-only", "--no-renames", "--diff-filter=AMT", "HEAD")
+        dirty = set(staged).intersection(self.names("diff", "--name-only", "--no-renames"))
+        if dirty:
+            self.out("--literal-pathspecs", "restore", "--worktree", "--", *sorted(dirty))
         self.out("merge", "--abort")
         raise Refused(reason + "：" + "、".join(files) + "；已執行 git merge --abort 還原，請交由寫測試的 tester 處理")
 
