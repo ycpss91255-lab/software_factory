@@ -147,7 +147,7 @@ def shell_allowed(command, cwd, writable):
         elif prog in ("python", "python3"):
             if not worker_tests(args, cwd) and not installed(args, cwd):
                 return False
-        elif prog in ("git", "gh", "herdr"):
+        elif prog in ("git", "gh", "herdr", "tree"):
             if not output_allowed(prog, args, cwd, writable):
                 return False
         elif prog not in uncovered.READ_ONLY | uncovered.LOCAL_WRITE:
