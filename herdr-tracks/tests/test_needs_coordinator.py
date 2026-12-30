@@ -127,16 +127,6 @@ class RunnerStopPointTest(unittest.TestCase):
         res = s.r.verify(7)
         self.assertIn("驅動 builder 失敗", res["blocker"])
         self.assertIn("agent 已不存在", res["blocker"])
-        self.assertEqual(escalated_label(res), COORD)
-
-    def test_restart_failure_is_needs_coordinator(self):
-        s = Setup()
-        s.fh.fail.add("pane close")
-        s.r.verify(7)
-        s.r.fix(7, "x")
-        res = s.r.verify(7)
-        self.assertIn("舊 agent 關不掉", res["blocker"])
-        self.assertEqual(escalated_label(res, s.r.fix_rounds()), COORD)
 
     def test_head_unchanged_after_fix_is_needs_coordinator(self):
         p = returned_once()

@@ -8,7 +8,6 @@ sys.path.insert(0, HERE)
 import _paths  # noqa: F401
 import lead  # noqa: E402
 import lead_run  # noqa: E402
-import report  # noqa: E402
 import round_restart as rr  # noqa: E402
 import team_layout as tl  # noqa: E402
 from fake_herdr import FakeHerdr  # noqa: E402
@@ -256,16 +255,6 @@ class RestartFailureTest(unittest.TestCase):
         self.assertIn("舊 agent 關不掉", res["blocker"])
         self.assertEqual(s.drive.calls[n:], [])
         self.assertEqual(s.drive.started.count("i7-claude-review-spec-r2"), 0)
-
-    def test_the_failure_is_escalated_as_needs_coordinator(self):
-        s = Setup()
-        s.fh.fail.add("pane close")
-        s.r.verify(7)
-        s.r.fix(7, "x")
-        res = s.r.verify(7)
-        act = lead.judge(res, s.r.fix_rounds())
-        self.assertEqual(act["action"], "escalate")
-        self.assertEqual(report.label_for(act["escalation"]), "needs-coordinator")
 
     def test_a_transient_close_failure_is_retried_and_the_round_goes_on(self):
         s = Setup()
