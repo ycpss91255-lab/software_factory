@@ -1,9 +1,26 @@
+from contextlib import redirect_stdout
 import hashlib
+from io import StringIO
 import json
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
+from test_lead import FakeIO
 import test_shared_review_data as shared
+
+
+class CommandIO(FakeIO):
+    verify = shared.lead_run.lead_io.LeadIO.verify
+
+    def first_dispatch_error(self, ws, issue):
+        return None
+
+    def merge(self, issue, binding=None):
+        return dict(pr=12, head_sha=shared.G)
+
+    def fix(self, issue, feedback):
+        raise shared.lead_run.Waiting("blocked", "退回修正 " + feedback)
 
 
 class PacketUpgradeTest(unittest.TestCase):
@@ -11,20 +28,59 @@ class PacketUpgradeTest(unittest.TestCase):
         self.review = review = shared.SharedReviewTest()
         review.setUp()
         review.status = "pending"
-        try:
-            review.s.r.verify(7)
-        except shared.lead_run.Waiting:
-            pass
+        self.config = Path(review.s.box, "sf.toml")
+        self.config.write_text('[forge]\nrepo = "o/r"\n')
+        self.cli("等待完整測試", legacy=True)
         self.state = Path(review.s.box, "lead-7.state.json")
         self.assertEqual(self.round_data()["stages"]["code_review"], "pass")
         self.packet = review.packet()
         self.assertNotIn("--config", self.replay()["command"])
-        review.restart()
         review.status = "success"
-        self.config = Path(review.s.box, "sf.toml")
-        self.config.write_text("")
-        review.s.r.config = str(self.config)
         review.events.clear()
+
+    def cli(self, stop=None, legacy=False, drive=None):
+        lead = shared.lead_run
+        s = self.review.s
+        io = CommandIO([])
+        output = StringIO()
+        config = Path(s.r.config or self.config)
+        if config != self.config:
+            config.write_text(config.read_text() + self.config.read_text())
+        args = ["--config", str(config), "--issue", "7", "--slug", "demo",
+                "--ws", s.r.ws, "--cwd", s.tmp, "--box", s.box, "--base", "agent"]
+        resolved = dict(shared.TWO, separation_violations=[], same_vendor_override=None,
+                        chain_vendor_violations=[], vendor_warnings=[])
+        runner = lead.Runner
+
+        def build(client, default_drive, shell, snapshot, *values, **options):
+            if legacy:
+                options["config"] = None
+            return runner(s.io, drive or s.drive, s.r.sh, s.io.pr_snapshot, *values,
+                          herdr_run=s.fh, clock=lambda: 100.0, **options)
+
+        with (
+            patch.object(lead, "resolve_retries", return_value=resolved),
+            patch.object(lead.use_check, "gate", return_value=(0, {"warnings": []})),
+            patch.object(lead.sandbox, "gate", return_value=(0, {})),
+            patch.object(lead, "src_trust_block", return_value=None),
+            patch.object(lead.lead_io, "LeadIO", return_value=io),
+            patch.object(lead, "startup_records", return_value=None),
+            patch.object(lead, "Runner", side_effect=build),
+            patch.object(runner, "resume_state", return_value={"stage": "start"}),
+            patch.object(runner, "merge_guard", return_value=None),
+            patch.object(runner, "begin_close"),
+            patch.object(runner, "close_agents"),
+            patch.object(lead.time, "sleep", side_effect=lead.Waiting("blocked", "等待完整測試")
+                         if self.review.status == "pending" else AssertionError("非預期等待")),
+            redirect_stdout(output),
+        ):
+            rc = lead.main(args)
+        result = json.loads(output.getvalue().splitlines()[0])
+        self.assertEqual((rc, result["status"]), (2, "blocked") if stop else (0, "done"),
+                         (result, io.comments))
+        if stop:
+            self.assertIn(stop, io.comments[-1])
+        return result
 
     def round_data(self):
         return json.loads(self.state.read_text())["rounds"]["1"]
@@ -35,7 +91,7 @@ class PacketUpgradeTest(unittest.TestCase):
         return replay
 
     def test_upgrade_refreshes_replay_and_keeps_completed_reviews(self):
-        result = self.review.s.r.verify(7)
+        result = self.cli()
         verdict = self.round_data().get("verdict", {})
         self.assertEqual(verdict.get("review"), "pass", result)
         self.assertEqual(self.review.events.count("replay"), 1)
@@ -53,12 +109,12 @@ class PacketUpgradeTest(unittest.TestCase):
         completed = {name: list(sent) for name, sent in tasks.items()
                      if any(role in name for role in ("review-spec", "review-standards", "tester"))}
         self.assertEqual(len(completed), 3, completed.keys())
-        result = self.review.s.r.verify(7)
+        result = self.cli()
         self.assertEqual(self.round_data().get("verdict", {}).get("review"), "pass", result)
         for name, sent in completed.items():
             self.assertEqual(set(tasks[name]), set(sent), f"{name} 收到不同的任務，會重新審查")
 
-    def hold_final(self):
+    def hold_final(self, legacy=False):
         drive = self.review.s.r.drive
 
         def hold(argv):
@@ -66,26 +122,15 @@ class PacketUpgradeTest(unittest.TestCase):
                 raise shared.lead_run.Waiting("blocked", "等待最後把關")
             return drive(argv)
 
-        self.review.s.r.drive = hold
-        try:
-            outcome = self.review.s.r.verify(7)
-        except shared.lead_run.Waiting as wait:
-            outcome = wait.detail
-        self.assertEqual(outcome, "等待最後把關")
-        self.review.restart()
-        self.review.s.r.config = str(self.config)
+        self.cli("等待最後把關", legacy=legacy, drive=hold)
 
     def test_upgrade_at_final_stage_survives_another_restart(self):
-        self.review.s.r.config = None
-        self.hold_final()
+        self.hold_final(legacy=True)
         self.assertEqual(self.round_data()["stages"]["full_suite"], "success")
         self.assertNotIn("--config", self.replay()["command"])
         self.review.events.clear()
         self.hold_final()
-        try:
-            outcome = self.review.s.r.verify(7)
-        except shared.lead_run.Waiting as wait:
-            outcome = wait.detail
+        outcome = self.cli()
         self.assertEqual(self.round_data().get("verdict", {}).get("review"), "pass", outcome)
         self.assertEqual(self.review.events.count("replay"), 1)
         started = [e for e in self.review.events if "review-" in e or "tester" in e]
@@ -93,7 +138,7 @@ class PacketUpgradeTest(unittest.TestCase):
 
     def test_upgrade_reruns_changed_related_command(self):
         calls = self.review.related_files(["tests/test_a.py"])
-        result = self.review.s.r.verify(7)
+        result = self.cli()
         self.assertEqual(self.round_data().get("verdict", {}).get("review"), "pass", result)
         command = ["remote-test", "--single", "tests/test_a.py"]
         self.assertEqual(calls, [command])
@@ -104,7 +149,7 @@ class PacketUpgradeTest(unittest.TestCase):
 
     def test_upgrade_returns_failed_replay_for_correction(self):
         self.review.failed = "replay"
-        result = self.review.s.r.verify(7)
+        result = self.cli("退回修正")
         verdict = self.round_data().get("verdict", {})
         self.assertEqual(verdict.get("review"), "return", result)
         self.assertIn("unique_check_error", verdict["feedback"])
@@ -112,20 +157,14 @@ class PacketUpgradeTest(unittest.TestCase):
         self.assertFalse(any("review-" in e for e in self.review.events))
         self.assertEqual(self.replay()["exit_code"], 1)
 
-    def assert_stopped(self):
-        try:
-            result = self.review.s.r.verify(7)
-        except shared.lead_run.Waiting as wait:
-            self.assertEqual(wait.reason, "blocked")
-            self.assertTrue(wait.detail)
-        else:
-            self.assertTrue(result.get("blocker"), result)
+    def assert_stopped(self, reason):
+        self.cli(reason)
         self.assertNotIn("verdict", self.round_data())
         self.assertEqual(self.review.events, [])
 
     def test_truncated_packet_still_stops(self):
         self.packet.write_bytes(self.packet.read_bytes()[:12])
-        self.assert_stopped()
+        self.assert_stopped("審查資料不完整")
 
     def assert_invalid_packet(self, head=shared.G, **changes):
         packet = json.loads(self.packet.read_text())
@@ -138,7 +177,7 @@ class PacketUpgradeTest(unittest.TestCase):
         key = "suite_digest" if "suite_digest" in stages else "review_digest"
         stages[key] = hashlib.sha256(self.packet.read_bytes()).hexdigest()
         self.state.write_text(json.dumps(state))
-        self.assert_stopped()
+        self.assert_stopped("head 或檢查清單不符" if head != shared.G else "指令或結果不符")
 
     def test_other_packet_head_still_stops(self):
         self.assert_invalid_packet(head="d" * 40)
