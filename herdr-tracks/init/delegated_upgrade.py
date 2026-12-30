@@ -172,6 +172,8 @@ def install(ws, todo):
 
 
 def upgrade(ws, args, record):
+    if guided.is_agent():
+        raise init.InitError("下層角色不可執行委託升級")
     if not record.is_file():
         raise init.InitError("沒有委託記錄")
     grant = json.loads(record.read_text())
@@ -191,7 +193,7 @@ def upgrade(ws, args, record):
     init._atomic_write(backup, json.dumps(data))
     print("還原指令", shlex.join(["python3", "-I", str(Path(init.__file__).resolve()),
                                 "--ws", str(ws), "--restore-upgrade", key]))
-    event = dict(before=before, after=before, actor="agent" if guided.is_agent() else "terminal", mode="委託執行",
+    event = dict(before=before, after=before, actor="coordinator", mode="委託執行",
                  date=init._now(), commit=revision, backup=key, files=[])
     try:
         install(ws, todo)
