@@ -19,7 +19,7 @@ INITIAL = "i7-codex-test-writer"
 
 class SyncWriterTest(unittest.TestCase):
     def dispatch(self, *, request=SYNC, available=True, extra="", kind="premise", replace=("", ""), earlier=None,
-                 new_file=False, generator=None):
+                 new_file=False, generator=None, branch_change=None):
         io = self.io = CapIO()
         if request:
             io.comment(7, decisions.coordinator_comment("return", "#976", request, "2026-12-30"))
@@ -75,6 +75,10 @@ class SyncWriterTest(unittest.TestCase):
             git("update-ref", "refs/remotes/origin/main", git("rev-parse", "HEAD"))
             git("checkout", "-q", "--detach", io.head)
             path.parent.mkdir(exist_ok=True)
+        if branch_change:
+            path.write_text(path.read_text(encoding="utf-8").replace(*branch_change), encoding="utf-8")
+            git("commit", "-qam", "branch assertion")
+            io.head = git("rev-parse", "HEAD")
         runner.resume_state(7)
         runner.verify(7)
         return names(drive)
@@ -108,6 +112,12 @@ class SyncWriterTest(unittest.TestCase):
         request = "只合併 origin/main 並同步測試文件"
         self.assertEqual(self.dispatch(request=request + "，另請新增邊界案例。"), [FIRST, SECOND, BUILDER])
         self.assertEqual(self.dispatch(request=request + "。"), [FIRST, BUILDER])
+
+    def test_sync_cannot_remove_or_revert_branch_assertions(self):
+        assertion = "    assert 1 == 1\n"
+        for change in (assertion + "    assert VERSION\n", "    assert VERSION\n"):
+            with self.subTest(change=change):
+                self.assertEqual(self.dispatch(branch_change=(assertion, change)), [FIRST, SECOND, BUILDER])
 
     def test_changed_or_removed_assertion_keeps_confirmation(self):
         both = [FIRST, SECOND, BUILDER]
