@@ -1,4 +1,11 @@
+import contextlib
+import io
+import json
+import os
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 import _paths  # noqa: F401
 import coordinator  # noqa: E402
@@ -145,6 +152,66 @@ class DecideTest(unittest.TestCase):
     def test_cli_decide_requires_basis(self):
         with self.assertRaises(SystemExit):
             coordinator.main(["decide", "--config", "/nonexistent.toml", "--issue", "7", "--kind", "approve", "通過"])
+
+
+class OwnerProofTest(unittest.TestCase):
+    text = "同意第七項改用離線驗證"
+
+    def decide(self, rows, by="owner", target="--issue"):
+        forge = FakeIO()
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as home:
+            session = "71046abc-1234-4321-8123-000000000007"
+            root = Path(home) / ".claude"
+            folder = root / "projects" / str(Path.cwd()).replace("/", "-").replace("_", "-")
+            folder.mkdir(parents=True)
+            records = [{"type": "custom-title", "customTitle": "demo-coordinator"}, *rows]
+            (folder / f"{session}.jsonl").write_text("".join(
+                json.dumps({"sessionId": session, "cwd": str(Path.cwd()), **row}) + "\n"
+                for row in records), encoding="utf-8")
+            config = Path(home) / "demo.toml"
+            config.write_text('[coordinator]\nname = "demo"\n', encoding="utf-8")
+            env = {"HOME": home, "CLAUDE_CONFIG_DIR": str(root), "CLAUDE_CODE_SESSION_ID": session}
+            with patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(output):
+                result = coordinator.main(["decide", "--config", str(config), target, "7",
+                                           "--kind", "approve", "--basis", "依 #7", "--by", by,
+                                           self.text], decide_io=forge)
+        return result, forge.posted, output.getvalue()
+
+    def test_owner_requires_matching_user_input(self):
+        for rows in ([], [{"type": "user", "message": {"role": "user", "content": "請列出選項"}}]):
+            with self.subTest(rows=rows):
+                result, posted, output = self.decide(rows)
+                self.assertNotEqual(result, 0)
+                self.assertEqual(posted, [])
+                self.assertIn("coordinator", output)
+
+    def test_bypass_agent_or_other_session_cannot_speak_for_owner(self):
+        user = {"type": "user", "message": {"role": "user", "content": self.text}}
+        for row in ({"type": "assistant", "message": {"role": "assistant", "content": [
+                        {"type": "text", "text": self.text}]}},
+                    {**user, "sessionId": "other"},
+                    {**user, "isSidechain": True, "agentId": "worker"},
+                    {**user, "message": {"role": "user", "content": [
+                        {"type": "tool_result", "tool_use_id": "call", "content": self.text}]}}):
+            with self.subTest(row=row):
+                result, posted, output = self.decide([row], target="--pr")
+                self.assertNotEqual(result, 0)
+                self.assertEqual(posted, [])
+                self.assertIn("coordinator", output)
+
+    def test_matching_user_input_allows_owner(self):
+        result, posted, output = self.decide([{"type": "user", "message": {
+            "role": "user", "content": self.text}}])
+        self.assertEqual(result, 0, output)
+        self.assertEqual(len(posted), 1)
+        self.assertIn("owner 決定（", posted[0][2])
+
+    def test_coordinator_needs_no_user_input(self):
+        result, posted, output = self.decide([], by="coordinator")
+        self.assertEqual(result, 0, output)
+        self.assertEqual(len(posted), 1)
+        self.assertIn("coordinator 決定（", posted[0][2])
 
 
 class ForwardedDecisionTest(unittest.TestCase):
