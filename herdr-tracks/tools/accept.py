@@ -128,7 +128,15 @@ def checkout(args, run):
     head = require(run, ["git", "rev-parse", "--verify", "HEAD"], "無法讀取 HEAD")
     if head != target:
         raise ValueError("HEAD 與目標提交不符")
-    return args.base or base
+    base = args.base or base
+    remote = re.fullmatch(r"(?:refs/remotes/)?origin/(.+)", base)
+    if remote:
+        branch = remote.group(1)
+        if any(c in branch for c in ":*"):
+            raise ValueError("基底分支格式錯誤")
+        refspec = f"refs/heads/{branch}:refs/remotes/origin/{branch}"
+        require(run, ["git", "fetch", "origin", refspec], "無法更新基底分支")
+    return base
 
 
 def run_checks(run, base):
