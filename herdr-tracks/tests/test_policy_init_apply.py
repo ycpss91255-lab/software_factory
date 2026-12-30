@@ -92,6 +92,13 @@ class UpgradePolicyTest(unittest.TestCase):
                 for cmd in self.variants(option):
                     self.assert_decision(role, cmd, "deny")
 
+    def test_shell_expansion_is_denied_for_upgrade_and_grant(self):
+        for option in ("--delegated-upgrade", "--grant-upgrade"):
+            cmd = f"{self.entry} {self.workspace} {option}"
+            for role in policy.ROLES:
+                self.assert_decision(role, cmd.replace("init.py", "ini?.py"), "deny")
+                self.assert_decision(role, cmd.replace(option, option.replace("--", "-${X}-")), "deny")
+
     def test_delegation_management_is_denied_from_any_entry(self):
         for cmd in (
             "python3 -I herdr-tracks/init/init.py --ws /w/demo_ws --grant-upgrade",
