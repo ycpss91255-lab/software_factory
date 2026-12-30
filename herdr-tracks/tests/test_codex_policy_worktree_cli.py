@@ -42,6 +42,8 @@ class CodexPolicyWorktreeCliTest(unittest.TestCase):
                 return subprocess.CompletedProcess(argv, 0, COMPOSER["codex"], "")
             elif cmd[:2] == ["agent", "start"]:
                 agent.update(name=name, pane_id="p1", agent_status="working", kind="codex")
+            elif cmd[:2] == ["agent", "read"]:
+                return subprocess.CompletedProcess(argv, 0, "› ", "")
             return subprocess.CompletedProcess(argv, 0, json.dumps({"result": result}), "")
 
         argv = ["herdr_drive.py", "--name", name, "--kind", "codex", "--split-in", "anchor",

@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timezone
 import os
 import subprocess
 import sys
@@ -263,7 +264,8 @@ def _snapshot_apply(ctx):
     tips = {line.split("\t", 1)[0] for line in result.stdout.splitlines()}
     if not all(commit_lint.FULL_SHA.fullmatch(t) for t in tips):
         raise init.InitError("git ls-remote: invalid SHA")
-    data = {"version": commit_lint.COMMIT_LINT_SINCE_VERSION, "shas": sorted(tips)}
+    data = {"version": commit_lint.COMMIT_LINT_SINCE_VERSION, "shas": sorted(tips),
+            "since": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
     ctx.write_text(_snapshot_path(ctx), json.dumps(data) + "\n", overwrite=True)
 
 

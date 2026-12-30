@@ -11,7 +11,9 @@ import sys
 import tempfile
 import time
 import tomllib
+from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
@@ -169,7 +171,48 @@ def is_hook_review(text):
     return HOOK_REVIEW.search("\n".join(line for line in lines if line)) is not None
 
 
+QUOTA = re.compile(r"(?im)^[ \t]*(?:[⚠■●]️?\s*)?You've (?:reached your Google AI \w+ quota limit|"
+                   r"hit your (?:weekly|usage|session) limit)\b")
+RESET = re.compile(r"(?i)(?:resets|try again at)\s+((?:[a-z]{3} \d{1,2}, )?\d{1,2}(?::\d\d)?\s*[ap]m)"
+                   r"(?:\s*\(([^)]+)\))?")
+
+
+def reset_timestamp(label, zone):
+    try:
+        now = datetime.now(ZoneInfo(zone) if zone else None)
+        dated = "," in label
+        fmt = ("%Y %b %d, " if dated else "") + ("%I:%M%p" if ":" in label else "%I%p")
+        value = re.sub(r"\s+([ap]m)$", r"\1", label.lower())
+        for year in (now.year, now.year + 1):
+            parsed = datetime.strptime(f"{year} {value}" if dated else value, fmt)
+            if not dated:
+                parsed = datetime.combine(now.date(), parsed.time())
+                if parsed <= now.replace(tzinfo=None):
+                    parsed += timedelta(days=1)
+            reset = parsed.replace(tzinfo=now.tzinfo)
+            if reset > now:
+                return int(reset.timestamp())
+    except (ValueError, ZoneInfoNotFoundError):
+        return None
+
+
+def quota_block(text):
+    match = QUOTA.search(text or "")
+    if not match:
+        return None
+    tail = text[match.end():]
+    if input_box(tail) is not None or codex_composer_start(tail.rstrip().splitlines()) is not None:
+        return None
+    reset = RESET.search(text, match.end())
+    stamp = reset_timestamp(*reset.groups()) if reset else None
+    label = reset[0] if stamp is not None else "未知"
+    return {"reason": "quota", "reset_at": stamp, "hint": f"額度用完，恢復時間 {label}"}
+
+
 def classify_block(text, ws=None, kind=None):
+    quota = quota_block(text)
+    if quota:
+        return quota
     if is_hook_review(text):
         import ws_harness
         command = ws_harness.codex_trust_command(ws or "<ws>")
@@ -334,8 +377,9 @@ def _input_spans(lines, prompt=_INPUT):
     spans, i = [], 0
     while i < len(lines):
         if (_RULE.match(lines[i]) or _NAMED_TOP.match(lines[i])) and i + 1 < len(lines) and prompt.match(lines[i + 1]):
-            end = next((k for k in range(i + 2, min(len(lines), i + 2 + INPUT_MAX_LINES)) if _RULE.match(lines[k])), None)
-            if end is not None:
+            end = next((k for k in range(i + 2, min(len(lines), i + 2 + INPUT_MAX_LINES))
+                        if _RULE.match(lines[k]) or _NAMED_TOP.match(lines[k])), None)
+            if end is not None and _RULE.match(lines[end]):
                 spans.append((i, end))
                 i = end + 1
                 continue
@@ -1149,6 +1193,11 @@ def run():
     state = load_state(Path(state_path))
 
     def emit(obj, code):
+        if obj.get("reason") == "quota":
+            obj["kind"] = a.kind
+            if state.get("hash") == h and state.get("phase") in ("submitting", "submitted"):
+                state["phase"] = "quota"
+                write_json_atomic(state_path, state)
         print(json.dumps(obj, ensure_ascii=False))
         sys.exit(code)
 
@@ -1200,6 +1249,8 @@ def run():
     try:
         started = ensure_agent(a)
     except StartBlocked as b:
+        if b.reason == "quota":
+            emit({"status": "blocked", **classify_block(b.screen), "screen": b.screen}, 3)
         emit({"status": "blocked", "reason": b.reason, "hint": b.hint, "screen": b.screen}, 3)
     except ShellNotReady as e:
         emit({"status": "failed", "error": str(e)}, 4)
@@ -1209,7 +1260,10 @@ def run():
     schema_ref = f"{rbase}/{os.path.basename(a.schema_file)}" if MACHINE else a.schema_file
     result_ref = f"{rbase}/{os.path.basename(result_path)}" if MACHINE else result_path
 
-    def check_hook_review(scr, unsent=lambda: None):
+    def check_screen(scr, unsent=lambda: None):
+        quota = quota_block(scr)
+        if quota:
+            emit({"status": "blocked", **quota, "screen": redact(scr)}, 3)
         if a.kind == "codex" and is_hook_review(scr):
             unsent()
             emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd, a.kind), "screen": redact(scr)}, 3)
@@ -1233,7 +1287,7 @@ def run():
                     time.sleep(RETRY_INTERVAL_S)
                 activity = agent_status(a.name)
                 scr = screen(a.name)
-                check_hook_review(scr, unsent)
+                check_screen(scr, unsent)
                 pending = activity in ("idle", "done", "blocked") and matches_draft(scr, msg)
                 partial = (a.kind in ("agy", "claude") and activity in ("idle", "done", "blocked")
                            and partial_draft(scr))
@@ -1274,8 +1328,10 @@ def run():
             emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd, a.kind), "screen": scr}, 3)
 
     if a.kind == "codex":
-        check_hook_review(screen(a.name))
-    resumed = state.get("hash") == h and not (started is True and data is None)
+        scr = screen(a.name)
+        check_screen(scr)
+        fail_if_turn_not_started(scr)
+    resumed = state.get("hash") == h and state.get("phase") != "quota" and not (started is True and data is None)
     if not resumed:
         if state.get("hash") and agent_status(a.name) == "blocked":
             issue = issue_from_tab(a.tab)
@@ -1284,7 +1340,8 @@ def run():
         if os.path.exists(result_path):
             os.remove(result_path)
         prior = state if os.path.exists(state_path) else None
-        state = {"hash": h, "phase": "submitting", "fixes": 0}
+        fixes = state["fixes"] if state.get("hash") == h and state.get("phase") == "quota" else 0
+        state = {"hash": h, "phase": "submitting", "fixes": fixes}
         write_json_atomic(state_path, state)
         submit(unsent=lambda: restore_state(state_path, prior))
         state["phase"] = "submitted"
@@ -1333,7 +1390,7 @@ def run():
                 emit({"status": "ok", "result": data, "cached": False}, 0)
             if scr is None:
                 scr = screen(a.name)
-            check_hook_review(scr)
+            check_screen(scr)
             fail_if_turn_not_started(scr)
             if state["fixes"] >= a.max_fixes:
                 emit({"status": "failed", "error": f"結果檔仍不合格：{err}", "screen": screen(a.name)}, 4)

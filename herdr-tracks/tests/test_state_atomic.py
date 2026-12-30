@@ -34,7 +34,7 @@ class StateAtomicTest(unittest.TestCase):
             elif command == ["pane", "process-info"]:
                 result = {"process_info": {"foreground_processes": [{"pid": process.pid, "name": "claude"}]}}
             elif command == ["agent", "read"]:
-                return subprocess.CompletedProcess(argv, 0, COMPOSER["claude"], "")
+                return subprocess.CompletedProcess(argv, 0, "" if prompts else COMPOSER["claude"], "")
             elif command == ["agent", "prompt"]:
                 prompts.append(argv)
                 if prompt:

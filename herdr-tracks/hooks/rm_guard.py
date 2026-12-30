@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import stat
 import sys
@@ -28,6 +29,10 @@ def targets(command):
         words = shlex.split(command)
     except ValueError:
         return []
+    return rm_paths(words)
+
+
+def rm_paths(words):
     if not words or words[0] not in ("rm", "/bin/rm", "/usr/bin/rm"):
         return []
     paths = []
@@ -147,6 +152,69 @@ def agent_removal(cwd, paths):
     respond("allow", f"所有 rm 目標都在 {temp} 內")
 
 
+AGY_UNSUPPORTED = "無法判斷 rm 的目標。請單獨執行 rm，並使用絕對路徑；受版控的檔案請用 git rm"
+AGY_RM = re.compile(r"\brm\b", re.ASCII)
+AGY_RM_OPTION = re.compile(r"(?<!\S)--rm(?=\s|=|$)")
+AGY_UNQUOTE = str.maketrans("", "", "\\'\"")
+AGY_READ = {"grep", "echo", "printf", "cat", "ls", "head", "tail", "wc"}
+AGY_PLAIN = {"git", "test", "mkdir", "touch", "true"}
+
+
+def agy_has_rm(command):
+    text = AGY_RM_OPTION.sub("", command)
+    spelling = text.replace("\\", "")
+    separated = re.sub(r"\\.", " ", text, flags=re.DOTALL)
+    if any(AGY_RM.search(value) for value in (text, spelling, separated)):
+        return True
+    return bool(AGY_RM.search(text.replace("\\\n", "").translate(AGY_UNQUOTE)))
+
+
+def agy_denial(command, cwd):
+    if not agy_has_rm(command):
+        return None
+    if re.search(r"""['"\\$\x60(){}<>|&#*?\[\]~!]|[^\S \t\n]""", command.replace("&&", "")):
+        return AGY_UNSUPPORTED
+    base = Path(cwd) if isinstance(cwd, str) else None
+    segments = re.split(r"&&|;|\n", command)
+    paths = []
+    for index, segment in enumerate(segments):
+        words = segment.split()
+        if not words:
+            return AGY_UNSUPPORTED
+        head = words[0]
+        if head == "rm" or head.endswith("/rm"):
+            targets = rm_paths(["rm", *words[1:]])
+            if not targets:
+                return AGY_UNSUPPORTED
+            paths.extend(targets)
+        elif head == "cd":
+            if index or len(words) != 2 or words[1].startswith("-"):
+                return AGY_UNSUPPORTED
+            if len(segments) < 2 or ";" in command or "\n" in command:
+                return AGY_UNSUPPORTED
+            if base is not None:
+                base = Path(os.path.normpath(base / words[1]))
+        elif head == "git" and (words[1:2] == ["rm"] or (words[1:2] == ["-C"] and words[3:4] == ["rm"])):
+            continue
+        elif head not in AGY_READ and (head not in AGY_PLAIN or agy_has_rm(segment)):
+            return AGY_UNSUPPORTED
+    if paths:
+        return agy_rm_denial(base, paths)
+
+
+def agy_rm_denial(base, paths):
+    if base is None or not base.is_absolute():
+        if any(not Path(name).is_absolute() for name in paths):
+            return "無法確認 cwd，已擋下相對路徑的 rm"
+        base = Path()
+    try:
+        reason = check_worktrees(base, paths, deny=True, emit_allow=False)
+    except (ValueError, OSError, RuntimeError):
+        return "無法判斷 rm 目標"
+    if reason:
+        return reason + "，受版控的檔案請改用 git rm"
+
+
 def evaluate(data, codex=False):
     if data.get("tool_name") != "Bash":
         return
@@ -158,6 +226,10 @@ def evaluate(data, codex=False):
         return agent_removal(cwd, paths)
     if not cwd.is_absolute():
         return "rm 的工作目錄不是絕對路徑" if codex else None
+    return check_worktrees(cwd, paths, deny=codex)
+
+
+def check_worktrees(cwd, paths, *, deny, emit_allow=True):
     uncertain = False
     for name in paths:
         target = cwd / name
@@ -168,17 +240,17 @@ def evaluate(data, codex=False):
                 resolved = resolve_path(target)
                 root = tree_root(resolved) or nested_tree(resolved if name.endswith("/") else entry)
         except (OSError, RuntimeError):
-            if codex:
+            if deny:
                 return f"無法解析 rm 目標 {name}"
             uncertain = True
             continue
         if root:
             reason = f"rm 目標 {name} 涉及 Git 工作樹 {root}"
-            if codex:
+            if deny:
                 return reason
             respond("ask", reason)
             return
-    if not uncertain:
+    if emit_allow and not uncertain:
         respond("allow", "所有 rm 目標都在 Git 工作樹外")
 
 
