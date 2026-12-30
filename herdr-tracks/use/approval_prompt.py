@@ -216,7 +216,7 @@ def parse_prompt(screen, kind=None):
             if question == "agy" and kind == "agy" and all(q == "standard" for q in questions):
                 questions.clear()
             questions.append(question)
-        if _OPTION.match(ln):
+        if re.match(r"^\s*[›❯>]\s*\d+[.)]\s+(?:Yes|No)\b", ln):
             boundary = i + 1
     lines = lines[start:]
     if "trust" in questions:
