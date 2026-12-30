@@ -1,9 +1,18 @@
+import io
+import json
+from contextlib import redirect_stdout
 from functools import partial
+from pathlib import Path
 from unittest.mock import patch
 
 import _paths
+import lead_run
 import resources
+from init_helpers import complete_marker
 from test_approve_in_process import ApprovalCase, Screens
+from test_lead_run import ok
+from test_red_by_tester_chain import WROTE
+from test_session_message import BASE_CFG
 from test_swap_admission import sample
 
 
@@ -17,6 +26,10 @@ class SwapRolesTest(ApprovalCase):
 
         def record(argv):
             role = argv[argv.index("--name") + 1].split("-", 2)[2]
+            if role.startswith("test-writer"):
+                self.events.append(role)
+                blocked = dict(WROTE, status="blocked_real", blockers=["已啟動"], red_commits=[])
+                return 0, json.dumps(ok(blocked)[1])
             if role != "builder":
                 self.events.append(role)
                 self.free = 173
@@ -44,3 +57,22 @@ class SwapRolesTest(ApprovalCase):
         for role in roles:
             index = self.events.index(role)
             self.assertEqual(self.events[max(0, index - 3):index], [173, "wait", 820], self.events)
+
+    def test_timeout_reports_swap_without_starting_writer(self):
+        tmp = Path(_paths.tmpdir())
+        ws, home, config = tmp / "p_ws", tmp / "home", tmp / "c.toml"
+        self.screen.repo = f"o/r-{tmp.name}"
+        settings = BASE_CFG % 'code_review="codex"\n[workspace]\ndefault_branch="agent"\n'
+        config.write_text(settings.replace('repo="o/r"', f'repo="{self.screen.repo}"')
+                          + "[resources]\nswap_free_low_mb=947\n")
+        complete_marker(str(ws), home=str(home))
+        out = io.StringIO()
+        with patch("subprocess.run", self.screen.run), patch("time.sleep", self.wait), redirect_stdout(out):
+            rc = lead_run.main(["--config", str(config), "--issue", "7", "--slug", "demo",
+                                "--ws", str(ws), "--cwd", str(tmp), "--box", str(tmp / "box")], home=str(home))
+        self.assertFalse(any(str(e).startswith("test-writer") for e in self.events), self.events)
+        self.assertNotEqual(rc, 0)
+        self.assertGreater(self.elapsed, 0)
+        detail = out.getvalue() + "\n".join(self.screen.comments)
+        self.assertIn("820", detail)
+        self.assertIn("947", detail)
