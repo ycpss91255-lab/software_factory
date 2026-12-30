@@ -55,3 +55,12 @@ class TruncatedTaskTest(unittest.TestCase):
         self.assertTrue(drive.prompts)
         self.assertFalse(drive.executed)
         self.assertNotIn("submitted", [*drive.phases, drive.phase()])
+
+    def test_failed_clear_stops_without_mixing_tasks(self):
+        drive = TruncatedDrive(stuck=True)
+        code, data = drive.run("agy")
+        self.assertTrue(drive.keys)
+        self.assertNotIn("enter", drive.keys)
+        self.assertEqual(len(drive.prompts), 1)
+        self.assertEqual(drive.executed, [])
+        self.assertIn((code, data["status"]), [(3, "blocked"), (4, "failed")])
