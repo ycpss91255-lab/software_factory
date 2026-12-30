@@ -102,6 +102,17 @@ class HarnessUpgradeTest(WsCase):
         os.rename(previous, self.ws)
         self.assert_reinstalled_hooks(previous)
 
+    def test_same_release_after_rename_without_marker_fingerprint(self):
+        path = init.marker_path(self.ws)
+        marker = json.loads(self.read(path))
+        self.assertTrue(marker["items"][NAME].pop("fingerprint", None))
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(marker, f)
+        previous = self.ws
+        self.ws = os.path.join(self.tmp, "renamed_ws")
+        os.rename(previous, self.ws)
+        self.assert_reinstalled_hooks(previous)
+
     def test_same_release_from_symlink_then_physical_workspace(self):
         physical = Path(self.tmp) / "physical_ws"
         physical.mkdir()
