@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from test_lead_run_wrong_stash_resume import (
-    GOOD_BUILD, MARKER, OLD_TEST, WRONG, StashFixture, chain_drive, ok,
+    GOOD_BUILD, MARKER, OLD_TEST, RUNNING, WRONG, StashFixture, chain_drive, ok,
 )
 
 
@@ -80,3 +80,15 @@ class WriterBackupTest(StashFixture):
         self.assertEqual((self.root / "tests/tools/build.py").read_text(), "build_value = 416\n")
         self.assertEqual(self.git("status", "--porcelain", "-uall"),
                          "MM impl.py\n?? new.py\n?? tests/tools/build.py\n")
+
+    def test_interrupted_writer_receives_the_same_draft_paths_after_restart(self):
+        self.change = self.mixed_changes
+        self.rewrite = lambda: None
+        drive = chain_drive(builder=[WRONG])
+        drive.script = {"test-writer-r3": [RUNNING], **drive.script}
+        self.interrupt(self.runner(drive))
+        result = self.runner(chain_drive(builder=[ok(GOOD_BUILD)])).verify(7)
+        self.assertEqual(len(self.seen), 1, result)
+        task = self.drive.tasks["i7-codex-test-writer-r3"][0]
+        self.assertEqual([name for name in ("tests/helpers.py", "pending_test.py") if name not in task], [])
+        self.assertEqual(task, drive.tasks["i7-codex-test-writer-r3"][0])
