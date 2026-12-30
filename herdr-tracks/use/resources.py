@@ -427,10 +427,12 @@ def local_sample(cfg):
 def wait_until_admit(sample_fn, cfg, timeout=300, interval=DEFAULT_INTERVAL, sleep=time.sleep, clock=time.monotonic):
     deadline = clock() + timeout
     while True:
-        ok, reason = can_admit(sample_fn(), cfg)
+        reason = swap_reason(sample_fn(), cfg)
+        if reason is None:
+            return True, "ok"
         left = deadline - clock()
-        if ok or left <= 0:
-            return ok, reason
+        if left <= 0:
+            return False, reason
         print(f"等待資源恢復，剩餘 {left:.0f} 秒，原因 {reason}", file=sys.stderr)
         sleep(min(interval, left))
 

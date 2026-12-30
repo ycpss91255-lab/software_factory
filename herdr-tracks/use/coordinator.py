@@ -1149,22 +1149,13 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
                     test_host = next((name for name, count in slots.items() if count > 0), None)
                     if not cap["slots"] or test_host is None:
                         reason = "capacity" if test_host else "capacity:" + ",".join(slots)
-                        _emit({"blocked": a.issue, "reason": reason, "hosts": cap.get("hosts", [])})
+                        _emit({"blocked": a.issue, "reason": reason})
                         return 1
             except Exception:  # noqa: BLE001
                 _emit({"blocked": a.issue, "error": "無法計算名額，請檢查資源設定與取樣"})
                 return 1
         if launcher is None:
             import lead
-            import resources as monitor
-            try:
-                reason = monitor.swap_reason(monitor.local_sample(cfg), cfg)
-            except ValueError as exc:
-                _emit({"blocked": a.issue, "error": str(exc)})
-                return 1
-            if reason:
-                _emit({"blocked": a.issue, "reason": "overloaded:" + reason})
-                return 1
             use_check.warn_space_fallback(pre)
             launcher = lead.launch
         _warn_state_in_worktree(a.state)
