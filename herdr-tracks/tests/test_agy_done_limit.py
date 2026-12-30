@@ -45,7 +45,7 @@ def run_drive(visible_from_start, max_fixes, *, superseded=False):
         elif command == ["agent", "list"]:
             out = json.dumps({"result": {"agents": [{"name": "builder", "pane_id": "p9"}]}})
         elif command in (["agent", "read"], ["pane", "read"]):
-            out = SCREEN if visible_from_start or sent else ""
+            out = SCREEN if visible_from_start or sent else "\n> \n".join(["─" * 40] * 2)
         elif command in (["agent", "get"], ["agent", "wait"]):
             if not started:
                 return subprocess.CompletedProcess(args, 1, "", "agent not found")
