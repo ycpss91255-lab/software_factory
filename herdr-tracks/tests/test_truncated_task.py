@@ -64,3 +64,13 @@ class TruncatedTaskTest(unittest.TestCase):
         self.assertEqual(len(drive.prompts), 1)
         self.assertEqual(drive.executed, [])
         self.assertIn((code, data["status"]), [(3, "blocked"), (4, "failed")])
+
+    def test_rerun_after_failed_clear_executes_complete_task_once(self):
+        drive = TruncatedDrive(stuck=True)
+        drive.run("agy")
+        self.assertEqual(drive.executed, [])
+        drive.stuck = False
+        code, data = drive.run("agy")
+        self.assertEqual(drive.executed, [drive.prompts[0]])
+        self.assertEqual((code, data["status"]), (5, "running"))
+        self.assertEqual(drive.phase(), "submitted")
