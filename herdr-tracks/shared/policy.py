@@ -581,6 +581,42 @@ def _manual_shell(command, depth):
     return False
 
 
+_HERDR_WORD = re.compile(r"(?<![\w-])herdr(?![\w-])", re.I)
+_FIXED_ARGUMENT = re.compile(r"""(?:[\w./:@%+=,-]+|'[^'\r\n]*'|"[^"\\$`\r\n]*")(?=[ \t]|\Z)""")
+_HERDR_QUERIES = {
+    ("machine", "list"), ("agent", "list"), ("agent", "get"), ("agent", "read"),
+    ("pane", "list"), ("pane", "read"), ("tab", "list"), ("workspace", "list"),
+}
+
+
+def _unsafe_forward(args):
+    content = " ".join(args).strip(" \t")
+    normalized = re.sub(r"""['"\\\r\n]""", "", content)
+    normalized = re.sub(r"(?<!\S)-S(?=\S)", "-S ", normalized)
+    if not _HERDR_WORD.search(normalized):
+        return False
+    words = []
+    pos = 0
+    while pos < len(content):
+        match = _FIXED_ARGUMENT.match(content, pos)
+        if not match:
+            return True
+        token = match.group()
+        words.append(token[1:-1] if token[0] in "'\"" else token)
+        pos = match.end()
+        while pos < len(content) and content[pos] in " \t":
+            pos += 1
+    if words == ["command", "-v", "herdr"]:
+        return False
+    if words[0] == "herdr":
+        return words[1:] not in (["--help"], ["--version"]) and tuple(words[1:3]) not in _HERDR_QUERIES
+    if words[0] == "git":
+        return len(words) < 2 or words[1] not in {"log", "grep", "show", "diff", "status", "ls-files"}
+    if words[0] == "rg" and any(arg.split("=")[0] == "--pre" for arg in words[1:]):
+        return True
+    return words[0] not in {"grep", "rg", "which", "echo"}
+
+
 def manual_herdr(words, depth=0):
     if not words:
         return False
@@ -592,7 +628,8 @@ def manual_herdr(words, depth=0):
         return _manual_shell(inner, depth + 1)
     if not words:
         return False
-    tokens = _herdr_arguments(words)
+    raw = iter(words)
+    tokens = _herdr_arguments(raw)
     executable = next(tokens, "")
     if depth and EXPANSION in executable:
         return True
@@ -611,7 +648,8 @@ def manual_herdr(words, depth=0):
             if len(command) == 2:
                 break
     if command == ["pane", "run"]:
-        return any(_manual_shell(arg, depth + 1) for arg in words[1:])
+        next(raw, None)
+        return _unsafe_forward(raw)
     return not command or not command[0] or command in (["machine", "add"], ["machine", "reconnect"])
 
 
