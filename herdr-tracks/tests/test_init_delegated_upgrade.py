@@ -230,3 +230,16 @@ class DelegatedUpgrade(WsCase):
         output = self.cli("--delegated-upgrade", success=False)
         self.assertRegex(output, r"\bapp\b|程式")
         self.assertEqual(self.state(), before)
+
+    def test_new_consent_version_stops_upgrade(self):
+        self.grant()
+        contract = self.app / "shared/init_contract.py"
+        source = contract.read_text()
+        changed = source.replace('"sandbox-consent": 1', '"sandbox-consent": 2')
+        self.assertNotEqual(source, changed)
+        contract.write_text(changed)
+        self.release("1.2.0")
+        before = self.state()
+        output = self.cli("--delegated-upgrade", success=False)
+        self.assertIn("sandbox-consent", output)
+        self.assertEqual(self.state(), before)
