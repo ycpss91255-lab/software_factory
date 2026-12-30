@@ -58,6 +58,37 @@ class PacketUpgradeTest(unittest.TestCase):
         for name, sent in completed.items():
             self.assertEqual(set(tasks[name]), set(sent), f"{name} 收到不同的任務，會重新審查")
 
+    def hold_final(self):
+        drive = self.review.s.r.drive
+
+        def hold(argv):
+            if "review-final" in argv[argv.index("--name") + 1]:
+                raise shared.lead_run.Waiting("blocked", "等待最後把關")
+            return drive(argv)
+
+        self.review.s.r.drive = hold
+        try:
+            outcome = self.review.s.r.verify(7)
+        except shared.lead_run.Waiting as wait:
+            outcome = wait.detail
+        self.assertEqual(outcome, "等待最後把關")
+        self.review.restart()
+        self.review.s.r.config = str(self.config)
+
+    def test_upgrade_at_final_stage_survives_another_restart(self):
+        self.review.s.r.config = None
+        self.hold_final()
+        self.assertEqual(self.round_data()["stages"]["full_suite"], "success")
+        self.assertNotIn("--config", self.replay()["command"])
+        self.review.events.clear()
+        self.hold_final()
+        try:
+            outcome = self.review.s.r.verify(7)
+        except shared.lead_run.Waiting as wait:
+            outcome = wait.detail
+        self.assertEqual(self.round_data().get("verdict", {}).get("review"), "pass", outcome)
+        self.assertEqual(self.review.events, ["replay", "i7-claude-review-final"])
+
     def test_upgrade_returns_failed_replay_for_correction(self):
         self.review.failed = "replay"
         result = self.review.s.r.verify(7)
