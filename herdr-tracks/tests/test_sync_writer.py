@@ -17,7 +17,8 @@ INITIAL = "i7-codex-test-writer"
 
 
 class SyncWriterTest(unittest.TestCase):
-    def dispatch(self, *, request=SYNC, available=True, extra="", kind="premise", replace=("", ""), earlier=None):
+    def dispatch(self, *, request=SYNC, available=True, extra="", kind="premise", replace=("", ""), earlier=None,
+                 new_file=False):
         io = self.io = CapIO()
         if request:
             io.comment(7, decisions.coordinator_comment("return", "#976", request, "2026-12-30"))
@@ -36,6 +37,8 @@ class SyncWriterTest(unittest.TestCase):
                     path.write_text('VERSION = "v2"\n', encoding="utf-8")
                     git("commit", "-qam", f"test(demo): {earlier} — 前一筆（#7）\n\n原因：同步基底。")
                 path.write_text(updated.replace(*replace) + extra, encoding="utf-8")
+                if new_file:
+                    git("add", "tests/test_demo.py")
                 git("commit", "-qam", f"test(demo): {kind} — 同步測試文件（#7）\n\n原因：同步基底。")
             return drive(argv)
 
@@ -48,16 +51,21 @@ class SyncWriterTest(unittest.TestCase):
         git("config", "user.email", "tw@example.invalid")
         body = "def test_demo():\n    assert 1 == 1\n"
         updated = 'VERSION = "v2"\n' + body
-        path.write_text('VERSION = "v1"\n' + body, encoding="utf-8")
-        git("add", "tests/test_demo.py")
-        git("commit", "-qm", "initial")
+        if new_file:
+            git("commit", "--allow-empty", "-qm", "initial")
+        else:
+            path.write_text('VERSION = "v1"\n' + body, encoding="utf-8")
+            git("add", "tests/test_demo.py")
+            git("commit", "-qm", "initial")
         io.head = git("rev-parse", "HEAD")
         if available:
             git("checkout", "-qb", "upstream")
             path.write_text(updated, encoding="utf-8")
+            git("add", "tests/test_demo.py")
             git("commit", "-qam", "update")
             git("update-ref", "refs/remotes/origin/main", git("rev-parse", "HEAD"))
             git("checkout", "-q", "--detach", io.head)
+            path.parent.mkdir(exist_ok=True)
         runner.resume_state(7)
         runner.verify(7)
         return names(drive)
@@ -69,6 +77,10 @@ class SyncWriterTest(unittest.TestCase):
         self.assertEqual(self.dispatch(kind="red"), both)
         self.assertEqual(self.dispatch(request="併入 origin/main 並同步測試文件，另請新增邊界案例。"), both)
         self.assertEqual(self.dispatch(), [FIRST, BUILDER])
+
+    def test_added_file_requires_exact_base_content(self):
+        self.assertEqual(self.dispatch(new_file=True, extra="    assert False\n"), [FIRST, SECOND, BUILDER])
+        self.assertEqual(self.dispatch(new_file=True), [FIRST, BUILDER])
 
     def test_merge_synonym_skips_only_for_sync_alone(self):
         request = "只合併 origin/main 並同步測試文件"
