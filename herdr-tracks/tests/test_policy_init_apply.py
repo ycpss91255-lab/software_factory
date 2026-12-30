@@ -158,6 +158,13 @@ class UpgradePolicyTest(unittest.TestCase):
         for template in ("cat <({})", "cat >({})", "cat > >({})"):
             self.assert_upgrade_context_denied(template, ("sh",))
 
+    def test_nested_or_wrapped_process_substitution_cannot_run_upgrade_commands(self):
+        for template in ("cat <(cat <({}))", "cat <(sh -c '{}')", "cat <(env {})"):
+            self.assert_upgrade_context_denied(template, ("bash",))
+        for option in ("--delegated-upgrade", "--grant-upgrade"):
+            for role in policy.ROLES:
+                self.assert_decision(role, f"grep -n '<(init.py {option})' herdr-tracks/init/init.py", "allow")
+
     def test_redirect_touching_entry_or_upgrade_flag_is_denied(self):
         for role in policy.ROLES:
             for redirect in (">/dev/null", "</dev/null"):
