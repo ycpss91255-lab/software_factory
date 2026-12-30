@@ -1,0 +1,143 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+CLI = Path(__file__).resolve().parents[1] / "use/merge_pretest.py"
+
+GH = """#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+root = Path(__file__).parent
+args = sys.argv[1:]
+if args[:2] == ['auth', 'token']:
+    print('fixture')
+elif args[:2] == ['pr', 'view']:
+    row = json.loads((root / args[2]).read_text())
+    if (root / 'changed').exists() and args[2] == '2':
+        row['headRefOid'] = (root / 'changed').read_text()
+    print(json.dumps(row))
+elif any('/branches/' in arg for arg in args):
+    print((root / 'base').read_text())
+elif any('/statuses' in arg for arg in args):
+    print('[[]]')
+else:
+    sys.exit(1)
+"""
+
+SUITE = """import json, os, time, unittest
+from pathlib import Path
+root = Path({root!r})
+
+class Check(unittest.TestCase):
+    def test_candidate(self):
+        files = sorted(p.name for p in Path('.').glob('item*'))
+        start = time.monotonic_ns()
+        if (root / 'change').exists() and 'item2' in files:
+            (root / 'changed').write_text((root / 'base').read_text())
+        time.sleep(0.6)
+        event = [start, time.monotonic_ns(), files]
+        (root / 'events' / str(os.getpid())).write_text(json.dumps(event))
+        self.assertFalse(Path('item1').exists() and (root / 'fail').exists())
+
+unittest.main()
+"""
+
+
+class MergePretest(unittest.TestCase):
+    def git(self, *args):
+        return subprocess.check_output(['git', *args], cwd=self.src, text=True).strip()
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.src = self.root / 'src'
+        self.src.mkdir()
+        (self.root / 'events').mkdir()
+        (self.root / '.box').mkdir()
+        gh = self.root / 'gh'
+        gh.write_text(GH)
+        gh.chmod(0o755)
+        self.config = self.root / 'config.toml'
+        self.config.write_text(f"""[workspace]
+ws_dir = "{self.root}"
+default_branch = "agent"
+[forge]
+type = "github"
+repo = "demo/project"
+full_suite_command = "python3 -I check.py"
+[forge.accounts]
+admin = "admin"
+lead = "lead"
+final_reviewer = "final"
+""")
+        self.git('init', '-b', 'agent')
+        self.git('config', 'user.name', 'Fixture')
+        self.git('config', 'user.email', 'fixture@example.invalid')
+        (self.src / 'check.py').write_text(SUITE.format(root=str(self.root)))
+        self.git('add', '.')
+        self.git('commit', '-m', 'base')
+        self.base = self.git('rev-parse', 'HEAD')
+        (self.root / 'base').write_text(self.base)
+        self.origin = self.root / 'origin.git'
+        self.git('init', '--bare', '-b', 'agent', str(self.origin))
+        self.git('remote', 'add', 'origin', str(self.origin))
+        self.heads = {}
+
+    def prepare(self, conflict=False, merged=False):
+        for n in (1, 2, 3):
+            branch = f'feature/{n}-$special'
+            self.git('checkout', '-qb', branch, 'agent')
+            item = 1 if conflict and n == 2 else n
+            (self.src / f'item{item}').write_text(str(n))
+            self.git('add', '.')
+            self.git('commit', '-m', str(n))
+            self.heads[n] = self.git('rev-parse', 'HEAD')
+            row = dict(number=n, headRefOid=self.heads[n], headRefName=branch,
+                       baseRefName='agent', baseRefOid=self.base,
+                       state='MERGED' if merged and n == 2 else 'OPEN',
+                       url=f'https://github.com/demo/project/pull/{n}')
+            (self.root / str(n)).write_text(json.dumps(row))
+        self.git('checkout', '-q', 'agent')
+        self.git('push', '-q', '--all', 'origin')
+
+    def snapshot(self):
+        return (self.git('show-ref', '--heads'), self.git('ls-remote', 'origin'),
+                self.git('worktree', 'list', '--porcelain'), self.git('status', '--porcelain'))
+
+    def predict(self, queue='1,2,3'):
+        before = self.snapshot()
+        env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ['PATH'],
+                   HOME=str(self.root), TMPDIR=str(self.root), GH_TOKEN='fixture')
+        result = subprocess.run([sys.executable, '-I', str(CLI), '--config', str(self.config),
+                                 '--queue', queue, '--max-parallel', '2'],
+                                env=env, cwd=self.src, capture_output=True, text=True, timeout=45)
+        self.assertEqual(self.snapshot(), before)
+        self.assertTrue(result.stdout.strip(), f'缺少逐筆預測 JSON，exit={result.returncode}: {result.stderr}')
+        rows = [json.loads(line) for line in result.stdout.splitlines()]
+        self.assertCountEqual([r['pr'] for r in rows], [1, 2, 3])
+        self.events = [json.loads(p.read_text()) for p in (self.root / 'events').iterdir()]
+        self.contents = [e[2] for e in sorted(self.events)]
+        self.code = result.returncode
+        return {r['pr']: r for r in rows}
+
+    def test_parallel_prefixes(self):
+        self.prepare()
+        rows = self.predict('3,1,2')
+        self.assertEqual(self.code, 0)
+        for n, row in rows.items():
+            self.assertEqual(row['status'], 'passed')
+            self.assertEqual(row['head'], self.heads[n])
+            self.assertEqual(row['base'], self.base)
+            self.assertTrue(row['tree'])
+        self.assertEqual(len({r['tree'] for r in rows.values()}), 3)
+        self.assertCountEqual(self.contents, [['item3'], ['item1', 'item3'],
+                                              ['item1', 'item2', 'item3']])
+        peak = max(sum(a <= start < b for a, b, _ in self.events)
+                   for start, _, _ in self.events)
+        self.assertEqual(peak, 2)
