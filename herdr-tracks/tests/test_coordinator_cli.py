@@ -211,6 +211,9 @@ class FakeHerdr:
             return 0, json.dumps({"result": {"agents": self.agents}})
         if argv[:2] == ["tab", "list"]:
             return 0, json.dumps({"result": {"tabs": self.tabs}})
+        if argv[:2] == ["pane", "list"]:
+            panes = [{"pane_id": a["pane_id"], "tab_id": a["tab_id"]} for a in self.agents]
+            return 0, json.dumps({"result": {"panes": panes}})
         return 0, ""
 
     def closed(self):
@@ -344,9 +347,14 @@ class DispatchClassifyTest(Env):
         self.assertIn("pane read", res["hint"])
 
     def test_screen_read_before_close(self):
-        h = self.herdr("trust this folder")
-        cli(self.argv(), launcher=self.failing(), run=h, now=1)
-        kinds = [c[1] for c in h.calls if c[0] == "pane" or c[:2] == ["tab", "close"]]
+        h = ScreenHerdr("trust this folder")
+
+        def launcher(*args, **kwargs):
+            h.agents.extend(self.AGENTS)
+            h.tabs.extend(self.TABS)
+            self.failing()()
+        cli(self.argv(), launcher=launcher, run=h, now=1)
+        kinds = [c[1] for c in h.calls if c[1] in ("read", "close")]
         self.assertEqual(kinds[0], "read")
         self.assertIn("close", kinds)
 
