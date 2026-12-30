@@ -33,7 +33,8 @@ class Prelaunch(unittest.TestCase):
                 except KeyboardInterrupt:
                     self.fail(f"未拒絕就啟動 agent {self.team.effects}")
             else:
-                rc = coordinator.main([command, *args, "--state", str(self.state)], launcher=self.team.launch)
+                rc = coordinator.main([command, *args, "--state", str(self.state)], launcher=self.team.launch,
+                                      run=lambda argv: (0, '{"result":{"agents":[],"tabs":[],"panes":[]}}'))
         return rc, buf.getvalue()
 
     def test_failed_preflight_blocks_dispatch(self):
@@ -88,4 +89,13 @@ class Prelaunch(unittest.TestCase):
                 self.assertNotEqual(rc, 0, out)
                 self.assertIn(".box/coord/state.json", out)
                 self.assertFalse(self.state.exists())
+
+    def test_sweep_requires_abandonment_record(self):
+        self.dispatch()
+        rc, out = self.call("sweep", "--done", "7", "--close", "--ws", str(self.team.ws))
+        self.assertNotEqual(rc, 0, out)
+        self.assertRegex(out, "記錄|紀錄|留言|abandon|comment")
+        rc, status = self.call("status", "--ws", str(self.team.ws))
+        self.assertEqual(rc, 0, status)
+        self.assertIn("| #7 | 進行中 |", status)
 
