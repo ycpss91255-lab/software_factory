@@ -476,6 +476,14 @@ class ReplayMessageLayoutTest(unittest.TestCase):
         r.green(r.commit(body_message(command, summary), r.wt))
         return r.replay()
 
+    def test_fullwidth_punctuation_after_failure_name_replays(self):
+        for suffix in ("（3 個子案例）", "，預期為 3"):
+            with self.subTest(suffix=suffix):
+                summary = f"失敗輸出摘要：\n  FAIL: test_add{suffix}"
+                status, out = self.replay_with(f"指令：{DISCOVER}", summary)
+                self.assertEqual(status, 0, out)
+                self.assertIn("紅燈原因：符合（test_add）", out)
+
     def test_only_result_lines_identify_failed_tests(self):
         for named, quoted, expected in (("test_add", "test_inner", 0), ("test_subtract", "test_add", 1)):
             with self.subTest(named=named):
