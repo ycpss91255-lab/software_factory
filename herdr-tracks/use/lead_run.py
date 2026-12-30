@@ -1646,18 +1646,10 @@ class Runner:
                     and re.findall(r"^決定：", latest, re.M) == ["決定："]
                     and re.findall(r"^驗收條件：(.+)$", latest, re.M) == ["不變"])
 
-    def _matches_regeneration(self, git, start, base, pending):
-        def changed_lines(before, after, path, side):
-            diff = git("--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color",
-                       "-U0", before, after, "--", path)
-            for pair in re.findall(rb"^@@ -([\d,]+) \+([\d,]+) @@", diff, re.M):
-                line, _, count = pair[side].partition(b",")
-                yield range(int(line), int(line) + int(count or b"1"))
-
+    def _matches_regeneration(self, git, start, pending):
         command = configured_command(self.config, key="sync")
         if not command:
             return False
-        ancestor = git("merge-base", start, base).decode().strip()
         with tempfile.TemporaryDirectory(dir=self.box) as tmp:
             root = Path(tmp).resolve()
             with tempfile.TemporaryFile(dir=self.box) as stream:
@@ -1669,10 +1661,6 @@ class Runner:
             subprocess.run(command, cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, timeout=30, check=True)
             for commit, path, mode in pending:
-                owned = list(changed_lines(ancestor, start, path, 1))
-                removed = changed_lines(start, commit, path, 0)
-                if any(max(a.start, b.start) < min(a.stop, b.stop) for a in removed for b in owned):
-                    return False
                 target = root / path
                 if target.resolve() != target or not target.is_file():
                     return False
@@ -1698,11 +1686,15 @@ class Runner:
             diff = git("--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color",
                        "-U0", parent, revision, "--", path)
             parts = re.split(rb"^@@ -([\d,]+) \+([\d,]+) @@[^\n]*\n", diff, flags=re.M)
+            if diff and len(parts) == 1:
+                raise ValueError("變更缺少可核對的文字差異")
             return [(interval(old), interval(new), body)
                     for old, new, body in zip(parts[1::3], parts[2::3], parts[3::3])]
 
         def matches_base(parent, commit, path):
             changes = hunks(parent, commit, path)
+            if not changes:
+                raise ValueError("無法核對本輪變更")
             upstream = {(old, body) for old, _, body in hunks(ancestor, base, path)}
             branch = hunks(ancestor, parent, path)
             for (begin, end), _, body in changes:
@@ -1715,7 +1707,7 @@ class Runner:
                     offset = original_end - right
                 if ((begin + offset, end + offset), body) not in upstream:
                     return False
-            return bool(changes)
+            return True
 
         try:
             head = self._worktree_head()
@@ -1738,6 +1730,8 @@ class Runner:
                     if not is_test_path(path.decode(), cfg):
                         return False
                     if meta.endswith(b" A") and meta.startswith((b":000000 100644 ", b":000000 100755 ")):
+                        if not hunks(parent, commit, path):
+                            return False
                         if (git("--literal-pathspecs", "ls-tree", ancestor, "--", path)
                                 or git("--literal-pathspecs", "diff", "--raw", base, commit, "--", path)):
                             pending.append((commit, path.decode(), meta.split()[1]))
@@ -1749,7 +1743,13 @@ class Runner:
                 parent = commit
             if parent != head:
                 return False
-            if pending and not self._matches_regeneration(git, start, base, pending):
+            for commit, path, _ in pending:
+                owned = hunks(ancestor, start, path)
+                removed = hunks(start, commit, path)
+                if not removed or any(max(a, c) < min(b, d) for (a, b), _, _ in removed
+                                      for _, (c, d), _ in owned):
+                    return False
+            if pending and not self._matches_regeneration(git, start, pending):
                 return False
             source = "或 [sync] command 在輪次起點的重產結果" if pending else ""
             body = (f"結論：第 1 位已完成純同步，略過其餘測試撰寫者。\n\n"
