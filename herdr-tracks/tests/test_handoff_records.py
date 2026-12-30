@@ -2,7 +2,7 @@ import json
 import unittest
 
 from test_gates import G, pr
-from test_policy_record import check, decision
+from test_policy_record import NEW, check, decision
 
 
 class HandoffRecordsTest(unittest.TestCase):
@@ -18,10 +18,10 @@ class HandoffRecordsTest(unittest.TestCase):
                          status="blocked" if index == 0 else "ok", next="", task_hash="",
                          blockers=[entry] if index == 0 else [],
                          decisions=[] if index == 0 else [
-                             dict(id=key, kind=kind, by="owner", summary=entry)])
+                             dict(id=key, kind=kind, by="admin", summary=entry)])
             body = f"結論：審查結果見 {url}\n\n```json\n{json.dumps(block, ensure_ascii=False)}\n```"
             handoff = dict(author="lead", body=body)
-            snapshot = dict(pr(), createdAt="2026-12-31T12:00:00Z")
+            snapshot = dict(pr(), createdAt=NEW)
             with self.subTest(kind=kind):
                 check(dict(snapshot, comments=[handoff, records[index]]), 0)
                 for extra in ([], [records[(index + 1) % 3]]):
