@@ -1,0 +1,63 @@
+import unittest
+
+import _paths
+import approvals
+import policy
+from test_policy_test_commands import CTX, WT
+
+DISCOVER = "python3 -I -m unittest discover -s herdr-tracks/tests"
+
+
+class LocalSuiteBypassTest(unittest.TestCase):
+    def setUp(self):
+        self.pol = policy.load()
+
+    def decide(self, role, command):
+        return approvals.decide(self.pol, role, dict(type="command", command=command), CTX, WT)
+
+    def check_rejected(self, *commands):
+        for role in ("builder", "test_writer"):
+            for command in commands:
+                with self.subTest(role=role, command=command):
+                    verdict, why = self.decide(role, command)
+                    self.assertEqual(verdict, "reject")
+                    self.assertRegex(why, r"單一測試檔|逐檔|單檔|-p\s+")
+                    self.assertIn("相關", why)
+
+    def test_wrapped_suite_is_rejected(self):
+        self.check_rejected(
+            f"set -o pipefail; {DISCOVER} -q 2>&1 | tail -n 5",
+            f"bash -lc '{DISCOVER}'", f"sh -c '{DISCOVER}'",
+            f"X=1 bash -c '{DISCOVER}'",
+            "bash ./test-all", f"bash {WT}/test-all", "bash test-all --jobs 4",
+            "X=1 bash test-all", "set -o pipefail; bash test-all 2>&1 | tail -n 5",
+        )
+
+    def test_wildcard_pattern_forms_are_rejected(self):
+        self.check_rejected(
+            f"{DISCOVER} -p test*.py", f"{DISCOVER} -ptest*.py",
+            f"{DISCOVER} --pattern 'test*.py'", f"{DISCOVER} -p 'test_?*.py'",
+            f"{DISCOVER} -p 'test_[a-z]*.py'",
+            f"{DISCOVER} -p test_a.py -p 'test*.py'",
+            "python3 -I -m unittest discover herdr-tracks/tests 'test*.py'",
+        )
+
+    def test_suite_without_filename_is_rejected(self):
+        self.check_rejected(
+            "python3 -I -m unittest", "python3 -I -m unittest -q",
+            "python3 -I -m unittest discover",
+            "python3 -I -m pytest herdr-tracks/tests", "pytest", "pytest -q",
+        )
+
+    def test_single_file_and_reading_the_script_stay_approved(self):
+        for role in ("builder", "test_writer"):
+            for command in (
+                f"{DISCOVER} -p 'test_a.py'", f"{DISCOVER} --pattern=test_a.py",
+                f"{DISCOVER} --pattern test_a.py -q", f"X=1 {DISCOVER} -p test_a.py",
+                f"bash -c '{DISCOVER} -p test_a.py'",
+                f"set -o pipefail; {DISCOVER} -p test_a.py -q 2>&1 | tail -n 5",
+                "python3 -I -m pytest herdr-tracks/tests/test_a.py",
+                "cat test-all", "grep -n FAIL test-all", "git diff -- test-all",
+            ):
+                with self.subTest(role=role, command=command):
+                    self.assertEqual(self.decide(role, command)[0], "approve")
