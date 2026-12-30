@@ -27,6 +27,33 @@ class WorktreePolicyTest(unittest.TestCase):
                     self.assertEqual(result.stdout.strip(), "deny", result.stderr)
                     self.assertEqual(result.returncode, 2)
 
+    def test_cleanup_assignment_prefix_variants_denied(self):
+        ws = Path.cwd()
+        wt = ws / "worktree/1045/guard"
+        cleanup = (
+            f"python3 -I {ws}/.herdr-tracks/app/use/cleanup.py --issue 1046"
+            f" --pr 10 --repo o/r --gh-user u --ws {ws}"
+            f" --branch fix/1046-other --prune {ws}/prune.sh --execute"
+        )
+        variants = {
+            "blank": f"HERDR_TRACKS_ISSUE= HERDR_TRACKS_AGENT= HERDR_TRACKS_ROLE= {cleanup}",
+            "second": f"LANG=C HERDR_TRACKS_ROLE=coordinator {cleanup}",
+            "quoted": f"HERDR_TRACKS_ROLE='coordinator' {cleanup}",
+            "compound": f"git status && HERDR_TRACKS_ROLE=coordinator {cleanup}",
+            "inside shell": f"bash -c 'HERDR_TRACKS_ROLE=coordinator {cleanup}'",
+            "outside shell": f"HERDR_TRACKS_ROLE=coordinator bash -c '{cleanup}'",
+        }
+        for variant, command in variants.items():
+            for role in ("lead", "builder"):
+                with self.subTest(variant=variant, role=role):
+                    result = subprocess.run(
+                        [sys.executable, "-I", POLICY, "check-command", command,
+                         "--role", role, "--cwd", wt, "--ws", ws, "--worktree", wt],
+                        capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.stdout.strip(), "deny", result.stderr)
+                    self.assertEqual(result.returncode, 2)
+
     def test_direct_cleanup_denied(self):
         roles = ("builder", "lead", "coordinator", "supervisor", "admin",
                  "tester", "test_writer", "reviewer", "researcher")
