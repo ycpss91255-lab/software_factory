@@ -89,8 +89,8 @@ class SwapRolesTest(ApprovalCase):
             index = self.events.index(role)
             self.assertEqual(self.events[max(0, index - 3):index], [173, "wait", 820], self.events)
 
-    def run_writer(self, resources_config=""):
-        tmp = Path(_paths.tmpdir())
+    def run_writer(self, resources_config="", tmp=None):
+        tmp = tmp or Path(_paths.tmpdir())
         ws, home, config = tmp / "p_ws", tmp / "home", tmp / "c.toml"
         self.screen.repo = f"o/r-{tmp.name}"
         settings = BASE_CFG % 'code_review="codex"\n[workspace]\ndefault_branch="agent"\n'
@@ -102,6 +102,29 @@ class SwapRolesTest(ApprovalCase):
             rc = lead_run.main(["--config", str(config), "--issue", "7", "--slug", "demo",
                                 "--ws", str(ws), "--cwd", str(tmp), "--box", str(tmp / "box")], home=str(home))
         return rc, out.getvalue() + "\n".join(self.screen.comments)
+
+    def writer_after_quota(self):
+        tmp = Path(_paths.tmpdir())
+        box = tmp / "box"
+        box.mkdir()
+        now = 1800000000
+        (box / "quota-codex.json").write_text(json.dumps(dict(reset_at=now + 37)))
+        self.free = 820
+
+        def wait(seconds):
+            nonlocal now
+            self.assertEqual(seconds, 37)
+            now += seconds
+            self.events.append("quota")
+            self.free = 173
+
+        with patch("time.time", lambda: now), patch.object(self, "wait", wait):
+            return self.run_writer(tmp=tmp)
+
+    def test_writer_waits_for_swap_recovery_after_quota(self):
+        self.writer_after_quota()
+        start = self.events.index("quota")
+        self.assertEqual(self.events[start + 1:start + 5], [173, "wait", 820, "test-writer"], self.events)
 
     def test_writer_waits_for_swap_before_start(self):
         self.run_writer()
