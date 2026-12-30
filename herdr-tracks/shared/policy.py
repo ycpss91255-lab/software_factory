@@ -1065,6 +1065,14 @@ def _unsafe_links(directory, roots, recursive):
     return False
 
 
+def _git_diff_pathspec(arg, cwd):
+    if not (glob.has_magic(arg) or arg.startswith((":(", ":!", ":^"))):
+        return False
+    if os.path.isabs(arg) or ".." in arg.split("/") or arg.startswith(("~", "$")):
+        return False
+    return not os.path.lexists(os.path.join(cwd or "", arg))
+
+
 def _git_read_targets(args, cwd):
     tokens = iter(args)
     verb = next(tokens, "")
@@ -1087,7 +1095,7 @@ def _git_read_targets(args, cwd):
             elif options and arg.startswith("-"):
                 if arg.startswith("-O"):
                     paths.append(arg[2:] or next(tokens, ""))
-            elif not options and "--no-index" not in args and glob.has_magic(arg) and "/" not in arg:
+            elif "--no-index" not in args and _git_diff_pathspec(arg, cwd):
                 continue
             else:
                 paths.append(arg)
