@@ -137,18 +137,24 @@ class WorkspacePolicyTest(WsCase):
             self.assertIsNone(self.denial("Bash", command=command))
 
     def test_recursive_copy_onto_parent_directory_is_denied(self):
-        self.assert_protected("cp -r stage/.herdr-tracks .")
-        self.assertIsNone(self.denial("Bash", command="cp -r stage/notes .box"))
+        with self.subTest(target="."):
+            self.assert_protected("cp -r stage/.herdr-tracks .")
+        with self.subTest(target=".box"):
+            self.assertIsNone(self.denial("Bash", command="cp -r stage/notes .box"))
 
     def test_link_created_in_same_command_is_followed(self):
         (self.root / ".herdr-tracks/identity").mkdir(exist_ok=True)
         (self.root / ".box").mkdir(exist_ok=True)
-        self.assert_protected("ln -s ../.herdr-tracks/identity .box/l && cp a.json .box/l/i762-builder.json")
-        self.assertIsNone(self.denial("Bash", command="ln -s ../a.json .box/a.json"))
+        with self.subTest(source=".herdr-tracks/identity"):
+            self.assert_protected("ln -s ../.herdr-tracks/identity .box/l && cp a.json .box/l/i762-builder.json")
+        with self.subTest(source="a.json"):
+            self.assertIsNone(self.denial("Bash", command="ln -s ../a.json .box/a.json"))
 
     def test_monitor_commands_are_checked_like_bash(self):
-        self.assert_protected("cp a.json .herdr-tracks/identity/i762-builder.json", tool="Monitor")
-        self.assertIsNone(self.denial("Monitor", command="tail -f .box/run.log"))
+        with self.subTest(command="cp"):
+            self.assert_protected("cp a.json .herdr-tracks/identity/i762-builder.json", tool="Monitor")
+        with self.subTest(command="tail"):
+            self.assertIsNone(self.denial("Monitor", command="tail -f .box/run.log"))
 
     def test_worker_can_run_unit_tests(self):
         cwd = self.root / "worktree/923/ws-policy-hook"
@@ -157,6 +163,13 @@ class WorkspacePolicyTest(WsCase):
                        HERDR_TRACKS_AGENT_NAME="sf-i923-builder")
         command = "python3 -I -m unittest discover -s herdr-tracks/tests -p test_example.py"
         self.assertIsNone(self.denial("Bash", cwd=cwd, session=session, command=command))
+
+    def test_lead_cannot_run_unverified_code_through_unittest(self):
+        lead = dict(HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ISSUE="923")
+        for session in ({}, lead):
+            with self.subTest(session=session):
+                self.assertTrue(self.denial("Bash", session=session,
+                                            command="python3 -I -m unittest discover -s .box/scripts"))
 
     def test_allowed_programs_do_not_cover_protected_writes(self):
         target = ".herdr-tracks/identity/i762-builder.json"
