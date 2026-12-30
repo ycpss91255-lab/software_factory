@@ -122,6 +122,18 @@ class OfflineLead(unittest.TestCase):
                 self.assertEqual(self.sent, [])
                 self.assertIn("第一個非空白行須以「結論：」開頭", errors.getvalue())
 
+    def test_outbox_preserves_lint_with_leading_blank_line(self):
+        from body_lint import check_comment
+
+        self.online = True
+        body = "\n" + self.handoff_body("已完成")
+        self.assertEqual(check_comment(body, "handoff"), [])
+        for _ in range(2):
+            self.connect().worker_record(788, None, body, None, source="leading-blank")
+        self.assertEqual(len(self.sent), 1)
+        self.assertRegex(self.sent[0], r"(?m)^<!-- outbox:[0-9a-f]{64} -->$")
+        self.assertEqual(check_comment(self.sent[0], "handoff"), [])
+
     def pending(self):
         return [p for p in (self.box / "outbox").rglob("*") if p.is_file()]
 
