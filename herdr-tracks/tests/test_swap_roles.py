@@ -115,6 +115,21 @@ class SwapRolesTest(ApprovalCase):
         self.assertIn("820", detail)
         self.assertIn("947", detail)
 
+    def test_live_writer_continues_after_stall_without_waiting_for_swap(self):
+        self.free = 820
+        drive = self.screen.drive
+
+        def stall_first(argv):
+            rc, output = drive(argv)
+            if self.events == [820, "test-writer"]:
+                output = json.dumps(ok(dict(WROTE, status="stalled", blockers=["停止"], red_commits=[]))[1])
+                self.events.append("stalled")
+            return rc, output
+
+        self.screen.drive = stall_first
+        self.run_writer()
+        self.assertEqual(self.events[:4], [820, "test-writer", "stalled", "test-writer"], self.events)
+
     def test_busy_cpu_allows_start_and_low_swap_does_not_interrupt_poll(self):
         self.free = self.after = 820
         self.slow = "tester"
