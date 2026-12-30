@@ -72,6 +72,13 @@ class LocalSuiteBypassTest(unittest.TestCase):
         self.check_rejected(command, f"{command} herdr-tracks/tests")
         self.check_approved(f"{command} herdr-tracks/tests/test_a.py")
 
+    def test_pytest_long_options_with_inline_values_preserve_targets(self):
+        for option in ("--log-level=INFO", "--durations-min=1", "--verbosity=2", "--cov=src"):
+            command = f"python3 -I -m pytest {option}"
+            self.check_rejected(command, f"{command} herdr-tracks/tests")
+            self.check_approved(f"{command} herdr-tracks/tests/test_a.py")
+        self.check_rejected("python3 -I -m pytest --override-ini=addopts= herdr-tracks/tests/test_a.py")
+
     def test_pytest_arguments_file_is_rejected(self):
         self.check_rejected("python3 -I -m pytest @herdr-tracks/tests/args.py")
 
