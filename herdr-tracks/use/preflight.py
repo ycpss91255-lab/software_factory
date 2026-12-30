@@ -158,30 +158,81 @@ def check_permissions(add, role, acct, f, gh, prefix=""):
             f"agent 帳號不得為 admin：請 owner 把 {acct} 對 {repo} 的權限降到 {need}（write 以下），且不要放進 ruleset 的 bypass 名單")
 
 
+def _bypass_list(gh, path):
+    rc, out, _ = gh(["api", path, "--paginate", "--slurp"])
+    pages = _json(out) if rc == 0 else None
+    if not isinstance(pages, list):
+        return None
+    if all(isinstance(page, list) for page in pages):
+        return [item for page in pages for item in page]
+    return pages
+
+
+def _bypass_users(gh, org, kind, actor_id, teams):
+    if kind == "OrganizationAdmin":
+        return _bypass_list(gh, f"orgs/{org}/members?role=admin")
+    if type(actor_id) is not int or actor_id <= 0:
+        return None
+    if kind == "User":
+        rc, out, _ = gh(["api", f"user/{actor_id}"])
+        return [_json(out)] if rc == 0 else None
+    if kind == "Team":
+        for team in teams:
+            if isinstance(team, dict) and team.get("id") == actor_id and team.get("slug"):
+                return _bypass_list(gh, f"orgs/{org}/teams/{team['slug']}/members")
+    return None
+
+
 def check_ruleset_bypass(add, f, gh):
     repo = f["repo"]
+    org = repo.split("/")[0]
     name = "ruleset bypass 名單"
-    rc, out, _ = gh(["api", f"repos/{repo}/rulesets"])
-    lst = _json(out) if rc == 0 else None
-    if not isinstance(lst, list):
-        add(True, name, "無法判定（讀不到 ruleset：需要 admin 權限，或 repo 沒有啟用）")
-        return
-    kinds = []
-    for r in lst:
-        rid = r.get("id") if isinstance(r, dict) else None
-        if rid is None:
+    agents = {acct.casefold() for role, acct in f.get("accounts", {}).items() if role != "admin" and acct}
+    path = f"repos/{repo}/rulesets"
+    rulesets = _bypass_list(gh, path) if gh else None
+    unknown = set()
+    hits = set()
+    teams = None
+    kinds = set()
+    for rule in rulesets or []:
+        rid = rule.get("id") if isinstance(rule, dict) else None
+        if type(rid) is not int or rid <= 0:
+            unknown.add("ruleset ID")
             continue
-        rc, out, _ = gh(["api", f"repos/{repo}/rulesets/{rid}"])
-        d = _json(out) if rc == 0 else None
-        if not isinstance(d, dict):
-            add(True, name, f"無法判定（讀不到 ruleset {rid} 的細節）")
-            return
-        kinds += [str(a.get("actor_type", "?")) for a in d.get("bypass_actors") or [] if isinstance(a, dict)]
-    if not kinds:
-        add(True, name, "沒有 bypass actor" if lst else "沒有 ruleset")
+        rc, out, _ = gh(["api", f"{path}/{rid}"])
+        detail = _json(out) if rc == 0 else None
+        actors = detail.get("bypass_actors") if isinstance(detail, dict) else None
+        if not isinstance(actors, list):
+            unknown.add(f"ruleset {rid}")
+            continue
+        for actor in actors:
+            if not isinstance(actor, dict):
+                unknown.add("actor")
+                continue
+            kind = str(actor.get("actor_type") or "actor")
+            kinds.add(kind)
+            if kind == "Team" and teams is None:
+                teams = _bypass_list(gh, f"orgs/{org}/teams") or []
+            users = _bypass_users(gh, org, kind, actor.get("actor_id"), teams)
+            if users is None:
+                unknown.add(kind)
+                continue
+            for user in users:
+                login = user.get("login") if isinstance(user, dict) else None
+                if not isinstance(login, str) or not login:
+                    unknown.add(kind)
+                elif login.casefold() in agents:
+                    hits.add(login.casefold())
+    if hits:
+        add(False, name, "例外包含 agent：" + ", ".join(sorted(hits)),
+            f"請 owner 在 {repo} 的 Settings → Rules 移除相關例外")
+    elif rulesets is None or unknown:
+        add(False, name, "未確認：" + (", ".join(sorted(unknown)) or "rulesets"),
+            f"請用 admin 帳號在 {repo} 的 Settings → Rules 逐一查看 Bypass list")
+    elif kinds:
+        add(True, name, "已確認不含 agent：" + ", ".join(sorted(kinds)))
     else:
-        add(True, name, f"無法判定哪些帳號受影響（{len(kinds)} 個 bypass actor，類型：{', '.join(sorted(set(kinds)))}）；"
-                        "請 owner 確認 agent 帳號不在其中")
+        add(True, name, "沒有 bypass actor" if rulesets else "沒有 ruleset")
 
 
 def check_merge_policy(add, f, gh):
@@ -782,7 +833,8 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
                     base = f.get("base") or resolve_default_branch(cfg, run)
                     check_merge_policy(add, {**f, "base": base}, lambda a: run(["gh", *a], env={"GH_TOKEN": tokens[adm]}))
                     check_delete_branch(add, f, lambda a: run(["gh", *a], env={"GH_TOKEN": tokens[adm]}))
-                    check_ruleset_bypass(add, f, lambda a: run(["gh", *a], env={"GH_TOKEN": tokens[adm]}))
+                check_ruleset_bypass(add, f, (lambda a: run(["gh", *a], env={"GH_TOKEN": tokens[adm]}))
+                                     if adm in tokens else None)
                 for role, acct in f.get("accounts", {}).items():
                     if acct in tokens:
                         check_permissions(add, role, acct, f,
