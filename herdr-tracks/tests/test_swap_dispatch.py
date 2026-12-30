@@ -12,6 +12,34 @@ def setUpModule():
 
 
 class SwapDispatchTest(Env):
+    def test_resource_cli_explains_low_swap_decision(self):
+        import io
+        import json
+
+        import resources
+        from test_resources import FakeRun, probe_out
+
+        for available, psi, decision in ((15220, 0, "warn|警告|警示"),
+                                         (1024, 0, "block|deny|overload|阻擋|擋下|拒絕"),
+                                         (15220, 25, "block|deny|overload|阻擋|擋下|拒絕")):
+            with self.subTest(available=available, psi=psi):
+                probe = probe_out(total_kb=32054 * 1024, avail_kb=available * 1024)
+                probe = probe.replace("swap_total_kb=0", f"swap_total_kb={8192 * 1024}")
+                probe = probe.replace("swap_free_kb=0", f"swap_free_kb={77 * 1024}")
+                probe += f"psi_memory_some_avg10={psi}\n"
+                out = io.StringIO()
+                rc = resources.main(["--config", self.cfg, "--local-only"],
+                                    run=FakeRun({"local": (0, probe, "")}), stdout=out)
+                self.assertEqual(rc, 0)
+                host = json.loads(out.getvalue())["hosts"][0]
+                self.assertEqual(host["swap_free_mb"], 77)
+                self.assertEqual(host["psi_mem_some_avg10"], psi)
+                details = json.dumps({k: v for k, v in host.items()
+                                      if v and k not in ("swap_free_mb", "swap_total_mb")}, ensure_ascii=False)
+                self.assertRegex(details, "(?i)" + decision)
+                self.assertRegex(details, r"(?i)swap|交換空間")
+
+
     def test_blocked_dispatch_suggests_pause_for_idle_team_only(self):
         import json
 
