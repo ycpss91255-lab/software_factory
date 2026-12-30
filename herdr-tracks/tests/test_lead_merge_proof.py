@@ -734,6 +734,18 @@ class LeadMergeProofTest(unittest.TestCase):
         self.assertIn("src/partial.py", self.h.git("status", "--porcelain"))
 
 
+    def test_completed_return_resumes_pending_push_then_reviews(self):
+        self.interrupt_push()
+        cap = dict(pr=12, head=self.h.git("rev-parse", "HEAD^^"), decision="return-1",
+                   feedback="類型：return\n修正後再驗收", done=True)
+        lead_run.round_restart.update_state(self.runner().box, 7, cap=cap, writer_cycle=2, writers_done=2)
+        result = self.push_runner().verify(7)
+        self.assertEqual(self.remote, self.pending)
+        self.assertEqual(names(self.drive)[1], "i7-codex-builder")
+        self.assertEqual(names(self.drive).count("i7-codex-builder"), 1)
+        self.assertEqual(result.get("review"), "pass", result)
+
+
     def test_resume_hands_restored_red_to_builder(self):
         self.interrupt_push(restore=True)
 
