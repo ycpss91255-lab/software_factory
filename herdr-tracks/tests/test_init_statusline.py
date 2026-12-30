@@ -117,3 +117,20 @@ class StatusLineTest(WsCase):
         self.assertNotEqual(self.status()["state"], "missing")
         self.assertFalse(self.local.exists())
         self.assertEqual(self.personal.read_bytes(), before)
+
+    def test_refusal_in_default_flow_is_complete_and_not_asked_again(self):
+        import io
+
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+
+        name = self.status()["name"]
+        init.interact_all(self.ws, Terminal("e\nn\ny\n"), Terminal(), home=self.home, only=[name], env={})
+        output = Terminal()
+        again = init.interact_all(self.ws, Terminal(""), output, home=self.home, only=[name], env={})
+        self.assertEqual(again["code"], 0)
+        self.assertEqual(again["skipped"], [])
+        self.assertNotIn(f"[{name}]", output.getvalue())
+        self.assertEqual(init.exit_code(self.apply()), 0)
+        self.assertFalse(self.local.exists())
