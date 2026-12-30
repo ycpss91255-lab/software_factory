@@ -282,6 +282,40 @@ class HandleTest(unittest.TestCase):
                 for _, text in sent:
                     self.assertIn("確認刪除範圍", text)
 
+    def test_hook_unclear_layout_escalates_without_keys(self):
+        command = "python3 -m unittest discover -s tests"
+        screen = self.hook_screen(command, "確認測試範圍")
+        divider = "╌" * 98
+        scrolled = f""" 清除本輪自建的實驗副本
+{divider}
+ │ rm -rf /w/demo_ws/.box/i999-r16-proto /w/demo_ws/.box/i999-r16-narrow
+ │  /w/demo_ws/.box/i999-r16-red-only.py /w/demo_ws/.box/i999-r16-full.py
+{divider}
+ │ Hook PreToolUse:Bash requires confirmation for this command:
+ │ rm 目標 /w/demo_ws/.box/i999-r16-proto 涉及 Git 工作樹
+ │ /w/demo_ws/.box/i999-r16-proto [settings]
+ settings.json to update hooks
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+ ↑ 2 more lines
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel
+{"─" * 72} sf-i999-test-writer-r16 ─
+"""
+        for case, unclear in {
+            "scrolled title": scrolled,
+            "unmarked second line": screen.replace(command, "ls\n rm -rf /w/other"),
+            "missing question": screen.replace(" Do you want to proceed?\n", ""),
+            "shifted question": screen.replace(" Do you want", "   Do you want"),
+            "shifted options": screen.replace(" ❯ 1. Yes\n   2. No", "     ❯ 1. Yes\n       2. No"),
+        }.items():
+            with self.subTest(case=case):
+                self.assertNotEqual(unclear, screen)
+                result, h = self.run_handle(unclear, kind="claude")
+                self.assertEqual(h.keys(), [])
+                self.assertEqual(result["action"], "escalate")
+
     def test_allowed_codex_command_sends_y_and_logs(self):
         res, h = self.run_handle(CODEX_SCREEN.format(cmd="python3 -m unittest discover -s tests"))
         self.assertEqual(res["action"], "approved")
