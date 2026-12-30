@@ -352,7 +352,7 @@ class CreateTest(Base):
         for name, key, url, expected in (
             ("same", "remote.origin.pushurl", same, 0),
             ("fork_push", "remote.origin.pushurl", fork, 2),
-            ("fork_ssh_push", "remote.origin.pushurl", "git@github.com:fork-owner/software_factory_x.git", 2),
+            ("fork_ssh_push", "remote.origin.pushurl", "ssh://github.com/fork-owner/software_factory_x.git", 2),
             ("missing", None, None, 2),
         ):
             with self.subTest(source=name):
