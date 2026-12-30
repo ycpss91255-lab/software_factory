@@ -109,3 +109,38 @@ class IdleTeam(Base):
             kept[role] = self.ens(role)["pane_id"]
             self.assertNotEqual(kept[role], slots[role])
         self.assert_review_columns(kept, ("reviewer-final",))
+
+    def test_reclaim_restored_writers_before_new_split(self):
+        self.fh.w, self.fh.h = 203, 59
+        kept = self.team(("builder",))
+        for instance, status in ((9, "blocked"), (10, "done")):
+            pane = self.ens("tester", instance=instance)["pane_id"]
+            self.fh.add_agent(f"i7-claude-test-writer-r{instance}", pane)
+            self.fh.agents[-1]["agent_status"] = status
+        table = self.table()
+        table["finished"] = ["tester#9", "tester#10"]
+        tl.save_table(self.box, 7, table)
+        self.fh.calls.clear()
+        try:
+            kept["tester#11"] = self.ens("tester", instance=11)["pane_id"]
+        except tl.TeamLayoutError as exc:
+            self.fail(str(exc))
+        self.assertEqual(self.table()["slots"], kept)
+        self.assertCountEqual(self.fh.rects(self.tid())[0], kept.values())
+        self.assertFalse(self.fh.agents)
+        split = self.fh.calls.index(self.fh.split_calls()[0])
+        for key in table["finished"]:
+            self.assertTrue(any(call[:3] == ["pane", "close", table["slots"][key]]
+                                for call in self.fh.calls[:split]))
+
+    def test_reclaim_idle_writer_even_with_spare_room(self):
+        self.team(("builder",))
+        old = self.ens("tester", instance=2)["pane_id"]
+        self.fh.add_agent("i7-claude-test-writer-r2", old)
+        self.fh.agents[-1]["agent_status"] = "idle"
+        table = self.table()
+        table["finished"] = ["tester#2"]
+        tl.save_table(self.box, 7, table)
+        self.ens("tester", instance=3)
+        self.assertNotIn(old, self.fh.rects(self.tid())[0])
+        self.assertNotIn("tester#2", self.table()["slots"])
