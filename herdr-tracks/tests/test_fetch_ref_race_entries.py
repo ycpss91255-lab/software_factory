@@ -69,10 +69,16 @@ class EntryScreens(Screens):
 
     def steps(self):
         steps = []
+        waited = False
         for line in self.log.read_text().splitlines():
             step = line.split()[0]
-            if step != "wait" or steps[-1:] == ["fetch"]:
-                steps.append(step)
+            if step == "wait":
+                waited = True
+                continue
+            if waited and steps[-1:] == ["fetch"] and step == "fetch":
+                steps.append("wait")
+            steps.append(step)
+            waited = False
         return steps
 
     def waited_in(self, start):
