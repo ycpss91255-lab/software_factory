@@ -249,7 +249,7 @@ def _local_suite(cmd, tracked_cmd, forge, log_dir):
     path = forge.get("full_suite_log")
     log = open(path, "wb", buffering=0) if path else tempfile.NamedTemporaryFile(
         prefix="full-suite-", suffix=".log", dir=log_dir, delete=False, buffering=0)
-    with log, tempfile.TemporaryDirectory() as tmp, tempfile.NamedTemporaryFile("rb", dir=tmp) as events:
+    with log, tempfile.TemporaryDirectory(dir=Path(log.name).parent) as tmp, tempfile.NamedTemporaryFile("rb", dir=tmp) as events:
         print(f"完整測試紀錄 {log.name}", flush=True)
         env = _environment()
         if tracked_cmd is None:
