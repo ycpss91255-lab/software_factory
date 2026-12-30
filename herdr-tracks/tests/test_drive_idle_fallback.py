@@ -37,7 +37,8 @@ class IdleFallbackTest(unittest.TestCase):
         digest = json.loads(self.state.read_text())["hash"]
         (self.box / f"worker.{digest}.result.json").write_text(text)
 
-    def drive(self, explain, events=(), status="done", timeout_s=10, poll_s=30, calls=1):
+    def drive(self, explain, events=(), status="done", timeout_s=10, poll_s=30, calls=1,
+              working=(0, 0)):
         root = Path(_paths.tmpdir())
         self.start = self.now = int(time.time())
         self.box = root / "box"
@@ -58,6 +59,9 @@ class IdleFallbackTest(unittest.TestCase):
         pending = list(events)
         real_run = hd.bounded_run.run
 
+        def is_working():
+            return working[0] <= self.now - self.start < working[1]
+
         def run(args, **kwargs):
             if args[0] != "herdr":
                 return real_run(args, **kwargs)
@@ -72,9 +76,16 @@ class IdleFallbackTest(unittest.TestCase):
                 processes = [{"name": "agy", "pid": worker.pid}]
                 out = json.dumps({"result": {"process_info": {"foreground_processes": processes}}})
             elif args[1:3] in (["agent", "get"], ["agent", "wait"]):
+                if args[2] == "wait" and is_working():
+                    limit = int(args[args.index("--timeout") + 1]) / 1000
+                    remaining = self.start + working[1] - self.now
+                    self.now += min(limit, remaining)
+                    if remaining > limit:
+                        return subprocess.CompletedProcess(args, 1, "", "timeout")
                 if args[2] == "wait" and pending and self.now - self.start >= pending[0][0]:
                     pending.pop(0)[1]()
-                out = json.dumps({"result": {"agent": {"agent_status": status, "pane_id": "p"}}})
+                current = "working" if is_working() else status
+                out = json.dumps({"result": {"agent": {"agent_status": current, "pane_id": "p"}}})
             return subprocess.CompletedProcess(args, 0, out, "")
 
         def advance(seconds):
@@ -132,6 +143,14 @@ class IdleFallbackTest(unittest.TestCase):
                 self.assertEqual((len(prompts), fixes), (1, 0))
                 self.assertEqual(code, 0)
                 self.assertEqual(output["result"], {"ok": True})
+
+    def test_fallback_after_recognized_work_gets_full_timeout(self):
+        code, output, prompts, fixes = self.drive(
+            FALLBACK, [(18, self.write_result)], calls=10, working=(4, 16))
+        self.assertEqual(output.get("error"), None)
+        self.assertEqual(code, 0)
+        self.assertEqual(output["result"], {"ok": True})
+        self.assertEqual((len(prompts), fixes), (1, 0))
 
     def test_fallback_without_progress_stops_across_poll_slices(self):
         code, output, prompts, fixes = self.drive(FALLBACK, poll_s=4, calls=10)
