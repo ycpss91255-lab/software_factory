@@ -11,6 +11,7 @@ from unittest import mock
 
 import _paths
 import herdr_drive as drive
+from test_drive_login_screen import AGY_IDLE
 from test_no_prompt_suggestion import box_screen
 from test_quota_screen import AGY
 from test_state_before_submit import STALLED, sent_result_path
@@ -122,7 +123,7 @@ class QuotaDriveTest(unittest.TestCase):
     def test_quota_after_dispatch_is_not_a_start_or_result_failure(self):
         for reply, status in ((STALLED, "idle"), ("{}", "idle"), ("{}", "blocked")):
             with self.subTest(reply=reply, status=status):
-                run = QuotaDrive("agy", box_screen())
+                run = QuotaDrive("agy", AGY_IDLE)
 
                 def on_prompt(message):
                     run.screen, run.status = AGY, status
@@ -135,7 +136,7 @@ class QuotaDriveTest(unittest.TestCase):
                 self.assert_agy_reset(result["reset_at"])
 
     def test_same_task_continues_after_quota_without_using_a_retry(self):
-        run = QuotaDrive("agy", box_screen())
+        run = QuotaDrive("agy", AGY_IDLE)
 
         def on_prompt(message):
             if len(run.sent) == 1:
@@ -147,13 +148,13 @@ class QuotaDriveTest(unittest.TestCase):
         run.on_prompt = on_prompt
         self.assert_quota(*run.run(max_fixes=0))
         self.assertEqual(run.sent, ["prompt"])
-        run.screen = box_screen()
+        run.screen = AGY_IDLE
         code, result = run.run(max_fixes=0)
         self.assertEqual((code, result["status"]), (0, "ok"), result)
         self.assertEqual(run.sent, ["prompt", "prompt"])
 
     def test_stalled_prompt_with_quota_resumes_without_a_fix(self):
-        run = QuotaDrive("agy", box_screen())
+        run = QuotaDrive("agy", AGY_IDLE)
         messages = []
 
         def on_prompt(message):
@@ -167,7 +168,7 @@ class QuotaDriveTest(unittest.TestCase):
         run.on_prompt = on_prompt
         self.assert_quota(*run.run(max_fixes=0))
         self.assertEqual(run.sent, ["prompt"])
-        run.screen = box_screen()
+        run.screen = AGY_IDLE
         command = run.command
 
         def with_worker(argv, **kwargs):

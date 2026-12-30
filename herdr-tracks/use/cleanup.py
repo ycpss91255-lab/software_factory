@@ -503,6 +503,13 @@ def main(argv=None):
     ap.add_argument("--agents-result", help="agents 階段把結果寫到這個檔，rest 階段讀入，合併進同一則清理留言（#243）")
     ap.add_argument("--execute", action="store_true", help="真的清理；預設只 dry-run")
     a = ap.parse_args(argv)
+    assigned = os.environ.get("HERDR_TRACKS_ISSUE")
+    role = os.environ.get("HERDR_TRACKS_ROLE")
+    if a.execute and role != "coordinator" and (assigned or role or os.environ.get("HERDR_TRACKS_AGENT")):
+        parsed = wtlayout.parse_branch(a.branch)
+        if assigned != str(a.issue) or not parsed or parsed[0] != assigned:
+            print(json.dumps({"error": "只能清理負責的 issue，其他 issue 請交由 coordinator 清理"}, ensure_ascii=False))
+            return 2
 
     rc, tok = _run(["gh", "auth", "token", "--user", a.gh_user], stdout_only=True)
     if rc != 0:
