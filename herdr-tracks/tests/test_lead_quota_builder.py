@@ -51,3 +51,18 @@ class LeadQuotaBuilderTest(ScriptedCase):
                 self.assertIn(rc, (2, 3), result)
                 self.assertEqual(self.screen.early, [])
                 self.assertEqual(len(self.screen.attempts), 1)
+
+    def test_rerun_after_unknown_reset_resumes_same_review(self):
+        self.screen = QuotaScreens(None)
+        tmp = _paths.tmpdir()
+        rc, result = self.run_lead(tmp)
+        self.assertIn(rc, (2, 3), result)
+        self.assertEqual(len(self.screen.attempts), 1)
+        self.screen.reset = 0
+        self.screen.issue_labels.clear()
+        rc, result = self.run_lead(tmp)
+        self.assertEqual(rc, 0, result)
+        self.assertTrue(self.screen.reviewed)
+        self.assertEqual(len(self.screen.attempts), 2)
+        self.assertEqual(self.screen.attempts[0], self.screen.attempts[1])
+        self.assertEqual(self.screen.keys, [])
