@@ -266,7 +266,7 @@ def _hook_command(rows, width):
     if not command.strip() or (len(rows) > 1 and not framed):
         return ""
     for previous, row in zip(rows, rows[1:]):
-        if not row.startswith(" │  ") or not row[4:].strip():
+        if not re.match(r" │  \S", row):
             return ""
         word = row[4:].split()[0]
         if sum(2 if unicodedata.east_asian_width(c) in "WF" else 1
