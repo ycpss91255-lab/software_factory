@@ -215,6 +215,48 @@ class LoginScreenTest(unittest.TestCase):
         code, data, _ = self.drive("claude", frame)
         self.assertEqual((code, data["status"], data["reason"]), (3, "blocked", "trust_folder"))
 
+    def test_codex_and_agy_trust_screens(self):
+        codex = """  Folder access
+  /w/demo
+
+  Trust this folder? Codex can read, edit, and run files here, subject to your permission settings. Folder
+  settings can run code automatically, even without a model request. Continue only if you trust these files.
+  Your trust decision will be saved.
+
+› 1. Trust and continue
+  2. Back to Agent Command Center
+
+  enter continue · esc back · ^c quit"""
+        narrow = """  Folder access
+  /w/demo
+  Trust this folder? Codex can read, edit, and run files
+  here, subject to your permission settings. Folder
+  settings can run code automatically, even without a
+  model request. Continue only if you trust these files.
+  Your trust decision will be saved.
+› 1. Trust and continue
+  2. Back to Agent Command Center
+  enter continue · esc back · ^c quit"""
+        agy = f"""Accessing workspace:
+
+/w/demo
+
+Do you trust the contents of this project?
+
+Antigravity CLI requires permission to read, edit, and execute files here.
+
+> Yes, I trust this folder
+  No, exit
+
+  ↑/↓ Navigate · enter Confirm
+{"auto · Gemini 3.1 Pro":>110}"""
+        for layout, kind, frame in (("wide", "codex", codex), ("narrow", "codex", narrow), ("wide", "agy", agy)):
+            quote = f"文件中的畫面範例：\n```text\n{frame}\n```\n以上是說明文字。"
+            for screen, reason in ((frame, "trust_folder"), (quote, "unknown")):
+                with self.subTest(kind=kind, layout=layout, reason=reason):
+                    code, data, _ = self.drive(kind, screen)
+                    self.assertEqual((code, data["status"], data["reason"]), (3, "blocked", reason))
+
     def test_quotation_above_the_composer(self):
         for kind, frame, reason in PROMPTS:
             if kind in COMPOSER:
