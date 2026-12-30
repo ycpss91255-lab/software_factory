@@ -246,7 +246,9 @@ def checked_line(result, limit=5):
 
 
 def _matches_comment(d, body):
-    who = _TITLE_WHO.get(d["by"], d["by"])
+    body = body.replace("\r\n", "\n").rstrip()
+    body = re.sub(r"\n<!-- outbox:(?:[0-9a-f]{32}){1,2} -->\Z", "", body)
+    who = "(?:supervisor|lead)" if d["by"] == "supervisor" else _TITLE_WHO.get(d["by"], d["by"])
     return (body.rstrip().endswith("\n" + marker(d["id"]))
             and re.search(rf"(?m)^{who} 決定（\d{{4}}-\d{{2}}-\d{{2}}）$", body)
             and re.search(r"(?m)^決定：[ \t]*\S", body)
