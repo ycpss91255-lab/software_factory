@@ -99,13 +99,15 @@ class LoginScreenTest(unittest.TestCase):
         result_path = None
         blocked = False
         worker = None
+        started = False
         flags = []
 
         def herdr(args, **kwargs):
-            nonlocal result_path, blocked, flags
+            nonlocal result_path, blocked, started, flags
             self.assertEqual(args[0], "herdr")
             op = args[1:3]
             if op == ["agent", "start"]:
+                started = True
                 flags = args[args.index("--") + 1:]
             if op == ["pane", "process-info"] and worker:
                 info = {"foreground_processes": [{"pid": worker.pid, "name": kind}]}
@@ -113,7 +115,7 @@ class LoginScreenTest(unittest.TestCase):
             if op == ["agent", "get"] and result_path is None:
                 return subprocess.CompletedProcess(args, 1, "", "missing")
             output = ""
-            if initial_screen is not None and flags:
+            if initial_screen is not None and started:
                 if args[2] == "read":
                     output = initial_screen() if callable(initial_screen) else initial_screen
                 if args[2] in ("send", "send-keys", "prompt", "run"):
