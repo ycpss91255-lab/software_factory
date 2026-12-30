@@ -162,6 +162,19 @@ class LoginScreenTest(unittest.TestCase):
                 self.assertEqual((code, data["status"], data["reason"], self.inputs),
                                  (3, "blocked", "trust_folder", []))
 
+    def test_wrapped_project_trust_before_dispatch(self):
+        title = "Quick safety check: Is this a project you created or one you trust?"
+        numbered = "❯ 1. Yes, I trust this folder\n  2. No, exit"
+        plain = "❯ No, exit\n  Yes, I trust this folder"
+        for width in (58, 60):
+            split = title.rindex(" ", 0, width + 1)
+            for options in (numbered, plain):
+                with self.subTest(width=width, numbered=options == numbered):
+                    frame = f"{title[:split]}\n{title[split + 1:]}\n{options}"
+                    code, data, _ = self.drive("claude", frame, initial_screen=frame)
+                    self.assertEqual((code, data["status"], data["reason"], self.inputs),
+                                     (3, "blocked", "trust_folder", []))
+
     def test_working_until_result(self):
         for field in ("login", "name"):
             with self.subTest(field=field):
