@@ -691,6 +691,16 @@ class ReplayMessageLayoutTest(unittest.TestCase):
                     self.assertIn("紅燈原因：符合（test_add）", out)
                     self.assertNotRegex(out, r"紅燈原因：.*test_inner")
 
+    def test_result_line_directly_after_assertion_text_is_judged_by_replay(self):
+        for previous in ("AssertionError: 0 != 3 : output:", "E   AssertionError: 0 != 3"):
+            for named, expected, reason in (("test_add", 0, r"紅燈原因：符合（test_add）"),
+                                            ("test_subtract", 1, r"紅燈原因：不符.*test_subtract")):
+                with self.subTest(previous=previous, named=named):
+                    summary = f"失敗輸出摘要：\n  {previous}\n  FAIL: {named} (test_calc.CalcTest.{named})"
+                    status, out = self.replay_with(f"指令：{DISCOVER}", summary)
+                    self.assertEqual(status, expected, out)
+                    self.assertRegex(out, reason)
+
     def test_fake_result_absent_from_red_output_is_rejected(self):
         summary = "失敗輸出摘要：\n  FAIL: test_subtract (test_calc.T.test_subtract)"
         status, out = self.replay_with(f"指令：{DISCOVER}", summary)

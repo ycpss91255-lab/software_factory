@@ -176,6 +176,13 @@ class ReplayableRedTest(unittest.TestCase):
         status, out = self.lint(red_with(f"指令：{COMMAND}", summary))
         self.assertEqual(status, 0, out)
 
+    def test_result_line_directly_after_assertion_text_is_accepted(self):
+        for previous in ("AssertionError: 0 != 3 : output:", "E   AssertionError: 0 != 3"):
+            with self.subTest(previous=previous):
+                summary = f"失敗輸出摘要：\n  {previous}\n  FAIL: test_add (test_calc.CalcTest.test_add)"
+                status, out = self.lint(red_with(f"指令：{COMMAND}", summary))
+                self.assertEqual(status, 0, out)
+
     def test_unittest_single_error_progress_is_accepted(self):
         summary = f"失敗輸出摘要：\n  E\n  {'=' * 70}\n  ERROR: test_x (test_x.T.test_x)"
         status, out = self.lint(red_with(f"指令：{COMMAND}", summary))
