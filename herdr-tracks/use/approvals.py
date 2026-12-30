@@ -130,11 +130,14 @@ def classify_prompt(pol, role, prompt, ctx, cwd=None):
                             "把該 pane 加寬（worker 欄至少 60 寬，#531）後以相同指令重跑"), "major", "ambiguous"
     if t == "command":
         cmd = prompt.get("command") or ""
-        if "\n" in policy.strip_pipefail(cmd).strip():
-            candidate = classify_command(pol, role, cmd.replace("\n", " "), ctx, cwd)
-            if candidate[0] != "approve":
-                return candidate
-        return classify_command(pol, role, cmd, ctx, cwd)
+        result = classify_command(pol, role, cmd, ctx, cwd)
+        if result[0] == "reject" and "\n" in cmd:
+            joined = classify_command(pol, role, cmd.replace("\n", " "), ctx, cwd)
+            if joined[0] == "escalate":
+                return joined
+        if prompt.get("unverified") and result[0] == "approve":
+            return "escalate", "無法核對畫面折行", "major", "ambiguous"
+        return result
     if t == "edit" and prompt.get("collapsed"):
         return "escalate", ("codex 的檔案編輯提示被收合，暫時調高 pane 後仍讀不到寫入路徑（#513）：不送按鍵，避免 esc 後重試又被收合；"
                             "把該 pane 調高（至少 11 行）、取消 tab 的 zoom 後以相同指令重跑"), "major", "collapsed"
@@ -284,6 +287,7 @@ def _grow_and_read(herdr, pane, kind, grow="up", back="down", unreadable=_collap
         return then() if then else None
     before = _ratios(lay)
     after = before
+    unchanged = False
     try:
         for _ in range(GROW_STEPS):
             after = _ratios(_layout(herdr("pane", "resize", "--pane", pane, "--direction", grow,
@@ -293,11 +297,16 @@ def _grow_and_read(herdr, pane, kind, grow="up", back="down", unreadable=_collap
                 screen = _read_screen(herdr, pane)
                 p = parse_prompt(screen, kind, preserve_lines=True)
                 if original:
+                    unchanged = p == original
                     p = _restore_command(original, p)
+                    if not _moved(before, after):
+                        continue
                 elif grow in ("left", "right") and _ambiguous_prompt(p) and not _ambiguous_prompt(parse_prompt(screen, kind)):
-                    p = {"type": "command", "command": p["visible"]}
+                    p = {"type": "command", "command": p["visible"], "unverified": True}
                 if p is None or not unreadable(p):
                     return then(p) if then and _ambiguous_prompt(p) else p
+        if original and unchanged and _moved(before, after) and not _ambiguous_prompt(parse_prompt(screen, kind)):
+            return {"type": "command", "command": original["visible"]}
         return None
     except Exception:  # noqa: BLE001
         return None

@@ -148,8 +148,6 @@ def classify_command(pol, role, cmd, ctx, cwd):
         return "reject", "解析不出提示中的指令（政策檔 herdr-tracks/policy.default.toml，#305）：非重大，送 esc 讓 agent 以完整、單純的寫法重試", "contract", "unverifiable"
     r = uncovered.classify(pol, role, cmd, ctx, cwd)
     v, why, rule = r["verdict"], r["reason"], r["rule"]
-    if v in ("allow", "auto") and "\n" in policy.strip_pipefail(cmd).strip():
-        return "reject", "同一提示含多行指令，請拆成單一指令", "contract", "multiline"
     scope = test_writer_shell(pol, cmd, ctx, cwd) if role == "test_writer" and v != "deny" else None
     if scope:
         return "reject", _rejection_reason(cmd, scope), "contract", "test_writer_scope"
