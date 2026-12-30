@@ -206,6 +206,11 @@ class SwapRolesTest(ApprovalCase):
         start = self.events.index("quota")
         self.assertEqual(self.events[start - 1:start + 3], [820, "quota", "reset", "tester"], self.events)
 
+    def test_missing_tester_waits_for_swap_recovery_after_quota(self):
+        self.run_tester_quota(lost=True)
+        start = self.events.index("reset")
+        self.assertEqual(self.events[start + 1:start + 5], [173, "wait", 820, "tester"], self.events)
+
     def test_missing_submitted_tester_waits_for_swap_before_restart(self):
         self.free = self.after = 820
         self.slow = "tester"
