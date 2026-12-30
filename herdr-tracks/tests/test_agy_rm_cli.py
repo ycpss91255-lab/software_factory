@@ -253,6 +253,17 @@ class AgyRelativeRmTest(unittest.TestCase):
         output = self.invoke("git bisect run rm file", cwd=str(self.repo))
         self.assertEqual(self.assertDenied(output), self.unsupported_reason)
 
+    def test_quoted_git_running_rm_requires_rewrite(self):
+        for command in (
+            '"git" submodule foreach rm file',
+            "'git' submodule foreach rm file",
+            '"/usr/bin/git" submodule foreach rm file',
+            '"git" bisect run rm file',
+        ):
+            with self.subTest(command=command):
+                output = self.invoke(command, cwd=str(self.repo))
+                self.assertEqual(self.assertDenied(output), self.unsupported_reason)
+
     def test_git_rm_submodule_foreach_paths_are_ignored(self):
         output = self.invoke("git rm -- submodule foreach", cwd=str(self.repo))
         self.assertEqual(output, "")
