@@ -152,3 +152,9 @@ final_reviewer = "final"
             self.assertEqual(rows[n]['status'], 'passed')
             self.assertIn(expected, self.contents)
         self.assertIn(['item1'], self.contents)
+
+    def test_skip_conflict(self):
+        self.prepare(conflict=True)
+        rows = self.predict()
+        self.assertEqual([rows[n]['status'] for n in (1, 2, 3)], ['passed', 'conflict', 'passed'])
+        self.assertCountEqual(self.contents, [['item1'], ['item1', 'item3']])
