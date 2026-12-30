@@ -6,14 +6,25 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(__file__))
 from test_team_layout import Base, tl  # noqa: E402
 import coordinator  # noqa: E402
+from init_helpers import complete_marker, fake_gh_login  # noqa: E402
+from test_expand import CFG  # noqa: E402
+
+
+def setUpModule():
+    fake_gh_login()
 
 
 class IdleTeam(Base):
     def setUp(self):
         super().setUp()
+        self.ws = str(Path(self.box) / "p_ws")
+        self.box = str(Path(self.ws) / ".box")
         root = Path(self.box)
+        root.mkdir(parents=True)
+        complete_marker(self.ws)
+        self.launched = []
         self.state = str(root / "state.json")
-        work = root / "worktree" / "7" / "demo"
+        work = Path(self.ws) / "worktree" / "7" / "demo"
         work.mkdir(parents=True)
         self.files = {
             work / "draft": "未提交",
@@ -22,13 +33,20 @@ class IdleTeam(Base):
         }
         for path, content in self.files.items():
             path.write_text(content)
-        config = str(root / "sf.toml")
-        Path(config).touch()
+        self.config = str(Path(self.ws) / "sf.toml")
+        Path(self.config).write_text(CFG)
         table = coordinator.StatusTable()
-        table.dispatched(7, 1000, config=config, box=self.box)
-        self.command = coordinator.lead_run_command(config, 7, "demo", self.box, str(work))
+        table.dispatched(7, 1000, config=self.config, box=self.box)
+        self.command = (f"python3 -I lead_run.py --config {self.config} --issue 7 --slug demo --ws {self.ws} --cwd {self.ws}"
+                        " --base milestone/v1.2.0 --test-host=h1")
         table.rows[7]["lead_command"] = self.command
         table.save(self.state)
+
+    def launch(self, issue, config_path, workspace, cwd, gh_user, cmd=None, box=None, **kwargs):
+        self.launched.append((issue, config_path, cwd, gh_user, cmd, box))
+        self.fh.add_agent("i7-claude-lead", self.ens("lead")["pane_id"])
+        self.fh.agents[-1]["agent_status"] = "idle"
+        return "i7-claude-lead"
 
     def start_team(self):
         self.slots = self.team(("builder", "tester"))
@@ -37,7 +55,7 @@ class IdleTeam(Base):
             self.fh.agents[-1]["agent_status"] = "idle"
 
     def cli(self, *args):
-        self.assertEqual(coordinator.main([*args, "--state", self.state], run=self.fh), 0)
+        self.assertEqual(coordinator.main([*args, "--state", self.state], run=self.fh, launcher=self.launch), 0)
 
     def pause(self):
         self.cli("pause", "--issue", "7", "--reason", "等待決定")
@@ -81,14 +99,27 @@ class IdleTeam(Base):
         self.released()
 
     def test_resume_recreates_lead_with_saved_command(self):
+        self.start_team()
         self.pause()
+        self.assertFalse(self.launched)
         self.cli("resume", "--issue", "7")
         self.preserved()
-        self.assertIn("i7", [tab["label"] for tab in self.fh.tabs.values()])
-        lead = self.table()["slots"]["lead"]
-        self.assertIn(lead, self.fh.rects(self.tid())[0])
-        self.assertEqual(sum(lead in call and self.command in " ".join(call)
-                             for call in self.fh.calls), 1)
+        self.assertEqual(self.launched, [(7, self.config, self.ws, "lead-acct", self.command, self.box)])
+        slots = self.table()["slots"]
+        self.assertEqual(list(slots), ["lead"])
+        self.assertCountEqual(self.fh.rects(self.tid())[0], slots.values())
+        self.assertEqual(coordinator.StatusTable.load(self.state).rows[7]["lead_command"], self.command)
+
+    def test_resume_before_release_keeps_running_team(self):
+        self.start_team()
+        with open(Path(self.box) / "lead-7.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.pause()
+            self.cli("resume", "--issue", "7")
+        self.cli("sweep", "--close", "--box", self.box)
+        self.assertFalse(self.launched)
+        self.assertEqual(self.table()["slots"], self.slots)
+        self.assertCountEqual(self.fh.rects(self.tid())[0], self.slots.values())
 
     def test_finished_review_releases_slots_and_reuses_builder(self):
         slots = self.team(("builder", "tester", "reviewer-spec", "reviewer-standards", "reviewer-final"))
