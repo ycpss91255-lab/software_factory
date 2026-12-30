@@ -324,6 +324,13 @@ class AgyRelativeRmTest(unittest.TestCase):
                 output = self.invoke(command, cwd=str(self.root))
                 self.assertEqual(self.assertDenied(output), self.unsupported_reason)
 
+    def test_leading_cd_requires_and_separators_after_rm(self):
+        for separator in ("; ", "\n"):
+            with self.subTest(separator=separator):
+                command = f"cd .. && rm file{separator}echo ok"
+                output = self.invoke(command, cwd=str(self.repo))
+                self.assertEqual(self.assertDenied(output), self.unsupported_reason)
+
     def test_allowed_commands_with_rm_are_silent(self):
         for command in ("git -C . rm file", f"mkdir a && rm {self.root / 'file'}"):
             with self.subTest(command=command):
