@@ -81,6 +81,10 @@ class DispatchLintTest(Env):
         self.assert_blocked(self.SEAMS, "單一", "判斷", "記錄", extra=("--skip-issue-lint", "舊格式"),
                             record_current=False)
 
+    def test_batch_dispatch_requires_topic_record(self):
+        self.assert_blocked(self.NO_SEAMS + self.SEAMS, "單一", "判斷", "記錄", target=("--issues", "7:demo"),
+                            record_current=False)
+
     def test_multiple_topics(self):
         body = self.NO_SEAMS + self.SEAMS
         self.topic_record(body, single=False)
