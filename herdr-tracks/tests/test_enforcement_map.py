@@ -332,6 +332,12 @@ class RepoMapTest(unittest.TestCase):
             "必須明示作者.*git -c user|把數字字面寫進 commit",
         )
 
+    def test_classified_codex_guard(self):
+        self.assert_classified(
+            "boundaries.md", "codex.*(?:hook|PreToolUse|edit_scope_guard)",
+            "codex builder 沒有.*hook|在 codex 上未強制",
+        )
+
     def test_requires_receiver_docs(self):
         docs = doc_paths(ROOT)
         for name in ("coordinator.md", "lead.md"):
