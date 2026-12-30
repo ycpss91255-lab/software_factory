@@ -72,6 +72,41 @@ class SecretReads(unittest.TestCase):
                 self.assertDenied(f"rg {flag} TDD ~/.ssh")
                 self.assertEqual(self.check_command(f"rg {flag} TDD notes").stdout.strip(), "allow")
 
+    def test_reader_display_flags(self):
+        for command in (
+            "date -I", "date -Iseconds", "date -Ins", "date --iso-8601=minutes",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.check_command(command).stdout.strip(), "allow")
+            with self.subTest(reference=command):
+                self.assertDenied(f"{command} -r ~/.ssh/config")
+        for prefix in (
+            "cat --show-all", "head --lines=2", "tail --max-unchanged-stats=2",
+            "wc --total=always", "uniq --all-repeated=separate", "uniq -D", "uniq --group",
+            "sort --version-sort", "sort --human-numeric-sort", "sort --month-sort",
+            "sort --general-numeric-sort", "sort --random-sort", "sort --check=quiet",
+            "sort --check-silent", "sort --dictionary-order --ignore-case --ignore-leading-blanks",
+            "sort --ignore-nonprinting --debug", "sort --merge --batch-size=2",
+            "ls --full-time", "ls --hyperlink=never", "ls --width=80 --tabsize=4",
+            "ls --no-group --numeric-uid-gid --author --inode --size --context",
+            "ls --quoting-style=shell --hide-control-chars --ignore-backups",
+            "ls --file-type --indicator-style=slash --dereference-command-line",
+            "ls --block-size=1K --si --kibibytes", "ls --zero",
+            "stat --terse", "file --extension", "file --apple", "file --exclude-quiet=text",
+            "file --keep-going --no-buffer --no-pad --print0 --raw",
+            "tree --dirsfirst", "diff -y --width=200 notes", "diff -y --left-column notes",
+            "diff --normal --report-identical-files notes", "diff --unified=2 --show-c-function notes",
+            "diff --expand-tabs --tabsize=4 --initial-tab --suppress-blank-empty notes",
+            "diff --minimal --horizon-lines=2 --speed-large-files notes",
+            "diff --ignore-tab-expansion --ignore-trailing-space --strip-trailing-cr notes",
+            "grep --line-buffered TDD", "rg --one-file-system TDD", "rg --stop-on-nonmatch TDD",
+            "rg --glob-case-insensitive TDD",
+        ):
+            with self.subTest(prefix=prefix):
+                self.assertDenied(f"{prefix} ~/.ssh/config")
+                result = self.check_command(f"{prefix} notes")
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+
     def test_protected_reads_across_roles(self):
         for role in ("builder", "lead", "tester", "test_writer", "reviewer", "coordinator",
                      "researcher", "supervisor", "admin"):
