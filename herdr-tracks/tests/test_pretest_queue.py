@@ -105,3 +105,25 @@ class PretestQueueTest(unittest.TestCase):
         self.advance_base("new base")
         self.suite()
         self.assertEqual(self.calls.read_text(), "xxx")
+
+    def test_previous_pr_changes_during_prediction(self):
+        self.advance_base("previous PR v1")
+        first = self.base
+        self.advance_base("previous PR v2")
+        replacement = self.base
+        self.base = first
+        script = self.root / "suite.py"
+        script.write_text(script.read_text().replace(
+            "print('tests=1')",
+            f"(root / 'refs').write_text('{self.source} {replacement}')\nprint('tests=1')"))
+        (self.root / "refs").write_text(self.source + " " + first)
+        (self.root / "exit").write_text("0")
+        env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"],
+                   GH_TOKEN="fixture")
+        subprocess.run([sys.executable, "-I", str(SCRIPT), "--pr", "12", "--head", self.source,
+                        "--worktree", str(self.repo), "--config", str(self.config)],
+                       env=env, text=True, capture_output=True)
+        self.assertEqual((self.root / "refs").read_text(), self.source + " " + replacement)
+        self.base = replacement
+        self.suite()
+        self.assertEqual(self.calls.read_text(), "xx")
