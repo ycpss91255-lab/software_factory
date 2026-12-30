@@ -140,6 +140,8 @@ def classify_prompt(pol, role, prompt, ctx, cwd=None):
             joined = classify_command(pol, role, cmd.replace("\n", " "), ctx, cwd)
             if joined[0] == "escalate":
                 return joined
+            if prompt.get("unverified") and joined[0] == "approve":
+                return "escalate", "無法核對畫面折行", "major", "ambiguous"
         if prompt.get("unverified") and result[0] == "approve":
             return "escalate", "無法核對畫面折行", "major", "ambiguous"
         return result
@@ -274,7 +276,8 @@ def _restore_command(original, current):
         if x != y and "\n" not in (x, y):
             return original
         parts.extend((y if x == "\n" else x, char))
-    return dict(current, command="".join(parts), ambiguous=False)
+    command = "".join(parts)
+    return dict(current, command=command, ambiguous="\n" in command)
 
 
 def _grow_and_read(herdr, pane, kind, grow="up", back="down", unreadable=_collapsed_prompt, then=None, original=None):
@@ -310,8 +313,10 @@ def _grow_and_read(herdr, pane, kind, grow="up", back="down", unreadable=_collap
                     p = {"type": "command", "command": p["visible"], "unverified": True}
                 if p is None or not unreadable(p):
                     return then(p) if then and _ambiguous_prompt(p) else p
-        if original and unchanged and _moved(before, after):
-            if original.get("claude_bash") or not _ambiguous_prompt(parse_prompt(screen, kind)):
+        if original and _moved(before, after):
+            if p.get("command"):
+                return dict(p, ambiguous=False, unverified=True)
+            if unchanged and (original.get("claude_bash") or not _ambiguous_prompt(parse_prompt(screen, kind))):
                 return dict(original, command=original["visible"], ambiguous=False)
         return None
     except Exception:  # noqa: BLE001
