@@ -5,6 +5,7 @@ from pathlib import Path
 
 import _paths  # noqa: F401
 import decisions
+import test_shared_review_data
 from test_cap_decision import CapIO
 from test_lead_run import GOOD_BUILD, make, ok
 from test_red_by_tester_chain import CHAIN, WROTE, chain_drive, names, val
@@ -51,6 +52,7 @@ class SyncWriterTest(unittest.TestCase):
             config = str(Path(tmp) / "project.toml")
             command = json.dumps(["python3", "-I", str(script)])
             Path(config).write_text(f"[sync]\ncommand = {command}\n", encoding="utf-8")
+        self.config = config
         runner, _, _ = make(tmp, drive=dispatch_writer, io=io, resolved=CHAIN, base="main", config=config)
         runner.bind(io)
         path = Path(runner.wt_path) / "tests/test_demo.py"
@@ -103,6 +105,24 @@ class SyncWriterTest(unittest.TestCase):
         self.assertEqual(self.dispatch(replace=change, generator=generator + "raise SystemExit(1)"), both)
         self.assertEqual(self.dispatch(replace=change, generator=generator, extra="    assert False\n"), both)
         self.assertEqual(self.dispatch(replace=change, generator=generator), [FIRST, BUILDER])
+
+    def test_sync_only_config_preserves_unittest_discovery(self):
+        dispatched = self.dispatch(
+            replace=("v2", "generated"),
+            generator="from pathlib import Path\np = Path('tests/test_demo.py')\n"
+                      "p.write_text(p.read_text().replace('v1', 'generated'))\n",
+        )
+        review = test_shared_review_data.SharedReviewTest()
+        review.setUp()
+        review.related_files(["tests/test_demo.py"], configured=False)
+        review.s.r.config = self.config
+        result = review.s.r.verify(7)
+        self.assertEqual(result.get("review"), "pass", result)
+        checks = json.loads(review.packet().read_text())["checks"]
+        related = [c["command"] for c in checks if c["kind"] == "related"]
+        self.assertIn(["python3", "-I", "-m", "unittest", "discover", "-s",
+                       str(Path(review.s.r.wt_path) / "tests"), "-p", "test_demo.py"], related)
+        self.assertEqual(dispatched, [FIRST, BUILDER])
 
     def test_added_file_requires_exact_base_content(self):
         self.assertEqual(self.dispatch(new_file=True, extra="    assert False\n"), [FIRST, SECOND, BUILDER])
