@@ -198,14 +198,21 @@ def _claude_command(lines):
     marker = "│ Hook PreToolUse:Bash requires confirmation for this command:"
     incomplete = {"type": "command", "claude": True, "command": ""}
     q = next((i for i in reversed(range(len(rows))) if rows[i] == question), None)
-    if q is None or title in rows[q + 1:]:
-        return incomplete if title in rows and any(row.startswith("│ ") for row in rows) else None
+    start = next((i for i in reversed(range(len(rows))) if rows[i] == title), None)
+    if q is None or (start is not None and start > q):
+        if start is None:
+            return None
+        body = rows[start + 1:]
+        if body and body[-1].startswith("│ "):
+            return incomplete
+        if len(body) >= 2 and re.fullmatch("╌+", body[1]) and body[1] not in body[2:-1]:
+            return incomplete
+        return None
     tail = rows[q + 1:]
     if tail[:2] != ["❯ 1. Yes", "2. No"]:
         return incomplete if title in rows or marker in rows or tail[:1] == ["❯ 1. Yes"] else None
     if any(not re.fullmatch(r"tab to amend .*esc to cancel|─+.*─", row) for row in tail[2:]):
         return None
-    start = next((i for i in reversed(range(q)) if rows[i] == title), None)
     if start is None or start + 2 >= q or rows[start + 1].startswith(("│", "╌")):
         return incomplete
     body = rows[start + 2:q]
@@ -226,7 +233,7 @@ def _claude_command(lines):
     elif not all(row.startswith("│ ") for row in body):
         return incomplete
     block = [row.removeprefix("│ ").strip() for row in body]
-    if not block or any(re.search(r"…|\.\.\.|^Hook |^╌", row) for row in block):
+    if not block or any(re.search(r"…|(?<!\S)\.\.\.|\.\.\.(?!\S)|^Hook |^╌", row) for row in block):
         return incomplete
     command, ambiguous = _join_command(block)
     if ambiguous or _DOLLAR.match(block[0]):
