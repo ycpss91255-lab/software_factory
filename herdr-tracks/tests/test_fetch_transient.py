@@ -53,3 +53,26 @@ class FetchTransientTest(ApprovalCase):
         self.assertEqual(self.screen.fetches, 62)
         self.assertEqual(rc, 3, result)
         self.assertIn("needs-coordinator", result["report"])
+
+    def test_permanent_failure_reports_redacted_reason_without_retry(self):
+        for reason in ("The requested URL returned error: 403",
+                       "The requested URL returned error: 401",
+                       "Repository not found"):
+            with self.subTest(reason=reason):
+                url = "https://fixture:dummy-secret@example.invalid/timeout-503/r"
+                error = f"fatal: unable to access '{url}': {reason}\nrefs/heads/timeout-503"
+                rc, result = self.fetch(error)
+                self.assertEqual(self.screen.fetches, 1)
+                self.assertEqual(self.screen.waits, [])
+                self.assertNotEqual(rc, 0)
+                self.assertNotIn("dummy-secret", str(result) + str(self.screen.comments))
+                self.assertIn(reason, "\n".join(self.screen.comments))
+                if reason.endswith(("401", "403")):
+                    self.assertIn("ready-for-human", result["report"])
+
+    def test_plain_forbidden_includes_git_reason(self):
+        reason = "The requested URL returned error: 403"
+        rc, result = self.fetch(f"fatal: {reason}")
+        self.assertNotEqual(rc, 0)
+        self.assertIn(reason, "\n".join(self.screen.comments))
+        self.assertIn("ready-for-human", result["report"])
