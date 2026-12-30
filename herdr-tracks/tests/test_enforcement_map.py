@@ -338,6 +338,12 @@ class RepoMapTest(unittest.TestCase):
             "codex builder 沒有.*hook|在 codex 上未強制",
         )
 
+    def test_classified_cleanup(self):
+        self.assert_classified(
+            "worktree.md", "自動.*(?:清理|執行|收尾)|close_team",
+            "目前沒有自動觸發|merge 後手動執行",
+        )
+
     def test_requires_receiver_docs(self):
         docs = doc_paths(ROOT)
         for name in ("coordinator.md", "lead.md"):
