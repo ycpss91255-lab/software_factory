@@ -1,0 +1,52 @@
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+
+CLEANUP = Path(__file__).resolve().parents[1] / "use" / "cleanup.py"
+
+
+class CleanupIssueScopeTest(unittest.TestCase):
+    def test_execute_respects_assignment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ws = Path(directory)
+            for name, script in {
+                "gh": """case "$1" in
+auth) echo fake ;;
+pr) echo '{"state":"MERGED"}' ;;
+issue) echo '{"state":"CLOSED"}' ;;
+esac""",
+                "herdr": """echo '{"result":{"agents":[],"tabs":[]}}'""",
+            }.items():
+                tool = ws / name
+                tool.write_text("#!/bin/sh\n" + script + "\n")
+                tool.chmod(0o700)
+
+            for role, assigned, allowed in [
+                ("lead", "1045", True),
+                ("coordinator", None, True),
+                ("lead", "1046", False),
+            ]:
+                with self.subTest(role=role, assigned=assigned):
+                    env = {"PATH": directory, "HERDR_TRACKS_ROLE": role,
+                           "HERDR_TRACKS_WS": directory}
+                    if assigned:
+                        env["HERDR_TRACKS_ISSUE"] = assigned
+                    report = ws / f"{role}-{assigned}.json"
+                    result = subprocess.run(
+                        [sys.executable, "-I", CLEANUP, "--execute", "--phase", "agents",
+                         "--agents-result", report, "--issue", "1045", "--pr", "10",
+                         "--repo", "example/project", "--gh-user", "fake", "--ws", ws,
+                         "--branch", "fix/1045-guard", "--prune", ws / "prune.sh"],
+                        env=env, cwd=ws, capture_output=True, text=True,
+                    )
+                    if allowed:
+                        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                        self.assertFalse(json.loads(result.stdout)["dry_run"])
+                        self.assertTrue(report.is_file())
+                    else:
+                        self.assertNotEqual(result.returncode, 0, result.stdout)
+                        self.assertFalse(report.exists())
