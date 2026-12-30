@@ -488,6 +488,63 @@ class LeadMergeProofTest(unittest.TestCase):
     def test_resume_after_restored_red_driver_timeout(self):
         self.check_writer_timeout(True)
 
+    def check_unknown_commit_after_timeout(self, restore=False, replace=False):
+        self.merged = self.remote = self.h.merge("a = 5\n")
+        self.before_push = self.snapshot(12)
+        dispatch = self.dispatch
+
+        def work(argv):
+            if "builder" in val(argv, "--name"):
+                self.drive(argv)
+                raise lead_run.Waiting("收到續派任務")
+            if not restore:
+                return dispatch(argv)
+            self.drive(argv)
+            self.h.put("a = 8\n", "tests/test_restored.py")
+            red = self.h.commit("tw-acct", "test(x): red — 補回測試（#7）")
+            return 0, json.dumps(ok(dict(WROTE, red_commits=[red]))[1])
+
+        self.dispatch = work
+        self.cache_results()
+        cached = self.dispatch
+
+        def timeout(argv):
+            cached(argv)
+            return 5, json.dumps({"agent_status": "running"})
+
+        self.dispatch = timeout
+        with self.assertRaises(lead_run.Waiting):
+            self.push_runner().verify(7)
+        self.dispatch = cached
+        pending = self.h.git("rev-parse", "HEAD")
+        self.assertEqual(self.h.git("rev-parse", "HEAD^"), self.remote)
+        if replace:
+            self.h.git("reset", "--hard", self.remote)
+        self.h.put("a = 9\n", "src/unknown.py")
+        self.h.commit("other-acct", "fix(x): 來源不明的修改（#7）")
+
+        def rerun():
+            try:
+                return self.push_runner().verify(7)
+            except lead_run.Waiting:
+                return {}
+
+        stopped = rerun()
+        self.assertEqual(names(self.drive), self.writers(), stopped)
+        self.assertEqual(stopped.get("reason"), "coordinator_decision", stopped)
+        self.h.git("reset", "--hard", pending)
+        result = rerun()
+        self.assertEqual(names(self.drive)[1:], ["i7-codex-builder"], result)
+
+    def test_unknown_commit_over_confirmation_after_timeout_is_reported(self):
+        self.check_unknown_commit_after_timeout()
+
+    def test_unknown_commit_over_restored_red_after_timeout_is_reported(self):
+        self.check_unknown_commit_after_timeout(restore=True)
+
+    def test_unknown_commit_replacing_restored_red_after_timeout_is_reported(self):
+        self.check_unknown_commit_after_timeout(restore=True, replace=True)
+
     def test_resume_pushes_only_the_recorded_confirmation_once(self):
         self.interrupt_push()
         self.h.git("checkout", "-b", "extra")
