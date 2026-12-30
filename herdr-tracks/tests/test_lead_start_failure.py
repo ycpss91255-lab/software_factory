@@ -8,6 +8,7 @@ from unittest import mock
 import _paths  # noqa: F401
 import lead
 import lead_run
+from handoff import check_comment
 from test_approve_in_process import ApprovalCase, Screens
 from test_lead import FakeIO as LeadFakeIO
 from test_lead_exit_codes import exit_rows, read
@@ -129,6 +130,16 @@ class LeadStartFailureTest(unittest.TestCase):
         body = next((b for b in self.io.issue_comments(7) if "決策請求" in b), "")
         self.assertIn(reason, body)
         self.assertRegex(body, r"(?<!\d)3\s*次")
+
+    def test_exhaustion_report_has_a_valid_handoff_block(self):
+        reason = "額度已用完"
+        self.drive.on("tester", (4, {"status": "failed", "error": reason}))
+        roles = dict.fromkeys(CHAIN["roles"], "claude")
+        chain = dict(dict.fromkeys(CHAIN["chain"], "claude"), test_writers=["claude"])
+        self.run_team(dict(CHAIN, roles=roles, chain=chain))
+        body = next((b for b in self.io.issue_comments(7) if "決策請求" in b), "")
+        self.assertIn(reason, body)
+        self.assertEqual(check_comment(body), [])
 
     def test_exhausted_vendor_stops_for_lead_when_another_is_configured(self):
         reason = "額度已用完"
