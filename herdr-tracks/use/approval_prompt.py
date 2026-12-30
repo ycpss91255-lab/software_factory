@@ -229,10 +229,10 @@ def _claude_command(lines):
             break
         if lines[i].rstrip() == " " + question:
             return incomplete
-    tail = list(filter(None, rows[q + 1:]))
-    if tail[:2] != ["❯ 1. Yes", "2. No"]:
-        return incomplete if start is not None or tail[:1] == ["❯ 1. Yes"] else None
-    if any(not re.fullmatch(r"tab to amend .*esc to cancel|─+.*─", row) for row in tail[2:]):
+    options = [line.rstrip() for line in lines[q + 1:q + 3]]
+    if options != [" ❯ 1. Yes", "   2. No"]:
+        return incomplete if start is not None or "❯ 1. Yes" in rows[q + 1:q + 3] else None
+    if any(row and not re.fullmatch(r"tab to amend .*esc to cancel|─+.*─", row) for row in rows[q + 3:]):
         return None
     if start is None or start + 2 >= q or rows[start + 1].startswith(("│", "╌")):
         return incomplete
@@ -261,12 +261,18 @@ def _claude_command(lines):
         body = body[frame:]
         if len(body) < 3 or body[-1] != body[0]:
             return incomplete
+        width = len(body[0])
         body = body[1:-1]
         if not all(row.startswith("│ ") for row in body[1:]):
             return incomplete
     elif not all(row.startswith("│ ") for row in body):
         return incomplete
     block = [row.removeprefix("│ ").strip() for row in body]
+    if frame is not None:
+        for previous, continuation in zip(block, block[1:]):
+            joined = previous + " " + continuation.split(" ", 1)[0]
+            if sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in joined) <= width:
+                return incomplete
     if any(question in row or re.search(r"(?:❯\s*)?\b(?:1\. Yes|2\. No)\b", row) for row in block):
         return incomplete
     if not block or any(re.search(r"…|(?<!\S)\.\.\.|\.\.\.(?!\S)|^Hook |^╌", row) for row in block):
