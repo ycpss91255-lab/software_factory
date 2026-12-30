@@ -116,6 +116,15 @@ class SecretReads(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(self.check_command(command).stdout.strip(), "allow")
 
+    def test_grep_clustered_pattern_file(self):
+        secret = self.home / ".ssh/config"
+        secret.parent.mkdir()
+        secret.touch()
+        for options in ("-rf", "-rcf"):
+            with self.subTest(options=options):
+                self.assertEqual(self.check_command(f"grep {options}notes .").stdout.strip(), "allow")
+                self.assertDenied(f"grep {options}{secret} .")
+
     def test_policy_list_is_the_only_source(self):
         custom = self.wt / "custom.toml"
         defaults = (ROOT / "policy.default.toml").read_text()
