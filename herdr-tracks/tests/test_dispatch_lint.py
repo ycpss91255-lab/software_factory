@@ -74,6 +74,9 @@ class DispatchLintTest(Env):
         body = self.NO_SEAMS + self.SEAMS
         self.assert_blocked(body, "單一", "判斷", "記錄", record_current=False)
 
+    def test_no_behavior_still_requires_topic_record(self):
+        self.assert_blocked("沒有段落的內文", "單一", "判斷", "記錄", extra=("--no-behavior",), record_current=False)
+
     def test_multiple_topics(self):
         body = self.NO_SEAMS + self.SEAMS
         self.topic_record(body, single=False)
