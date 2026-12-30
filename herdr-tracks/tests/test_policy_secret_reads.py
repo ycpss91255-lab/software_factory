@@ -180,6 +180,20 @@ class SecretReads(unittest.TestCase):
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
                 self.assertDenied(f"{search} ~/.ssh/config")
 
+    def test_worktree_globs(self):
+        directory = self.wt / "herdr-tracks/tests"
+        directory.mkdir(parents=True)
+        (directory / "a.py").touch()
+        secret = self.home / ".ssh/config"
+        secret.parent.mkdir()
+        secret.touch()
+        for pattern in ("*.py", "?.py", "[ab].py"):
+            with self.subTest(pattern=pattern):
+                result = self.check_command(f"wc -l herdr-tracks/tests/{pattern}")
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        (directory / "b.py").symlink_to(secret)
+        self.assertDenied("wc -l herdr-tracks/tests/*.py")
+
     def test_policy_list_is_the_only_source(self):
         custom = self.wt / "custom.toml"
         defaults = (ROOT / "policy.default.toml").read_text()
