@@ -74,6 +74,23 @@ class SecretReads(unittest.TestCase):
         self.assertEqual(self.check_command("grep -r x .").stdout.strip(), "allow")
         self.assertDenied("grep -r x ~")
 
+    def test_read_forms_keep_normal_reads(self):
+        secret = self.home / ".ssh/config"
+        secret.parent.mkdir()
+        secret.touch()
+        (self.wt / "link").symlink_to(self.wt / "notes")
+        for command in ('cat "$HOME/ws/worktree/1043/demo/notes"', "cat ../../../.box/report", "cat link",
+                        "head -n 1 notes", "tail -n 1 notes", "wc -l notes", "diff notes link", "cat < notes"):
+            with self.subTest(command=command):
+                self.assertEqual(self.check_command(command).stdout.strip(), "allow")
+        for command in ("tail -n 1 ~/.ssh/config", "wc -l ~/.gnupg/pubring.kbx",
+                        "diff notes ~/.codex/auth.json", "grep x ~/.config/agy/settings.json",
+                        "cat ${HOME}/.ssh/config", "cat < ~/.ssh/config"):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+        with self.subTest(command="cat ~/.s*/config"):
+            self.assertIn(self.check_command("cat ~/.s*/config").stdout.strip(), ("deny", "uncovered"))
+
     def test_hook_secret_read(self):
         env = dict(self.env, HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ROLE="builder",
                    HERDR_TRACKS_WS=str(self.ws), HERDR_TRACKS_WORKTREE=str(self.wt),
