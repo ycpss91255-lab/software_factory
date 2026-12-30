@@ -13,6 +13,16 @@ class CodexPolicyTest(unittest.TestCase):
         response = json.loads(result.stdout) if result.stdout.strip() else {}
         self.assertNotIn("permissionDecision", response.get("hookSpecificOutput", {}))
 
+    def test_allowed_commands_emit_no_field_codex_rejects(self):
+        for command in ("git status", "sha256sum herdr-tracks/VERSION"):
+            with self.subTest(command=command):
+                result = self.guard(command)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                response = json.loads(result.stdout) if result.stdout.strip() else {}
+                fields = {*response, *response.get("hookSpecificOutput", {})}
+                rejected = {"permissionDecision", "decision", "continue", "stopReason", "suppressOutput"}
+                self.assertEqual(fields & rejected, set())
+
     def test_denied_and_escalated_commands_exit_with_reason(self):
         for command in ("git push --force origin x", "sudo ls"):
             with self.subTest(command=command):
