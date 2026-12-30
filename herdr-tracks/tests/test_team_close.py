@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(__file__))
 import _paths  # noqa: F401
@@ -153,6 +154,15 @@ class CloseDecisionAuditTest(HookCase):
         result = lead.close_team(7, io, "merged", 12, "abc1234", False)
         self.assertEqual(result["status"], "done")
         self.assertEqual(io.log, ["close_agents", "cleanup", "comment"])
+
+    def test_lead_record_matches_supervisor_decision(self):
+        io = lead_io.LeadIO("org/repo", "lead")
+        d = dec(by="supervisor")
+        with patch.object(io, "comment") as post:
+            io.record_decision(7, d)
+        body = post.call_args.args[1]
+        audit = decisions.audit([block(d)], [body])
+        self.assertTrue(audit["complete"], audit)
 
     def test_matching_decision_allows_normal_close(self):
         io = DecisionAuditIO(handoff.render("交接", block(dec())), comment_for(dec()))
