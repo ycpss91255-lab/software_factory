@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 
-from test_gates import F, R, REFACTOR_MSG, commit, pr
+from test_gates import F, R, R2, REFACTOR_MSG, commit, pr
 
 OLD = "2020-01-01T00:00:00Z"
 SINCE = "2020-01-02T00:00:00Z"
@@ -45,6 +45,18 @@ class PolicyRecordTest(unittest.TestCase):
         snapshot["commits"][-1]["files"].append(first)
         snapshot["commits"].append(commit("refactor(x): （REFACTOR）整理（#7）", [second], F, REFACTOR_MSG))
         snapshot["body"] = snapshot["body"].replace("\n\n## Test seams", f"\n| 整理 | {F} | |\n\n## Test seams")
+        check(dict(snapshot, comments=[decision("d1", "同意修改政策檔 policy.default.toml")]), 0)
+        check(snapshot, 1)
+
+    def test_policy_renamed_through_long_chain_requires_record(self):
+        snapshot = dict(pr(), createdAt=NEW)
+        names = [f"herdr-tracks/{name}" for name in ("policy.default.toml", "a.toml", "b.toml", "c.toml")]
+        moves = [dict(path=new, previous_filename=old, additions=0, deletions=0) for old, new in zip(names, names[1:])]
+        snapshot["files"].append(dict(path=names[-1], additions=0, deletions=0))
+        snapshot["commits"][-1]["files"].append(moves[0])
+        for sha, move in zip((F, R2), moves[1:]):
+            snapshot["commits"].append(commit("refactor(x): （REFACTOR）整理（#7）", [move], sha, REFACTOR_MSG))
+            snapshot["body"] = snapshot["body"].replace("\n\n## Test seams", f"\n| 整理 | {sha} | |\n\n## Test seams")
         check(dict(snapshot, comments=[decision("d1", "同意修改政策檔 policy.default.toml")]), 0)
         check(snapshot, 1)
 
