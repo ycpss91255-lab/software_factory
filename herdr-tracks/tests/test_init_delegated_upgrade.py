@@ -124,6 +124,20 @@ class DelegatedUpgrade(WsCase):
         self.assertRegex(output, r"(?i)branch|分支")
         self.assertEqual(snapshot(self.ws), before)
 
+    def test_changed_hook_registration_requires_fresh_trust(self):
+        self.grant()
+        module = self.app / "shared/ws_harness.py"
+        source = module.read_text()
+        changed = source.replace("HOOK_TIMEOUT_S = 30", "HOOK_TIMEOUT_S = 31")
+        self.assertNotEqual(source, changed)
+        module.write_text(changed)
+        self.release("1.2.0")
+        before = snapshot(self.tmp)
+        output = self.cli("--delegated-upgrade", success=False)
+        self.assertRegex(output, r"(?i)trust|信任")
+        self.assertIn("hook", output.lower())
+        self.assertEqual(snapshot(self.tmp), before)
+
     def test_out_of_scope_changes_are_listed_before_writes(self):
         self.grant()
         path = self.root / ".herdr-tracks/init.json"
