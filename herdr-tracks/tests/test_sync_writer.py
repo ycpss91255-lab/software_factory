@@ -109,6 +109,10 @@ class SyncWriterTest(unittest.TestCase):
         dispatched = self.dispatch(acceptance="不變\n新增邊界斷言。")
         self.assertEqual(dispatched, [FIRST, SECOND, BUILDER])
 
+    def test_assertion_after_blank_acceptance_line_keeps_confirmation(self):
+        dispatched = self.dispatch(acceptance="不變\n\n新增邊界斷言。")
+        self.assertEqual(dispatched, [FIRST, SECOND, BUILDER])
+
     def test_sync_preserving_executable_mode_skips_confirmation(self):
         dispatched = self.dispatch(executable=True)
         for ref in ("HEAD^", "HEAD", "origin/main"):
