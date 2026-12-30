@@ -130,6 +130,15 @@ class PromptScopeTest(unittest.TestCase):
                 approvals.reject_superseded(pane, "i7-codex-builder")
                 self.assertEqual(pane.keys(), [("p9", "esc")])
 
+    def test_current_trust_prompt_never_sends_keys(self):
+        for kind, earlier in (
+            ("agy", PROMPT.format(command="git status")),
+            ("codex", CODEX_SCREEN.format(cmd="git add docs/a.md")),
+        ):
+            for prefix in ("", earlier + "\n"):
+                with self.subTest(kind=kind, prefix=prefix):
+                    self.assertEqual(handle(prefix + CLAUDE_TRUST_SCREEN, kind), ("escalate", []))
+
     def test_earlier_prompt_never_decides(self):
         allowed = CODEX_SCREEN.format(cmd="git add docs/a.md")
         denied = CODEX_SCREEN.format(cmd="git push origin agent")
