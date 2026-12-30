@@ -13,7 +13,7 @@ import _paths
 import herdr_drive as drive
 from test_no_prompt_suggestion import box_screen
 from test_quota_screen import AGY
-from test_state_before_submit import STALLED
+from test_state_before_submit import STALLED, sent_result_path
 
 CODEX_IDLE = """• DONE
 
@@ -118,6 +118,24 @@ class QuotaDriveTest(unittest.TestCase):
                 self.assertEqual(run.sent, ["prompt"])
                 self.assert_quota(code, result)
                 self.assert_agy_reset(result["reset_at"])
+
+    def test_same_task_continues_after_quota_without_using_a_retry(self):
+        run = QuotaDrive("agy", box_screen())
+
+        def on_prompt(message):
+            if len(run.sent) == 1:
+                run.screen = AGY
+            else:
+                Path(sent_result_path(message)).write_text("{}")
+            return "{}"
+
+        run.on_prompt = on_prompt
+        self.assert_quota(*run.run(max_fixes=0))
+        self.assertEqual(run.sent, ["prompt"])
+        run.screen = box_screen()
+        code, result = run.run(max_fixes=0)
+        self.assertEqual((code, result["status"]), (0, "ok"), result)
+        self.assertEqual(run.sent, ["prompt", "prompt"])
 
     def test_quoted_quota_screen_above_input_box_allows_dispatch(self):
         quote = f"文件中的提示如下：\n{AGY}\n\n以上為畫面說明。\n\n"
