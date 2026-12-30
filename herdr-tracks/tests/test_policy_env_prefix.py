@@ -74,6 +74,22 @@ class EnvPrefixTest(unittest.TestCase):
                                   result.stdout + result.stderr)
                     self.assertIn("UNLISTED_1111", result.stderr)
 
+    def test_unlisted_prefix_is_blocked_and_named_for_uncovered_commands(self):
+        (self.ws / "src").mkdir()
+        diff = f"git -C {self.wt} diff HEAD~1"
+        cases = (
+            ("UNLISTED_1111", f"UNLISTED_1111=1 {diff}"),
+            ("GIT_EXTERNAL_DIFF", f"GIT_EXTERNAL_DIFF='head -n 1 x' {diff}"),
+            ("UNLISTED_1111", f"UNLISTED_1111=1 cd {self.ws}/src"),
+        )
+        for check in (self.cli, self.hook):
+            for name, command in cases:
+                with self.subTest(interface=check.__name__, command=command.replace(str(self.ws), "<ws>")):
+                    result = check(command)
+                    self.assertIn(result.returncode, (2, 3) if check == self.cli else (2,),
+                                  result.stdout + result.stderr)
+                    self.assertIn(name, result.stderr)
+
     def test_documented_prefixes_stay_allowed(self):
         (self.wt / "worktree-tools/tests").mkdir(parents=True)
         config = self.ws / "sf.toml"
