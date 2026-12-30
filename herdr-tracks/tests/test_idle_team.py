@@ -54,8 +54,12 @@ class IdleTeam(Base):
             self.fh.add_agent(f"i7-claude-{role}", pane)
             self.fh.agents[-1]["agent_status"] = "idle"
 
-    def cli(self, *args):
-        self.assertEqual(coordinator.main([*args, "--state", self.state], run=self.fh, launcher=self.launch), 0)
+    def cli(self, *args, **kwargs):
+        self.assertEqual(coordinator.main([*args, "--state", self.state], run=self.fh, launcher=self.launch, **kwargs), 0)
+
+    def refreshed_state(self, report):
+        self.cli("status", "--refresh", forge=lambda n, **kwargs: report)
+        return coordinator.StatusTable.load(self.state).rows[7]["state"]
 
     def pause(self):
         self.cli("pause", "--issue", "7", "--reason", "等待決定")
@@ -118,6 +122,12 @@ class IdleTeam(Base):
         self.assertEqual(list(slots), ["lead"])
         self.assertCountEqual(self.fh.rects(self.tid())[0], slots.values())
         self.assertEqual(coordinator.StatusTable.load(self.state).rows[7]["lead_command"], self.command)
+
+    def test_paused_team_is_not_abnormal_and_is_tracked_after_resume(self):
+        self.pause()
+        self.assertNotEqual(self.refreshed_state({}), "疑似異常")
+        self.cli("resume", "--issue", "7")
+        self.assertEqual(self.refreshed_state({"kind": "needs-decision"}), "需要決定")
 
     def test_resume_before_release_keeps_running_team(self):
         self.start_team()
