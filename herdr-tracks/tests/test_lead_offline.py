@@ -51,6 +51,36 @@ class OfflineLead(unittest.TestCase):
             return 0, ""
         return 0, "[]"
 
+    def handoff_body(self, ending):
+        data = dict(phase="test", role="tester", issue=788, pr=None, head_sha="a" * 40,
+                    status="ok", decisions=[], blockers=[], next="交由 builder 實作",
+                    task_hash="226425a37dd2c4d2")
+        return (f"結論：已驗證 https://example.org/issues/788\n\n{ending}\n\n"
+                f"```json\n{json.dumps(data)}\n```\n")
+
+    def test_outbox_preserves_handoff_lint_on_replay(self):
+        from body_lint import check_comment
+
+        self.online = True
+        for source, ending in (
+            ("decision", "## 決定\n- 採用 https://example.org/issues/788"),
+            ("output", "## 阻擋\n- 查無檔案\n```\n$ ls missing\nNo such file\n```"),
+        ):
+            with self.subTest(source=source):
+                body = self.handoff_body(ending)
+                self.assertEqual(check_comment(body, "handoff"), [])
+                for comment in ("<!-- note -->", "<!-- outbox:bad key -->"):
+                    self.assertTrue(check_comment(self.handoff_body(ending + "\n" + comment), "handoff"))
+                count = len(self.sent)
+                for _ in range(2):
+                    self.connect().worker_record(788, None, body, None, source=source)
+                self.assertEqual(len(self.sent), count + 1)
+                sent = self.sent[-1]
+                self.assertIn(ending, sent)
+                self.assertRegex(sent, r"(?m)^<!-- outbox:[0-9a-f]{64} -->$")
+                self.assertEqual(check_comment(sent, "handoff"), [])
+
+
     def pending(self):
         return [p for p in (self.box / "outbox").rglob("*") if p.is_file()]
 
