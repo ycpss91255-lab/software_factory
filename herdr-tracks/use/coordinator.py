@@ -775,9 +775,11 @@ def resume_lead(n, row, launcher):
     box = row.get("box")
     if not box or not row.get("lead_command") or not row.get("config") or row.get("closed"):
         return
-    layout, problem = team_layout.load_table(box, n)
-    if lead_running(box, n) or layout or problem:
+    if lead_running(box, n):
         return
+    _, problem = team_layout.load_table(box, n)
+    if problem:
+        raise RuntimeError(problem)
     ws = str(Path(box).resolve().parent)
     with open(row["config"], "rb") as f:
         resolved = roles.resolve_all(tomllib.load(f), ws)
