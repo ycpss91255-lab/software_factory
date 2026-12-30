@@ -263,6 +263,45 @@ class StartFailedScreens(Screens):
 
 
 class LeadCommandStartFailureTest(ApprovalCase):
+    def test_cli_switches_failed_reviewer_with_init_record(self):
+        tmp = self.scenario({})
+        ws = Path(tmp, "p_ws")
+        record = ws / ".herdr-tracks/settings/role_code_review.json"
+        record.parent.mkdir(parents=True, exist_ok=True)
+        original = json.dumps(dict(key="role_code_review", value="codex"))
+        record.write_text(original)
+        calls = []
+        drive = self.screen.drive
+
+        def dispatch(argv):
+            role = val(argv, "--name").split("-", 2)[2]
+            calls.append((role, val(argv, "--kind")))
+            if calls[-1] == ("review-standards", "codex"):
+                return GONE[0], json.dumps(GONE[1])
+            return drive(argv)
+
+        self.screen.drive = dispatch
+        rc, result = self.cli(tmp)
+        self.assertEqual(rc, 2, result)
+        self.assertEqual(result.get("reason"), "start_failed", result)
+        self.assertIn("claude", json.dumps(result, ensure_ascii=False))
+        self.assertIn(("review-spec", "codex"), calls)
+        self.assertIn(("review-standards", "codex"), calls)
+        before = len(calls)
+        cfg = Path(tmp, "c.toml")
+        cfg.write_text(cfg.read_text().replace('code_review="codex"', 'code_review="claude"'))
+        args = ["--config", str(cfg), "--issue", "7", "--slug", "demo", "--ws", str(ws),
+                "--cwd", tmp, "--box", str(Path(tmp, "box")), "--no-behavior"]
+        out = io.StringIO()
+        with mock.patch("subprocess.run", self.screen.run), mock.patch("time.sleep", self.wait), redirect_stdout(out):
+            rc = lead_run.main(args, home=str(Path(tmp, "home")))
+        self.assertEqual(rc, 0, out.getvalue())
+        self.assertIn(("review-standards", "claude"), calls[before:])
+        self.assertFalse({role for role, _ in calls[before:]} & {"builder", "review-spec"}, calls)
+        self.assertEqual(record.read_text(), original)
+        self.assertNotIn("決策請求", "".join(self.screen.comments))
+        self.assertNotIn("needs-coordinator", self.screen.labels)
+
     def test_cli_switches_failed_acceptance_with_init_record(self):
         tmp = self.scenario({})
         ws = Path(tmp, "p_ws")
