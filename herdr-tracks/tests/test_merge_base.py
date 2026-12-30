@@ -246,6 +246,30 @@ class RedTestLockTest(Repo):
         self.assertTrue(self.merging())
 
 
+class BuilderTestEditRestoreTest(ConflictRepo):
+    def check_restored(self, path, content):
+        rc, res, text = self.main()
+        self.assertEqual((rc, res.get("files")), (3, ["a.txt"]), text)
+        self.put(self.wt, "a.txt", "a1\nours+theirs\na3\n")
+        self.put(self.wt, path, content)
+        self.git(self.wt, "add", "a.txt", path)
+        rc, res, text = self.main()
+        self.assertEqual((rc, res.get("status")), (2, "refused"), text)
+        self.assertIn(path, res["reason"])
+        self.assertEqual(self.head(), self.before)
+        self.assertFalse(self.merging(), text)
+        self.assertEqual(self.git(self.wt, "status", "--porcelain"), "")
+        self.assertRegex(res["reason"], "tester|test_writer|寫測試")
+
+    def test_editing_a_red_test_while_resolving_product_code_restores_the_worktree(self):
+        self.check_restored("tests/test_x.py", "x = 99\n")
+
+    def test_editing_an_automatically_merged_test_restores_the_worktree(self):
+        path = "tests/test_base.py"
+        self.advance_base(path, "def test_base():\n    assert 4 == 4\n")
+        self.check_restored(path, "def test_base():\n    assert True\n")
+
+
 class RedTestUnionTest(Repo):
     path = "tests/test_shared.py"
     common = "def test_shared():\n    assert 1 == 1\n    assert 2 == 2\n"
