@@ -1,5 +1,6 @@
 import hashlib
 import io
+import json
 import socket
 import subprocess
 import threading
@@ -9,6 +10,7 @@ from pathlib import Path
 import _paths
 from test_approve_in_process import ApprovalCase
 from test_lead_fetch_wait import RecoveredFetchScreens
+from test_lead_run import ok
 from test_lead_sync_escalation import SyncLogin
 
 
@@ -134,6 +136,41 @@ class FetchTransientTest(ApprovalCase):
         self.assertEqual(self.screen.waits, [60] * 61)
         self.assertEqual(rc, 3, result)
         self.assertNotIn("dummy-secret", str(result) + str(self.screen.comments) + log.getvalue())
+
+
+class BaseFetchFailure(GitFailures):
+    def __init__(self):
+        super().__init__("fatal: The requested URL returned error: 503", 1)
+        self.steps = []
+
+    def drive(self, argv):
+        name = argv[argv.index("--name") + 1]
+        if name.endswith("-review-final"):
+            fixes = dict(verdict="fixes", summary="分支落後", fixes=["請合併目標分支"], return_reasons=["behind_base"])
+            return 0, json.dumps(ok(fixes)[1])
+        if name.endswith("-builder"):
+            self.steps.append("builder")
+        return super().drive(argv)
+
+    def run(self, argv, **kw):
+        if argv[0] == "git" and "rev-list" in argv:
+            self.steps.append("rev-list")
+            return subprocess.CompletedProcess(argv, 0, "1", "")
+        if argv[0] == "git" and "fetch" in argv:
+            self.steps.append("fetch")
+        return super().run(argv, **kw)
+
+
+class BaseFetchTest(ApprovalCase):
+    def wait(self, seconds):
+        if seconds == 60:
+            self.screen.steps.append("wait")
+        super().wait(seconds)
+
+    def test_base_fetch_recovers_before_return_to_builder(self):
+        self.screen = BaseFetchFailure()
+        self.cli(_paths.tmpdir())
+        self.assertEqual(self.screen.steps, ["builder", "fetch", "wait", "fetch", "rev-list", "builder"])
 
 
 class SyncFailure(SyncLogin):
