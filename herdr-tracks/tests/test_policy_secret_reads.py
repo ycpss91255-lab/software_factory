@@ -94,6 +94,21 @@ class SecretReads(unittest.TestCase):
                 result = self.check_command(f"git diff {option} HEAD -- notes")
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
+    def test_git_grep_line_continuations(self):
+        (self.home / ".ssh").mkdir()
+        (self.home / ".ssh/config").touch()
+        join = "\\\n"
+        for command in (f"git grep x -- {join}~/.ssh", f"git grep x -- ../../../../.s{join}sh/config",
+                        f'git grep x -- "$HOME/.s{join}sh/config"', f"git grep --no-{join}index x notes",
+                        f"git grep --open-files-in-{join}pager=cat x"):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+        for command in (f"git grep x -- {join}notes", f"git grep x -- no{join}tes",
+                        f"git grep '~/.s{join}sh' -- notes"):
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+
     def test_git_existing_forbidden_arguments(self):
         secret = self.home / ".ssh/config"
         secret.parent.mkdir()
