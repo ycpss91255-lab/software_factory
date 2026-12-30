@@ -246,6 +246,37 @@ class RedTestLockTest(Repo):
 
 
 class BuilderTestEditRestoreTest(ConflictRepo):
+    def check_staged_deletion(self, removed, *options):
+        red = "tests/test_x.py"
+        self.put(self.wt, "b.txt", "local\n")
+        before = self.git(self.wt, "diff", "HEAD")
+        rc, res, text = self.main()
+        self.assertEqual((rc, res.get("files")), (3, ["a.txt"]), text)
+        self.put(self.wt, "a.txt", "resolved\n")
+        if removed == red:
+            self.git(self.wt, "add", "a.txt")
+        else:
+            self.put(self.wt, red, "x = 99\n")
+            self.git(self.wt, "add", red)
+        self.git(self.wt, "rm", *options, "--", removed)
+        rc, res, text = self.main()
+        state = self.git(self.wt, "status", "--porcelain")
+        self.assertEqual((rc, res.get("status")), (2, "refused"), (text, self.merging(), state))
+        self.assertIn(red, res["reason"])
+        self.assertRegex(res["reason"], "tester|test_writer|寫測試")
+        self.assertEqual(self.head(), self.before)
+        self.assertFalse(self.merging(), text)
+        self.assertEqual(state, "M b.txt")
+        self.assertEqual(self.git(self.wt, "diff", "--cached"), "")
+        self.assertEqual(self.git(self.wt, "diff", "HEAD"), before)
+
+    def test_staged_test_deletion_is_restored_with_or_without_worktree_copy(self):
+        self.check_staged_deletion("tests/test_x.py")
+        self.check_staged_deletion("tests/test_x.py", "--cached")
+
+    def test_index_only_product_deletion_is_restored_after_test_edit(self):
+        self.check_staged_deletion("a.txt", "--cached")
+
     def check_restored(self, path, content):
         rc, res, text = self.main()
         self.assertEqual((rc, res.get("files")), (3, ["a.txt"]), text)
