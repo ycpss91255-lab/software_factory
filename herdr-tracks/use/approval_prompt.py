@@ -211,7 +211,9 @@ def parse_prompt(screen, kind=None):
             if boundary > start:
                 start = boundary
                 questions.clear()
-            if question == "standard" and kind != "agy" and questions == ["agy"]:
+            if question == "standard" and kind != "agy" and all(q == "agy" for q in questions):
+                questions.clear()
+            if question == "agy" and kind == "agy" and all(q == "standard" for q in questions):
                 questions.clear()
             questions.append(question)
         if _OPTION.match(ln):
