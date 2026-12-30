@@ -341,13 +341,19 @@ def matches_draft(scr, message):
     return not message
 
 
-def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_stall=None):
+def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_stall=None,
+                 partial_draft=None, resending=False):
     def send_key(value):
         call(["agent", "send-keys", target, value])
 
     key = CLEAR_INPUT_KEY.get(kind)
-    if kind == "agy" and parse_prompt(read(), kind):
-        return {"waiting": "approval_prompt"}
+    if kind == "agy":
+        scr = read()
+        if parse_prompt(scr, kind):
+            return {"waiting": "approval_prompt"}
+        if resending or (partial_draft and partial_draft(scr)):
+            key = "ctrl+u"
+            resending = True
     if key:
         sleep = sleep or time.sleep
         n = 0
@@ -356,6 +362,10 @@ def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_
             if parse_prompt(strip_input_box(scr), kind):
                 return {"waiting": "approval_prompt"}
             box = input_box(scr)
+            if partial_draft and not n and partial_draft(scr):
+                resending = True
+            if resending and (box is None or (not n and not box) or (box and not partial_draft(scr))):
+                return {"waiting": "input_not_cleared"}
             if box is None and TRUST_SCREEN.search(scr):
                 return {"waiting": "trust_folder"}
             if not box:
@@ -367,7 +377,9 @@ def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_
             sleep(CLEAR_PAUSE_S)
     result = call(["agent", "prompt", target, text, *opts])
     if on_stall and "agent_prompt_stalled" in json.dumps(result):
-        on_stall(lambda: send_key("enter"))
+        if on_stall(lambda: send_key("enter"), resending):
+            return prompt_agent(call, read, target, text, *opts, kind=kind, sleep=sleep,
+                                on_stall=on_stall, partial_draft=partial_draft, resending=True)
     return {"result": result}
 
 
@@ -431,8 +443,25 @@ def ws_hooks(ws):
     return hooks
 
 
-def guard_settings(edit_guard=None, shell_guard=None, base_hooks=None):
+def worker_status_line():
+    try:
+        directory = os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"
+        settings = json.loads((Path(directory) / "settings.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"警告：無法讀取 Claude 個人設定（{type(exc).__name__}），略過狀態列調整", file=sys.stderr)
+        return None
+    line = settings.get("statusLine") if isinstance(settings, dict) else None
+    if isinstance(line, dict) and "refreshInterval" in line:
+        return dict(line, refreshInterval=86400)
+    return None
+
+
+def guard_settings(edit_guard=None, shell_guard=None, base_hooks=None, status_line=None):
     st = json.loads(NO_SUGGEST_ARGS[1])
+    if status_line is not None:
+        st["statusLine"] = status_line
     hooks = {k: list(v) for k, v in (base_hooks or {}).items()}
     entries = [{"matcher": m, "hooks": [{"type": "command", "command": c}]}
                for m, c in ((EDIT_TOOLS_MATCHER, edit_guard), ("Bash", shell_guard)) if c]
@@ -443,12 +472,11 @@ def guard_settings(edit_guard=None, shell_guard=None, base_hooks=None):
     return json.dumps(st, ensure_ascii=False, separators=(",", ":"))
 
 
-def claude_settings(edit_guard=None, shell_guard=None, ws=None):
-    if ws:
-        return ["--add-dir", ws, "--settings", guard_settings(edit_guard, shell_guard, ws_hooks(ws))]
-    if not (edit_guard or shell_guard):
-        return NO_SUGGEST_ARGS
-    return ["--settings", guard_settings(edit_guard, shell_guard)]
+def claude_settings(edit_guard=None, shell_guard=None, ws=None, worker=False):
+    hooks = ws_hooks(ws) if ws else None
+    line = worker_status_line() if worker else None
+    args = ["--add-dir", ws] if ws else []
+    return [*args, "--settings", guard_settings(edit_guard, shell_guard, hooks, line)]
 
 
 def remote_claude_settings(edit_guard=None, shell_guard=None, settings_file=None):
@@ -556,7 +584,7 @@ def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False,
     if kind == "claude":
         deny = ["--disallowedTools", ",".join(WORKER_DISALLOWED)] if worker else []
         hooks = (remote_claude_settings(edit_guard, shell_guard, settings_file) if MACHINE
-                 else claude_settings(edit_guard, shell_guard, ws))
+                 else claude_settings(edit_guard, shell_guard, ws, worker))
         if ws and add_dirs:
             add_dirs = [d for d in add_dirs if d and not inside(d, ws)]
         base = ["--permission-mode", "auto", *deny, "-n", name, *hooks]
@@ -1123,7 +1151,12 @@ def run():
             scp_put(a.schema_file, os.path.basename(a.schema_file))
         msg = submit_message(task_ref, schema_ref, result_ref, extra)
 
-        def on_stall(send_enter):
+        def partial_draft(scr):
+            draft = "".join("".join(input_box(scr) or []).split())
+            full = "".join(msg.split())
+            return h in draft and draft != full and full.endswith(draft)
+
+        def on_stall(send_enter, resending):
             for poll in range(RETRY_POLLS + 1):
                 if poll:
                     time.sleep(RETRY_INTERVAL_S)
@@ -1131,13 +1164,20 @@ def run():
                 scr = screen(a.name)
                 check_hook_review(scr, unsent)
                 pending = activity in ("idle", "done", "blocked") and matches_draft(scr, msg)
+                partial = (a.kind in ("agy", "claude") and activity in ("idle", "done", "blocked")
+                           and partial_draft(scr))
                 if activity == "blocked" or parse_prompt(strip_input_box(scr), a.kind):
-                    if pending:
+                    if pending or partial:
                         unsent()
                     emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd, a.kind), "screen": redact(scr)}, 3)
                 if poll and activity == "working":
                     return
                 if not poll:
+                    if partial:
+                        if not resending:
+                            return True
+                        unsent()
+                        break
                     if not pending:
                         break
                     send_enter()
@@ -1149,7 +1189,7 @@ def run():
         sent = prompt_agent(lambda argv: herdr(*argv, check=False),
                             lambda: read_text(herdr("agent", "read", a.name, "--source", "visible", check=False)),
                             a.name, msg, "--wait", *PROMPT_UNTIL, "--timeout", "600000", kind=a.kind,
-                            on_stall=on_stall)
+                            on_stall=on_stall, partial_draft=partial_draft)
         if "waiting" in sent:
             unsent()
             scr = redact(screen(a.name))
@@ -1172,9 +1212,11 @@ def run():
         if os.path.exists(result_path):
             os.remove(result_path)
         prior = state if os.path.exists(state_path) else None
-        state = {"hash": h, "phase": "submitted", "fixes": 0}
+        state = {"hash": h, "phase": "submitting", "fixes": 0}
         write_json_atomic(state_path, state)
         submit(unsent=lambda: restore_state(state_path, prior))
+        state["phase"] = "submitted"
+        write_json_atomic(state_path, state)
     elif agent_status(a.name) == "blocked":
         scr = redact(screen(a.name))
         emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd, a.kind), "screen": scr}, 3)

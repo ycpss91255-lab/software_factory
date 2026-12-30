@@ -22,6 +22,7 @@ import ws_harness
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gates"))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import body_lint  # noqa: E402
+import commit_lint  # noqa: E402
 from init_i18n import tr  # noqa: E402
 
 
@@ -227,6 +228,50 @@ def lint_since_items():
     return [guided.question_item("issue-lint-since", init_contract.REQUIRED_ITEMS["issue-lint-since"], [q], tr("items.since_question"))]
 
 
+def _snapshot_path(ctx):
+    return os.path.join(ctx.ws, ".herdr-tracks", "settings", "commit_lint_since.json")
+
+
+def _snapshot_check(ctx):
+    path = _snapshot_path(ctx)
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return init.Status("missing", path)
+    except (OSError, ValueError, RecursionError) as e:
+        return init.Status("conflict", str(e))
+    if not isinstance(data, dict) or type(data.get("version")) is not int:
+        return init.Status("conflict", path)
+    tips = data.get("shas")
+    if not isinstance(tips, list) or not all(isinstance(t, str) and commit_lint.FULL_SHA.fullmatch(t) for t in tips):
+        return init.Status("conflict", path)
+    if data["version"] < commit_lint.COMMIT_LINT_SINCE_VERSION:
+        return init.Status("missing", path)
+    if data["version"] > commit_lint.COMMIT_LINT_SINCE_VERSION:
+        return init.Status("conflict", path)
+    return init.Status("done", path)
+
+
+def _snapshot_apply(ctx):
+    repo = target.path(ctx.ws)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    result = subprocess.run(["git", "ls-remote", "--heads", "origin"], cwd=repo,
+                            capture_output=True, text=True, env=env, timeout=30)
+    if result.returncode:
+        raise init.InitError(result.stderr.strip() or f"git ls-remote: {result.returncode}")
+    tips = {line.split("\t", 1)[0] for line in result.stdout.splitlines()}
+    if not all(commit_lint.FULL_SHA.fullmatch(t) for t in tips):
+        raise init.InitError("git ls-remote: invalid SHA")
+    data = {"version": commit_lint.COMMIT_LINT_SINCE_VERSION, "shas": sorted(tips)}
+    ctx.write_text(_snapshot_path(ctx), json.dumps(data) + "\n", overwrite=True)
+
+
+def commit_lint_since_items():
+    return [init.Item("commit-lint-since", init_contract.REQUIRED_ITEMS["commit-lint-since"],
+                      _snapshot_check, tr("items.snapshot_question"), _snapshot_apply)]
+
+
 def _target_prompt(ws):
     found = target.suggest(ws)
     if found:
@@ -259,8 +304,60 @@ def space_items():
             for item in (q, code)]
 
 
-PROVIDERS = [core_items, lint_since_items, target_items, space_items, init_harness.harness_items, init_sandbox.sandbox_items, init_sandbox_image.sandbox_image_items,
-             init_agents_md.agents_md_items, init_roles.role_items]
+def _claude_settings(path):
+    try:
+        with open(path, encoding="utf-8") as stream:
+            data = json.load(stream)
+    except FileNotFoundError:
+        return {}
+    except ValueError as error:
+        raise init.InitError(f"{path}: JSON {error}") from error
+    if not isinstance(data, dict) or not isinstance(data.get("statusLine", {}), dict):
+        raise init.InitError(tr("items.status_invalid", path=path))
+    return data
+
+
+def _status_plan(ctx):
+    path = os.path.join(ctx.ws, ws_harness.CLAUDE_SETTINGS)
+    personal = os.path.join(ctx.home, ws_harness.CLAUDE_SETTINGS)
+    if os.path.realpath(path) == os.path.realpath(personal):
+        raise init.InitError(tr("items.status_same", path=path))
+    line = _claude_settings(personal).get("statusLine", {}).copy()
+    local = _claude_settings(path)
+    override = local.get("statusLine", {})
+    seconds = override.get("refreshInterval") or line.get("refreshInterval")
+    line.update(override)
+    if not seconds or seconds == 86400 or not line.get("command"):
+        return init.Status("done"), None
+    line["refreshInterval"] = 86400
+    local["statusLine"] = line
+    detail = tr("items.status_plan", seconds=seconds, path=path)
+    return init.Status("missing", detail, paths=(path,)), local
+
+
+def status_items():
+    question = tr("items.status_question")
+    refusal = guided.Question("status-line", "status_line", question, question, str)
+
+    def check(ctx):
+        state, value = guided._load(ctx.ws, refusal)
+        if state == "bad":
+            return init.Status("conflict", value)
+        if value == "declined":
+            return init.Status("done")
+        return _status_plan(ctx)[0]
+
+    def apply(ctx):
+        status, settings = _status_plan(ctx)
+        if settings is not None:
+            ctx.write_text(status.paths[0], ws_harness.json_text(settings), overwrite=True)
+
+    return [init.Item("status-line", init_contract.REQUIRED_ITEMS["status-line"], check, question, apply,
+                      refusal=(refusal, "declined"))]
+
+
+PROVIDERS = [core_items, lint_since_items, target_items, space_items, init_harness.harness_items, status_items, init_sandbox.sandbox_items, init_sandbox_image.sandbox_image_items,
+             init_agents_md.agents_md_items, init_roles.role_items, commit_lint_since_items]
 
 
 def builtin_items():

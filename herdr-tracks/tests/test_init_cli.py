@@ -80,8 +80,11 @@ class CliTest(WsCase):
     def test_json_output(self):
         d = json.loads(self.go("--json", expect=3))
         self.assertFalse(d["applied"])
+        matches = [i for i in d["items"] if i["name"] == "commit-lint-since"]
+        self.assertEqual(len(matches), 1, d["items"])
+        d["items"].remove(matches[0])
         self.assertEqual([i["name"] for i in d["items"]], ["trust", "issue-pr-templates", "issue-lint-since", "target-repo", "herdr-space",
-                                                         "workspace-code", "ws-harness", "sandbox-consent", "sandbox-image", "agents-md",
+                                                         "workspace-code", "ws-harness", "status-line", "sandbox-consent", "sandbox-image", "agents-md",
                                                          "role-chain", "same-vendor-override"])
 
     def test_ws_inside_git_worktree_is_refused(self):
