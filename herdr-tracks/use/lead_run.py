@@ -65,6 +65,7 @@ import tool_paths  # noqa: E402
 import pr_gates  # noqa: E402
 import full_suite  # noqa: E402
 import roles  # noqa: E402
+import resources  # noqa: E402
 import round_restart  # noqa: E402
 import final_queue  # noqa: E402
 import sandbox  # noqa: E402
@@ -643,8 +644,13 @@ def fetch_snapshot(io, repo, pr, worktree=None):
 def _comments_and_reviews(info):
     items = [(c.get("createdAt") or "", c) for c in info.get("comments") or []]
     items += [(r.get("submittedAt") or "", r) for r in info.get("reviews") or [] if (r.get("body") or "").strip()]
-    return [{"body": c.get("body", ""), "author": (c.get("author") or {}).get("login")}
-            for _, c in sorted(items, key=lambda x: x[0])]
+    comments = []
+    for stamp, c in sorted(items, key=lambda x: x[0] if isinstance(x[0], str) else ""):
+        row = {"body": c.get("body", ""), "author": (c.get("author") or {}).get("login")}
+        if stamp:
+            row["createdAt"] = stamp
+        comments.append(row)
+    return comments
 
 
 def _default_drive(argv):
@@ -709,12 +715,13 @@ class Runner:
     def __init__(self, io, drive, sh, snapshot, resolved, issue, slug, repo, ws, cwd, box, driver, workspace,
                  base="main", prune=None, add=None, no_behavior=False, branch_type="feat", config=None,
                  ignore_prs=(), issue_lint_since=None, skip_issue_lint=False, herdr_run=None, clock=None, policy_file=None,
-                 patch_id_fn=None):
+                 patch_id_fn=None, resource_cfg=None):
         self.io, self.drive, self.sh, self.snapshot = io, drive, sh, snapshot
         self.herdr_run = herdr_run or team_layout.subprocess_run
         self.clock = clock or time.time
         self.expired_prompts = set()
         self.patch_id_fn = patch_id_fn
+        self.resource_cfg = resource_cfg or {}
         self.R, self.n, self.repo = resolved, issue, repo
         self.ws, self.cwd, self.box, self.driver, self.workspace = ws, cwd, box, driver, workspace
         self.base, self.prune, self.add, self.no_behavior = base, prune, add, no_behavior
@@ -874,6 +881,65 @@ class Runner:
         identity = [agent.get(k) for k in ("pane_id", "agent_session", "started_at")]
         return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
+    def _wait_for_swap(self, name, role, digest):
+        if role == "test_writer" or role in REPLAY_ROLES:
+            state = herdr_drive.load_state(Path(self.box) / f"{name}.state.json")
+            cached = (state.get("hash") == digest and state.get("phase") == "done"
+                      and (Path(self.box) / f"{name}.{digest}.result.json").is_file())
+            if not cached and self._prompt_agent(name) is None:
+                try:
+                    ready, reason = resources.wait_until_admit(
+                        lambda: resources.local_sample(self.resource_cfg), self.resource_cfg)
+                except resources.ConfigError as exc:
+                    raise DriveFailed(str(exc)) from exc
+                if not ready:
+                    raise DriveFailed(f"{name} 等待 swap 恢復逾時：{reason}")
+
+    def _drive_with_quota(self, argv, kind, name, role, digest):
+        path = Path(self.box) / f"quota-{kind}.json"
+        deadline = time.time() + lead_io.RATE_LIMIT_TIMEOUT
+        while True:
+            try:
+                record = json.loads(path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                record = None
+            if record is not None:
+                reset = record["reset_at"]
+                if reset is not None and reset > deadline:
+                    raise WorkerNeedsHuman(f"{kind} 額度用完，恢復時間 {reset}，請確認後再接續")
+                delay = reset - time.time() if reset is not None else 0
+                if delay > 0:
+                    print(f"{kind} 額度用完，等待至 {reset}", file=sys.stderr, flush=True)
+                    self.set_quota_until(reset)
+                    try:
+                        time.sleep(delay)
+                    finally:
+                        self.set_quota_until(None)
+                    continue
+            self._wait_for_swap(name, role, digest)
+            rc, data = self.parse_drive(*self.drive(argv))
+            quota = rc == 3 and data.get("reason") == "quota"
+            if not quota and (not record or rc not in (0, 5) or data.get("cached")):
+                return rc, data
+            with path.with_suffix(".lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                if not quota:
+                    if path.exists() and json.loads(path.read_text(encoding="utf-8")) == record:
+                        path.unlink()
+                    return rc, data
+                screen = data.get("screen")
+                digest = hashlib.sha256(screen.encode()).hexdigest() if screen else None
+                if digest and record and digest == record.get("screen_hash") and reset is not None:
+                    raise WorkerNeedsHuman(f"{kind} 額度仍未恢復，畫面恢復時間 {reset}")
+                reset = data.get("reset_at")
+                with tempfile.NamedTemporaryFile("w", dir=self.box, delete=False) as stream:
+                    json.dump(dict(kind=kind, reset_at=reset, screen_hash=digest), stream)
+                os.replace(stream.name, path)
+            if reset is None:
+                raise WorkerNeedsHuman(f"{kind} 額度用完，恢復時間 未知，請確認後再接續")
+            if reset <= time.time():
+                raise WorkerNeedsHuman(f"{kind} 額度仍未恢復，畫面恢復時間 {reset}")
+
     def _drive_step(self, name, kind, gh_user, role, task, schema, poll_s, instance):
         if self.code:
             rnd = self.ctx.get("round") or 1
@@ -970,7 +1036,7 @@ class Runner:
                                  screen=screen, consecutive=count)
             round_restart.update_state(self.box, self.n, prompt_waits=pending)
         while True:
-            rc, data = self.parse_drive(*self.drive(argv))
+            rc, data = self._drive_with_quota(argv, kind, name, role, digest)
             error = data.get("error") or ""
             if rc == 4 and (data.get("code") == "agent_pane_busy"
                             or "agent_pane_busy" in error or "交派後 agent 沒有開始動作" in error):
@@ -4489,7 +4555,7 @@ def main(argv=None, run=None, home=None):
                     base=base, prune=a.prune, add=a.add,
                     no_behavior=a.no_behavior, branch_type=a.branch_type, config=a.config,
                     ignore_prs=a.ignore_pr, issue_lint_since=lint_since, skip_issue_lint=skip_reason is not None,
-                    policy_file=policy.config_file(cfg))
+                    policy_file=policy.config_file(cfg), resource_cfg=cfg)
     if a.dry_run:
         runner._research = False
         out = plan(runner, acct["lead"])

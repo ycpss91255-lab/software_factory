@@ -10,6 +10,7 @@ import _paths  # noqa: F401
 import coordinator  # noqa: E402
 import herdr_drive as hd  # noqa: E402
 import lead  # noqa: E402
+from test_drive_login_screen import AGY_IDLE, COMPOSER  # noqa: E402
 
 ENV = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION"
 
@@ -63,6 +64,8 @@ class LaunchPathsTest(unittest.TestCase):
 
         def h(*argv, **kw):
             calls.append(argv)
+            if argv[:2] == ("agent", "read"):
+                return {"raw": COMPOSER["claude"]}
             j = " ".join(argv)
             if "tab list" in j:
                 return {"result": {"tabs": []}}
@@ -84,6 +87,8 @@ class LaunchPathsTest(unittest.TestCase):
                 return 0, '{"result":{"tabs":[]}}'
             if "tab create" in j:
                 return 0, '{"result":{"tab":{"tab_id":"t1"},"root_pane":{"pane_id":"p1"}}}'
+            if "agent read" in j:
+                return 0, COMPOSER[kind]
             return 0, "{}"
         with tempfile.TemporaryDirectory() as box:
             coordinator.dispatch(7, run, cwd="/w_ws", kind=kind, box=box)
@@ -104,6 +109,8 @@ class LaunchPathsTest(unittest.TestCase):
                 return 0, '{"result":{"tabs":[]}}'
             if "tab create" in j:
                 return 0, '{"result":{"tab":{"tab_id":"t1"},"root_pane":{"pane_id":"p1"}}}'
+            if "agent read" in j:
+                return 0, COMPOSER["claude"]
             return 0, "{}"
         with tempfile.TemporaryDirectory() as box:
             coordinator.dispatch(7, run, cwd="C:/w_ws", machine="win", box=box)
@@ -211,6 +218,7 @@ class ClearInputTest(unittest.TestCase):
 
     def test_unverified_kinds_do_not_get_keys(self):
         ag = FakeAgent(["x"])
+        ag.read = lambda: AGY_IDLE
         self.send(ag, kind="agy")
         self.assertEqual(ag.calls, [["agent", "prompt", "i7-claude-lead", "hi", "--wait"]])
 

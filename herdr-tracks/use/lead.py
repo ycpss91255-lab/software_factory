@@ -6,6 +6,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+import decisions as decision_log  # noqa: E402
 import evidence  # noqa: E402
 import handoff  # noqa: E402
 import herdr_drive  # noqa: E402
@@ -159,6 +160,7 @@ def judge(result, failures, max_failures=MAX_FAILURES):
         if d.get("kind") not in LEAD_DECIDES:
             return {"action": "escalate", "escalation": {
                 "kind": "needs_decision", "question": d.get("question", ""), "decision_kind": d.get("kind"),
+                **{key: d[key] for key in ("is_defect", "defect_issue") if key in d},
                 "options": d.get("options"), "recommendation": d.get("recommendation")}}
         decisions.append(d)
     if result.get("gates_ok") and result.get("review") == "pass":
@@ -330,6 +332,12 @@ TEAM_SCOPE = "issue team（非 lead 的 agent 與 pane、worktree、信任記錄
 
 
 def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=(), pre_existing=(), resumed=False):
+    comments = lead_io.recorded_comments(io, issue, bodies=True) if hasattr(io, "issue_comments") else []
+    audit = decision_log.audit(decision_log.blocks_from(comments), comments)
+    if not audit["complete"]:
+        reasons = [f"{label}：{'、'.join(map(str, audit[key]))}" for key, label in (
+            ("missing", "缺少有效決策留言"), ("unauthorized", "無權決定"), ("invalid", "格式錯誤")) if audit[key]]
+        return _escalate(issue, io, {"kind": "unrecoverable", "question": "決策稽核失敗，停止收尾。" + "；".join(reasons)})
     _hook(io, "begin_close", None, outcome, pr)
     stop = outcome != "merged"
     incomplete = []

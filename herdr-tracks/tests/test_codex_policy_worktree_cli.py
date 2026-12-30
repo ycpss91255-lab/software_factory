@@ -10,6 +10,7 @@ from unittest import mock
 
 import _paths
 import herdr_drive as drive
+from idle_screens import COMPOSER
 
 
 class CodexPolicyWorktreeCliTest(unittest.TestCase):
@@ -37,8 +38,12 @@ class CodexPolicyWorktreeCliTest(unittest.TestCase):
                 result = {"pane": {"pane_id": "p1"}}
             elif cmd[:2] == ["pane", "run"]:
                 typed.append(cmd[3])
+            elif cmd[:2] == ["agent", "read"]:
+                return subprocess.CompletedProcess(argv, 0, COMPOSER["codex"], "")
             elif cmd[:2] == ["agent", "start"]:
                 agent.update(name=name, pane_id="p1", agent_status="working", kind="codex")
+            elif cmd[:2] == ["agent", "read"]:
+                return subprocess.CompletedProcess(argv, 0, "› ", "")
             return subprocess.CompletedProcess(argv, 0, json.dumps({"result": result}), "")
 
         argv = ["herdr_drive.py", "--name", name, "--kind", "codex", "--split-in", "anchor",

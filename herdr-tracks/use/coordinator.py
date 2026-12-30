@@ -18,9 +18,11 @@ import herdr_space  # noqa: E402
 import name_conflicts  # noqa: E402
 import team_layout  # noqa: E402
 import report  # noqa: E402
+import resources as host_resources  # noqa: E402
 import sandbox  # noqa: E402
 import use_check  # noqa: E402
 
+DECISION_KINDS = ("side_effect", "preference", "scope_change", "seam_change")
 RELAY_ASK = {"needs-decision": "決定", "needs-info": "補充資訊", "ready-for-human": "處理"}
 COORDINATOR_ASK = "需要 coordinator 依 contract 決定"
 STATE_BY_STATUS = {"done": "完成", "blocked": "被擋", "needs-decision": "需要決定"}
@@ -105,7 +107,7 @@ def forward_reply(n, text, run, machine=None, box=None):
     return sent["result"] if "result" in sent else (1, f"agent_blocked: {sent['waiting']}（#356，未送出）")
 
 
-def relay_to_user(line, question=None, lookup=None):
+def relay_to_user(line, question=None, lookup=None, *, decision_kind=None, is_defect=None, defect_issue=None):
     import decisions
     label, n, url = parse_escalation(line)
     if label == "needs-coordinator" and question is None:
@@ -113,6 +115,17 @@ def relay_to_user(line, question=None, lookup=None):
     errs = decisions.check_lookup(question, lookup)
     if errs:
         raise ValueError("轉給使用者前須先查已決議內容（decisions.py lookup）：" + "；".join(errs))
+    if decision_kind not in DECISION_KINDS and is_defect is None:
+        raise ValueError("請標明決定類型 --decision-kind " + "|".join(DECISION_KINDS)
+                         + " 或提供缺陷判斷 --is-defect true|false")
+    fields = {"decision_kind": decision_kind, "defect_issue": defect_issue}
+    if is_defect is not None:
+        fields["is_defect"] = is_defect
+    errs = report.defect_errors(fields)
+    if errs:
+        raise ValueError("；".join(errs))
+    if is_defect:
+        question = f"{question.strip()}（缺陷追蹤：#{defect_issue}）"
     ask = RELAY_ASK.get(label, "決定")
     return f"issue #{n} 需要你{ask}：{str(question).strip()}，請見 {url}\n{decisions.checked_line(lookup)}"
 
@@ -558,7 +571,7 @@ def residual_resources(n, run, machine=None, box=None):
         return ["無法確認：herdr 輸出無法解析"]
 
 
-def close_verified(n, run, machine=None, box=None):
+def close_verified(n, run, machine=None, box=None, *, preserve_log=False):
     closed = []
     try:
         closed += close_issue_resources(n, run, machine, box)
@@ -573,7 +586,9 @@ def close_verified(n, run, machine=None, box=None):
         residual = residual_resources(n, run, machine, box)
     if box and not residual:
         try:
-            if team_layout.forget(box, n):
+            if preserve_log:
+                Path(team_layout.table_path(box, n)).unlink(missing_ok=True)
+            elif team_layout.forget(box, n):
                 closed.append(f"位置表 team-{n}.layout.json")
         except OSError:
             pass
@@ -731,7 +746,63 @@ def queue_lock(state):
         os.close(directory)
 
 
-def run_pause(a):
+def release_idle(n, row, run, paused, machine=None):
+    try:
+        _release_idle(n, row, run, paused, machine)
+    except (team_layout.TeamLayoutError, OSError, RuntimeError, ValueError, KeyError) as exc:
+        print(f"#{n} 無法確認回收結果，留待重試：{exc}", file=sys.stderr)
+
+
+def _release_idle(n, row, run, paused, machine):
+    box = row.get("box")
+    if not box or row.get("closed") or lead_running(box, n):
+        return
+    layout, problem = team_layout.load_table(box, n)
+    if problem or (layout and layout.get("machine") != machine):
+        return
+    workspace = layout.get("workspace") if layout else None
+    if not paused:
+        if layout and layout.get("finished"):
+            team_layout.mark_finished(f"i{n}", box, [], workspace=workspace, machine=machine, run=run)
+        return
+    agents, tabs = _live_team(n, run, machine, box, herdr_space.box_code(box))
+    if layout:
+        h = team_layout.Herdr(run, machine, workspace)
+        agents.extend(h.agents(layout["tab_id"]))
+    elif not agents and not tabs:
+        return
+    if any(a.get("agent_status") == "working" for a in agents) or lead_running(box, n):
+        return
+    result = close_verified(n, run, machine, box, preserve_log=True)
+    if not result["residual"]:
+        names = {a.get("pane_id"): a.get("name") for a in agents}
+        slots = layout["slots"] if layout else {name: pane for pane, name in names.items()}
+        for role, pane in slots.items():
+            team_layout.record(box, n, f"暫停釋放 {role} {names.get(pane)}（pane {pane}）")
+
+
+def resume_lead(n, row, launcher):
+    import lead
+    import roles
+    import tomllib
+    box = row.get("box")
+    if not box or row.get("closed") or lead_running(box, n):
+        return
+    for field in ("lead_command", "config"):
+        if not row.get(field):
+            raise RuntimeError(f"#{n} 派工紀錄缺少 {field}")
+    _, problem = team_layout.load_table(box, n)
+    if problem:
+        raise RuntimeError(problem)
+    ws = str(Path(box).resolve().parent)
+    with open(row["config"], "rb") as f:
+        resolved = roles.resolve_all(tomllib.load(f), ws)
+    workspace = herdr_space.configured_id(Path(ws)) or os.environ.get("HERDR_WORKSPACE_ID", "w1")
+    (launcher or lead.launch)(n, row["config"], workspace, ws, resolved["accounts"]["lead"],
+                              cmd=row["lead_command"], box=box, coordinator=resolved["coordinator"])
+
+
+def run_pause(a, run=None, launcher=None):
     import expand
     queue = expand.load_queue(a.state)
     issues = queue["issues"]
@@ -751,6 +822,7 @@ def run_pause(a):
             return 1
         target = issues.setdefault(a.issue, {})
         scope = {"issue": a.issue}
+    row = {} if a.queue else StatusTable.load(a.state).rows.get(a.issue, {})
     if a.cmd == "pause":
         pause = {"reason": a.reason.strip()}
         if a.basis.strip():
@@ -760,10 +832,18 @@ def run_pause(a):
             _emit({"error": "暫停須有原因，整個佇列暫停另須依據"})
             return 1
     else:
+        if row and expand.paused(target):
+            try:
+                resume_lead(a.issue, row, launcher)
+            except (team_layout.TeamLayoutError, OSError, RuntimeError, ValueError, KeyError) as exc:
+                _emit({"error": f"重建 lead 失敗，保留暫停：{exc}"})
+                return 1
         target.pop("pause", None)
         if not a.queue and not target:
             del issues[a.issue]
     expand.save_queue(a.state, queue)
+    if row and a.cmd == "pause":
+        release_idle(a.issue, row, run or _herdr_run, True)
     _emit({**scope, "pause": target.get("pause")})
     return 0
 
@@ -881,8 +961,69 @@ def run_expand(a, run, launcher, ts, gh, resources):
     return 1 if summary["failed"] else 0
 
 
+def _human_input(row):
+    if row.get("type") != "user" or any(row.get(k) for k in (
+            "isSidechain", "agentId", "isMeta", "isCompactSummary")):
+        return ""
+    if "origin" in row:
+        origin = row["origin"]
+        if not isinstance(origin, dict) or origin.get("kind") != "human":
+            return ""
+    message = row.get("message")
+    if not isinstance(message, dict) or message.get("role") != "user":
+        return ""
+    text = message.get("content")
+    if isinstance(text, list):
+        if not all(isinstance(b, dict) and b.get("type") == "text"
+                   and isinstance(b.get("text"), str) for b in text):
+            return ""
+        text = "\n".join(b["text"] for b in text)
+    if not isinstance(text, str):
+        return ""
+    text = text.strip()
+    if report.parse_session_message(text) or text.startswith((
+            "<system-reminder", "<task-notification", "<teammate-message", "[Request interrupted by user")):
+        return ""
+    return text
+
+
+def _owner_proof(config, basis):
+    import roles
+    import tomllib
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    quote = basis.partition("\n使用者原話：")[2].strip()
+    if not quote or not re.fullmatch(r"[\w-]+", session):
+        return False
+    root = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    project = re.sub(r"[^A-Za-z0-9]", "-", str(Path.cwd()))
+    title = None
+    matched = False
+    try:
+        with open(config, "rb") as f:
+            expected = roles.coordinator_session(tomllib.load(f), os.getcwd())
+        with (root / "projects" / project / f"{session}.jsonl").open(encoding="utf-8") as transcript:
+            for line in transcript:
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(row, dict) or row.get("sessionId") != session:
+                    continue
+                if row.get("type") == "custom-title":
+                    title = row.get("customTitle")
+                elif row.get("type") == "agent-name":
+                    title = row.get("agentName")
+                elif not matched and _human_input(row) == quote:
+                    matched = True
+    except (OSError, ValueError):
+        return False
+    return bool(expected and title == expected and matched)
+
+
 def run_decide(a, io=None):
     try:
+        if a.by == "owner" and not _owner_proof(a.config, a.basis):
+            raise ValueError("主控對話查無相符輸入，請在 --basis 另起一行附上「使用者原話：」全文，或改用 --by coordinator")
         if io is None:
             import tomllib
             import lead_io
@@ -974,7 +1115,11 @@ def watch_all(a, run, now, git, forge, readers):
         table = StatusTable.load(a.state)
         original = {n: dict(row) for n, row in table.rows.items()}
         alerts = {}
-        issues = expand.load_queue(a.state)["issues"]
+        with queue_lock(a.state):
+            issues = expand.load_queue(a.state)["issues"]
+            for n, row in table.rows.items():
+                if row["state"] != "完成":
+                    release_idle(n, row, run, expand.paused(issues.get(n, {})), a.machine)
         active = {n: row for n, row in table.rows.items() if not row.get("closed")
                   and row["state"] != "完成" and not expand.paused(issues.get(n, {}))}
         if forge is None:
@@ -1133,6 +1278,9 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     rl.add_argument("--line", required=True, help="`<上報標籤> #<n> <url>`")
     rl.add_argument("--question", help="要問使用者的事（needs-coordinator 沒給就只寫成 coordinator 依 contract 決定）")
     rl.add_argument("--lookup-file", help="decisions.py lookup 的輸出 JSON")
+    rl.add_argument("--decision-kind", choices=DECISION_KINDS)
+    rl.add_argument("--is-defect", choices=("true", "false"))
+    rl.add_argument("--defect-issue", type=int)
     dc = sub.add_parser("decide", help="把 owner 或 coordinator 的決定記錄到 issue／PR（#377）")
     dc.add_argument("--config", required=True)
     tgt = dc.add_mutually_exclusive_group(required=True)
@@ -1165,11 +1313,14 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             if a.lookup_file:
                 with open(a.lookup_file, encoding="utf-8") as f:
                     lk = json.load(f)
-            print(relay_to_user(a.line, a.question, lk))
+            defect = None if a.is_defect is None else a.is_defect == "true"
+            print(relay_to_user(a.line, a.question, lk, decision_kind=a.decision_kind,
+                                is_defect=defect, defect_issue=a.defect_issue))
         except (OSError, ValueError) as e:
             _emit({"error": str(e)[:300]})
             return 1
         return 0
+    import expand
     if a.cmd in ("pause", "resume", "pauses"):
         if not Path(a.state).parent.is_dir():
             _emit({"error": "找不到狀態檔所在目錄"})
@@ -1177,7 +1328,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         if a.cmd == "pauses":
             return run_pause(a)
         with queue_lock(a.state):
-            return run_pause(a)
+            return run_pause(a, run, launcher)
     if a.cmd == "dispatch" and a.reason is not None and (not a.reason or a.issues):
         ap.error("--reason 只適用於單筆派工，且不得空白")
     if a.cmd == "dispatch" and a.issue is not None and not a.slug:
@@ -1209,7 +1360,6 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             print(os.getpid(), file=lock, flush=True)
             return watch_all(a, run or _herdr_run, now, git, forge, readers)
     if a.cmd == "watch":
-        import expand
         if expand.paused(expand.load_queue(a.state)["issues"].get(a.issue, {})):
             return 0
     t = StatusTable.load(a.state)
@@ -1257,8 +1407,16 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         if a.machine:
             _emit({"error": MACHINE_UNSUPPORTED})
             return 1
+        if not from_queue:
+            try:
+                reason = host_resources.swap_reason(host_resources.local_sample(cfg), cfg)
+            except host_resources.ConfigError as exc:
+                _emit({"blocked": a.issue, "error": str(exc)})
+                return 1
+            if reason:
+                _emit({"blocked": a.issue, "reason": reason})
+                return 1
         if test_host is None:
-            import expand
             try:
                 if expand.test_hosts(cfg):
                     running = sum(_is_live(row) for row in t.rows.values())
@@ -1361,6 +1519,11 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         found = sweep(t, run, a.machine, extra, _team_box(a))
         _emit({"orphans": found})
         if a.close:
+            with queue_lock(a.state):
+                issues = expand.load_queue(a.state)["issues"]
+                for n, row in t.rows.items():
+                    if row["state"] != "完成":
+                        release_idle(n, row, run, expand.paused(issues.get(n, {})), a.machine)
             targets = [o["issue"] for o in found]
             seen = set(targets)
             targets.extend(n for n in extra if n not in seen and n in t.rows
@@ -1412,8 +1575,9 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             return 1
     if a.refresh:
         run = run or _herdr_run
+        issues = expand.load_queue(a.state)["issues"]
         for n in sorted(t.rows):
-            if t.rows[n].get("closed"):
+            if t.rows[n].get("closed") or expand.paused(issues.get(n, {})):
                 continue
             box = _team_box(a, t.rows[n])
             if unresolved_team(n, run, a.machine, box):
