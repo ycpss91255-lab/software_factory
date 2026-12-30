@@ -28,7 +28,7 @@ class RemoteLead(unittest.TestCase):
         head = suites[0][2]
         s = two_stage()
         root = Path(s.tmp)
-        complete_marker(s.r.ws, home=s.tmp)
+        complete_marker(s.r.ws, home=s.tmp, lint_since=None)
         src = Path(s.r.ws) / "src"
         src.mkdir(exist_ok=True)
         (src / "Dockerfile").write_text(DOCKERFILE)
