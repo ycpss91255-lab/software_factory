@@ -168,6 +168,19 @@ class OutboxAtomicTest(unittest.TestCase):
             with self.subTest(path=path.name):
                 self.assertIn(path.name, warnings.getvalue())
 
+    def test_flush_reports_partial_file_without_json_suffix_and_delivers_valid_item(self):
+        with redirect_stderr(io.StringIO()):
+            self.forge.client.comment(840, "valid message")
+        pending, = self.forge.pending()
+        partial = pending.with_name("interrupted-write")
+        partial.write_bytes(b'{"issue": 840,')
+        self.forge.online = True
+        with redirect_stderr(io.StringIO()) as warnings:
+            self.forge.connect().flush()
+        self.assertEqual(len(self.forge.sent), 1)
+        self.assertIn("valid message", self.forge.sent[0])
+        self.assertIn(partial.name, warnings.getvalue())
+
     def test_pending_message_synced_before_publication(self):
         synced = []
         sync = os.fsync
