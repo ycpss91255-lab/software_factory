@@ -87,3 +87,25 @@ class AgyRelativeRmTest(unittest.TestCase):
         reason = self.assertDenied(self.invoke("cd sub && rm file", cwd=str(self.root)))
         self.assertIn(str(self.repo), reason)
         self.assertIn("git rm", reason)
+
+    def test_agent_flag_keeps_worktree_decision(self):
+        entry = Path(__file__).resolve().parents[1] / "hooks" / "gh_explicit_account.py"
+
+        def invoke(command, cwd):
+            call = {"name": "run_command", "args": {"CommandLine": command}}
+            result = subprocess.run(
+                [sys.executable, "-I", entry, "--agy"], cwd=self.root,
+                input=json.dumps({"cwd": str(cwd), "toolCall": call}), text=True,
+                capture_output=True, timeout=10, env={"HERDR_TRACKS_AGENT": "1"},
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout
+
+        for command, cwd in (("rm file", self.root), ("cd .. && rm file", self.repo)):
+            with self.subTest(target="outside", command=command):
+                self.assertEqual(invoke(command, cwd), "")
+        for command, cwd in (("rm file", self.repo), ("cd sub && rm file", self.root)):
+            with self.subTest(target="inside", command=command):
+                reason = self.assertDenied(invoke(command, cwd))
+                self.assertIn(str(self.repo), reason)
+                self.assertIn("git rm", reason)
