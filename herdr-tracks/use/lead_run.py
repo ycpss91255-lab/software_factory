@@ -1481,6 +1481,10 @@ class Runner:
                 "實際跑過、確認因預期行為缺失而失敗；不 push、不開 PR（builder 綠燈後推送）。\n"
                 f"提交一律：先 git add <測試檔>，訊息寫進 {msg}，再執行 {commit}"
                 "（身分固定為 test_writer 帳號的 noreply 信箱，只接受測試檔，主旨用 red 或 premise）。")
+        backup = round_restart.read_state(self.box, self.n).get("writer_backup")
+        if backup and backup.get("drafts"):
+            head += (f"\n未提交的測試草稿存於 <box>/{backup['dir']}/index.patch 與 work.patch，"
+                     "請只取下列測試的差異，自行決定沿用或捨棄：\n" + "\n".join(backup["drafts"]))
         if prev:
             head += (f"\n你是全新的 agent，負責確認前一位（{prev}）的測試：逐一檢查是否只經 Test seams、預期值是否獨立、"
                      "是否涵蓋驗收標準。涵蓋不足就補寫並以紅燈 commit 提交。")
@@ -1523,6 +1527,7 @@ class Runner:
     def _writer_backup(self, cycle, restore=False):
         state = round_restart.read_state(self.box, self.n)
         saved = state.get("writer_backup")
+        drafts = (saved or {}).get("drafts", [])
         if not saved and state.get("writer_clean_cycle") == cycle:
             return True
 
@@ -1530,7 +1535,7 @@ class Runner:
             return subprocess.check_output(["git", *args], cwd=self.wt_path, env=env, stderr=subprocess.PIPE)
 
         def mark(phase):
-            record = dict(cycle=cycle, dir=folder.name, phase=phase,
+            record = dict(cycle=cycle, dir=folder.name, phase=phase, drafts=drafts,
                           decision=round_restart.decision_key(self.owner_decisions()))
             round_restart.update_state(self.box, self.n, writer_backup=record)
 
@@ -1570,6 +1575,9 @@ class Runner:
             work = folder / "work.patch"
             if restore:
                 mark("restoring")
+                if drafts:
+                    staged = folder / "product-index.patch"
+                    work = folder / "product-work.patch"
                 if staged.stat().st_size:
                     git("apply", "--index", "--whitespace=nowarn", str(staged))
                 if work.stat().st_size:
@@ -1584,6 +1592,13 @@ class Runner:
                         "--no-renames", "--src-prefix=a/", "--dst-prefix=b/")
                 staged.write_bytes(git(*diff, "HEAD"))
                 work.write_bytes(git(*diff, tree, env=env))
+                cfg = configured_paths(getattr(self, "config", None))
+                names = git(*diff, "--name-only", "-z", "HEAD") + git(*diff, "--name-only", "-z", tree, env=env)
+                drafts = sorted({os.fsdecode(p) for p in names.split(b"\0") if p and is_test_path(os.fsdecode(p), cfg)})
+                if drafts:
+                    exclude = [f":(exclude,literal){p}" for p in drafts]
+                    (folder / "product-index.patch").write_bytes(git(*diff, "HEAD", "--", *exclude))
+                    (folder / "product-work.patch").write_bytes(git(*diff, tree, "--", *exclude, env=env))
                 mark("saving")
                 if work.stat().st_size:
                     git("apply", "-R", "--whitespace=nowarn", str(work))
@@ -1594,10 +1609,13 @@ class Runner:
                     raise OSError
                 mark("ready")
             return True
-        except (OSError, subprocess.CalledProcessError) as exc:
+        except (OSError, subprocess.CalledProcessError, ValueError) as exc:
             action = "還原" if restore else "存檔"
             location = f"<box>/{folder.name}" if folder else "worktree"
-            self._hold(f"實作{action}失敗（{type(exc).__name__}），請核對 {location} 與工作樹。", "unrecoverable")
+            detail = ""
+            if restore and isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
+                detail = exc.stderr.decode(errors="replace").strip()
+            self._hold(f"實作{action}失敗（{type(exc).__name__}），{detail}請核對 {location} 與工作樹。", "unrecoverable")
             return False
 
     def _merge_blocks_writer(self):
