@@ -1,5 +1,7 @@
 import io
+import os
 from pathlib import Path
+from unittest import mock
 
 from init_helpers import FakeItem, WsCase, init
 
@@ -85,15 +87,33 @@ class InstallGuards(WsCase):
         name = "pull_request_template.md"
         self.check_warning(".github/" + name, (source / name).read_text(encoding="utf-8"))
 
-    def test_unspecified_model_effort_prompts_with_advice(self):
+    def model_effort_prompts(self):
+        output, prompts = io.StringIO(), []
+
         class Terminal(io.StringIO):
+            seen = 0
+
             def isatty(self):
                 return True
 
-        output = io.StringIO()
+            def readline(self, *args):
+                text = output.getvalue()
+                prompts.append(text[self.seen:].lower())
+                self.seen = len(text)
+                return super().readline(*args)
+
         init.interact_all(self.ws, Terminal("\n" * 20), output, home=self.home, env={})
-        transcript = output.getvalue().lower()
-        self.assertRegex(transcript, "model|模型")
-        self.assertIn("effort", transcript)
-        self.assertRegex(transcript, "recommend|suggest|建議")
-        self.assertRegex(transcript, r"(?s)(model|模型|effort).*?[?？]")
+        self.assertTrue(prompts)
+        return [text for text in prompts if "effort" in text.strip().splitlines()[-1]]
+
+    def test_unspecified_model_effort_prompts_with_advice(self):
+        config = Path(self.tmp, "config.toml")
+        with mock.patch.dict(os.environ, {"HERDR_TRACKS_CONFIG": str(config)}):
+            config.write_text('[init]\nlang = "en"\n[agents.review]\nmodel = "opus"\n', encoding="utf-8")
+            self.assertEqual(self.model_effort_prompts(), [])
+            config.write_text('[init]\nlang = "en"\n', encoding="utf-8")
+            prompts = self.model_effort_prompts()
+        self.assertTrue(prompts, "model/effort prompt missing")
+        self.assertRegex(prompts[0].strip().splitlines()[-1], r"model.*[?？]")
+        self.assertRegex(prompts[0], "recommend|suggest|建議")
+        self.assertRegex(prompts[0], r"\bhigh\b(?![ -]risk)")
