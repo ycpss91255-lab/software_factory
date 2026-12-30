@@ -270,6 +270,18 @@ class SecretReads(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertDenied(command)
 
+    def test_reader_file_option_forms(self):
+        secret = self.home / ".ssh/config"
+        secret.parent.mkdir()
+        secret.touch()
+        for command in (f"file -bLf{secret}", f"date -Rf{secret}", f"file --files-from={secret}",
+                        f"file --files-from {secret}", f"date --reference={secret}", f"date --file {secret}",
+                        f"diff --exclude-from {secret} notes notes", f"wc --files0-from={secret}",
+                        f"sort --files0-from {secret}", f"sort --random-source={secret} -R notes",
+                        f"tree --gitfile={secret}"):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+
     def test_policy_list_is_the_only_source(self):
         custom = self.wt / "custom.toml"
         defaults = (ROOT / "policy.default.toml").read_text()
