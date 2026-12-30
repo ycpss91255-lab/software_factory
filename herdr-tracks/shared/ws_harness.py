@@ -233,10 +233,11 @@ def _diff(ws, rel, want):
     return text[:DIFF_LIMIT]
 
 
-def inspect(ws, with_diff=False):
+def inspect(ws, with_diff=False, *, ents=None):
     man = load_manifest(ws)
     conflicts, todo, diffs = [], [], []
-    ents = entries(ws)
+    if ents is None:
+        ents = entries(ws)
     for rel, kind, want in ents:
         st = state_of(ws, rel, kind, want)
         if st == "missing" or (st == "differs" and kind in APP_KINDS):

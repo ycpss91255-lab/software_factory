@@ -178,14 +178,16 @@ def templates_check(ctx):
         return init.Status("conflict", tr("items.tpl_unknown", error=e))
     if any(f["status"] == "differs" for f in files):
         return init.Status("conflict", tr("items.tpl_differs", gh=gh), _diffs(files))
+    fingerprints = dict(fingerprint=init.content_fingerprint(hashes),
+                        installed_fingerprint=init.content_fingerprint(installed) if installed else "")
     if any(f["status"] == "upgrade" for f in files):
-        return init.Status("missing", tr("items.tpl_upgrade", gh=gh))
+        return init.Status("missing", tr("items.tpl_upgrade", gh=gh), **fingerprints)
     n = sum(f["status"] == "missing" for f in files)
     if n:
-        return init.Status("missing", tr("items.tpl_missing", n=n, gh=gh))
+        return init.Status("missing", tr("items.tpl_missing", n=n, gh=gh), **fingerprints)
     if installed != hashes:
-        return init.Status("missing", tr("items.tpl_record", gh=gh))
-    return init.Status("done", tr("items.tpl_done", gh=gh))
+        return init.Status("missing", tr("items.tpl_record", gh=gh), **fingerprints)
+    return init.Status("done", tr("items.tpl_done", gh=gh), **fingerprints)
 
 
 def templates_apply(ctx):

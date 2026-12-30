@@ -3,6 +3,7 @@ import argparse
 from contextvars import ContextVar
 import dataclasses
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -45,6 +46,12 @@ class Status:
     diff: str = ""
     fingerprint: str = ""
     paths: tuple = ()
+    installed_fingerprint: str = ""
+
+
+def content_fingerprint(hashes):
+    data = json.dumps(hashes, sort_keys=True, separators=(",", ":"))
+    return "sha256:" + hashlib.sha256(data.encode()).hexdigest()
 
 
 @dataclasses.dataclass
@@ -335,14 +342,20 @@ def _action(item, st):
 def _row(item, st):
     return {"name": item.name, "version": item.version, "state": st.state, "detail": st.detail, "diff": st.diff,
             "question": item.question, "action": _action(item, st), "fingerprint": st.fingerprint,
-            "paths": list(st.paths)}
+            "paths": list(st.paths), "installed_fingerprint": st.installed_fingerprint}
 
 
 def _check_version(item, row, prev):
     old = prev["items"].get(item.name)
-    if item.manual_only or not old or not old.get("fingerprint") or item.version > old["version"]:
+    if item.manual_only or not old or item.version > old["version"]:
         return
-    if item.version < old["version"] or (row["state"] == "done" and row["fingerprint"] != old["fingerprint"]):
+    baseline = old.get("fingerprint")
+    if not baseline and old["state"] == "done":
+        baseline = row["installed_fingerprint"]
+    if not baseline:
+        return
+    comparable = row["state"] == "done" or bool(row["fingerprint"])
+    if item.version < old["version"] or (comparable and row["fingerprint"] != baseline):
         row.update(version_error=True, action="failed", state="conflict",
                    detail=tr("init.version_required", version=old["version"]))
 
@@ -390,7 +403,7 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
             row["action"] = "declined"
             continue
         old = prev["items"].get(item.name)
-        if old and old.get("fingerprint") and item.version == old["version"]:
+        if old and old.get("fingerprint") and not row["fingerprint"] and item.version == old["version"]:
             ctx._locked_version = item.version
         try:
             apply_item(item, ctx)
