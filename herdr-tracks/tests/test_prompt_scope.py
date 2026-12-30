@@ -46,6 +46,13 @@ class PromptScopeTest(unittest.TestCase):
                 self.assertEqual(handle(screen, "agy"), expected)
                 self.assertEqual(handle(quote + screen, "agy"), expected)
 
+    def test_agy_after_standalone_trust_question(self):
+        quote = "Quick safety check: Is this a project you created or one you trust?\n\n"
+        screen = PROMPT.format(command="git status")
+        expected = ("approved", [("p9", "1")])
+        self.assertEqual(handle(screen, "agy"), expected)
+        self.assertEqual(handle(quote + screen, "agy"), expected)
+
     def test_unprefixed_trust_line_follows_policy(self):
         trust = "Quick safety check: Is this a project you created or one you trust?\n"
         allowed = CODEX_SCREEN.format(cmd="git add docs/a.md")
