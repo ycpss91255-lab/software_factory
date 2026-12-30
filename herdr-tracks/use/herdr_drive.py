@@ -109,8 +109,8 @@ TRUST_SCREEN = re.compile(
     r"|^Adding a new\s+directory:\n(?s:.*?)^No, start without it\nYes, add it\nenter to confirm · esc to exit\Z",
     re.M)
 LOGIN_SCREEN = re.compile(
-    r"^Select login method:\n1\. Claude account with subscription.*(?:\nor Enterprise)?\n"
-    r"2\. Anthropic Console account.*\n3\. 3rd-party platform.*(?:\nGoogle Vertex AI)?\Z"
+    r"^Select login method:\n1\. Claude account with subscription.*(?:\n(?:or )?Enterprise)?\n"
+    r"2\. Anthropic Console account.*\n3\. 3rd-party platform.*(?:\n(?:(?:Google )?Vertex )?AI)?\Z"
     r"|^Select login method:\n1\. Continue with Google\n2\. Use enterprise SSO\n↑/↓ Navigate · enter Select\Z"
     r"|^Choose how you want to use Codex\.\n1\. Sign in with ChatGPT\nUsage included with .*(?:\nplans)?\n"
     r"2\. Sign in with Device Code\nSign in from another device .*\n"
