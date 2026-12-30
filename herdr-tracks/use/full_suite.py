@@ -133,13 +133,20 @@ def _instrument(cmd, env, events):
             if option == "--check-hash-based-pycs":
                 index += 2
                 continue
-            match = re.fullmatch(r"-[bBdEhiIOPqRsSuvVx]*(?:([WX])(.*))?", option)
+            match = re.fullmatch(r"-([bBdEhiIOPqRsSuvVx]*)(?:([WXm])(.*))?", option)
             if not match or option == "-":
                 break
-            index += 2 if match[1] and not match[2] else 1
-        if cmd[index:index + 2] == ["-m", "unittest"]:
-            env["FULL_SUITE_EVENTS"] = events
-            return cmd[:index] + [os.path.join(os.path.dirname(__file__), "suite_progress.py")] + cmd[index + 2:]
+            flags, action, value = match.groups()
+            next_index = index + (2 if action and not value else 1)
+            if action == "m":
+                module = value or (cmd[index + 1] if index + 1 < len(cmd) else None)
+                if module != "unittest":
+                    return cmd
+                env["FULL_SUITE_EVENTS"] = events
+                runner = os.path.join(os.path.dirname(__file__), "suite_progress.py")
+                prefix = cmd[:index] + (["-" + flags] if flags else [])
+                return prefix + [runner] + cmd[next_index:]
+            index = next_index
     if index < len(cmd) and os.path.basename(cmd[index]) == "test-all":
         env["FULL_SUITE_EVENTS"] = events
     return cmd
