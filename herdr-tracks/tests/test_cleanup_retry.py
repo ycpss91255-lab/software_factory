@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -86,3 +87,38 @@ esac""",
         self.assertFalse(self.old.exists())
         self.assertFalse(self.new.exists())
         self.assertTrue((other / ".git").exists())
+
+    def cleanup(self, *options):
+        p = subprocess.run(["python3", "-I", ROOT / "herdr-tracks/use/cleanup.py",
+                            "--issue", "7", "--pr", "12", "--repo", "o/r", "--gh-user", "lead",
+                            "--ws", self.ws, "--branch", NEW, "--prune", PRUNE,
+                            "--execute", "--phase", "rest", *options],
+                           env=self.env, capture_output=True, text=True, check=False)
+        return p.returncode, json.loads(p.stdout)["results"]
+
+    def check_retained(self, reason):
+        rc, results = self.cleanup()
+        self.assertEqual(rc, 1)
+        self.assertTrue((self.old / ".git").exists())
+        self.assertFalse(self.new.exists())
+        failures = [r["output"] for r in results if r["status"] == "failed"]
+        self.assertTrue(any("worktree/7/demo" in line and re.search(reason, line)
+                            for line in failures), failures)
+
+    def test_dirty_old_tree(self):
+        self.retry()
+        (self.old / "draft").write_text("work")
+        self.check_retained("未提交|未追蹤|不乾淨")
+        self.assertEqual((self.old / "draft").read_text(), "work")
+
+    def test_unpushed_old_tip(self):
+        self.retry()
+        self.git("-C", self.old, "commit", "--allow-empty", "-m", "local")
+        tip = self.git("rev-parse", OLD)
+        self.check_retained("遠端|未推送")
+        self.assertEqual(self.git("rev-parse", OLD), tip)
+
+    def test_open_old_pr(self):
+        self.retry()
+        self.env["OLD_STATE"] = "OPEN"
+        self.check_retained("OPEN|未關閉|開啟|未關聯|仍開")
