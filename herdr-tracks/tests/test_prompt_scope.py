@@ -15,6 +15,11 @@ def handle(screen, kind="codex"):
 
 
 class PromptScopeTest(unittest.TestCase):
+    def test_codex_after_agy_quote(self):
+        prefix = "Requesting permission for:\nRun this command?\n\n"
+        screen = CODEX_SCREEN.format(cmd="git add docs/a.md")
+        self.assertEqual(handle(prefix + screen), ("approved", [("p9", "y")]))
+
     def test_quoted_trust_in_output(self):
         command = "git add docs/a.md"
         screen = CODEX_SCREEN.format(cmd=command).replace("`x`", "`git add`")
