@@ -52,7 +52,8 @@ class GitOutputFormsTest(unittest.TestCase):
                                DENY, role=role, hint="特殊字元|真實路徑")
                 for target in ("/w/ws/.box/報告.txt", "'/w/ws/.box/a_1@%+,:=-.txt'",
                                '"/w/ws/.box/報告.txt"'):
-                    self.check(f"git diff --output{separator}{target} HEAD", ALLOW, role=role)
+                    self.check(f"git diff --output{separator}{target} HEAD", DENY, role=role)
+                    self.check(f"git log --output{separator}{target} HEAD", ALLOW, role=role)
 
     def test_trailing_characters_are_not_trimmed(self):
         for role in ("reviewer", "builder"):
@@ -100,6 +101,9 @@ class GitOutputFormsTest(unittest.TestCase):
     def test_same_worktree_output_by_role(self):
         command = "git diff --output=/w/ws/worktree/1/x/report HEAD"
         self.check(command, DENY, role="reviewer")
+        self.check(command, DENY, role="builder")
+        command = "git log --output=/w/ws/worktree/1/x/report HEAD"
+        self.check(command, DENY, role="reviewer")
         self.check(command, ALLOW, role="builder")
 
     def test_raw_git_subcommand(self):
@@ -135,7 +139,8 @@ class GitOutputFormsTest(unittest.TestCase):
                     f"git log --output {redirect} /w/ws/other HEAD",
                     DENY, cwd="/w/ws/.box", role=role, hint=r"--output=",
                 )
-            self.check("git diff --output=/w/ws/.box/x HEAD 2>/dev/null", ALLOW, role=role)
+            self.check("git diff --output=/w/ws/.box/x HEAD 2>/dev/null", DENY, role=role)
+            self.check("git log --output=/w/ws/.box/x HEAD 2>/dev/null", ALLOW, role=role)
 
     def test_output_tilde_after_spaces(self):
         self.check("git log --output  ~/x HEAD", DENY, cwd="/w/ws/.box")
@@ -180,7 +185,7 @@ class GitOutputFormsTest(unittest.TestCase):
             self.check(f"git {verb}", ALLOW, role=role)
             for separator in ("=", " "):
                 self.check(f"git {verb} --output{separator}/w/ws/.herdr-tracks/x", DENY, role=role)
-                self.check(f"git {verb} --output{separator}/w/ws/.box/x", ALLOW, role=role)
+                self.check(f"git {verb} --output{separator}/w/ws/.box/x", DENY if verb == "blame" else ALLOW, role=role)
 
     def test_literal_special_characters_in_output_path(self):
         for option in ("'--output={}'", "--output '{}'"):
@@ -250,7 +255,7 @@ class GitOutputFormsTest(unittest.TestCase):
     def test_output_checked_after_search_and_prefix_options(self):
         for option in ("-S", "-pS", "--src-prefix"):
             self.check(f"git diff --no-index {option} -- --output=/w/ws/.herdr-tracks/x a b", DENY)
-            self.check(f"git diff --no-index {option} -- --output=/w/ws/.box/x a b", ALLOW)
+            self.check(f"git diff --no-index {option} -- --output=/w/ws/.box/x a b", DENY)
         for option in ("--grep", "--src-prefix"):
             self.check(f"git log {option} --output=/w/ws/.herdr-tracks/x HEAD", DENY)
             self.check(f"git log {option} x --output=/w/ws/.herdr-tracks/x HEAD", DENY)
@@ -294,7 +299,7 @@ class GitOutputFormsTest(unittest.TestCase):
             self.check(f"git {verb} HEAD --output=/w/ws/.herdr-tracks/x", DENY)
             self.check(f"git {verb} --stat --output /w/ws/.herdr-tracks/x HEAD", DENY)
             self.check(f"sh -c 'git {verb} HEAD --output=/w/ws/.herdr-tracks/x'", DENY)
-            self.check(f"git {verb} HEAD --output=/w/ws/.box/x", ALLOW)
+            self.check(f"git {verb} HEAD --output=/w/ws/.box/x", DENY if verb == "diff" else ALLOW)
             self.check(f"git {verb} --output-indicator-new=+ HEAD", ALLOW)
             self.check(f"git {verb} HEAD -- --output=/w/ws/.herdr-tracks/x", DENY)
         self.check("git log --grep=--output=/w/ws/.herdr-tracks/x", ALLOW)
@@ -366,7 +371,8 @@ class GitOutputFormsTest(unittest.TestCase):
                                  "--worktree", worktree, command],
                                 cwd=box, capture_output=True, text=True,
                             )
-                            self.assertEqual((result.stdout.strip(), result.returncode), expected, result.stderr)
+                            verdict = DENY if command.startswith("git diff ") else expected
+                            self.assertEqual((result.stdout.strip(), result.returncode), verdict, result.stderr)
                             if expected == DENY:
                                 self.assertRegex(result.stderr, "真實路徑|realpath")
 
@@ -388,13 +394,13 @@ class GitOutputFormsTest(unittest.TestCase):
             self.check(f"git {verb} --output={outside} --output={inside} HEAD", DENY)
             self.check(f"git {verb} --output=/w/ws/.box/../.herdr-tracks/x HEAD", DENY)
             self.check(f"git {verb} --output={outside} HEAD", DENY, role="builder")
-            self.check(f"git {verb} --output={inside} --output={inside}2 HEAD", ALLOW)
+            self.check(f"git {verb} --output={inside} --output={inside}2 HEAD", DENY if verb == "diff" else ALLOW)
 
     def test_safe_expansion_does_not_stop_output_check(self):
         outside = "/w/ws/.herdr-tracks/x"
         inside = "/w/ws/.box/x"
         for verb in ("diff", "log", "show"):
-            self.check(f'git {verb} --format="$fmt" --output={inside} HEAD', ALLOW)
+            self.check(f'git {verb} --format="$fmt" --output={inside} HEAD', DENY if verb == "diff" else ALLOW)
             self.check(f'git {verb} --format="$fmt" --output={outside} HEAD', DENY)
             self.check(f'git {verb} --format="$fmt" --output {outside} HEAD', DENY)
             self.check(f'git {verb} --format="$fmt" --output "$path" HEAD', DENY)

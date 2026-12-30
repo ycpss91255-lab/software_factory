@@ -48,6 +48,8 @@ class SecretReads(unittest.TestCase):
                 self.assertDenied(f"diff -l -I 'a$' notes {target}")
 
     def test_git_diff_option_values(self):
+        (self.home / ".ssh").mkdir()
+        (self.home / ".ssh/config").touch()
         for option in ("-wG", "-wS", "--ignore-matching-lines"):
             prefix = f"git diff --stat {option} 'a$'"
             with self.subTest(option=option, target="HEAD~2"):
@@ -57,6 +59,8 @@ class SecretReads(unittest.TestCase):
                 self.assertDenied(f"{prefix} /dev/null ../../../../.ssh/config")
 
     def test_git_diff_parent_pathspec(self):
+        (self.home / ".ssh").mkdir()
+        (self.home / ".ssh/config").touch()
         cwd = self.wt / "herdr-tracks"
         (cwd / "shared").mkdir(parents=True)
         (cwd / "shared/policy.py").touch()
@@ -73,6 +77,8 @@ class SecretReads(unittest.TestCase):
                 self.assertDenied(f"git grep {option}'cat ../../../../.ssh/config' x")
 
     def test_git_diff_option_arity(self):
+        (self.home / ".ssh").mkdir()
+        (self.home / ".ssh/config").touch()
         secret = "../../../../.ssh/config"
         for options in ("-wI 'a$'", "--word-diff-regex 'a$'", "--line-prefix '$ '"):
             with self.subTest(options=options):
@@ -90,9 +96,13 @@ class SecretReads(unittest.TestCase):
         (self.home / ".ssh").mkdir()
         (self.home / ".ssh/config").touch()
         extra = ("--cwd", cwd)
-        for target in ("../../../../../.ssh/conf*", "../herdr-tracks/../../../../../.ssh/conf*"):
+        for target in ("../../../../../.ssh/config", "../herdr-tracks/../../../../../.ssh/config"):
             with self.subTest(target=target):
                 self.assertDenied(f"git diff -- /dev/null {target}", extra=extra)
+        for pattern in ("../../../../../.ssh/conf*", "../herdr-tracks/../../../../../.ssh/conf*"):
+            with self.subTest(pattern=pattern):
+                result = self.check_command(f"git diff -- /dev/null '{pattern}'", extra=extra)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
         for pathspec in ("':(glob)../herdr-tracks/**/*.py'", "'../*.py' ':(exclude)../herdr-tracks/shared/*'"):
             with self.subTest(pathspec=pathspec):
                 result = self.check_command(f"git diff --stat HEAD~2 -- {pathspec}", extra=extra)
@@ -111,31 +121,32 @@ class SecretReads(unittest.TestCase):
         secret = "../../../../.ssh/config"
         for option in ("-wO", "-wO "):
             with self.subTest(option=option):
-                result = self.check_command(f"git diff {option}notes HEAD")
-                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+                self.assertDenied(f"git diff {option}notes HEAD")
                 self.assertDenied(f"git diff {option}{secret} HEAD")
 
     def test_git_diff_no_index(self):
         (self.wt / "linked").symlink_to(self.home / ".ssh/config")
         for target in ("notes", "../../../.box/report"):
             with self.subTest(target=target):
-                result = self.check_command(f"git diff --no-index /dev/null {target}")
-                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+                self.assertDenied(f"git diff --no-index /dev/null {target}")
         for target in ("../../../../.ssh/config", "linked"):
             with self.subTest(target=target):
                 self.assertDenied(f"git diff --no-index /dev/null {target}")
 
     def test_git_diff_outside_paths(self):
+        (self.home / ".ssh").mkdir()
+        (self.home / ".ssh/config").touch()
         secret = "../../../../.ssh/config"
         (self.wt / "tree").mkdir()
         for command in ("git diff", "git diff HEAD -- notes", "git diff origin/agent...HEAD", "git diff HEAD^",
                         "git diff -G 'a$' -- notes", "git diff -S 'a$' -- notes",
-                        "git diff notes ../../../.box/report", "git diff --no-index tree ../../../.box",
-                        "git diff --no-index -G 'a$' notes ../../../.box/report"):
+                        "git diff notes ../../../.box/report"):
             with self.subTest(command=command):
                 result = self.check_command(command)
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
-        for command in (f"git diff /dev/null {secret}", f"git diff {secret} notes",
+        for command in ("git diff --no-index tree ../../../.box",
+                        "git diff --no-index -G 'a$' notes ../../../.box/report",
+                        f"git diff /dev/null {secret}", f"git diff {secret} notes",
                         f"git diff --stat -p notes {secret}", f"git diff --no-index {secret} /dev/null",
                         f"git diff --no-index -- /dev/null {secret}", "git diff tree ../../../..",
                         "git diff --no-index tree ../../../..", "git diff --no-index ../../../.. tree"):
@@ -146,8 +157,7 @@ class SecretReads(unittest.TestCase):
         (self.wt / "linked").symlink_to(self.home / ".ssh/config")
         for target in ("notes", "../../../.box/report"):
             with self.subTest(target=target):
-                result = self.check_command(f"git blame --contents {target} -- notes")
-                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+                self.assertDenied(f"git blame --contents {target} -- notes")
         for target in ("../../../../.ssh/config", "linked"):
             with self.subTest(target=target):
                 self.assertDenied(f"git blame --contents {target} -- notes")
@@ -162,6 +172,8 @@ class SecretReads(unittest.TestCase):
                 self.assertDenied(f"diff {options} -X ~/.ssh/config notes notes")
 
     def test_git_diff_pathspec(self):
+        (self.home / ".ssh").mkdir()
+        (self.home / ".ssh/config").touch()
         tests = self.wt / "herdr-tracks/tests"
         tests.mkdir(parents=True)
         (tests / "test_example.py").touch()
@@ -175,8 +187,7 @@ class SecretReads(unittest.TestCase):
         for option in ("-wS ", "-wS"):
             for target in ("notes", "../../../.box/report"):
                 with self.subTest(option=option, target=target):
-                    result = self.check_command(f"git blame {option}{target} -- notes")
-                    self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+                    self.assertDenied(f"git blame {option}{target} -- notes")
             with self.subTest(option=option):
                 self.assertDenied(f"git blame {option}../../../../.ssh/config -- notes")
 
@@ -185,6 +196,8 @@ class SecretReads(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
     def test_git_diff_pathspec_without_separator(self):
+        (self.home / ".ssh").mkdir()
+        (self.home / ".ssh/config").touch()
         tests = self.wt / "herdr-tracks/tests"
         tests.mkdir(parents=True)
         (tests / "test_example.py").touch()
@@ -196,10 +209,9 @@ class SecretReads(unittest.TestCase):
 
     def test_git_blame_mixed_short_options(self):
         secret = "../../../../.ssh/config"
-        for command in ("git blame -wL'/S$/,+1' -- notes", "git blame -swSnotes -- notes"):
-            with self.subTest(command=command):
-                result = self.check_command(command)
-                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        result = self.check_command("git blame -wL'/S$/,+1' -- notes")
+        self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        self.assertDenied("git blame -swSnotes -- notes")
         for command in (f"git blame -swS{secret} -- notes", f"git blame -L1,2 -lwS {secret} notes"):
             with self.subTest(command=command):
                 self.assertDenied(command)
@@ -215,14 +227,16 @@ class SecretReads(unittest.TestCase):
                 self.assertDenied(command)
 
     def test_git_file_options(self):
+        (self.home / ".ssh").mkdir()
+        (self.home / ".ssh/config").touch()
         secret = "../../../../.ssh/config"
-        for command in ("git blame notes", "git blame -L '/a$/,+2' --contents=notes -- notes",
-                        "git blame --ignore-revs-file notes notes", "git blame -S notes notes",
-                        "git grep -f ../../../.box/report -- notes", "git grep -n 'a$' -- notes"):
+        for command in ("git blame notes", "git blame --ignore-revs-file notes notes", "git grep -n 'a$' -- notes"):
             with self.subTest(command=command):
                 result = self.check_command(command)
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
-        for command in (f"git blame --contents={secret} -- notes", f"git blame --cont {secret} notes",
+        for command in ("git blame -L '/a$/,+2' --contents=notes -- notes", "git blame -S notes notes",
+                        "git grep -f ../../../.box/report -- notes",
+                        f"git blame --contents={secret} -- notes", f"git blame --cont {secret} notes",
                         f"git blame --ignore-revs-file {secret} notes",
                         f"git blame --ignore-revs-file={secret} notes", f"git blame -S {secret} notes",
                         f"git grep -f {secret} -- notes", f"git grep -nf{secret} -- notes"):
