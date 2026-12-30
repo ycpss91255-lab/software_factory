@@ -171,6 +171,20 @@ class LocalPrecheckTest(Base):
         reason = self.rejected(self.description.replace("## Test seams", f"| 其他 | {orphan} | | |\n\n## Test seams"))
         self.assertIn(orphan[:7], reason)
 
+    def created(self, description):
+        gh = FakeGh()
+        rc, result, _ = self.run_main(self.argv(body_file=self.write("check.md", description)), gh)
+        self.assertEqual(rc, 0, result)
+        self.assertEqual(len(gh.creates()), 1)
+
+    def test_accepts_numbers_and_words_that_are_not_shas(self):
+        self.created(self.description + "\n日期 20261231，用語 defaced\n")
+
+    def test_accepts_document_change_when_red_requirement_is_unknown(self):
+        self.git("reset", "-q", "--hard", self.base)
+        document = self.commit("guide.md", "docs(guide): 補充說明（#395）")
+        self.created(GOOD_BODY.format(red=document, green=""))
+
 
 class CreateTest(Base):
     def assert_branch_label(self, kind, expected):
