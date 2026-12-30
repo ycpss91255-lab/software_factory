@@ -1641,9 +1641,12 @@ class Runner:
     def _sync_request(self, latest):
         target = re.escape(self.base or "")
         request = rf"決定：只(?:併入|合併) origin/{target} 並同步測試文件。?"
+        content, marker, _ = latest.rpartition("\n[decision:")
+        content = content.rstrip().removesuffix("\n記錄：coordinator 依使用者在對話中的決定記錄")
+        _, field, acceptance = content.partition("\n驗收條件：")
         return bool(self.base and re.search(rf"^{request}\n類型：return$", latest, re.M)
                     and re.findall(r"^決定：", latest, re.M) == ["決定："]
-                    and re.findall(r"^驗收條件：(.+)$", latest, re.M) == ["不變"])
+                    and marker and field and acceptance == "不變")
 
     def _matches_regeneration(self, git, start, pending):
         command = configured_command(self.config, key="sync")
