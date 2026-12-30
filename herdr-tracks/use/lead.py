@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 
@@ -331,6 +332,11 @@ def _run_issue(issue, io, max_failures):
 TEAM_SCOPE = "issue team（非 lead 的 agent 與 pane、worktree、信任記錄、位置表）"
 
 
+def _needs_followup(item):
+    description = item.split(": ", 1)[-1].rsplit("（base ", 1)[0]
+    return not re.search(r"後續\s*issue\s*[:：]?\s*(?:#|https://[^\s]+/issues/)[1-9]\d*(?![A-Za-z0-9_])", description, re.I)
+
+
 def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=(), pre_existing=(), resumed=False):
     comments = lead_io.recorded_comments(io, issue, bodies=True) if hasattr(io, "issue_comments") else []
     audit = decision_log.audit(decision_log.blocks_from(comments), comments)
@@ -393,8 +399,9 @@ def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=
             prose += ("\n\n未完成項：" + "、".join(incomplete) +
                       "。已記錄，需要人工補做；重跑同一個指令只會補做收尾，不會再合併。")
         nxt = "無" if not incomplete else "補做未完成項：" + "、".join(incomplete)
-        if pre_existing:
-            nxt = ("" if nxt == "無" else nxt + "；") + f"為 {len(pre_existing)} 項既有問題開後續 issue"
+        missing = sum(_needs_followup(item) for item in pre_existing)
+        if missing:
+            nxt = ("" if nxt == "無" else nxt + "；") + f"為 {missing} 項既有問題開後續 issue"
         source = _step("issue_url", lambda: io.issue_url(issue), incomplete) or ""
         prose = f"結論：{prose}\n\n依據：{source}"
         block = _block(issue, "ok", pr, head_sha, [f"{item}（{source}）" for item in decisions], [], nxt)
@@ -425,8 +432,9 @@ def post_handoff(io, issue, prose, block, source, summary, pre_existing=()):
     for field in ("decisions", "blockers"):
         block[field] = [checked(item, field) for item in block[field]]
     if pre_existing:
-        prose += "\n\n## 既有問題（base 已重現，不擋本 PR；需開後續 issue）\n"
-        prose += "\n".join("- " + checked(item, "既有問題") for item in pre_existing)
+        prose += "\n\n## 既有問題（base 已重現，不擋本 PR）\n"
+        prose += "\n".join("- " + ("缺後續 issue：" if _needs_followup(item) else "已追蹤：")
+                           + checked(item, "既有問題") for item in pre_existing)
     if errors:
         _keep_original(issue, io, original, "；".join(errors))
 
