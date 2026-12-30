@@ -30,6 +30,12 @@ class LocalSuiteBypassTest(unittest.TestCase):
             "cd herdr-tracks/tests && python3 -I -m unittest -k test",
         )
 
+    def test_discover_pattern_override_is_rejected(self):
+        self.check_rejected(
+            f"{DISCOVER} -p test_a.py -qp 'test*.py'",
+            f"{DISCOVER} -p test_a.py --pat 'test*.py'",
+        )
+
     def test_wrapped_suite_is_rejected(self):
         self.check_rejected(
             f"set -o pipefail; {DISCOVER} -q 2>&1 | tail -n 5",
