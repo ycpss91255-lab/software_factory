@@ -103,6 +103,10 @@ help_home = "放 agent 設定的家目錄（檢查項目時使用）"
 help_json = "沒有 TTY 時，以 JSON 輸出待回答清單"
 
 [items]
+status_invalid = "{path} 的 JSON 設定與 statusLine 都必須是物件"
+status_same = "工作區與個人設定指向同一檔案，無法寫入 {path}"
+status_plan = "目前每 {seconds} 秒更新狀態列。保留指令，將 {path} 的更新間隔改為 86400 秒。"
+status_question = "要把工作區狀態列改為每天定時更新一次嗎？選 n 並確認後不再詢問。"
 code_prompt = "agent 名稱使用的工作區代號"
 code_help = "限 1 至 5 個小寫英文字母或數字。"
 space_prompt = "派工分頁使用的 herdr space"
