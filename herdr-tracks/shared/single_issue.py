@@ -25,13 +25,15 @@ def validate(pr, issue=None, repo=""):
         refs = pr["closingIssuesReferences"]
         if not isinstance(refs, list) or len(refs) != 1 or not isinstance(refs[0], dict) or refs[0].get("number") != number:
             return RULE
+    head = pr.get("headRefName") or ""
+    integration = pr.get("baseRefName") == "main" and (head == "agent" or head.startswith("milestone/"))
     for commit in pr.get("commits", []):
         title = commit.get("subject", commit.get("messageHeadline", ""))
         message = commit.get("body", commit.get("messageBody", ""))
         if ids(title + "\n" + message) - expected:
             return RULE
         merge = MERGE.match(title)
-        if merge and pr.get("baseRefName") != "main":
+        if merge and not integration:
             branches = re.findall(r"/(\d+)-", merge[1] or merge[2] or "")
             if any(int(other) != number for other in branches):
                 return RULE
