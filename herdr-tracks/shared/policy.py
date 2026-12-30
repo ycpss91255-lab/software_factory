@@ -1064,6 +1064,10 @@ def _init_invocations(seg, depth=0):
 
 
 def _upgrade_denial(role, cmd, ctx, words):
+    if (os.path.basename(words[0]) == "init.py" and len(words) >= 3 and words[1] == "--ws"
+            and re.fullmatch(r"~/[\w./-]+", words[2]) and words[3:] in ([], ["--json"])
+            and not _SCRIPT_EXPANSION.search(words[0])):
+        return None
     if any(_SCRIPT_EXPANSION.search(word) for word in words):
         return "init 的入口與參數必須使用固定文字，不得使用 shell 展開"
     if os.path.basename(words[0]) != "init.py":
