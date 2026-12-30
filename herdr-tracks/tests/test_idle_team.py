@@ -188,6 +188,18 @@ class IdleTeam(Base):
         self.assertEqual([call[4] for call in self.launched], [self.command])
         self.preserved()
 
+    def test_resume_keeps_pause_when_launch_state_is_unknown(self):
+        self.pause()
+        layout = Path(tl.table_path(self.box, 7))
+        layout.write_text("{")
+        args = ["resume", "--issue", "7", "--state", self.state]
+        result = coordinator.main(args, run=self.fh, launcher=self.launch)
+        self.assertFalse(self.launched)
+        layout.unlink()
+        self.cli("resume", "--issue", "7")
+        self.assertEqual([call[4] for call in self.launched], [self.command])
+        self.assertNotEqual(result, 0)
+
     def test_resume_before_release_keeps_running_team(self):
         self.start_team()
         with open(Path(self.box) / "lead-7.lock", "w") as lock:
