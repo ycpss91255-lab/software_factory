@@ -139,6 +139,13 @@ class UpgradePolicyTest(unittest.TestCase):
     def test_parameter_hash_preserves_upgrade_denial(self):
         self.assert_upgrade_context_denied("echo ${{x:- #}} ; {}", ("sh", "bash"))
 
+    def test_nested_parameter_hash_cannot_hide_upgrade_after_any_separator(self):
+        for template in ("echo ${{x:-${{y:- #}}}} ; {}", "echo ${{x:-\n#}} ; {}", "echo ${{x:-(#}} ; {}",
+                         "echo ${{x:- #}} && {}", "echo ${{x:- #}} | {}"):
+            self.assert_upgrade_context_denied(template, ("sh", "bash"))
+        for option in ("--delegated-upgrade", "--grant-upgrade"):
+            self.assert_decision("lead", f"git commit -m 'docs: init.py 的 {option} 用法 # ${{x:- #}}'", "allow")
+
     def test_continued_comment_preserves_upgrade_denial(self):
         self.assert_upgrade_context_denied("ls \\\n# it's\n{} #'", ("sh", "bash"))
 
