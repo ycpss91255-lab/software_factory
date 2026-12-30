@@ -14,6 +14,7 @@ import lead  # noqa: E402
 import lead_io  # noqa: E402
 import lead_run  # noqa: E402
 from init_helpers import complete_marker  # noqa: E402
+from test_decisions import block, comment_for, dec  # noqa: E402
 from test_lead import CMT, FakeIO as LeadFakeIO  # noqa: E402
 from test_lead_io import FakeRun  # noqa: E402
 from test_lead_resume import OPEN, ResumeIOForRunner, _block, _comment  # noqa: E402
@@ -64,6 +65,47 @@ class HookCase(unittest.TestCase):
         self._saved = list(lead.CLEANUP_HOOKS)
         self.addCleanup(lambda: lead.CLEANUP_HOOKS.__setitem__(slice(None), self._saved))
         lead.CLEANUP_HOOKS.clear()
+
+
+class DecisionAuditIO(TeamIO):
+    def __init__(self, *bodies):
+        super().__init__()
+        self.bodies = bodies
+
+    def issue_comments(self, issue, fresh=False):
+        return list(self.bodies) if issue == 7 else []
+
+    def issue_comment_records(self, issue, fresh=False):
+        return [{"author": "lead", "body": body} for body in self.issue_comments(issue, fresh)]
+
+
+class CloseDecisionAuditTest(HookCase):
+    def assert_stopped(self, io, reason, **options):
+        result = lead.close_team(7, io, "merged", 12, "abc1234", **options)
+        self.assertNotEqual(result["status"], "done")
+        self.assertNotIn("close_agents", io.log)
+        self.assertNotIn("cleanup", io.log)
+        self.assertRegex(json.dumps([result, io.comments], ensure_ascii=False), reason)
+
+    def test_missing_decision_stops_before_cleanup_even_on_retry(self):
+        for reported in (False, True):
+            with self.subTest(reported=reported):
+                io = DecisionAuditIO(handoff.render("交接", block(dec(id="missing-74"))), comment_for(dec()))
+                self.assert_stopped(io, "missing-74", reported=reported)
+
+    def test_bypass_matching_marker_does_not_authorize_builder(self):
+        io = DecisionAuditIO(handoff.render("交接", block(dec(by="builder"))), comment_for(dec()))
+        self.assert_stopped(io, "無權|未授權|unauthorized", reported=False)
+
+    def test_blocked_without_explanation_stops_close(self):
+        io = DecisionAuditIO(handoff.render("交接", block(status="blocked")))
+        self.assert_stopped(io, "blockers|blocked|invalid|缺少阻擋", reported=False)
+
+    def test_matching_decision_allows_normal_close(self):
+        io = DecisionAuditIO(handoff.render("交接", block(dec())), comment_for(dec()))
+        result = lead.close_team(7, io, "merged", 12, "abc1234", False)
+        self.assertEqual(result["status"], "done")
+        self.assertEqual(io.log, ["close_agents", "cleanup", "comment"])
 
 
 class ClosedUnmergedTest(HookCase):
