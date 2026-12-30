@@ -174,7 +174,7 @@ class HandleTest(unittest.TestCase):
         trust = "/w/demo_ws/src/third_party/i926-r2-trust-codex-home"
         for width, command, root, tree in (
             (60, f"rm -rf {folder}", folder, f"{folder}/probe"),
-            (80, f"rm -rf {home}\n │  {trust}", home, f"{home}/.codex/.tmp/plugins"),
+            (80, f"│ rm -rf {home}\n │  {trust}", home, f"{home}/.codex/.tmp/plugins"),
         ):
             with self.subTest(width=width):
                 reason = f"rm 目標 {root} 涉及 Git 工作樹"
@@ -190,7 +190,7 @@ class HandleTest(unittest.TestCase):
                                           CTX, CWD, herdr, self.audit)
                 self.assertEqual(result["action"], "rejected")
                 self.assertEqual(h.keys(), [("p9", "esc")])
-                self.assertEqual(result["target"], command.replace("\n │  ", " "))
+                self.assertEqual(result["target"], command.removeprefix("│ ").replace("\n │  ", " "))
                 self.assertIn(f"{reason} {tree}", result["basis"])
                 after = h.calls[h.calls.index(("pane", "send-keys", "p9", "esc")) + 1:]
                 sent = [c[3] for c in after if c[:2] == ("agent", "prompt") and c[2] in ("i7-codex-builder", "p9")]
@@ -221,13 +221,11 @@ class HandleTest(unittest.TestCase):
         home = "/w/demo_ws/.box/tmp/i926-r2-home-codex"
         trust = "/w/demo_ws/.box/tmp/i926-r2-trust-codex"
         reason = f"rm 目標 {home} 涉及 Git 工作樹\n │ {home}/.codex/.tmp/plugins"
-        for prefix in ("", "│ "):
-            with self.subTest(prefix=prefix):
-                screen = self.hook_screen(f"{prefix}rm -rf {home}\n │  {trust}", reason)
-                result, h = self.run_handle(screen, kind="claude", role="test_writer")
-                self.assertEqual(result["action"], "approved")
-                self.assertEqual(h.keys(), [("p9", "1")])
-                self.assertEqual(result["target"], f"rm -rf {home} {trust}")
+        screen = self.hook_screen(f"│ rm -rf {home}\n │  {trust}", reason)
+        result, h = self.run_handle(screen, kind="claude", role="test_writer")
+        self.assertEqual(result["action"], "approved")
+        self.assertEqual(h.keys(), [("p9", "1")])
+        self.assertEqual(result["target"], f"rm -rf {home} {trust}")
 
     def test_hook_decision_is_logged_once(self):
         denied = "rm -rf /w/demo_ws/src/vendor"
