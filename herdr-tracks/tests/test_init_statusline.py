@@ -83,3 +83,19 @@ class StatusLineTest(WsCase):
                 self.assertIn("json", row["detail"].lower())
                 self.assertNotEqual(init.exit_code(self.apply()), 0)
                 self.assertEqual((self.personal.read_bytes(), self.local.read_bytes()), before)
+
+    def test_refusal_persists_without_changing_settings(self):
+        import io
+
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+
+        before = self.personal.read_bytes()
+        row = self.status()
+        self.assertEqual(row["state"], "missing")
+        init.interact(self.ws, Terminal("n\ny\n"), Terminal(), home=self.home,
+                      only=[row["name"]], env={})
+        self.assertNotEqual(self.status()["state"], "missing")
+        self.assertFalse(self.local.exists())
+        self.assertEqual(self.personal.read_bytes(), before)
