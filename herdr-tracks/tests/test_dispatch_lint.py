@@ -1,0 +1,108 @@
+import json
+from pathlib import Path
+from unittest.mock import Mock
+
+import _paths  # noqa: F401
+from init_helpers import fake_gh_login
+from test_coordinator_cli import Env, cli
+from test_expand import FakeGh, issue as relation_issue
+
+
+def setUpModule():
+    fake_gh_login()
+
+
+class DispatchLintTest(Env):
+    SEAMS = "## Test seams\n- 介面：app.py query｜抓得到：查詢失敗｜抓不到：畫面排版\n"
+    NO_SEAMS = ("## 任務目標\n新增查詢\n## 內容\n修改 app.py\n"
+                "## 驗收標準\n- [ ] 可查詢\n## 相關\n上層：#1\n")
+
+    def setUp(self):
+        super().setUp()
+        self.launch = Mock(return_value="i7-claude-lead")
+        self.run = Mock(return_value=(0, "{}"))
+        self.since(7)
+
+    def since(self, number):
+        path = Path(self.tmp, ".herdr-tracks", "settings", "issue_lint_since.json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"key": "issue_lint_since", "value": str(number)}))
+
+    def dispatch(self, body, *extra, target=("--issue", "7", "--slug", "demo"), labels=(), comments=()):
+        def gh(*args):
+            if "graphql" in args:
+                return FakeGh({7: relation_issue(7, body=body)})(*args)
+            issue = {"number": 7, "body": body, "labels": [{"name": name} for name in labels],
+                     "comments": [{"author": {"login": login}, "body": text} for login, text in comments],
+                     "state": "OPEN"}
+            return json.dumps(issue)
+
+        return cli(["dispatch", "--config", self.cfg, *target,
+                    "--ws", self.tmp, "--cwd", self.tmp, "--state", self.state, *extra],
+                   gh=gh, launcher=self.launch, run=self.run, now=100,
+                   resources=lambda *a, **k: {"slots": 8, "source": "test"})
+
+    def assert_blocked(self, body, *missing, extra=(), **kw):
+        rc, out = self.dispatch(body, *extra, **kw)
+        self.assertNotEqual(rc, 0, out)
+        self.launch.assert_not_called()
+        for call in self.run.call_args_list:
+            self.assertNotEqual(list(call.args[0][:2]), ["tab", "create"])
+        for title in missing:
+            self.assertIn(title, out)
+
+    def assert_dispatched(self, body, *extra, **kw):
+        rc, out = self.dispatch(body, *extra, **kw)
+        self.assertEqual(rc, 0, out)
+        self.launch.assert_called_once()
+        self.launch.reset_mock()
+
+    def test_missing_sections_reported_before_launch(self):
+        body = "## 任務目標\n新增查詢\n## 內容\n修改 app.py"
+        self.since(8)
+        rc, out = self.dispatch(body)
+        self.assertEqual(rc, 0, out)
+        self.launch.assert_called_once()
+        self.launch.reset_mock()
+        self.run.reset_mock()
+        self.since(7)
+        self.assert_blocked(body, "Test seams", "驗收標準", "相關")
+
+    def test_missing_seams_alone_blocks_launch(self):
+        self.assert_blocked("## 任務目標\n新增查詢\n## 內容\n修改 app.py\n"
+                            "## 驗收標準\n- [ ] 可查詢\n## 相關\n上層：#1", "Test seams")
+
+    def test_tests_only_requires_approval_before_launch(self):
+        body = ("## 任務目標\n補查詢案例\n## 內容\n只修改 tests/test_query.py\n"
+                "## Test seams\n- 介面：app.py query｜抓得到：查詢失敗｜抓不到：畫面排版\n"
+                "## 驗收標準\n- [ ] 查詢通過\n## 相關\n上層：#1\n")
+        self.assert_blocked(body, "使用者核准")
+        rc, out = self.dispatch(body + "使用者核准：https://github.com/o/r/issues/7#issuecomment-9")
+        self.assertEqual(rc, 0, out)
+        self.launch.assert_called_once()
+
+    def test_batch_dispatch_reports_missing_sections_before_launch(self):
+        batch = ("--issues", "7:demo")
+        self.assert_blocked("## 任務目標\n新增查詢\n## 內容\n修改 app.py", "Test seams", "驗收標準", "相關", target=batch)
+        self.assert_dispatched(self.NO_SEAMS + self.SEAMS, target=batch)
+
+    def test_label_and_branch_type_select_required_sections(self):
+        body = self.NO_SEAMS + self.SEAMS
+        for kw in ({"labels": ("bug",)}, {"extra": ("--branch-type", "fix")}):
+            with self.subTest(kw=kw):
+                self.assert_blocked(body, "Root cause", "最小範例", **kw)
+        evidence = "https://github.com/o/r/issues/7\n"
+        self.assert_dispatched(body + "## Root cause\n" + evidence + "## 最小範例\n" + evidence, labels=("bug",))
+        self.assert_dispatched(self.NO_SEAMS, labels=("research",))
+
+    def test_only_trusted_supplement_completes_the_issue(self):
+        self.assert_blocked(self.NO_SEAMS, "Test seams", comments=[("outsider", self.SEAMS)])
+        for login in ("lead-acct", "adm"):
+            with self.subTest(login=login):
+                self.assert_dispatched(self.NO_SEAMS, comments=[(login, self.SEAMS)])
+
+    def test_skip_lint_still_requires_seams_unless_no_behavior(self):
+        skip = ("--skip-issue-lint", "舊格式")
+        self.assert_blocked("沒有段落的內文", "Test seams", extra=skip)
+        self.assert_dispatched(self.SEAMS, *skip)
+        self.assert_dispatched("沒有段落的內文", "--no-behavior")

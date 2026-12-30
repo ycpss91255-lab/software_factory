@@ -14,7 +14,7 @@ class BlockedStatusTest(unittest.TestCase):
         table_running().save(state)
         worker = dict(lead("blocked"), name="i7-codex-builder", pane_id="p2")
         command = "example-tool inspect 731"
-        screen = ("Would you like to run the following command?\n\n"
+        screen = ("  Would you like to run the following command?\n\n"
                   f"  $ {command}\n\n› 1. Yes, proceed (y)\n  2. No (esc)\n")
         run = FakeHerdr(agents=[lead("working"), worker], read_out=screen)
         out = io.StringIO()

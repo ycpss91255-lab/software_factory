@@ -10,11 +10,16 @@ from unittest.mock import patch
 
 import _paths
 from _snapshot_gh import snapshot_reply
-from init_helpers import complete_marker
+from init_helpers import complete_marker, fake_gh_login
 from sandbox_helpers import DOCKERFILE, FakeDocker
 import lead_run
+from test_swap_admission import sample
 import test_remote_suite as remote
 from test_two_stage_review import LeadIO, called, two_stage
+
+
+def setUpModule():
+    fake_gh_login()
 
 
 class RemoteLead(unittest.TestCase):
@@ -23,7 +28,7 @@ class RemoteLead(unittest.TestCase):
         head = suites[0][2]
         s = two_stage()
         root = Path(s.tmp)
-        complete_marker(s.r.ws, home=s.tmp)
+        complete_marker(s.r.ws, home=s.tmp, lint_since=None)
         src = Path(s.r.ws) / "src"
         src.mkdir(exist_ok=True)
         (src / "Dockerfile").write_text(DOCKERFILE)
@@ -31,8 +36,6 @@ class RemoteLead(unittest.TestCase):
         run = subprocess.run
 
         def probe(argv, *args, **kwargs):
-            if argv[:3] == ["gh", "auth", "token"]:
-                return subprocess.CompletedProcess(argv, 0, "fixture", "")
             if argv[0] == "docker":
                 return subprocess.CompletedProcess(argv, *docker(argv[1:]))
             return run(argv, *args, **kwargs)
@@ -52,6 +55,9 @@ class RemoteLead(unittest.TestCase):
         forge.posted = log.comments
         forge.add_label = log.add_label
         forge.record_decision = log.record_decision
+        client = lead_run.lead_io.LeadIO("o/r", "led", box=s.box)
+        client.branch = "feat/7-demo"
+        forge.first_dispatch_error = client.first_dispatch_error
         forge.pr_state = lambda n: dict(number=12, state="OPEN", headRefOid=head)
         forge.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_sha=head, head_ref=forge.branch)
         forge.verify = lambda n: forge._verifier(n)
@@ -96,6 +102,7 @@ class RemoteLead(unittest.TestCase):
                 "--cwd", s.tmp, "--box", s.box, "--base", "agent", "--max-failures", "1"]
         outputs = []
         with (patch.dict(os.environ, HOME=s.tmp),
+              patch("resources.local_sample", return_value=sample(0, 0)),
               patch.object(subprocess, "run", probe),
               patch.object(lead_run.team_layout, "subprocess_run", s.fh),
               patch.object(lead_run.lead_io, "LeadIO", return_value=forge),
