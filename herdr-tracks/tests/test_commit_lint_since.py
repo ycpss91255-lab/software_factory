@@ -1,0 +1,83 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gates"))
+import commit_lint
+import pr_gates
+
+
+RED = """test(runtime): red — 啟動失敗（#7）
+
+指令：
+  just test bats-path test/bats/unit/template_spec.bats
+  bats test/bats/system/runtime_test_smoke_spec.bats --tap --print-output-on-failure
+
+失敗輸出摘要：
+  not ok runtime smoke
+
+為何因預期原因失敗：
+  尚未建立啟動檔。
+
+對應 seam：runtime
+"""
+
+
+class CommitLintSince(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        ws = Path(tmp.name)
+        repo = ws / "src"
+        repo.mkdir()
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(repo)
+        self.git("init", "-q")
+        self.setting = ws / ".herdr-tracks/settings/commit_lint_since.json"
+        self.setting.parent.mkdir(parents=True)
+
+    def git(self, *args):
+        env = dict(os.environ, GIT_AUTHOR_DATE="2020-01-01T00:00:00Z",
+                   GIT_COMMITTER_DATE="2020-01-01T00:00:00Z")
+        return subprocess.check_output(
+            ["git", "-c", "user.name=Tester", "-c", "user.email=test@example.invalid", *args],
+            env=env, text=True).strip()
+
+    def commit(self, message=RED):
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+        subject, _, body = message.partition("\n\n")
+        return dict(sha=self.git("rev-parse", "HEAD"), subject=subject, body=body)
+
+    def snapshot(self, *tips):
+        self.setting.write_text(json.dumps({"version": 1, "shas": tips}))
+
+    def gate(self, *commits):
+        return pr_gates.gate_messages({"commits": list(commits)})
+
+    def test_only_snapshot_tips_and_ancestors_skip_replay_checks(self):
+        base = self.commit("docs(base): 起點（#7）")
+        ancestor = self.commit()
+        malformed = self.commit(RED.replace("對應 seam：runtime", ""))
+        tip = self.commit()
+        self.snapshot(base["sha"], tip["sha"])
+        local = self.commit()
+        result = self.gate(ancestor, tip)
+        self.assertEqual(result["status"], "pass", result["detail"])
+        mixed = self.gate(ancestor, tip, local)
+        self.assertEqual(mixed["status"], "fail")
+        self.assertIn(local["sha"][:7], mixed["detail"])
+        for old in (ancestor, tip):
+            self.assertNotIn(old["sha"][:7], mixed["detail"])
+        errors = commit_lint.check(RED)
+        self.assertEqual(len(errors), 2, errors)
+        for error in errors:
+            self.assertIn(error, mixed["detail"])
+        invalid = self.gate(malformed)
+        self.assertEqual(invalid["status"], "fail")
+        self.assertIn("對應 seam", invalid["detail"])
+        for error in errors:
+            self.assertNotIn(error, invalid["detail"])
