@@ -15,3 +15,12 @@ class BranchTest(unittest.TestCase):
                 pr = {"body": "Closes #7", "headRefName": "fix/7-demo", "baseRefName": "agent",
                       "commits": [merge]}
                 self.assertEqual(pr_gates.gate_closes(pr)["status"], expected)
+
+    def test_foreign_merge_targeting_main(self):
+        for head, expected in (("agent", "pass"), ("fix/7-demo", "fail")):
+            with self.subTest(head=head):
+                merge = {"subject": f"Merge branch 'fix/8-other' into {head}", "body": "",
+                         "parents": ["a" * 40, "b" * 40]}
+                pr = {"body": "Closes #7", "headRefName": head, "baseRefName": "main",
+                      "commits": [merge]}
+                self.assertEqual(pr_gates.gate_closes(pr)["status"], expected)
