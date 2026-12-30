@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from test_lead_run_wrong_stash_resume import (
     GOOD_BUILD, MARKER, OLD_TEST, WRONG, StashFixture, chain_drive, ok,
 )
@@ -37,3 +39,18 @@ class WriterBackupTest(StashFixture):
         self.assertEqual(self.seen[0]["test_x.py"], OLD_TEST.replace("[1]", "[1, 2]"))
         self.assertEqual(self.seen[0]["impl.py"], "questions = [1, 2, 3]\n")
         self.assertEqual(self.git("status", "--porcelain", "-uall"), "MM impl.py\n?? new.py\n")
+
+    def test_next_writer_receives_draft_paths_and_retained_backup_location(self):
+        self.change = self.mixed_changes
+        result = self.verify_round()
+        self.assertEqual(len(self.seen), 1, result)
+        task = self.drive.tasks["i7-codex-test-writer-r3"][0]
+        box = Path(self.tmp) / "box"
+        for name, content in (("tests/helpers.py", b"draft_value = 731"),
+                              ("pending_test.py", b"pending_value = 928")):
+            with self.subTest(name=name):
+                self.assertTrue(name in task, f"任務缺少 {name}")
+                copies = [p.relative_to(box) for p in box.rglob("*")
+                          if p.is_file() and content in p.read_bytes()]
+                self.assertTrue(copies, name)
+                self.assertTrue(any(p.parts[0] in task for p in copies), copies)
