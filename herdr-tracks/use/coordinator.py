@@ -773,10 +773,11 @@ def resume_lead(n, row, launcher):
     import roles
     import tomllib
     box = row.get("box")
-    if not box or not row.get("lead_command") or not row.get("config") or row.get("closed"):
+    if not box or row.get("closed") or lead_running(box, n):
         return
-    if lead_running(box, n):
-        return
+    for field in ("lead_command", "config"):
+        if not row.get(field):
+            raise RuntimeError(f"#{n} 派工紀錄缺少 {field}")
     _, problem = team_layout.load_table(box, n)
     if problem:
         raise RuntimeError(problem)
