@@ -49,6 +49,20 @@ class SecretReads(unittest.TestCase):
                 with self.subTest(command=command, forbidden=forbidden):
                     self.assertDenied(f"{command} {forbidden}")
 
+    def test_cd_alternative_directories(self):
+        sub = self.wt / "sub"
+        sub.mkdir()
+        (sub / "notes").touch()
+        for base, name in ((sub, "after"), (self.wt, "before")):
+            (base / name).symlink_to(self.home / ".ssh/config")
+        for separator in ("; ", "\n"):
+            prefix = f"cd sub{separator}cat "
+            with self.subTest(separator=separator):
+                self.assertEqual(self.check_command(prefix + "notes").stdout.strip(), "allow")
+            for target in ("after", "before", "~/.ssh/config"):
+                with self.subTest(separator=separator, target=target):
+                    self.assertDenied(prefix + target)
+
     def test_protected_reads_across_roles(self):
         for role in ("builder", "lead", "tester", "test_writer", "reviewer", "coordinator",
                      "researcher", "supervisor", "admin"):
