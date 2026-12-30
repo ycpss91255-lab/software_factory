@@ -30,6 +30,21 @@ class LocalSuiteBypassTest(unittest.TestCase):
                 with self.subTest(role=role, command=command):
                     self.assertEqual(self.decide(role, command)[0], "approve")
 
+    def test_shell_comments_do_not_supply_unittest_targets(self):
+        self.check_rejected(
+            f"{DISCOVER} # full",
+            f"{DISCOVER} # 跑 全部",
+            f"{DISCOVER} -q # -p test_a.py",
+            "python3 -I -m unittest # test_a",
+            f"bash -c '{DISCOVER} # full'",
+        )
+        self.check_approved(
+            f"{DISCOVER} -p test_a.py # full",
+            f"{DISCOVER} -p '#test_a.py'",
+            f'{DISCOVER} -p "#test_a.py"',
+            f"{DISCOVER} -p test#a.py",
+        )
+
     def test_discover_case(self):
         self.check_rejected("python3 -I -m unittest DISCOVER", "python3 -I -m unittest DiScOvEr")
 
