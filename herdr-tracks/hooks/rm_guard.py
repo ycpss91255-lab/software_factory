@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import stat
 import sys
@@ -28,6 +29,10 @@ def targets(command):
         words = shlex.split(command)
     except ValueError:
         return []
+    return rm_paths(words)
+
+
+def rm_paths(words):
     if not words or words[0] not in ("rm", "/bin/rm", "/usr/bin/rm"):
         return []
     paths = []
@@ -147,22 +152,44 @@ def agent_removal(cwd, paths):
     respond("allow", f"所有 rm 目標都在 {temp} 內")
 
 
+def shell_commands(command):
+    tokens = re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*"|\\.|(?<![^\s;&|])#[^\n]*|&&|\|\||[;&|\n]""", re.S)
+    start = 0
+    for match in tokens.finditer(command):
+        token = match.group()
+        if token.startswith("#"):
+            yield command[start:match.start()], "\n"
+            start = match.end()
+        elif token[0] in ";&|\n":
+            yield command[start:match.start()], token
+            start = match.end()
+    yield command[start:], ""
+
+
 def agy_denial(command, cwd):
     base = Path(cwd) if isinstance(cwd, str) else None
-    prefix, separator, rest = command.partition("&&")
-    if separator:
+    previous = ""
+    for segment, separator in shell_commands(command):
         try:
-            words = shlex.split(prefix)
+            words = shlex.split(segment)
         except ValueError:
-            return None
-        if len(words) != 2 or words[0] != "cd":
-            return None
-        if base is not None:
-            base /= words[1]
-        command = rest
-    paths = targets(command)
-    if not paths:
-        return None
+            continue
+        if not words:
+            continue
+        if words[0] == "cd" and previous != "|" and separator not in ("|", "&", "||"):
+            if base is not None and len(words) == 2:
+                base /= words[1]
+            else:
+                base = None
+        previous = separator
+        paths = rm_paths(words)
+        if paths:
+            reason = agy_rm_denial(base, paths)
+            if reason:
+                return reason
+
+
+def agy_rm_denial(base, paths):
     if base is None or not base.is_absolute():
         if any(not Path(name).is_absolute() for name in paths):
             return "無法確認 cwd，已擋下相對路徑的 rm"
