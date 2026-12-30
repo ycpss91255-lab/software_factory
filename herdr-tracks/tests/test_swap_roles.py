@@ -126,6 +126,16 @@ class SwapRolesTest(ApprovalCase):
         start = self.events.index("quota")
         self.assertEqual(self.events[start + 1:start + 5], [173, "wait", 820, "test-writer"], self.events)
 
+    def test_writer_timeout_after_quota_reports_swap_without_start(self):
+        self.recovered = 211
+        rc, detail = self.writer_after_quota()
+        self.assertIn("quota", self.events)
+        self.assertFalse(any(str(e).startswith("test-writer") for e in self.events), self.events)
+        self.assertNotEqual(rc, 0)
+        self.assertGreater(self.elapsed, 0)
+        self.assertIn("211", detail)
+        self.assertIn("512", detail)
+
     def test_writer_waits_for_swap_before_start(self):
         self.run_writer()
         self.assertEqual(self.events[:4], [173, "wait", 820, "test-writer"], self.events)
