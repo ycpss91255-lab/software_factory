@@ -2773,7 +2773,9 @@ class Runner:
         message = f"無法從 origin 取得 {target}：{detail}"
         permanent = auth or re.search(r"repository .*not found", diagnostic, re.I) or any(
             code.startswith("4") and not lead_io.temporary_http_status(code) for code in codes)
-        temporary = rc == 124 or any(map(lead_io.temporary_http_status, codes)) or re.search(
+        ref_race = re.search(r"^error: fetching ref refs/remotes/origin/\S+ failed: incorrect old value provided$",
+                             detail, re.M)
+        temporary = ref_race or rc == 124 or any(map(lead_io.temporary_http_status, codes)) or re.search(
             r"failed to connect|could not connect|\bconnection\b|\bEOF\b|no route to host|"
             r"remote end hung up unexpectedly|end of response with \d+ bytes? missing|"
             r"(?<![\w/.-])timed? ?out(?![\w/.-])|could not resolve host|network is unreachable|empty reply from server",
