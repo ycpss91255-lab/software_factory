@@ -21,7 +21,7 @@ INITIAL = "i7-codex-test-writer"
 
 class SyncWriterTest(unittest.TestCase):
     def dispatch(self, *, request=SYNC, available=True, extra="", kind="premise", replace=("", ""), earlier=None,
-                 new_file=False, generator=None, branch_change=None, other_conflict=False):
+                 new_file=False, generator=None, branch_change=None, other_conflict=False, executable=False):
         io = self.io = CapIO()
         if request:
             io.comment(7, decisions.coordinator_comment("return", "#976", request, "2026-12-30"))
@@ -69,6 +69,8 @@ class SyncWriterTest(unittest.TestCase):
             git("commit", "--allow-empty", "-qm", "initial")
         else:
             path.write_text('VERSION = "v1"\n' + body, encoding="utf-8")
+            if executable:
+                path.chmod(0o755)
             git("add", "tests/test_demo.py")
             git("commit", "-qm", "initial")
         io.head = git("rev-parse", "HEAD")
@@ -95,6 +97,14 @@ class SyncWriterTest(unittest.TestCase):
         runner.resume_state(7)
         runner.verify(7)
         return names(drive)
+
+    def test_sync_preserving_executable_mode_skips_confirmation(self):
+        dispatched = self.dispatch(executable=True)
+        for ref in ("HEAD^", "HEAD", "origin/main"):
+            entry = subprocess.check_output(
+                ["git", "-C", self.worktree, "ls-tree", ref, "--", "tests/test_demo.py"], text=True)
+            self.assertEqual(entry.split()[0], "100755")
+        self.assertEqual(dispatched, [FIRST, BUILDER])
 
     def test_only_verified_sync_skips_confirmation(self):
         both = [FIRST, SECOND, BUILDER]
