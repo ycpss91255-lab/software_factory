@@ -279,14 +279,20 @@ def verified_change(args):
     base = git("rev-parse", "--verify", f"{args.base}^{{commit}}")
     scope = git("diff", "--no-renames", "--name-only", f"{base}...{prior}").splitlines()
     paths = git("diff", "--no-renames", "--name-only", prior, head).splitlines()
-    if not paths or not set(paths) <= set(scope) or any(
-        gated(p) or "tests" not in Path(p).parts[:-1] or not Path(p).match("test_*.py") for p in paths
-    ):
-        raise ValueError
-    for sha in git("rev-list", f"{prior}..{head}").splitlines():
+    def rejected(key, sha, reason):
+        return {key: dict(command=f"git show --stat {sha}", result=f"{reason}（{sha}）", passed=False)}
+
+    commits = git("rev-list", "--reverse", f"{prior}..{head}").splitlines()
+    for sha in commits:
+        if len(git("rev-list", "--parents", "-1", sha).split()) != 2:
+            return rejected("scope", sha, "不是單一父提交")
         files = git("diff", "--no-renames", "--name-only", sha + "^", sha).splitlines()
-        if not set(files) <= set(paths) or len(git("rev-list", "--parents", "-1", sha).split()) != 2:
-            raise ValueError
+        if not set(files) <= set(paths) & set(scope) or any(
+            gated(p) or "tests" not in Path(p).parts[:-1] or not Path(p).match("test_*.py") for p in files
+        ):
+            return rejected("scope", sha, "超出測試檔範圍")
+    if not paths:
+        return rejected("scope", head, "沒有變更")
 
     def contents(sha):
         result = {}
@@ -301,22 +307,33 @@ def verified_change(args):
             result[path] = subprocess.check_output(["git", "cat-file", "blob", entry.split()[2]], cwd=args.worktree)
         return result
 
-    before, after = contents(prior), contents(head)
+    try:
+        before, after = contents(prior), contents(head)
+    except ValueError:
+        return rejected("tests_only", head, "測試檔格式不符")
     if set(paths) != {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}:
-        raise ValueError
-    pairs, _, _ = accept.replay_pairs(args.worktree, base, head)
+        return rejected("scope", head, "檔案內容與變更範圍不符")
+    try:
+        pairs, _, _ = accept.replay_pairs(args.worktree, base, head)
+    except ValueError:
+        return rejected("replay", head, "無法建立重播配對")
     paired = {red for red, _, ordered in pairs if ordered}
     names = []
     for sha in git("rev-list", f"{base}..{head}").splitlines():
         message = git("log", "-1", "--format=%B", sha)
         if accept.commit_lint.kind(message) == "red":
             failures = summary_names(message)
-            if sha not in paired or not failures:
-                raise ValueError
+            if sha not in paired:
+                return rejected("replay", sha, "紅燈缺少配對綠燈")
+            if not failures:
+                return rejected("red_names", sha, "缺少失敗測試名稱")
             names.extend(failures)
     cmd = [sys.executable, "-I", str(tools / "accept.py"), "--replay", "--worktree", args.worktree,
            "--branch", args.branch, "--base", base, "--box", args.box, "--head", head]
-    output = subprocess.check_output(cmd, text=True, stderr=subprocess.STDOUT)
+    try:
+        output = subprocess.check_output(cmd, text=True, stderr=subprocess.STDOUT)
+    except subprocess.CalledProcessError:
+        return rejected("replay", head, "重播失敗")
     seen = [name for group in re.findall(r"^  紅燈原因：符合（([^）]+)）$", output, re.M)
             for name in group.split("、")]
 
@@ -329,12 +346,28 @@ def verified_change(args):
                 verify_results(clone, tests, directory)
 
     if not clean() or len(re.findall(r"^  紅燈原因：符合", output, re.M)) != len(pairs):
-        raise ValueError
+        return rejected("replay", head, "工作樹變動或重播數量不符")
     evidence = dict(scope=scope, reversible=git("merge-base", prior, head) == prior,
                     external_writes=["comment"], red_names=names, replay=dict(red=seen, green=True))
-    checks = evaluate(args.category, before, after, evidence, verify)
+    try:
+        checks = evaluate(args.category, before, after, evidence, verify)
+    except (ValueError, SyntaxError, subprocess.SubprocessError):
+        return rejected("tests_only", head, "測試結構或執行結果不符")
+    failed = {key for key, item in checks.items() if not item["passed"]}
+    for sha in commits:
+        if not failed:
+            break
+        try:
+            partial = checks if sha == head else evaluate(
+                args.category, before, contents(sha), evidence, lambda old, new: None)
+        except (ValueError, SyntaxError):
+            return rejected("tests_only", sha, "測試結構不符")
+        for key in list(failed):
+            if not partial[key]["passed"]:
+                checks[key]["result"] += f"（{sha}）"
+                failed.remove(key)
     if not clean():
-        raise ValueError
+        return rejected("reversible", head, "工作樹已變動")
     for key, item in checks.items():
         item["command"] = f"lead_decision.py --category {args.category} --worktree <workdir> --branch {args.branch} --base {base} --box <box>"
     checks["external_writes"]["result"] += "（只授權 issue 留言）"

@@ -2044,7 +2044,7 @@ class Runner:
             base = state.get("premise_base")
             prior = base.get("head") if isinstance(base, dict) else None
             if not self._verified_strengthening(prior=prior):
-                self._hold_tests_wrong("測試前提變更未通過斷言、範圍與重播檢查")
+                self._hold_tests_wrong("測試前提變更未通過斷言、範圍與重播檢查" + self.ctx.pop("strengthening_error", ""))
                 return
             round_restart.update_state(self.box, self.n, remove=("premise_pending", "premise_base"))
         saved = state.get("writer_backup")
@@ -2107,6 +2107,7 @@ class Runner:
 
     def _verified_strengthening(self, *, prior=None):
         category = "strengthen_tests"
+        self.ctx.pop("strengthening_error", None)
         try:
             rule = policy.load(self.policy_file)["lead_whitelist"][category]
             argv = [sys.executable, "-I", os.path.join(HERE, rule["script"]), "--category", category,
@@ -2119,6 +2120,9 @@ class Runner:
             rc, out = self.sh(argv, timeout=600)
             report = json.loads(out)
             if rc or report["category"] != category or report["allowed"] is not True:
+                self.ctx["strengthening_error"] = "".join(
+                    f"；{key}：{item['result']}" for key, item in report["checks"].items()
+                    if item["passed"] is False)
                 return False
             checks = report["checks"]
             if set(checks) != set(rule["checks"]):
