@@ -139,6 +139,10 @@ class SyncWriterTest(unittest.TestCase):
             with self.subTest(change=change):
                 self.assertEqual(self.dispatch(branch_change=(assertion, change)), [FIRST, SECOND, BUILDER])
 
+    def test_sync_that_keeps_branch_assertions_skips_confirmation(self):
+        assertion, own = "    assert 1 == 1\n", "    assert VERSION\n"
+        self.assertEqual(self.dispatch(branch_change=(assertion, assertion + own), extra=own), [FIRST, BUILDER])
+
     def test_changed_or_removed_assertion_keeps_confirmation(self):
         both = [FIRST, SECOND, BUILDER]
         self.assertEqual(self.dispatch(replace=("assert 1 == 1", "assert 2 == 2")), both)
