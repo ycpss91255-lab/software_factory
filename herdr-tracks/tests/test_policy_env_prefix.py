@@ -90,6 +90,17 @@ class EnvPrefixTest(unittest.TestCase):
                                   result.stdout + result.stderr)
                     self.assertIn(name, result.stderr)
 
+    def test_uncovered_commands_keep_decisions_without_unlisted_prefix(self):
+        (self.ws / "src").mkdir()
+        diff = f"git -C {self.wt} diff HEAD~1"
+        cd = f"cd {self.ws}/src"
+        commands = (diff, cd, f"PYTHONDONTWRITEBYTECODE=1 {diff}", f"TMPDIR={self.box}/tmp {cd}")
+        for check, code in ((self.cli, 3), (self.hook, 0)):
+            for command in commands:
+                with self.subTest(interface=check.__name__, command=command.replace(str(self.ws), "<ws>")):
+                    result = check(command)
+                    self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+
     def test_documented_prefixes_stay_allowed(self):
         (self.wt / "worktree-tools/tests").mkdir(parents=True)
         config = self.ws / "sf.toml"
