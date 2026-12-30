@@ -95,6 +95,13 @@ class CodexIdleTest(unittest.TestCase):
             with self.subTest(screen=name):
                 self.assert_blocked_without_input(screen, "unknown")
 
+    def test_indented_output_below_input_row_gets_no_input(self):
+        screens = {"quoted_idle_screen": IDLE + STATUS + "\n  以上是說明文字。",
+                   "submitted_task": "› 前一個任務\n\n  - 第一項\n  - 第二項"}
+        for name, screen in screens.items():
+            with self.subTest(screen=name):
+                self.assert_blocked_without_input(screen, "unknown")
+
     def test_approval_below_submitted_task_gets_no_input(self):
         approval = ("  Would you like to run the following command?\n\n  $ git add a.py\n\n"
                     "› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)")
