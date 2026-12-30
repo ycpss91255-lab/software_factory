@@ -91,6 +91,20 @@ class DeliveryEvidenceTest(ApprovalCase):
         self.assertIn("box/escalation-7.jsonl", body)
         self.assertRegex(body, r"(?:1|一)\s*筆")
 
+    def test_two_stuck_private_reviewers_count_both_omitted_commands(self):
+        address = "10" + ".0.0.7"
+        commands = [f"git log --grep={address}", f"git diff {address}"]
+        tmp = self.scenario({"review-spec": [commands[0]] * 400, "review-standards": [commands[1]] * 400})
+        rc, result = self.cli(tmp)
+        self.assertEqual((rc, result["status"]), (2, "blocked"), result)
+        saved = Path(tmp, "box", "escalation-7.jsonl").read_text(encoding="utf-8")
+        for command in commands:
+            self.assertIn(command, saved)
+        body = "".join(self.screen.comments)
+        self.assertNotIn(address, body)
+        self.assertIn("box/escalation-7.jsonl", body)
+        self.assertRegex(body, r"(?:2|兩|二)\s*筆")
+
     def test_located_batch_is_delivered_once(self):
         tmp = self.scenario({})
         self.screen = Delivery(self.audit, 127)
