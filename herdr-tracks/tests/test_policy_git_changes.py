@@ -57,6 +57,23 @@ class GitChangesTest(unittest.TestCase):
         ), {("deny", 2)})
         self.check_commands(("git add -- tests/test_demo.py",), {("allow", 0)})
 
+    def test_add_all_forms_denied_for_writing_roles(self):
+        roles = ("lead", "supervisor", "builder", "test_writer")
+        self.check_commands((
+            "git add -A",
+            "git add -vA",
+            "git add --al",
+            "git add --no-ignore-removal",
+            "/usr/bin/git add --all",
+            "sh -c 'git add -A'",
+            "git add tests/test_demo.py && git add -A",
+        ), {("deny", 2)}, roles)
+        self.check_commands((
+            "git add docs/plan-A.md",
+            "git add -v tests/test_demo.py",
+            "grep -n 'git add -A' README.md",
+        ), {("allow", 0)}, roles)
+
     def test_add_dot_denied(self):
         self.check_commands((
             "git add .",
