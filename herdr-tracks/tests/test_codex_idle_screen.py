@@ -1,0 +1,36 @@
+import unittest
+from pathlib import Path
+
+from test_quota_drive import AGY, QuotaDrive, sent_result_path
+
+
+IDLE = """• DONE
+
+› Ask Codex to do anything
+"""
+STATUS = """
+  GPT-6.3-Astra low · Context 64% used · weekly 48% left · ~/ws/worktree/9/demo ·
+  fix/9-demo · +640 -138
+  ← for agents · ? for shortcuts
+"""
+
+
+class CodexIdleTest(unittest.TestCase):
+    def assert_dispatch_once(self, screen):
+        run = QuotaDrive("codex", screen)
+
+        def complete(message):
+            Path(sent_result_path(message)).write_text("{}")
+            return "{}"
+
+        run.on_prompt = complete
+        code, result = run.run(max_fixes=0)
+        self.assertEqual(run.sent, ["prompt"], result)
+        self.assertEqual((code, result["status"]), (0, "ok"), result)
+
+    def test_idle_dispatch_independent_of_status(self):
+        reordered = STATUS.replace("GPT-6.3-Astra low · Context 64% used · weekly 48% left",
+                                   "weekly 48% left · Context 64% used · GPT-6.3-Astra low")
+        for status in (STATUS, reordered, "\n  weekly 48% left\n  ← for agents · ? for shortcuts\n", ""):
+            with self.subTest(status=status):
+                self.assert_dispatch_once(IDLE + status)
