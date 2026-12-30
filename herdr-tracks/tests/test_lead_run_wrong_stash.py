@@ -82,11 +82,13 @@ class WrongStashTest(unittest.TestCase):
         self.assertIn("AssertionError", self.red.stderr)
         self.assertEqual(self.builders, 2, result)
 
-    def test_conflicting_test_edit_stops_restore_and_reports(self):
-        def change_test():
-            self.test.write_text(self.test.read_text().replace("[1]", "[1, 3]"))
+    def test_conflicting_product_edit_stops_restore_and_reports(self):
+        def rewrite():
+            WrongStashTest.rewrite(self)
+            self.impl.write_text("questions = [1, 3]\n")
+            self.git("commit", "-qam", "concurrent change")
 
-        self.change = change_test
+        self.rewrite = rewrite
         self.restored = lambda: None
         result = self.runner.verify(7)
         self.assertEqual(self.builders, 1, result)
