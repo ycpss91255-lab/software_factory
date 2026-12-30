@@ -89,22 +89,25 @@ class SwapRolesTest(ApprovalCase):
             index = self.events.index(role)
             self.assertEqual(self.events[max(0, index - 3):index], [173, "wait", 820], self.events)
 
-    def test_timeout_reports_swap_without_starting_writer(self):
+    def run_writer(self, resources_config=""):
         tmp = Path(_paths.tmpdir())
         ws, home, config = tmp / "p_ws", tmp / "home", tmp / "c.toml"
         self.screen.repo = f"o/r-{tmp.name}"
         settings = BASE_CFG % 'code_review="codex"\n[workspace]\ndefault_branch="agent"\n'
         config.write_text(settings.replace('repo="o/r"', f'repo="{self.screen.repo}"')
-                          + "[resources]\nswap_free_low_mb=947\n")
+                          + resources_config)
         complete_marker(str(ws), home=str(home))
         out = io.StringIO()
         with patch("subprocess.run", self.screen.run), patch("time.sleep", self.wait), redirect_stdout(out):
             rc = lead_run.main(["--config", str(config), "--issue", "7", "--slug", "demo",
                                 "--ws", str(ws), "--cwd", str(tmp), "--box", str(tmp / "box")], home=str(home))
+        return rc, out.getvalue() + "\n".join(self.screen.comments)
+
+    def test_timeout_reports_swap_without_starting_writer(self):
+        rc, detail = self.run_writer("[resources]\nswap_free_low_mb=947\n")
         self.assertFalse(any(str(e).startswith("test-writer") for e in self.events), self.events)
         self.assertNotEqual(rc, 0)
         self.assertGreater(self.elapsed, 0)
-        detail = out.getvalue() + "\n".join(self.screen.comments)
         self.assertIn("820", detail)
         self.assertIn("947", detail)
 
