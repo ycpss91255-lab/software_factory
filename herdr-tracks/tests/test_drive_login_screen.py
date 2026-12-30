@@ -93,6 +93,7 @@ class LoginScreenTest(unittest.TestCase):
                 "--gh-user", "u", "--cwd", str(box), "--box", str(box),
                 "--task-file", str(task), "--schema-file", str(schema), "--poll-s", "10"]
         reads = []
+        self.pauses = []
         submitted = False
         blocked = False
 
@@ -122,7 +123,8 @@ class LoginScreenTest(unittest.TestCase):
 
         out = io.StringIO()
         with mock.patch.object(sys, "argv", argv), mock.patch.object(drive.bounded_run, "run", side_effect=herdr), \
-                mock.patch.object(drive.time, "sleep"), redirect_stdout(out), self.assertRaises(SystemExit) as exit_info:
+                mock.patch.object(drive.time, "sleep", side_effect=lambda s: self.pauses.append((len(reads), s))), \
+                redirect_stdout(out), self.assertRaises(SystemExit) as exit_info:
             drive.main()
         return exit_info.exception.code, json.loads(out.getvalue()), reads
 
@@ -168,6 +170,14 @@ class LoginScreenTest(unittest.TestCase):
                 with self.subTest(kind=kind, reason=reason):
                     code, data, _ = self.drive(kind, conversation(kind, frame))
                     self.assertEqual((code, data["status"], data["reason"]), (3, "blocked", "unknown"))
+
+    def test_changing_screen_is_reread_after_a_pause_until_result(self):
+        frames = ["畫面更新 1", "畫面更新 2", "• Working (2s • esc to interrupt)"]
+        code, data, reads = self.drive("codex", *frames, finish=True)
+        self.assertEqual((code, data["status"]), (0, "ok"), data)
+        self.assertEqual(reads[:3], frames)
+        for count in (1, 2):
+            self.assertGreater(sum(s for n, s in self.pauses if n == count), 0)
 
     def test_reread_until_stable_or_complete(self):
         partial = "Would you like to run the"
