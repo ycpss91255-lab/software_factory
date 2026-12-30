@@ -18,6 +18,10 @@ def release_request(**fields):
 
 
 class DefectEscalationTest(unittest.TestCase):
+    def test_decision_request_includes_defect_issue(self):
+        request = release_request(is_defect=True, defect_issue=42)
+        self.assertRegex(report.format_decision_request(request, "2026-12-31"), r"#42(?!\d)")
+
     def test_side_effect_requires_defect_assessment(self):
         self.assertEqual(report.validate_escalation(esc()), [])
         self.assertEqual(report.validate_escalation(release_request(is_defect=False)), [])
