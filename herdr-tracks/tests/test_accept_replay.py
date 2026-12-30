@@ -442,6 +442,32 @@ class ReplayRedReasonTest(unittest.TestCase):
         self.assertEqual(status, 0, out)
         self.assertIn("紅燈原因：符合（test_demo）", out)
 
+    def test_pytest_parameter_id_does_not_supply_a_name(self):
+        for named, quoted, expected in (("test_demo", "test_inner", 0), ("test_other", "test_demo", 1)):
+            with self.subTest(named=named):
+                r = ReplayRepo(self)
+                r.write("tests/test_calc.py", "def test_demo(): assert False\n", r.wt)
+                summary = f"FAILED tests/test_calc.py::{named}[x::{quoted}] - assert False"
+                r.green(r.commit(red_message("python3 -I -m pytest", summary), r.wt), rel="fixed", body="done\n")
+                r.write("python3", (
+                    "#!/bin/sh\n"
+                    '[ "$*" = "-I -m pytest" ] || exit 2\n'
+                    "if [ -f fixed ]; then exit 0; fi\n"
+                    "echo 'FAILED tests/test_calc.py::test_demo[x::test_inner] - assert False'\nexit 1\n"
+                ), r.root)
+                stub = Path(r.root, "python3")
+                stub.chmod(0o755)
+                with mock.patch.object(sys, "executable", str(stub)):
+                    status, out = r.replay()
+                self.assertIn("紅 退出碼 1", out)
+                self.assertIn("綠 退出碼 0", out)
+                self.assertEqual(status, expected, out)
+                if expected:
+                    self.assertRegex(out, r"紅燈原因：不符.*test_other")
+                else:
+                    self.assertIn("紅燈原因：符合（test_demo）", out)
+                    self.assertNotRegex(out, r"紅燈原因：.*test_inner")
+
     def test_pytest_result_after_wrapped_assertion_is_the_only_name_compared(self):
         for named, quoted, expected in (("test_demo", "test_inner", 0), ("test_other", "test_demo", 1)):
             with self.subTest(named=named):
@@ -566,6 +592,22 @@ class ReplayMessageLayoutTest(unittest.TestCase):
         r.write("calc.py", "def add(a, b): return 0\ndef double(n): return 0\n", r.wt)
         r.write("tests/test_calc.py", TWO_CALC.format(double=DOUBLE), r.wt)
         summary = ("失敗輸出摘要：\n  FAIL: test_add (test_calc.CalcTest.test_add)\n  AssertionError: 0 != 3\n"
+                   "  FAIL: test_double (test_calc.CalcTest.test_double)\n  AssertionError: 0 != 4")
+        red = r.commit(body_message(f"指令：{DISCOVER}", summary), r.wt)
+        r.green(red, body="def add(a, b): return a + b\ndef double(n): return n * 2\n")
+
+        status, out = r.replay()
+
+        self.assertEqual(status, 0, out)
+        self.assertIn("紅燈原因：符合（test_add、test_double）", out)
+
+    def test_result_after_separator_is_compared_when_assertion_ends_with_colon(self):
+        r = ReplayRepo(self)
+        r.write("calc.py", "def add(a, b): return 0\ndef double(n): return 0\n", r.wt)
+        r.write("tests/test_calc.py", TWO_CALC.format(double=DOUBLE), r.wt)
+        separator = "=" * 70
+        summary = ("失敗輸出摘要：\n  FAIL: test_add (test_calc.CalcTest.test_add)\n"
+                   f"  AssertionError: 0 != 3 : output:\n  {separator}\n"
                    "  FAIL: test_double (test_calc.CalcTest.test_double)\n  AssertionError: 0 != 4")
         red = r.commit(body_message(f"指令：{DISCOVER}", summary), r.wt)
         r.green(red, body="def add(a, b): return a + b\ndef double(n): return n * 2\n")
