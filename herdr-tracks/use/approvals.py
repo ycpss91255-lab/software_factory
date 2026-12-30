@@ -140,7 +140,7 @@ def classify_prompt(pol, role, prompt, ctx, cwd=None):
             joined = classify_command(pol, role, cmd.replace("\n", " "), ctx, cwd)
             if joined[0] == "escalate":
                 return joined
-            if prompt.get("unverified") and joined[0] == "approve":
+            if joined[0] == "approve" and (prompt.get("unverified") or prompt.get("unchanged_wrap")):
                 return "escalate", "無法核對畫面折行", "major", "ambiguous"
         if prompt.get("unverified") and result[0] == "approve":
             return "escalate", "無法核對畫面折行", "major", "ambiguous"
@@ -317,7 +317,7 @@ def _grow_and_read(herdr, pane, kind, grow="up", back="down", unreadable=_collap
             if p.get("command"):
                 return dict(p, ambiguous=False, unverified=True)
             if unchanged and (original.get("claude_bash") or not _ambiguous_prompt(parse_prompt(screen, kind))):
-                return dict(original, command=original["visible"], ambiguous=False)
+                return dict(original, command=original["visible"], ambiguous=False, unchanged_wrap=kind == "codex")
         return None
     except Exception:  # noqa: BLE001
         return None
