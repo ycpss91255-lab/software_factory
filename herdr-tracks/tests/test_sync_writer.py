@@ -21,7 +21,7 @@ INITIAL = "i7-codex-test-writer"
 
 class SyncWriterTest(unittest.TestCase):
     def dispatch(self, *, request=SYNC, available=True, extra="", kind="premise", replace=("", ""), earlier=None,
-                 new_file=False, generator=None, branch_change=None):
+                 new_file=False, generator=None, branch_change=None, other_conflict=False):
         io = self.io = CapIO()
         if request:
             io.comment(7, decisions.coordinator_comment("return", "#976", request, "2026-12-30"))
@@ -59,6 +59,7 @@ class SyncWriterTest(unittest.TestCase):
         self.worktree = runner.wt_path
         path = Path(runner.wt_path) / "tests/test_demo.py"
         path.parent.mkdir(parents=True, exist_ok=True)
+        other = Path(runner.wt_path) / "module.py"
         git("init", "-q")
         git("config", "user.name", "tw")
         git("config", "user.email", "tw@example.invalid")
@@ -75,10 +76,18 @@ class SyncWriterTest(unittest.TestCase):
             git("checkout", "-qb", "upstream")
             path.write_text(updated, encoding="utf-8")
             git("add", "tests/test_demo.py")
+            if other_conflict:
+                other.write_text("base\n", encoding="utf-8")
+                git("add", "module.py")
             git("commit", "-qam", "update")
             git("update-ref", "refs/remotes/origin/main", git("rev-parse", "HEAD"))
             git("checkout", "-q", "--detach", io.head)
             path.parent.mkdir(exist_ok=True)
+        if other_conflict:
+            other.write_text("branch\n", encoding="utf-8")
+            git("add", "module.py")
+            git("commit", "-qm", "branch module")
+            io.head = git("rev-parse", "HEAD")
         if branch_change:
             path.write_text(path.read_text(encoding="utf-8").replace(*branch_change), encoding="utf-8")
             git("commit", "-qam", "branch assertion")
@@ -164,6 +173,10 @@ class SyncWriterTest(unittest.TestCase):
     def test_sync_preserving_adjacent_branch_assertion_skips_confirmation(self):
         insertion = ("def test_demo():", "assert VERSION\ndef test_demo():")
         self.assertEqual(self.dispatch(branch_change=insertion, replace=insertion), [FIRST, BUILDER])
+
+    def test_conflict_outside_the_synced_file_does_not_require_confirmation(self):
+        self.assertEqual(self.dispatch(other_conflict=True, extra="    assert False\n"), [FIRST, SECOND, BUILDER])
+        self.assertEqual(self.dispatch(other_conflict=True), [FIRST, BUILDER])
 
     def test_sync_cannot_remove_or_change_adjacent_branch_assertion(self):
         insertion = ("def test_demo():", "assert VERSION\ndef test_demo():")
