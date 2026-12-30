@@ -61,6 +61,20 @@ class SecretReads(unittest.TestCase):
                 result = self.check_command(command)
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
+    def test_git_existing_forbidden_arguments(self):
+        secret = self.home / ".ssh/config"
+        secret.parent.mkdir()
+        secret.touch()
+        (self.wt / "linked").symlink_to(secret)
+        for prefix in ("git diff HEAD --", "git grep x --", "git blame --"):
+            for target in ("../../../../.ssh/config", "../../../../.ssh", "linked"):
+                with self.subTest(prefix=prefix, target=target):
+                    self.assertDenied(f"{prefix} {target}")
+            for target in ("notes", "../../../.box/report", "../../../../.ssh/absent"):
+                with self.subTest(prefix=prefix, target=target):
+                    result = self.check_command(f"{prefix} {target}")
+                    self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+
     def test_git_diff_option_values(self):
         (self.home / ".ssh").mkdir()
         (self.home / ".ssh/config").touch()
