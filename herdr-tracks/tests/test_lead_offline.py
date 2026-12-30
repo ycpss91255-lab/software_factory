@@ -134,6 +134,21 @@ class OfflineLead(unittest.TestCase):
         self.assertRegex(self.sent[0], r"(?m)^<!-- outbox:[0-9a-f]{64} -->$")
         self.assertEqual(check_comment(self.sent[0], "handoff"), [])
 
+    def test_outbox_preserves_lint_with_table_ending(self):
+        from body_lint import check_comment
+
+        self.online = True
+        table = "## 驗證\n| 項目 | 結果 |\n| --- | --- |\n| 測試 | 通過 |"
+        for ending in (table, table + "\n<!-- note -->"):
+            with self.subTest(ending=ending):
+                self.sent.clear()
+                body = self.handoff_body(ending)
+                self.assertEqual(check_comment(body, "handoff"), [])
+                self.connect().worker_record(788, None, body, None, source="table")
+                self.assertEqual(len(self.sent), 1)
+                self.assertIn(ending, self.sent[0])
+                self.assertEqual(check_comment(self.sent[0], "handoff"), [])
+
     def test_outbox_preserves_lint_with_unsourced_marker(self):
         from body_lint import check_comment
 
