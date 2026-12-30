@@ -37,7 +37,7 @@ class NoEditGuardTest(unittest.TestCase):
                 self.assertIn("coordinator.py decide", err)
 
     def test_edit_option_values_before_action_cannot_hide_label_removal(self):
-        for option in ("-m v1", "-a alice", "-P roadmap"):
+        for option in ("-m v1", "--type Bug", "--parent 42"):
             with self.subTest(option=option):
                 rc, err = run_hook(f"gh issue {option} edit 5 --remove-label needs-decision")
                 self.assertEqual(rc, 2)
