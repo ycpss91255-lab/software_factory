@@ -115,6 +115,11 @@ class IdleFallbackTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(output["result"], {"ok": True})
 
+    def test_fallback_keeps_running_when_only_poll_slice_ends(self):
+        code, output, prompts, fixes = self.drive(FALLBACK, poll_s=4)
+        self.assertEqual((len(prompts), fixes), (1, 0))
+        self.assertEqual((code, output["status"]), (5, "running"))
+
     def test_fallback_without_progress_stops_at_timeout(self):
         code, output, prompts, fixes = self.drive(FALLBACK)
         self.assertNotIn(code, (0, 5))
