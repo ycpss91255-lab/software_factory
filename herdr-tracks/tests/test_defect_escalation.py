@@ -30,6 +30,15 @@ class DefectEscalationTest(unittest.TestCase):
         errors = report.validate_escalation(release_request(is_defect=True))
         self.assertRegex(" ".join(errors), "(?i)issue|編號")
 
+    def test_defect_requires_tracking_issue_for_every_decision_kind(self):
+        for kind in (None, "scope_change", "seam_change"):
+            with self.subTest(decision_kind=kind):
+                self.assertEqual(report.validate_escalation(esc(decision_kind=kind)), [])
+                complete = esc(decision_kind=kind, is_defect=True, defect_issue=42)
+                self.assertEqual(report.validate_escalation(complete), [])
+                errors = report.validate_escalation(esc(decision_kind=kind, is_defect=True))
+                self.assertRegex(" ".join(errors), "(?i)issue|編號")
+
 
 class CoordinatorInstructionsTest(unittest.TestCase):
     def test_defect_workflow_before_reporting(self):
