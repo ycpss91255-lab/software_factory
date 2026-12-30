@@ -261,6 +261,27 @@ class IdleTeam(Base):
         self.assertEqual(self.table()["slots"], self.slots)
         self.assertCountEqual(self.fh.rects(self.tid())[0], self.slots.values())
 
+    def test_resume_without_lead_command_keeps_running_team(self):
+        self.check_running_team_without_field("lead_command")
+
+    def test_resume_without_config_keeps_running_team(self):
+        self.check_running_team_without_field("config")
+
+    def check_running_team_without_field(self, field):
+        self.start_team()
+        table = coordinator.StatusTable.load(self.state)
+        table.rows[7].pop(field)
+        table.save(self.state)
+        with open(Path(self.box) / "lead-7.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.pause()
+            self.cli("resume", "--issue", "7")
+        self.cli("sweep", "--close", "--box", self.box)
+        self.assertFalse(self.launched)
+        self.assertEqual(self.table()["slots"], self.slots)
+        self.assertCountEqual(self.fh.rects(self.tid())[0], self.slots.values())
+        self.preserved()
+
     def test_finished_researcher_releases_pane_and_slot(self):
         slots = self.team(("researcher", "builder"), research=True)
         pane = slots.pop("researcher")
