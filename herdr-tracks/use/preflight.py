@@ -189,7 +189,7 @@ def check_ruleset_bypass(add, f, gh):
     name = "ruleset bypass 名單"
     agents = {acct.casefold() for role, acct in f.get("accounts", {}).items() if role != "admin" and acct}
     path = f"repos/{repo}/rulesets"
-    rulesets = _bypass_list(gh, path) if gh else None
+    rulesets = _bypass_list(gh, path)
     unknown = set()
     hits = set()
     teams = None
@@ -833,8 +833,7 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
                     base = f.get("base") or resolve_default_branch(cfg, run)
                     check_merge_policy(add, {**f, "base": base}, lambda a: run(["gh", *a], env={"GH_TOKEN": tokens[adm]}))
                     check_delete_branch(add, f, lambda a: run(["gh", *a], env={"GH_TOKEN": tokens[adm]}))
-                check_ruleset_bypass(add, f, (lambda a: run(["gh", *a], env={"GH_TOKEN": tokens[adm]}))
-                                     if adm in tokens else None)
+                    check_ruleset_bypass(add, f, lambda a: run(["gh", *a], env={"GH_TOKEN": tokens[adm]}))
                 for role, acct in f.get("accounts", {}).items():
                     if acct in tokens:
                         check_permissions(add, role, acct, f,
