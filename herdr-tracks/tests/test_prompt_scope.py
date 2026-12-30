@@ -49,6 +49,22 @@ class PromptScopeTest(unittest.TestCase):
                 self.assertEqual(handle(current, kind), expected)
                 self.assertEqual(handle(earlier + "\n" + current, kind), expected)
 
+    def test_full_trust_quote_follows_policy(self):
+        allowed = CODEX_SCREEN.format(cmd="git add docs/a.md")
+        denied = CODEX_SCREEN.format(cmd="git push origin agent")
+        diff = "".join(f"    12 +{line}\n" for line in CLAUDE_TRUST_SCREEN.splitlines())
+        quoted = "git grep 'Yes, I trust this folder'"
+        for name, screen, kind, expected in (
+            ("trust last", allowed + "\n" + CLAUDE_TRUST_SCREEN, "claude", ("escalate", [])),
+            ("plain", CLAUDE_TRUST_SCREEN + "\n" + allowed, "codex", ("approved", [("p9", "y")])),
+            ("diff", diff + "\n" + allowed, "codex", ("approved", [("p9", "y")])),
+            ("denied", diff + "\n" + denied, "codex", ("rejected", [("p9", "esc")])),
+            ("codex command", CODEX_SCREEN.format(cmd=quoted), "codex", ("approved", [("p9", "y")])),
+            ("agy command", PROMPT.format(command=quoted), "agy", ("approved", [("p9", "1")])),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(handle(screen, kind), expected)
+
     def test_quoted_trust_in_output(self):
         command = "git add docs/a.md"
         screen = CODEX_SCREEN.format(cmd=command).replace("`x`", "`git add`")
