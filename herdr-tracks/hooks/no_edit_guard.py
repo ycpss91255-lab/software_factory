@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import csv
 import json
 import re
 import shlex
@@ -25,11 +26,38 @@ def _deny(why):
 
 
 def _tokens(command):
-    lex = shlex.shlex(command, posix=True, punctuation_chars=";&|()`\n")
+    command = re.sub(r"""'[^']*'|"(?:\\.|[^"\\])*"|\\.|(?<!\S)\d+(?=[<>])""",
+                     lambda m: "" if m[0].isdigit() else m[0], command.replace("\\\n", ""))
+    lex = shlex.shlex(command, posix=True, punctuation_chars=";&|()`<>\n")
     lex.whitespace = " \t\r"
     lex.whitespace_split = True
     lex.commenters = ""
-    return list(lex)
+    tokens = []
+    for token in lex:
+        if token in (">", ">>", "<", ">&", "<&", "&>", "&>>", ">|"):
+            next(lex, None)
+        else:
+            tokens.append(token)
+    return tokens
+
+
+def _shell_command(args):
+    execute = False
+    tokens = iter(args)
+    for token in tokens:
+        if token in SEPARATORS:
+            break
+        if token == "--":
+            return next(tokens, "") if execute else ""
+        if token in ("-o", "+o", "-O", "+O", "--rcfile", "--init-file"):
+            next(tokens, None)
+        elif token.startswith("--"):
+            continue
+        elif token.startswith(("-", "+")):
+            execute |= token.startswith("-") and "c" in token
+        else:
+            return token if execute else ""
+    return ""
 
 
 VALUE_FLAGS = (ALLOWED_EDIT_FLAGS - {"--remove-milestone"}) | BASE_FLAGS | {
@@ -66,15 +94,27 @@ def _protected(name):
     return name.strip().casefold() in ESCALATION_LABELS + LEGACY_LABELS
 
 
+def _removes_protected(value):
+    def expand(match):
+        return ",".join(match[1] + item + match[3] for item in match[2].split(","))
+
+    expanded = re.sub(r"([^,{}]*)\{([^{}]*,[^{}]*)\}([^,{}]*)", expand, value)
+    try:
+        return any(_protected(name) for row in csv.reader(expanded.splitlines()) for name in row)
+    except csv.Error:
+        return True
+
+
 def _check_gh(args):
     words, options = _gh_arguments(args)
     if len(words) < 2:
         return "allow", ""
     sub, action = words[:2]
+    if "edit" in words and ("issue" in words or "pr" in words):
+        if any(flag == "--remove-label" and _removes_protected(value) for flag, value in options):
+            return LABEL_DENIAL
     if sub in ("issue", "pr") and action == "edit":
-        for flag, value in options:
-            if flag == "--remove-label" and any(_protected(name) for name in value.split(",")):
-                return LABEL_DENIAL
+        for flag, _ in options:
             if flag in BASE_FLAGS and sub == "pr":
                 continue
             if flag not in ALLOWED_EDIT_FLAGS:
@@ -117,14 +157,11 @@ def decide(command, _depth=0):
     while i < len(toks):
         t = toks[i]
         if t in ("bash", "sh", "zsh", "dash") or t.endswith(("/bash", "/sh", "/zsh")):
-            j = i + 1
-            while j < len(toks) and toks[j].startswith("-") and toks[j] not in SEPARATORS:
-                if "c" in toks[j].lstrip("-") and j + 1 < len(toks):
-                    v, why = decide(toks[j + 1], _depth + 1)
-                    if v == "deny":
-                        return v, why
-                    break
-                j += 1
+            script = _shell_command(toks[i + 1:])
+            if script:
+                v, why = decide(script, _depth + 1)
+                if v == "deny":
+                    return v, why
         elif t == "eval":
             v, why = decide(" ".join(toks[i + 1:]), _depth + 1)
             if v == "deny":
