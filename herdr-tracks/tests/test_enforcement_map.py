@@ -246,6 +246,11 @@ class RepoMapTest(unittest.TestCase):
             "coordinator.md", "轉傳|轉發",
         )
 
+    def test_classified_decision_length(self):
+        self.assert_classified(
+            "decisions.md", "冗長|精簡|長篇|篇幅|簡短",
+        )
+
     def test_requires_receiver_docs(self):
         docs = doc_paths(ROOT)
         for name in ("coordinator.md", "lead.md"):
