@@ -5,6 +5,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import _paths  # noqa: F401
+import test_cleanup_retry as retry
+
 
 CLEANUP = Path(__file__).resolve().parents[1] / "use" / "cleanup.py"
 
@@ -50,3 +53,32 @@ esac""",
                     else:
                         self.assertNotEqual(result.returncode, 0, result.stdout)
                         self.assertFalse(report.exists())
+
+
+class LeadPaneCleanupTest(unittest.TestCase):
+    def run_cleanup(self, phase, assigned):
+        fixture = retry.RetryCleanupTest()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        fixture.git("worktree", "add", "-b", retry.NEW, fixture.new)
+        env = {**fixture.env, "HERDR_TRACKS_AGENT": "1", "HERDR_TRACKS_ISSUE": assigned}
+        result = subprocess.run(
+            [sys.executable, "-I", CLEANUP, "--execute", "--phase", phase,
+             "--issue", "7", "--pr", "12", "--repo", "o/r", "--gh-user", "lead",
+             "--ws", fixture.ws, "--branch", retry.NEW, "--prune", retry.PRUNE],
+            env=env, cwd=fixture.ws, capture_output=True, text=True,
+        )
+        return result, (fixture.new / ".git").exists(), fixture.git("branch", "--list", retry.NEW)
+
+    def test_lead_pane_removes_only_its_own_worktree(self):
+        for phase in ("rest", "all"):
+            with self.subTest(phase=phase, assigned="7"):
+                result, kept, branch = self.run_cleanup(phase, "7")
+                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                self.assertFalse(kept)
+                self.assertEqual(branch, "")
+            with self.subTest(phase=phase, assigned="8"):
+                result, kept, branch = self.run_cleanup(phase, "8")
+                self.assertTrue(kept, result.stdout)
+                self.assertNotEqual(branch, "")
+                self.assertNotEqual(result.returncode, 0, result.stdout)
