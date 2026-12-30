@@ -135,6 +135,12 @@ class CloseDecisionAuditTest(HookCase):
         self.assertEqual(result["status"], "done")
         self.assertIn("cleanup", io.log)
 
+    def test_malformed_decision_comment_cannot_pass_with_marker_alone(self):
+        for body in ("[decision:d1]", "supervisor 決定（2026-12-03）\n\n[decision:d1]"):
+            with self.subTest(body=body):
+                io = DecisionAuditIO(handoff.render("交接", block(dec())), body)
+                self.assert_stopped(io, "d1|格式|invalid", reported=False)
+
     def test_matching_decision_allows_normal_close(self):
         io = DecisionAuditIO(handoff.render("交接", block(dec())), comment_for(dec()))
         result = lead.close_team(7, io, "merged", 12, "abc1234", False)
