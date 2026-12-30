@@ -10,6 +10,7 @@ import _paths
 from _snapshot_gh import snapshot_reply
 import lead
 import lead_run
+import round_restart
 import test_coordinator_watch as watch
 from fake_herdr import FakeHerdr
 from test_lead_io import FakeRun, mk
@@ -184,9 +185,11 @@ def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="
                              add="worktree-add.sh", prune="worktree-prune.sh",
                              patch_id_fn=None if real_patch_id else patch_id_fn or (lambda: forge.head))
     if locked:
-        args = SimpleNamespace(issue=n, test_host=None, ignore_pr=[], decision=None,
+        io.box = str(Path(ws, ".box"))
+        round_restart.update_state(io.box, n, created_branch=runner.branch)
+        args = SimpleNamespace(ws=ws, issue=n, test_host=None, ignore_pr=[], decision=None,
                                abandon=None, max_failures=1)
-        code = lead_run.run_locked(runner, io, args, str(Path(ws, ".box")), TWO,
+        code = lead_run.run_locked(runner, io, args, io.box, TWO,
                                    None, None, None, io.repo)
         return code, forge.events
     runner.bind(io)
