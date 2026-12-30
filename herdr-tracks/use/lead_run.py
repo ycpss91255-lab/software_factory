@@ -4585,6 +4585,8 @@ def startup_records(io, a, resolved, lint_since, skip_reason):
 
 
 def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reason, repo):
+    if round_restart.read_state(box, a.issue).get("lead_active"):
+        round_restart.update_state(box, a.issue, remove=("lead_active",))
     runner.test_host = a.test_host
     runner.autonomous = True
     runner.bind(io)

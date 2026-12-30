@@ -961,7 +961,7 @@ def _watch_suppressed(entry, box, issue):
     import expand
     import round_restart
     return (expand.paused(entry) or entry.get("status") == "queued"
-            or bool(box and round_restart.read_state(box, issue).get("lead_active")))
+            or (lead_running(box, issue) and bool(round_restart.read_state(box, issue).get("lead_active"))))
 
 
 def watch_all(a, run, now, git, forge, readers):
