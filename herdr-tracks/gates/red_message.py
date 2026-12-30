@@ -14,7 +14,8 @@ SUMMARY = "失敗輸出摘要"
 HEADER = re.compile(rf"^(?:{COMMAND}|{SUMMARY}|為何因預期原因失敗|對應 seam)[:：]")
 LEGACY_NAME = re.compile(r"\btest_\w+\b(?!\.)", re.ASCII)
 PYTHON_FAILURE = re.compile(
-    r"(?:(?:FAIL|ERROR):[ \t]+|(?:FAILED|ERROR)[ \t]+[^\s\[]+::)(test_\w+)(?=\s|\[|$)"
+    r"(?:(?:FAIL|ERROR):[ \t]+|(?:FAILED|ERROR)[ \t]+[^\s\[]+::)(test_\w+)\b(?!\.)",
+    re.ASCII,
 )
 BATS_FAILURE = re.compile(r"^[ \t]*not ok[ \t]+\d+[ \t]+(\S.*)$", re.M)
 BATS_PATH = re.compile(r"test/bats/(?:[\w-][\w.-]*/)*[\w-][\w.-]*\.bats")
