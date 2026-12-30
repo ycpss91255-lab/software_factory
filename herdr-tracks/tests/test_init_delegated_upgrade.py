@@ -86,3 +86,29 @@ class DelegatedUpgrade(WsCase):
         revoked = snapshot(self.tmp)
         self.cli("--delegated-upgrade", success=False)
         self.assertEqual(snapshot(self.tmp), revoked)
+
+    def grant(self, workspace=None):
+        record = self.root / ".herdr-tracks/upgrade-delegation.json"
+        record.write_text(json.dumps({
+            "workspace": workspace or self.ws, "date": "2026-01-01",
+            "allowed": ["app", "skills", "hooks", "docs"],
+        }))
+        return record
+
+    def test_upgrade_records_delegated_actor_and_changes(self):
+        record = self.grant()
+        grant = record.read_bytes()
+        config = self.config.read_bytes()
+        output = self.cli("--delegated-upgrade")
+        self.assertEqual((self.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
+        self.assertEqual(record.read_bytes(), grant)
+        self.assertEqual(self.config.read_bytes(), config)
+        self.assertRegex(output, r"(?i)restore|還原")
+        log = self.root / ".herdr-tracks/upgrades.jsonl"
+        event = json.loads(log.read_text().splitlines()[-1])
+        self.assertEqual(event["before"], "1.0.0")
+        self.assertEqual(event["after"], "1.1.0")
+        self.assertIn(".herdr-tracks/app/VERSION", event["files"])
+        self.assertIn(event["actor"], ("agent", "coordinator"))
+        self.assertEqual(event["mode"], "委託執行")
+        self.assertFalse(event.get("user_consent"))
