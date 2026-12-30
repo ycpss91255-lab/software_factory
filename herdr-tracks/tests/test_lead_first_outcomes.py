@@ -55,6 +55,27 @@ class LeadOutcomeTest(unittest.TestCase):
         self.assert_continued(case, case.run_issue())
         self.assertIn(DECIDED, self.prompts[0])
 
+    def test_seam_decision_can_append_but_cannot_replace_existing_interface(self):
+        original = "- 介面：介面X.py｜抓得到：A｜抓不到：B"
+        added = "- 介面：介面Y.py｜抓得到：C｜抓不到：D"
+        for keep in (True, False):
+            with self.subTest(keep=keep):
+                self.prompts.clear()
+                case = self.case(SEAM, GOOD_BUILD)
+                self.assertIn(original, case.io.body)
+
+                def update_issue():
+                    replacement = original + "\n" + added if keep else added
+                    case.io.body = case.io.body.replace(original, replacement)
+
+                self.handled = update_issue
+                result = case.run_issue()
+                self.assertEqual(len(self.prompts), 1, result)
+                if keep:
+                    case.assert_completed(result)
+                else:
+                    case.assert_escalated(result)
+
     def test_failed_conflict_handoff_continues_after_lead(self):
         case = self.case(dict(GOOD_BUILD, status="red_conflict", blockers=["tests/test_shared.py"],
                               needs_decision="none"), GOOD_BUILD)
