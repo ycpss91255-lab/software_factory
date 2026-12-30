@@ -259,11 +259,15 @@ def _merge_check(args, cwd, command, repo, issue):
     extra = _body(args, cwd)
     for i, arg in enumerate(args):
         flag, eq, value = arg.partition("=")
-        if flag in ("--subject", "-t") or arg.startswith("-t"):
-            subject = value if eq else arg[2:] or args[i + 1]
-            if EXPANSION in subject:
-                return BODY_RULE
-            extra = subject + "\n" + (extra or "")
+        if flag in ("--subject", "-t"):
+            subject = value if eq else args[i + 1]
+        elif arg.startswith("-t"):
+            subject = arg[2:]
+        else:
+            continue
+        if EXPANSION in subject:
+            return BODY_RULE
+        extra = subject + "\n" + (extra or "")
     if extra:
         pr["commits"].append({"body": extra})
     return single_issue.validate(pr, issue, repo)
