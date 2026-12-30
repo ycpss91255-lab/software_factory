@@ -93,3 +93,9 @@ class DispatchLintTest(Env):
         evidence = "https://github.com/o/r/issues/7\n"
         self.assert_dispatched(body + "## Root cause\n" + evidence + "## 最小範例\n" + evidence, labels=("bug",))
         self.assert_dispatched(self.NO_SEAMS, labels=("research",))
+
+    def test_only_trusted_supplement_completes_the_issue(self):
+        self.assert_blocked(self.NO_SEAMS, "Test seams", comments=[("outsider", self.SEAMS)])
+        for login in ("lead-acct", "adm"):
+            with self.subTest(login=login):
+                self.assert_dispatched(self.NO_SEAMS, comments=[(login, self.SEAMS)])
