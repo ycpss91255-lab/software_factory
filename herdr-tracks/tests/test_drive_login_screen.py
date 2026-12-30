@@ -11,10 +11,68 @@ import _paths  # noqa: F401
 import herdr_drive as drive
 
 LOGIN = {
-    "claude": "Select login method:\n❯ 1. Claude account with subscription\n  2. Anthropic Console account",
-    "codex": "Welcome to Codex [v1]\n› 1. Sign in with ChatGPT\n  2. Sign in with Device Code\n  3. Provide your own API key",
-    "agy": "Sign in to your account\n  Log in with your Google account\n  Sign in with SSO",
+    "claude": """Welcome to Claude Code v2.1.358
+..........................................................
+
+ Claude Code can be used with your Claude subscription or billed based on API usage through your Console
+ account.
+
+ Select login method:
+
+ ❯ 1. Claude account with subscription · Individual, Team, or Enterprise
+   2. Anthropic Console account · API usage billing
+   3. 3rd-party platform · Bedrock, Microsoft Foundry, Google Vertex AI""",
+    "codex": """  Welcome to Codex, OpenAI's command-line coding agent
+
+  Choose how you want to use Codex.
+
+> 1. Sign in with ChatGPT
+     Usage included with Plus, Pro, Business, and Enterprise plans
+
+  2. Sign in with Device Code
+     Sign in from another device with a one-time code
+
+  3. Sign in another way
+     Use an API key or another provider
+
+  Press enter to continue""",
+    "agy": """     ▄▀▀▄
+    ▀▀▀▀▀▀
+   ▀▀▀▀▀▀▀▀
+  ▄▀▀    ▀▀▄
+ ▄▀▀      ▀▀▄
+
+ Welcome to the Antigravity CLI. You are currently not signed in.
+
+ Select login method:
+ > 1. Continue with Google
+   2. Use enterprise SSO
+
+   ↑/↓ Navigate · enter Select""",
 }
+RULE = "─" * 110
+TRUST = f"""{RULE}
+ Trust this folder?
+
+ /w/demo
+
+ Files here can run code without asking. Learn more: https://code.claude.com/docs/en/permissions
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel"""
+OUTSIDE = """Read file
+
+  Read(/etc/hostname)
+
+Allow this read outside the working directories?
+❯ 1. Yes, allow reading from this directory (always)
+  2. No, and don't ask again
+  3. No, ask again next time
+  4. Yes, but ask again next time"""
+PROMPTS = [*((kind, frame, "login_required") for kind, frame in LOGIN.items()),
+           ("claude", TRUST, "trust_folder"), ("claude", OUTSIDE, "outside_cwd")]
 
 
 class LoginScreenTest(unittest.TestCase):
@@ -70,14 +128,7 @@ class LoginScreenTest(unittest.TestCase):
                 self.assertEqual(data["result"], {"value": 42})
 
     def test_prompt_and_quotation(self):
-        prompts = [(kind, frame, "login_required") for kind, frame in LOGIN.items()]
-        prompts.extend([
-            ("claude", "Quick safety check: Is this a project you created or one you trust?\n"
-             "  1. Yes, I trust this folder\n  2. No, exit", "trust_folder"),
-            ("claude", "Allow Claude to read files outside the working directory?\n"
-             "  1. Yes\n  2. No", "outside_cwd"),
-        ])
-        for kind, frame, reason in prompts:
+        for kind, frame, reason in PROMPTS:
             with self.subTest(kind=kind, reason=reason):
                 code, data, reads = self.drive(kind, frame)
                 self.assertEqual((code, data["status"], data["reason"]), (3, "blocked", reason))
@@ -88,8 +139,8 @@ class LoginScreenTest(unittest.TestCase):
                 self.assertEqual((code, data["status"], data["reason"]), (3, "blocked", "unknown"))
 
     def test_reread_until_stable_or_complete(self):
-        partial = "Would you like to run the following command?\n\n  $ python3 -m unittest"
-        complete = (partial + "\n\n› 1. Yes, proceed (y)\n"
+        partial = "Would you like to run the"
+        complete = (partial + " following command?\n\n  $ python3 -m unittest\n\n› 1. Yes, proceed (y)\n"
                     "  2. Yes, and don't ask again for commands that start with `python3` (p)\n"
                     "  3. No, and tell Codex what to do differently (esc)")
         for final, reason in ((partial, "unknown"), (complete, "approval_prompt")):
