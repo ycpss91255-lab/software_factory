@@ -242,6 +242,13 @@ class AgyRelativeRmTest(unittest.TestCase):
         output = self.invoke("git rm -- submodule foreach", cwd=str(self.repo))
         self.assertEqual(output, "")
 
+    def test_rm_after_failed_cd_chain_requires_rewrite(self):
+        for separator in (";", "\n"):
+            with self.subTest(separator=separator):
+                command = f"cd ../missing && echo ok{separator} rm file"
+                output = self.invoke(command, cwd=str(self.repo))
+                self.assertEqual(self.assertDenied(output), self.unsupported_reason)
+
     def test_rm_as_data_is_ignored(self):
         for command in ("grep rm file", "git rm file", "echo 'rm'", "echo form"):
             with self.subTest(command=command):
