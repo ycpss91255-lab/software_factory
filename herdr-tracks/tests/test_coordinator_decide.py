@@ -196,6 +196,19 @@ class OwnerProofTest(unittest.TestCase):
                 self.assertEqual(posted, [])
                 self.assertIn("coordinator", output)
 
+    def test_multiline_message_must_be_quoted_in_full(self):
+        message = f"{self.text}\n但先不要合併"
+        rows = [{"type": "user", "message": {"role": "user", "content": message}}]
+        result, posted, output = self.decide(rows, quote=message)
+        self.assertEqual(result, 0, output)
+        self.assertIn("但先不要合併", posted[0][2])
+        for quote in (self.text, "但先不要合併"):
+            with self.subTest(quote=quote):
+                result, posted, output = self.decide(rows, quote=quote)
+                self.assertNotEqual(result, 0)
+                self.assertEqual(posted, [])
+                self.assertIn("coordinator", output)
+
     def test_quote_and_explanation_are_recorded_separately(self):
         explanation = "第七項採離線驗證方案"
         rows = [{"type": "user", "message": {"role": "user", "content": f"  {self.text}\n"}}]
