@@ -904,7 +904,15 @@ _READERS = {
              "extended-regexp basic-regexp perl-regexp recursive dereference-recursive directories= "
              "include= exclude= exclude-dir= exclude-from= label= binary-files= devices= group-separator= "
              "no-group-separator initial-tab no-ignore-case binary silent unix-byte-offsets color? colour?"),
-    "rg": ("0abcFhHiIlLnNoPpqsSuUVvwxzA:B:C:d:e:E:f:g:j:m:M:r:T:t:", _SEARCH_FLAGS +
+    "rg": (".0abcFhHiIlLnNoPpqsSuUVvwxzA:B:C:d:e:E:f:g:G:j:m:M:r:T:t:", _SEARCH_FLAGS +
+           "no-ignore-files ignore-files ignore-dot ignore-exclude ignore-global ignore-parent ignore-vcs "
+           "ignore ignore-file-case-insensitive no-ignore-file-case-insensitive ignore-messages no-ignore-messages "
+           "one-file-system stop-on-nonmatch glob-case-insensitive no-pre no-crlf no-auto-hybrid-regex "
+           "pcre2-unicode unicode auto-hybrid-regex binary require-git messages pre-glob= hyperlink-format= "
+           "maxdepth= no-binary no-one-file-system no-include-zero no-trim no-column no-byte-offset no-stats "
+           "no-json no-text no-multiline no-multiline-dotall no-fixed-strings no-invert-match no-search-zip "
+           "no-encoding no-block-buffered no-line-buffered no-max-columns-preview no-sort-files "
+           "no-glob-case-insensitive glob-not= max-bytes= pcre2-version generate= "
            "hidden files no-ignore no-heading heading smart-case follow pcre2 glob= iglob= type= type-not= "
            "max-depth= ignore-file= replace= color= stats trim column case-sensitive no-line-number multiline "
            "multiline-dotall crlf no-ignore-vcs no-ignore-parent unrestricted count-matches include-zero json "
@@ -915,20 +923,36 @@ _READERS = {
            "sort-files no-filename no-context-separator no-pcre2-unicode regex-size-limit= dfa-size-limit="),
     "cat": ("AbEenstTuv", "show-all number-nonblank show-ends number squeeze-blank show-tabs show-nonprinting"),
     "head": ("qvzc:n:", "bytes= lines= quiet silent verbose zero-terminated"),
-    "tail": ("fFqvzc:n:s:", "bytes= lines= follow? pid= retry quiet silent verbose zero-terminated sleep-interval="),
-    "wc": ("clLmw", "bytes chars lines max-line-length words files0-from="),
-    "uniq": ("cdiuzf:s:w:", "count repeated ignore-case unique zero-terminated skip-fields= skip-chars= check-chars="),
-    "sort": ("bcCdfghiMnRrsuVzk:o:S:t:T:", "field-separator= key= numeric-sort reverse unique stable "
+    "tail": ("fFqvzc:n:s:", "bytes= lines= follow? pid= retry quiet silent verbose zero-terminated sleep-interval= "
+             "max-unchanged-stats= use-polling debug"),
+    "wc": ("clLmw", "bytes chars lines max-line-length words files0-from= total= debug"),
+    "uniq": ("cdDiuzf:s:w:", "count repeated ignore-case unique zero-terminated skip-fields= skip-chars= "
+             "check-chars= all-repeated? group?"),
+    "sort": ("bcCdfghimMnRrsuVzk:o:S:t:T:", "field-separator= key= numeric-sort reverse unique stable "
+             "version-sort human-numeric-sort month-sort general-numeric-sort random-sort check? check-silent "
+             "dictionary-order ignore-case ignore-leading-blanks ignore-nonprinting debug merge batch-size= "
              "files0-from= random-source= parallel= buffer-size= temporary-directory= output= sort= zero-terminated"),
-    "ls": ("aAbBcCdDfFgGhHiLlmNnopqQrRsStTuUvWxXZ1I:w:T:", "all almost-all directory human-readable "
+    "ls": ("aAbBcCdDfFgGhHikLlmNnopqQrRsStuUvWxXZ1I:w:T:", "all almost-all directory human-readable "
+           "full-time hyperlink? width= tabsize= no-group numeric-uid-gid author inode size context quoting-style= "
+           "hide-control-chars ignore-backups file-type indicator-style= dereference-command-line block-size= "
+           "si kibibytes zero dired literal escape quote-name show-control-chars dereference "
+           "dereference-command-line-symlink-to-dir "
            "recursive reverse ignore= hide= color? format= sort= time= time-style= group-directories-first classify?"),
     "stat": ("Lftc:", "dereference file-system format= printf= terse cached="),
-    "file": ("bcdEhikLlNnprsvzZ0f:F:m:e:P:", "brief mime mime-type mime-encoding files-from= magic-file= "
+    "file": ("bcdEhikLlNnprSsvzZ0f:F:m:e:P:", "brief mime mime-type mime-encoding files-from= magic-file= "
+             "extension apple exclude-quiet= keep-going no-buffer no-pad print0 raw uncompress uncompress-noreport "
+             "no-sandbox special-files checking-printout debug "
              "separator= exclude= parameter= dereference no-dereference preserve-date"),
-    "date": ("RuId:f:r:", "date= file= reference= iso-8601? rfc-email rfc-3339= utc universal debug"),
+    "date": ("RuId:f:r:", "date= file= reference= iso-8601? rfc-email rfc-3339= utc uct universal debug"),
     "tree": ("adflxDFpugsiACnrtvJSQhL:I:P:o:", "gitfile= gitignore filelimit= dirsfirst depthfirst "
              "noreport prune sort= charset= matchdirs ignore-case fromfile"),
-    "diff": ("abBcdEHiNpqrsTtuwyZC:D:F:I:L:S:U:W:x:X:", "recursive brief unified? context? exclude= "
+    "diff": ("abBcdEeHinNPpqrsTtuwyZC:D:F:I:L:S:U:W:x:X:", "recursive brief unified? context? exclude= "
+             "width= left-column normal report-identical-files show-c-function expand-tabs tabsize= initial-tab "
+             "suppress-blank-empty minimal horizon-lines= speed-large-files ignore-tab-expansion "
+             "ignore-trailing-space strip-trailing-cr text suppress-common-lines ed rcs show-function-line= "
+             "unidirectional-new-file ignore-file-name-case no-ignore-file-name-case starting-file= ifdef= "
+             "changed-group-format= unchanged-group-format= old-group-format= new-group-format= line-format= "
+             "old-line-format= new-line-format= unchanged-line-format= "
              "exclude-from= ignore-matching-lines= label= ignore-case ignore-all-space ignore-space-change "
              "ignore-blank-lines no-dereference new-file from-file= to-file= side-by-side color?"),
     "sed": ("Enrsuzf:e:", "quiet silent regexp-extended file= expression= separate unbuffered null-data"),
@@ -946,6 +970,8 @@ def _reader_targets(cmd, args):
     flags = long.split() + ["help", "version"]
     normalized = []
     for arg in args:
+        if cmd == "date" and re.fullmatch(r"-[uR]*I(?:date|hours|minutes|seconds|ns)", arg):
+            arg = arg[:arg.index("I") + 1]
         if arg.startswith("--") and arg[2:].partition("=")[0] + "?" in flags:
             arg = arg.partition("=")[0]
         if cmd in ("head", "tail", "grep") and re.fullmatch(r"-\d+", arg):
