@@ -167,3 +167,9 @@ final_reviewer = "final"
         self.assertEqual(rows[1]['status'], 'passed')
         for n in (2, 3):
             self.assertEqual(rows[n]['status'], 'skipped')
+
+    def test_merged(self):
+        self.prepare(merged=True)
+        rows = self.predict()
+        self.assertEqual([rows[n]['status'] for n in (1, 2, 3)], ['passed', 'skipped', 'passed'])
+        self.assertCountEqual(self.contents, [['item1'], ['item1', 'item3']])
