@@ -103,6 +103,15 @@ class SecretReads(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertDenied(command)
 
+    def test_policy_list_is_the_only_source(self):
+        custom = self.wt / "custom.toml"
+        defaults = (ROOT / "policy.default.toml").read_text()
+        custom.write_text(defaults.replace('"~/.aws"', '"~/.vault"'))
+        extra = ("--policy", custom)
+        self.assertNotEqual(self.check_command("cat ~/.aws/credentials", extra=extra).stdout.strip(), "deny")
+        self.assertDenied("cat ~/.aws/credentials")
+        self.assertDenied("grep -r x ~/.vault", extra=extra)
+
     def test_hook_secret_read(self):
         env = dict(self.env, HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ROLE="builder",
                    HERDR_TRACKS_WS=str(self.ws), HERDR_TRACKS_WORKTREE=str(self.wt),
