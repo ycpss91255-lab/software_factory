@@ -45,6 +45,12 @@ class LocalSuiteBypassTest(unittest.TestCase):
     def test_pytest_showlocals_in_combined_flags(self):
         self.check_approved("python3 -I -m pytest -ql herdr-tracks/tests/test_a.py")
 
+    def test_pytest_short_options_with_attached_values(self):
+        for option in ("-ra", "-rA", "-kfoo", "-mfast", "-cpytest.ini", "-pno:cacheprovider", "-n2"):
+            command = f"python3 -I -m pytest {option}"
+            self.check_rejected(command, f"{command} herdr-tracks/tests")
+            self.check_approved(f"{command} herdr-tracks/tests/test_a.py")
+
     def test_shell_expansion(self):
         for runner in ("unittest", "pytest"):
             for pattern in ("test_*.py", "test_?.py", "test_[ab].py", "test_{a,b}.py"):
