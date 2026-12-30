@@ -61,6 +61,12 @@ class LocalSuiteBypassTest(unittest.TestCase):
             "python3 -I -m pytest -qo addopts=herdr-tracks/tests herdr-tracks/tests/test_a.py",
         )
 
+    def test_pytest_long_options_with_single_file(self):
+        for option in ("--no-header", "--no-summary", "--cache-clear", "--color no", "--import-mode importlib"):
+            command = f"python3 -I -m pytest {option}"
+            self.check_rejected(command, f"{command} herdr-tracks/tests")
+            self.check_approved(f"{command} herdr-tracks/tests/test_a.py")
+
     def test_shell_expansion(self):
         for runner in ("unittest", "pytest"):
             for pattern in ("test_*.py", "test_?.py", "test_[ab].py", "test_{a,b}.py"):
