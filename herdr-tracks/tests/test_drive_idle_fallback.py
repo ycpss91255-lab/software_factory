@@ -108,6 +108,13 @@ class IdleFallbackTest(unittest.TestCase):
                 self.assertEqual(output["result"], {"ok": True})
                 self.assertEqual((len(prompts), fixes), (1, 0))
 
+    def test_fallback_does_not_reject_unfinished_result(self):
+        code, output, prompts, fixes = self.drive(
+            FALLBACK, [(2, lambda: self.write_result("{}")), (6, self.write_result)])
+        self.assertEqual((len(prompts), fixes), (1, 0))
+        self.assertEqual(code, 0)
+        self.assertEqual(output["result"], {"ok": True})
+
     def test_fallback_without_progress_stops_at_timeout(self):
         code, output, prompts, fixes = self.drive(FALLBACK)
         self.assertNotIn(code, (0, 5))
