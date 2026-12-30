@@ -57,6 +57,7 @@ class Item:
     explicit_consent: bool = False
     interactive_only: bool = False
     manual_only: bool = False
+    refusal: Optional[tuple] = None
 
 
 REGISTRY = []
@@ -448,8 +449,10 @@ def interact(ws, inp, out, home=None, registry=None, only=None, env=None, option
                     skipped.append(item.name)
                 else:
                     answers.append((q, v))
-        elif _choose(item, inp, out) == "y":
+        elif (choice := _choose(item, inp, out)) == "y":
             approved.append(item)
+        elif choice == "n" and item.refusal:
+            answers.append(item.refusal)
         else:
             skipped.append(item.name)
     pending = bool(skipped)

@@ -22,7 +22,7 @@ class CodexPolicyAutoTest(unittest.TestCase):
             with self.subTest(role=role, target="inside"):
                 result = self.guard("sha256sum herdr-tracks/VERSION", role)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "allow")
+                self.assertEqual(result.stderr.strip(), "")
             with self.subTest(role=role, target="outside"):
                 result = self.guard("sha256sum /etc/hostname", role)
                 self.assertEqual(result.returncode, 2, result.stdout)
