@@ -893,6 +893,7 @@ def run_decide(a, io=None):
             if not lead or not (cfg.get("forge") or {}).get("repo"):
                 raise ValueError("設定缺少 forge.repo 或 lead 帳號")
             io = lead_io.LeadIO(cfg["forge"]["repo"], lead)
+            io.privacy_config = a.config
         target, n = ("pr", a.pr) if a.pr is not None else ("issue", a.issue)
         return_target = None
         if target == "issue" and a.kind == "return":
