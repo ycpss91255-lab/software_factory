@@ -633,6 +633,13 @@ class ReplayMessageLayoutTest(unittest.TestCase):
         r.green(r.commit(body_message(command, summary), r.wt))
         return r.replay()
 
+    def test_unittest_traceback_tail_matches_on_replay(self):
+        summary = (f"失敗輸出摘要：\n  AssertionError: 0 != 1\n  {'=' * 70}\n"
+                   f"  FAIL: test_add (test_calc.CalcTest.test_add)\n  {'-' * 70}")
+        status, out = self.replay_with(f"指令：{DISCOVER}", summary)
+        self.assertEqual(status, 0, out)
+        self.assertIn("紅燈原因：符合（test_add）", out)
+
     def test_fullwidth_punctuation_after_failure_name_replays(self):
         for suffix in ("（3 個子案例）", "，預期為 3"):
             with self.subTest(suffix=suffix):

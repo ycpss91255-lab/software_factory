@@ -170,6 +170,12 @@ class ReplayableRedTest(unittest.TestCase):
         status, out = self.lint(red_with("指令：python3 -m pytest", summary))
         self.assertEqual(status, 0, out)
 
+    def test_unittest_traceback_tail_is_accepted(self):
+        summary = (f"失敗輸出摘要：\n  AssertionError: 0 != 1\n  {'=' * 70}\n"
+                   f"  FAIL: test_add (test_calc.CalcTest.test_add)\n  {'-' * 70}")
+        status, out = self.lint(red_with(f"指令：{COMMAND}", summary))
+        self.assertEqual(status, 0, out)
+
     def test_unittest_single_error_progress_is_accepted(self):
         summary = f"失敗輸出摘要：\n  E\n  {'=' * 70}\n  ERROR: test_x (test_x.T.test_x)"
         status, out = self.lint(red_with(f"指令：{COMMAND}", summary))
