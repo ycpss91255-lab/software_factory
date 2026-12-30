@@ -24,6 +24,19 @@ class LocalSuiteBypassTest(unittest.TestCase):
                     self.assertRegex(why, r"單一測試檔|逐檔|單檔|-p\s+")
                     self.assertIn("相關", why)
 
+    def check_approved(self, *commands):
+        for role in ("builder", "test_writer"):
+            for command in commands:
+                with self.subTest(role=role, command=command):
+                    self.assertEqual(self.decide(role, command)[0], "approve")
+
+    def test_unittest_option_value_is_not_a_target(self):
+        self.check_rejected(
+            "python3 -I -m unittest -qk test",
+            "python3 -I -m unittest --durations 5",
+        )
+        self.check_approved("cd herdr-tracks/tests && python3 -I -m unittest test_a -k foo")
+
     def test_unittest_filter_without_target_is_rejected(self):
         self.check_rejected(
             "python3 -I -m unittest -k test",
