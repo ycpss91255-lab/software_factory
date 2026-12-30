@@ -8,6 +8,7 @@ import re
 import secrets
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 from pathlib import Path
@@ -593,13 +594,39 @@ def submit_message(task_ref, schema_ref, result_ref, extra=""):
             f"{extra}最後只回覆 DONE。")
 
 
+def write_json_atomic(path, value):
+    path = Path(path)
+    tmp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
+    try:
+        with tmp:
+            json.dump(value, tmp, ensure_ascii=False)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.replace(tmp.name, path)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+
+
+def load_state(path):
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(state, dict):
+            raise ValueError("狀態必須是 JSON 物件")
+        return state
+    except FileNotFoundError:
+        return {}
+    except ValueError as exc:
+        backup = path.rename(path.with_name(f"{path.name}.corrupt-{secrets.token_hex(8)}"))
+        print(f"警告：狀態檔損毀（{exc}），原檔保留於 {backup.name}", file=sys.stderr)
+        return {}
+
+
 def restore_state(path, prior):
     if prior is None:
         if os.path.exists(path):
             os.remove(path)
         return
-    with open(path, "w") as f:
-        json.dump(prior, f)
+    write_json_atomic(path, prior)
 
 
 def issue_from_tab(label):
@@ -1013,7 +1040,7 @@ def run():
     h = hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
     result_path = os.path.join(a.box, f"{a.name}.{h}.result.json")
     state_path = os.path.join(a.box, f"{a.name}.state.json")
-    state = json.load(open(state_path)) if os.path.exists(state_path) else {}
+    state = load_state(Path(state_path))
 
     def emit(obj, code):
         print(json.dumps(obj, ensure_ascii=False))
@@ -1139,7 +1166,7 @@ def run():
             os.remove(result_path)
         prior = state if os.path.exists(state_path) else None
         state = {"hash": h, "phase": "submitted", "fixes": 0}
-        json.dump(state, open(state_path, "w"))
+        write_json_atomic(state_path, state)
         submit(unsent=lambda: restore_state(state_path, prior))
     elif agent_status(a.name) == "blocked":
         scr = redact(screen(a.name))
@@ -1163,7 +1190,7 @@ def run():
             data, err = check_result(submitting_retry=True)
             if data is not None:
                 state["phase"] = "done"
-                json.dump(state, open(state_path, "w"))
+                write_json_atomic(state_path, state)
                 emit({"status": "ok", "result": data, "cached": False}, 0)
             if scr is None:
                 scr = screen(a.name)
@@ -1177,7 +1204,7 @@ def run():
                 rb = a.remote_box.replace("/", "\\")
                 ssh_run(f'if exist "{rb}\\{os.path.basename(result_path)}" del /f /q "{rb}\\{os.path.basename(result_path)}"')
             state["fixes"] += 1
-            json.dump(state, open(state_path, "w"))
+            write_json_atomic(state_path, state)
             submit(f"（上一次結果不合格：{err}。請修正後重寫結果檔。）")
         if status is None:
             emit({"status": "failed", "error": "agent 已不存在"}, 4)
