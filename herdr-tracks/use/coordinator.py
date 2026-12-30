@@ -935,7 +935,10 @@ def _owner_proof(config, basis):
             expected = roles.coordinator_session(tomllib.load(f), os.getcwd())
         with (root / "projects" / project / f"{session}.jsonl").open(encoding="utf-8") as transcript:
             for line in transcript:
-                row = json.loads(line)
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
                 if not isinstance(row, dict) or row.get("sessionId") != session:
                     continue
                 if row.get("type") == "custom-title":
