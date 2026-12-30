@@ -99,6 +99,13 @@ class LocalSuiteBypassTest(unittest.TestCase):
             "python3 -I -m pytest herdr-tracks/tests", "pytest", "pytest -q",
         )
 
+    def test_single_file_in_other_discover_forms_is_approved(self):
+        self.check_approved(
+            "python3 -I -m unittest discover herdr-tracks/tests test_a.py",
+            f"{DISCOVER} -qp test_a.py",
+            f"{DISCOVER} --pat test_a.py",
+        )
+
     def test_single_file_and_reading_the_script_stay_approved(self):
         for role in ("builder", "test_writer"):
             for command in (
