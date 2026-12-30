@@ -45,6 +45,8 @@ class AgyRmCliTest(unittest.TestCase):
 
 
 class AgyRelativeRmTest(unittest.TestCase):
+    unsupported_reason = "無法判斷 rm 的目標。請單獨執行 rm，並使用絕對路徑；受版控的檔案請用 git rm"
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -99,14 +101,14 @@ class AgyRelativeRmTest(unittest.TestCase):
         with self.subTest(target="missing cwd"):
             self.assertDenied(self.invoke(command))
 
-    def test_rm_before_other_separators(self):
-        for command in ("rm file; echo ok", "rm file || echo ok", "rm file | cat"):
-            with self.subTest(target="outside", command=command):
-                self.assertEqual(self.invoke(command, cwd=str(self.root)), "")
-            with self.subTest(target="inside", command=command):
-                reason = self.assertDenied(self.invoke(command, cwd=str(self.repo)))
-                self.assertIn(str(self.repo), reason)
-                self.assertIn("git rm", reason)
+    def test_rm_before_semicolon(self):
+        command = "rm file; echo ok"
+        with self.subTest(target="outside"):
+            self.assertEqual(self.invoke(command, cwd=str(self.root)), "")
+        with self.subTest(target="inside"):
+            reason = self.assertDenied(self.invoke(command, cwd=str(self.repo)))
+            self.assertIn(str(self.repo), reason)
+            self.assertIn("git rm", reason)
 
     def test_rm_after_another_command(self):
         for command, cwd in (("echo ok && rm file", self.root),
@@ -129,13 +131,23 @@ class AgyRelativeRmTest(unittest.TestCase):
                 self.assertIn(str(self.repo), reason)
                 self.assertIn("git rm", reason)
 
-    def test_rm_uses_new_directory_when_cd_failure_exits(self):
-        with self.subTest(target="inside"):
-            reason = self.assertDenied(self.invoke("cd sub || exit; rm file", cwd=str(self.root)))
-            self.assertIn(str(self.repo), reason)
-            self.assertIn("git rm", reason)
-        with self.subTest(target="outside"):
-            self.assertEqual(self.invoke("cd .. || exit; rm file", cwd=str(self.repo)), "")
+    def test_unsupported_operators_deny_inside_and_outside(self):
+        for command, cwd in (
+            ("rm file || echo ok", self.root),
+            ("rm file || echo ok", self.repo),
+            ("rm file | cat", self.root),
+            ("rm file | cat", self.repo),
+            ("cd sub || exit; rm file", self.root),
+            ("cd .. || exit; rm file", self.repo),
+        ):
+            with self.subTest(command=command, cwd=cwd):
+                reason = self.assertDenied(self.invoke(command, cwd=str(cwd)))
+                self.assertEqual(reason, self.unsupported_reason)
+
+    def test_rm_as_data_is_ignored(self):
+        for command in ("grep rm file", "git rm file", "echo 'rm'", "echo form"):
+            with self.subTest(command=command):
+                self.assertEqual(self.invoke(command, cwd=str(self.repo)), "")
 
     def test_redirection_is_not_an_rm_target(self):
         for redirection in ("2>/dev/null", ">/dev/null 2>&1", "> log"):
