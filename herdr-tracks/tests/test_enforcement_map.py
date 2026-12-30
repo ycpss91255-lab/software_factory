@@ -231,6 +231,11 @@ class RepoMapTest(unittest.TestCase):
             "rules.md", "commit.*(?:語言|中文|zh-TW)",
         )
 
+    def test_classified_forge_language(self):
+        self.assert_classified(
+            "rules.md", "(?:PR|留言).*(?:英文|語言|中文|zh-TW)",
+        )
+
     def test_requires_receiver_docs(self):
         docs = doc_paths(ROOT)
         for name in ("coordinator.md", "lead.md"):
