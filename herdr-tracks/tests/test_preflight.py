@@ -385,7 +385,7 @@ class PermissionTest(unittest.TestCase):
                 self.assertIn(login, row[2] + row[3])
                 self.assertNotRegex(row[2], "未確認|無法判定")
 
-    def _bypass_report(self, passed, **kwargs):
+    def _bypass_report(self, passed, accounts='admin="a1", builder="a2"', **kwargs):
         run = fake_run(**kwargs)
 
         def command(cmd, **options):
@@ -394,7 +394,7 @@ class PermissionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             config = os.path.join(root, "config.toml")
             with open(config, "w", encoding="utf-8") as stream:
-                stream.write('forge.repo = "o/r"\nforge.accounts = {admin="a1", builder="a2"}\n')
+                stream.write(f'forge.repo = "o/r"\nforge.accounts = {{{accounts}}}\n')
             for name in ("gh", "gh.exe"):
                 path = os.path.join(root, name)
                 with open(path, "wb"):
@@ -440,6 +440,12 @@ class PermissionTest(unittest.TestCase):
                 report = self._bypass_report(False, rulesets=rulesets, fail=fail)
                 self.assertIn("未確認", report)
                 self.assertRegex(report, r"gh api|Settings|/rulesets|設定頁")
+
+    def test_ruleset_bypass_without_admin_account_is_unconfirmed(self):
+        agent = {"actor_type": "User", "actor_id": 102}
+        report = self._bypass_report(False, accounts='builder="a2"', rulesets=[{"id": 1, "bypass_actors": [agent]}])
+        self.assertIn("未確認", report)
+        self.assertRegex(report, r"gh api|Settings|/rulesets|設定頁")
 
     def test_missing_repo_scope_fails(self):
         rows = self._local(scopes="gist")
