@@ -98,6 +98,25 @@ class StateAtomicTest(unittest.TestCase):
         self.interrupt(box, lambda *args, **kwargs: {}, KeyboardInterrupt)
         self.assertEqual(json.loads(state.read_bytes()), submitted)
 
+    def test_interrupted_restore_after_rejected_prompt_keeps_readable_state(self):
+        box = Path(_paths.tmpdir())
+        state = box / "i840-claude-tester.state.json"
+        state.write_text(json.dumps({"hash": "old", "phase": "submitted", "fixes": 1}))
+        before = []
+
+        def herdr(*args, **kwargs):
+            if args[:2] != ("agent", "prompt"):
+                return {}
+            before.append(json.loads(state.read_bytes()))
+            return {"error": json.dumps({"error": {"code": "agent_blocked", "message": "agent is blocked"}})}
+
+        def fsync(fd):
+            if before:
+                raise KeyboardInterrupt
+
+        self.interrupt(box, herdr, fsync)
+        self.assertEqual([json.loads(state.read_bytes())], before)
+
 
 class OutboxAtomicTest(unittest.TestCase):
     def setUp(self):
