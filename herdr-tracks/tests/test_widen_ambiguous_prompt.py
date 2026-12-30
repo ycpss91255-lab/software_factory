@@ -205,6 +205,12 @@ class WidenAndRereadTest(unittest.TestCase):
         self.assertTrue([c for c in h.resized() if c[2:4] == ("--pane", PANE) and "left" in c])
         h.unchanged(self)
 
+    def test_api_break_persists_after_hard_split_is_resolved(self):
+        h = WidthHerdr(narrow=PILOT_D_NARROW, wide=PILOT_D_WIDE)
+        res = self.run_handle(h)
+        self.assertIn((res["action"], h.keys()), [("rejected", [(PANE, "esc")]), ("escalate", [])])
+        h.unchanged(self)
+
     def test_pilot_b_long_sha_is_widened_and_judged_by_policy(self):
         h = WidthHerdr(narrow=PILOT_B_NARROW, wide=PILOT_B_WIDE)
         res = self.run_handle(h, "tester")
