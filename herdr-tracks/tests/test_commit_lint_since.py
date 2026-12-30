@@ -10,6 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gates"))
 import commit_lint
 import pr_gates
 
+VERSION = commit_lint.COMMIT_LINT_SINCE_VERSION
+
 
 RED = """test(runtime): red — 啟動失敗（#7）
 
@@ -60,7 +62,7 @@ class CommitLintSince(unittest.TestCase):
         return dict(sha=self.git("rev-parse", "HEAD"), subject=subject, body=body, files=[])
 
     def snapshot(self, *tips):
-        self.setting.write_text(json.dumps({"version": 1, "shas": tips}))
+        self.setting.write_text(json.dumps({"version": VERSION, "shas": tips, "since": "2020-01-02T00:00:00Z"}))
 
     def gate(self, *commits):
         results = pr_gates.evaluate({"commits": list(commits)})
@@ -125,17 +127,17 @@ class CommitLintSince(unittest.TestCase):
     def test_only_matching_integer_version_and_full_sha_list_allow_exemption(self):
         red = self.commit()
         sha = red["sha"]
-        for version, shas in [(2, [sha]), (True, [sha]), ("1", [sha]),
-                              (1, sha), (1, [sha[:12]]), (1, [sha, "bad"])]:
+        for version, shas in [(VERSION + 1, [sha]), (True, [sha]), (str(VERSION), [sha]),
+                              (VERSION, sha), (VERSION, [sha[:12]]), (VERSION, [sha, "bad"])]:
             with self.subTest(version=version, shas=shas):
-                self.setting.write_text(json.dumps({"version": version, "shas": shas}))
+                self.setting.write_text(json.dumps({"version": version, "shas": shas, "since": "2020-01-02T00:00:00Z"}))
                 result = self.gate(red)
                 self.assertEqual(result["status"], "fail")
                 detail = result["detail"]
                 for error in REPLAY_ERRORS:
                     self.assertIn(error, detail)
                     detail = detail.replace(error, "")
-                if version != 2:
+                if version != VERSION + 1:
                     self.assertRegex(detail, "格式|版本|version|SHA|shas|起算點|無效|整數")
         self.snapshot(sha)
         valid = self.gate(red)
