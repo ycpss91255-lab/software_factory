@@ -200,6 +200,15 @@ class UpgradePolicyTest(unittest.TestCase):
         verdict, reason = policy.decide_command(self.pol, "lead", cmd, CTX, CWD)
         self.assertNotEqual(verdict, "allow", reason)
 
+    def test_sh_quoted_parameter_variants_cannot_allow_unknown_command(self):
+        command = "unknown_demo_tool x"
+        for role in policy.ROLES:
+            for cmd in (self.sh_quoted_parameter_command(command), *self.sh_quoted_parameter_variants(command)):
+                with self.subTest(role=role, cmd=cmd):
+                    verdict, reason = policy.decide_command(self.pol, role, cmd, CTX, CWD)
+                    self.assertNotEqual(verdict, "allow", reason)
+            self.assert_decision(role, """sh -c 'echo "${x:-a}"'""", "allow")
+
     def test_expansions_do_not_allow_unknown_commands(self):
         command = "unknown_demo_tool x"
         for template in ("echo ${{x:- #}} ; {}", r"echo $$'a\' ; {} #' \'"):
