@@ -103,6 +103,10 @@ class SwapRolesTest(ApprovalCase):
                                 "--ws", str(ws), "--cwd", str(tmp), "--box", str(tmp / "box")], home=str(home))
         return rc, out.getvalue() + "\n".join(self.screen.comments)
 
+    def test_writer_waits_for_swap_before_start(self):
+        self.run_writer()
+        self.assertEqual(self.events[:4], [173, "wait", 820, "test-writer"], self.events)
+
     def test_timeout_reports_swap_without_starting_writer(self):
         rc, detail = self.run_writer("[resources]\nswap_free_low_mb=947\n")
         self.assertFalse(any(str(e).startswith("test-writer") for e in self.events), self.events)
