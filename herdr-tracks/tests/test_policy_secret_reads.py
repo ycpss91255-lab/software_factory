@@ -61,6 +61,15 @@ class SecretReads(unittest.TestCase):
                 result = self.check_command(command)
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
+    def test_git_diff_slash_search(self):
+        (self.home / ".ssh").mkdir()
+        for option in ("-S /", "-S/"):
+            with self.subTest(option=option):
+                result = self.check_command(f"git diff {option} HEAD -- notes")
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+                self.assertDenied(f"git diff {option} HEAD -- ~/.ssh")
+                self.assertDenied(f"git diff {option} -O notes HEAD")
+
     def test_git_existing_forbidden_arguments(self):
         secret = self.home / ".ssh/config"
         secret.parent.mkdir()
