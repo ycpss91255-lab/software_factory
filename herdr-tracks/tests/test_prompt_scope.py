@@ -15,6 +15,16 @@ def handle(screen, kind="codex"):
 
 
 class PromptScopeTest(unittest.TestCase):
+    def test_conflicting_prompts_never_send_keys(self):
+        question = "Would you like to run the following command?\n"
+        trust = question + CLAUDE_TRUST_SCREEN
+        self.assertEqual(approval_prompt.parse_prompt(trust)["type"], "trust")
+        self.assertEqual(handle(trust, "claude"), ("escalate", []))
+        screen = question + "Would you like to make the following edits?\n" + (
+            "  $ git add docs/a.md\n› 1. Yes, proceed (y)\n  2. No (esc)\n"
+        )
+        self.assertEqual(handle(screen), ("escalate", []))
+
     def test_codex_after_agy_quote(self):
         prefix = "Requesting permission for:\nRun this command?\n\n"
         screen = CODEX_SCREEN.format(cmd="git add docs/a.md")
