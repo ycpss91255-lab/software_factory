@@ -141,6 +141,23 @@ class PromptScopeTest(unittest.TestCase):
                 with self.subTest(name=name, quote=quote):
                     self.assertEqual(handle(quote + screen, kind), expected)
 
+    def test_quoted_edit_header_never_approves_outside_path(self):
+        inside, outside = f"{CWD}/docs/a.md", "/etc/hosts"
+        screen = (
+            f"• Edited {inside} (+1 -1)\n    1 +x\n"
+            f"• Edited {outside} (+1 -1)\n    1 +x\n\n"
+            "  Would you like to make the following edits?\n\n"
+            "  Description: Apply proposed file edits\n"
+            f"  Destination:\n  {inside}\n  {outside}\n\n"
+            "› 1. Yes, proceed (y)\n"
+            "  2. Yes, and don't ask again for these files (a)\n"
+            "  3. No, and tell Codex what to do differently (esc)\n\n"
+            "  Press enter to confirm or esc to cancel\n"
+        )
+        quote = f"• Edited {inside}{outside} (+1 -1)\n\n"
+        self.assertEqual(handle(screen), ("rejected", [("p9", "esc")]))
+        self.assertIn(handle(quote + screen), (("rejected", [("p9", "esc")]), ("escalate", [])))
+
     def test_conflicting_prompts_never_send_keys(self):
         question = "  Would you like to run the following command?\n"
         trust = question + CLAUDE_TRUST_SCREEN
