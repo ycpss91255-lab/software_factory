@@ -9,6 +9,7 @@ import coordinator  # noqa: E402
 import herdr_drive as hd  # noqa: E402
 import lead  # noqa: E402
 import team_layout as tl  # noqa: E402
+from test_no_prompt_suggestion import box_screen  # noqa: E402
 from test_shell_ready import SlowShellHerdr, drive_args, run_ensure  # noqa: E402
 
 BUSY = "agent_pane_busy"
@@ -47,6 +48,8 @@ class NewPaneHerdr(BusyHerdr):
             return {"result": {"tab": {"tab_id": "t"}, "root_pane": {"pane_id": "pL"}}}
         if args[:2] == ("agent", "get"):
             return {"error": "agent not found"}
+        if args[:2] == ("agent", "read"):
+            return {"raw": box_screen()}
         return super().__call__(*args, check=check) or {"result": {}}
 
 
@@ -78,6 +81,8 @@ def raw(fake):
         if argv[:1] == ["--machine"]:
             argv = argv[2:]
         r = fake(*argv, check=False)
+        if isinstance(r, dict) and "raw" in r:
+            return 0, r["raw"]
         return (1, r["error"]) if isinstance(r, dict) and "error" in r else (0, json.dumps(r or {}))
     return run
 
