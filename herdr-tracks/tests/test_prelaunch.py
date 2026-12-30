@@ -1,0 +1,44 @@
+import io
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from unittest.mock import patch
+
+import _paths  # noqa: F401
+import coordinator
+import lead_run
+import test_first_dispatch as fixtures
+from init_helpers import fake_gh_login
+
+
+def setUpModule():
+    fake_gh_login()
+
+
+class Prelaunch(unittest.TestCase):
+    def setUp(self):
+        self.team = fixtures.FirstDispatch()
+        self.team.setUp()
+        self.addCleanup(self.team.doCleanups)
+        self.state = self.team.ws / ".box/coord/state.json"
+        self.state.parent.mkdir(parents=True, exist_ok=True)
+        self.rows = [(True, "herdr", "ok", "")]
+
+    def call(self, command, *args):
+        buf = io.StringIO()
+        with redirect_stdout(buf), redirect_stderr(buf), patch("subprocess.run", self.team.command), \
+                patch("preflight.collect", return_value=self.rows):
+            if command == "lead":
+                try:
+                    rc = lead_run.main(list(args), home=self.team.home)
+                except KeyboardInterrupt:
+                    self.fail(f"未拒絕就啟動 agent {self.team.effects}")
+            else:
+                rc = coordinator.main([command, *args, "--state", str(self.state)], launcher=self.team.launch)
+        return rc, buf.getvalue()
+
+    def test_failed_preflight_blocks_dispatch(self):
+        self.rows.append((False, "herdr", "offline", "restart herdr"))
+        rc, out = self.call("dispatch", *self.team.args)
+        self.assertNotEqual(rc, 0, out)
+        self.assertFalse(self.team.effects)
+        self.assertRegex(out, "herdr|preflight|預檢")
