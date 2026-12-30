@@ -1,4 +1,5 @@
 import unittest
+from textwrap import indent
 
 import _paths
 import approval_prompt
@@ -145,7 +146,7 @@ class PromptScopeTest(unittest.TestCase):
         edit = "Would you like to make the following edits?\nDestination: docs/a.md\n› 1. Yes\n"
         read = CLAUDE_READ_SCREEN.format(path=f"{CWD}/a.py")
         for name, earlier, current, kind, expected in (
-            ("command", allowed, denied, "codex", ("rejected", [("p9", "esc")])),
+            ("command", indent(allowed, "    "), denied, "codex", ("rejected", [("p9", "esc")])),
             ("edit", edit, denied, "codex", ("rejected", [("p9", "esc")])),
             ("edit question", "    12 +Would you like to make the following edits?\n", allowed, "codex",
              ("approved", [("p9", "y")])),

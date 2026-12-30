@@ -18,7 +18,7 @@ CTX = {"worktree": "/w/demo_ws/.worktree/feat-1-x", "box": "/w/demo_ws/.box", "w
        "skill": "/s/skill", "config_dir": "/c"}
 CWD = CTX["worktree"]
 
-CODEX_SCREEN = """Would you like to run the following command?
+CODEX_SCREEN = """  Would you like to run the following command?
 
   $ {cmd}
 
