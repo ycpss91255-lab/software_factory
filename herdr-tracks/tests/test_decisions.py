@@ -92,7 +92,7 @@ class AuditTest(unittest.TestCase):
         self.assertFalse(r["complete"])
 
     def test_unauthorized_and_invalid_reported(self):
-        b = block(dec(by="builder"), "只是一句話")
+        b = block(dec(by="builder"), {"id": "incomplete"})
         r = decisions.audit([b], [])
         self.assertEqual(r["unauthorized"], ["d1"])
         self.assertEqual(len(r["invalid"]), 1)
