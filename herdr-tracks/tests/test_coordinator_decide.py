@@ -257,6 +257,15 @@ class OwnerProofTest(unittest.TestCase):
                 self.assertEqual(posted, [])
                 self.assertIn("coordinator", output)
 
+    def test_bypass_unlisted_origin_is_not_owner_input(self):
+        for origin in ({"kind": "other"}, {}, None):
+            with self.subTest(origin=origin):
+                result, posted, output = self.decide([{"type": "user", "origin": origin, "message": {
+                    "role": "user", "content": self.text}}])
+                self.assertNotEqual(result, 0)
+                self.assertEqual(posted, [])
+                self.assertIn("coordinator", output)
+
     def test_bypass_owner_without_coordinator_conversation_is_refused(self):
         rows = [{"type": "user", "message": {"role": "user", "content": self.text}}]
         for options in ({"missing": "session"}, {"missing": "transcript"}, {"title": "demo-i7-lead"}):
