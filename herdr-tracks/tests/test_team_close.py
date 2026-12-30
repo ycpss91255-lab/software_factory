@@ -159,6 +159,13 @@ class CloseDecisionAuditTest(HookCase):
                 self.assertEqual(result["status"], "done")
                 self.assertEqual(io.log, ["close_agents", "cleanup", "comment"])
 
+    def test_crlf_decision_allows_normal_close(self):
+        body = comment_for(dec()).replace("\n", "\r\n")
+        io = DecisionAuditIO(handoff.render("交接", block(dec())), body)
+        result = lead.close_team(7, io, "merged", 12, "abc1234", False)
+        self.assertEqual(result["status"], "done", io.comments)
+        self.assertEqual(io.log, ["close_agents", "cleanup", "comment"])
+
     def test_lead_record_matches_supervisor_decision(self):
         io = lead_io.LeadIO("org/repo", "lead")
         d = dec(by="supervisor")
