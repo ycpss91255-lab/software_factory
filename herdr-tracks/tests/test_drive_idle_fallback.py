@@ -78,3 +78,11 @@ class IdleFallbackTest(unittest.TestCase):
         self.assertEqual(output["result"], {"ok": True})
         self.assertEqual((len(prompts), fixes), (2, 1))
         self.assertIn("結果不合格", prompts[1])
+
+    def test_fallback_waits_for_result_after_commit(self):
+        for status in ("done", "idle"):
+            with self.subTest(status=status):
+                code, output, prompts, fixes = self.drive(True, status=status)
+                self.assertEqual(code, 0)
+                self.assertEqual(output["result"], {"ok": True})
+                self.assertEqual((len(prompts), fixes), (1, 0))
