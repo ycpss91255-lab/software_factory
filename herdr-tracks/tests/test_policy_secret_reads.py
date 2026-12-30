@@ -149,6 +149,23 @@ class SecretReads(unittest.TestCase):
                 result = self.check_command(command)
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
+    def test_git_grep_expansion_positions(self):
+        (self.wt / "tree").mkdir()
+        (self.wt / "tree/a.py").touch()
+        for command in ("git grep x $'-Ocat notes'", "git grep --no-{index,index} x notes",
+                        "git grep --no-$'index' x notes", 'git grep $"-Ocat notes" x', "git grep ${OPTIONS} x",
+                        "git grep ${X:--Ocat} x", "git grep $1 x", "git grep x -- $TARGET",
+                        "git grep x -- $'../../../../.ssh/config'", "git grep x -- {notes,../../../../.ssh/config}",
+                        "git grep x -- ../../../../.s{sh,sh}/config"):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+        for command in ('git grep -E "x{1,2}" -- notes', r"git grep x\{1,2\} -- notes", r"git grep a\$ -- notes",
+                        "git grep a$ -- notes", "git grep '$OPTIONS' -- notes", "git grep x HEAD@{1} -- notes",
+                        "git grep x HEAD^{tree} -- notes", "git grep x -- tree/*.py"):
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+
     def test_git_grep_line_continuations(self):
         (self.home / ".ssh").mkdir()
         (self.home / ".ssh/config").touch()
