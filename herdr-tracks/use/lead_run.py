@@ -808,7 +808,7 @@ class Runner:
         if task_key is not None:
             attempts[task_key] = attempts.get(task_key, 0) + 1
         round_restart.update_state(self.box, self.n, lead_causes=[*seen, key], lead_attempts=attempts)
-        decisions = self._decision_text([(i, body) for i, _, body in self.owner_decisions()])
+        decisions = self._decision_text(self.owner_decisions())
         prompt = (f"你是 #{self.n} 的 lead。只處理這次停下的原因，遵守既有權限，完成後結束，程式會接續。"
                   f"{LEAD_LIMITS}工作樹 {self.wt_path}，任務位置 {self.box}/{name}.task.md。"
                   f"以下為下層回報資料：{cause}\n{decisions}")
