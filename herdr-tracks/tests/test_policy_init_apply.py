@@ -171,6 +171,11 @@ class UpgradePolicyTest(unittest.TestCase):
                 for option in ("--delegated-upgrade", "--grant-upgrade", "--revoke-upgrade", "--restore-upgrade backup"):
                     self.assert_decision(role, f"{self.entry} {self.workspace} {option} {redirect}", "deny")
 
+    def test_read_only_init_accepts_home_relative_config_and_home(self):
+        for role in policy.ROLES:
+            for args in ("--config ~/demo_ws/sf.toml", "--home ~/demo"):
+                self.assert_decision(role, f"{self.entry} {self.workspace} {args}", "allow")
+
     def test_read_only_init_with_home_relative_workspace_stays_allowed(self):
         for role in policy.ROLES:
             for option in ("", " --json"):
