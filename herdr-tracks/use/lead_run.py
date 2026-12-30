@@ -2359,7 +2359,7 @@ class Runner:
                "policy_name": os.path.basename(self.policy_file or ""),
                "test": self.R.get("test", {})}
         if merging:
-            cfg.update(require_full_suite=True, full_suite_ci_check=self.R.get("full_suite_ci_check"),
+            cfg.update(merging=True, require_full_suite=True, full_suite_ci_check=self.R.get("full_suite_ci_check"),
                        full_suite_ci_account=self.R.get("full_suite_ci_account") or full_suite.CI_ACCOUNT,
                        tester_account=self.account_of("tester"),
                        final_reviewer_account=self.account_of(round_restart.FINAL) if self.two_stage() else None)
