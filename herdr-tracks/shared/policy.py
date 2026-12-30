@@ -1023,6 +1023,9 @@ def _compound_deny(pol, role, segs):
     return None
 
 
+_SCRIPT_EXPANSION = re.compile(r"[$?*\[{~`]")
+
+
 def _init_invocations(seg, depth=0):
     lexer = shlex.shlex(seg, posix=True, punctuation_chars="<>&|")
     lexer.whitespace_split = True
@@ -1053,12 +1056,15 @@ def _init_invocations(seg, depth=0):
             if words[0] in ("-c", "-m"):
                 return
             words = words[2 if words[0] in ("-X", "-W") else 1:]
+        if words and _SCRIPT_EXPANSION.search(words[0]):
+            yield words
+            return
     if words and (os.path.basename(words[0]) == "init.py" or "init" in words[0].split("/")[:-1]):
         yield words
 
 
 def _upgrade_denial(role, cmd, ctx, words):
-    if any(char in word for word in words for char in "$?*[{~`"):
+    if any(_SCRIPT_EXPANSION.search(word) for word in words):
         return "init 的入口與參數必須使用固定文字，不得使用 shell 展開"
     if os.path.basename(words[0]) != "init.py":
         return None
