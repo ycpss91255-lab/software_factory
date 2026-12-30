@@ -39,6 +39,18 @@ class SingleDispatchTest(Env):
         self.gh = FakeGh({2: issue(2, body="Blocked by #781"), 781: prior})
         self.assertRegex(self.blocked_output(), r"確認|(?i:confirm)")
 
+    def test_closed_github_relation_without_merge_requires_confirmation(self):
+        pulls = {"nodes": [{"number": 782, "state": "CLOSED", "merged": False, "mergedAt": None}]}
+        target = issue(2, blocked_by=[(781, "CLOSED")])
+        target["blockedBy"]["nodes"][0]["closedByPullRequestsReferences"] = pulls
+        self.gh = FakeGh({2: target, 781: {**issue(781, state="CLOSED"), "closedByPullRequestsReferences": pulls}})
+        self.assertRegex(self.blocked_output(), r"確認|(?i:confirm)")
+
+    def test_closed_without_any_pull_request_requires_confirmation(self):
+        prior = {**issue(781, state="CLOSED"), "closedByPullRequestsReferences": {"nodes": []}}
+        self.gh = FakeGh({2: issue(2, body="Blocked by #781"), 781: prior})
+        self.assertRegex(self.blocked_output(), r"確認|(?i:confirm)")
+
     def test_unreadable_dependency_prevents_launch(self):
         self.gh = FakeGh({2: issue(2, body="Blocked by #781")}, fail=[781])
         self.blocked_output()
