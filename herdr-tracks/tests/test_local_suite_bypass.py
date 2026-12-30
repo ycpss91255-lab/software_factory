@@ -83,6 +83,9 @@ class LocalSuiteBypassTest(unittest.TestCase):
             "X=1 bash test-all", "set -o pipefail; bash test-all 2>&1 | tail -n 5",
         )
 
+    def test_suite_in_uncovered_wrapper_gets_single_file_advice(self):
+        self.check_rejected("bash -o pipefail test-all", f"timeout 600 {DISCOVER}")
+
     def test_wildcard_pattern_forms_are_rejected(self):
         self.check_rejected(
             f"{DISCOVER} -p test*.py", f"{DISCOVER} -ptest*.py",
