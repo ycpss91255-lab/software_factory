@@ -157,6 +157,29 @@ class ReplayableRedTest(unittest.TestCase):
                     self.assertRegex(out, r"指令：\n\s+python3 -I -m unittest ")
                     self.assertRegex(out, r"失敗輸出摘要：\n\s+FAIL: test_")
 
+    def test_assertion_alone_requires_a_failure_line(self):
+        for assertion in ("AssertionError: 'x' not found in 'FAIL: test_inner.T.test_inner'",
+                          "AssertionError: unexpected output:\n  FAIL: test_inner (test_demo.T.test_inner)",
+                          "AssertionError: 'FAILED tests/test_x.py::test_inner'"):
+            with self.subTest(assertion=assertion):
+                status, out = self.lint(red_with(f"指令：{COMMAND}", f"失敗輸出摘要：\n  {assertion}"))
+                self.assertEqual(status, 1, out)
+                self.assertIn("失敗輸出摘要", out)
+                self.assertIn("FAIL: test_", out)
+
+    def test_runner_failure_lines_are_accepted(self):
+        for command, line in (
+            (COMMAND, "FAIL: test_outer (test_x.T.test_outer)"),
+            (COMMAND, "ERROR: test_outer (test_x.T.test_outer)"),
+            ("python3 -m pytest", "FAILED tests/test_x.py::T::test_outer - AssertionError"),
+            ("python3 -m pytest", "ERROR tests/test_x.py::test_outer - ValueError"),
+            ("just test bats-path test/bats/x.bats", "not ok 1 opens"),
+            ("go test ./...", "--- FAIL: TestSum (0.00s)"),
+        ):
+            with self.subTest(line=line):
+                status, out = self.lint(red_with(f"指令：{command}", f"失敗輸出摘要：\n  {line}"))
+                self.assertEqual(status, 0, out)
+
     def test_every_layout_the_replay_accepts_passes(self):
         for colon in ("：", ":"):
             for command in (f"指令{colon}{COMMAND}", f"指令{colon}\n{COMMAND}", f"指令{colon}\n  {COMMAND}",
