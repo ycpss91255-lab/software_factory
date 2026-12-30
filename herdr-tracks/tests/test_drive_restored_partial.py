@@ -9,6 +9,7 @@ from unittest import mock
 
 import _paths
 import herdr_drive as drive
+from idle_screens import COMPOSER
 
 
 class PartialRestoredWorkerTest(unittest.TestCase):
@@ -35,6 +36,8 @@ class PartialRestoredWorkerTest(unittest.TestCase):
             result = {"agent": self.agent}
         elif key == ["agent", "list"]:
             result = {"agents": [self.agent] if self.agent else []}
+        elif key == ["agent", "read"]:
+            return subprocess.CompletedProcess(argv, 0, COMPOSER[self.kind], "")
         elif key == ["pane", "layout"]:
             result = {"layout": {"panes": [{"pane_id": "anchor", "rect": {"width": 80, "height": 30}}]}}
         elif key == ["pane", "split"]:
