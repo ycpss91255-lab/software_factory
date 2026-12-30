@@ -93,6 +93,13 @@ class LeadStartFailureTest(unittest.TestCase):
         self.assertIn(reason, body)
         self.assertRegex(body, rf"(?<!\d){attempts}\s*次")
 
+    def test_exhausted_vendor_stops_for_lead_when_another_is_configured(self):
+        reason = "額度已用完"
+        self.drive.on("tester", (4, {"status": "failed", "error": reason}))
+        result = self.run_team()
+        self.assert_local(result)
+        self.assertIn(reason, json.dumps(result, ensure_ascii=False))
+
     def test_round_restart_returns_to_lead_and_can_resume(self):
         team = Setup()
         team.r.verify(7)
