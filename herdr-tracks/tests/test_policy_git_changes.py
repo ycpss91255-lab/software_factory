@@ -120,3 +120,16 @@ class GitChangesTest(unittest.TestCase):
         self.check_commands((
             "cd tests && git add test_demo.py",
         ), {("allow", 0)}, roles)
+
+    def test_add_shell_expanded_or_short_exclude_paths_denied(self):
+        roles = ("lead", "supervisor", "builder", "test_writer")
+        self.check_commands((
+            "git add ':^CLAUDE.md'",
+            "git add $PWD",
+            'git add "${PWD}"',
+            "git add ~+",
+            "git add {.,README.md}",
+        ), {("deny", 2)}, roles)
+        self.check_commands((
+            "git add 'docs/plan a.md' README.md",
+        ), {("allow", 0)}, roles)
