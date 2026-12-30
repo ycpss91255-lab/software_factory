@@ -1,3 +1,4 @@
+import json
 import unittest
 
 import _paths  # noqa: F401
@@ -158,13 +159,13 @@ class LocalDecisionTest(unittest.TestCase):
         self.assertRegex(records[0], r"類別：\S")
         self.assertRegex(records[0], r"依據：\S")
 
-    def test_persistent_busy_pane_escalates_after_bounded_retries_with_its_state(self):
+    def test_persistent_busy_pane_stops_after_bounded_retries_with_its_state(self):
         self.drive.on("review-standards", BUSY)
         result = self.run_issue()
-        self.assert_escalated(result)
+        self.assertNotEqual(lead_run.exit_code(result["status"]), 0)
         calls = [a for a in self.drive.calls if "review-standards" in val(a, "--name")]
         self.assertIn(len(calls), range(2, 11))
-        self.assertIn("前景程序：bash", self.io.issue_comments(7)[-1])
+        self.assertIn("前景程序：bash", json.dumps(result, ensure_ascii=False) + "".join(self.io.issue_comments(7)))
 
     def test_persistent_unknown_state_escalates_after_bounded_retries(self):
         self.io = CleanupIO()
@@ -177,7 +178,8 @@ class LocalDecisionTest(unittest.TestCase):
 
     def test_escalation_label_is_removed_once_a_rerun_recovers(self):
         self.drive.on("review-standards", BUSY)
-        self.assert_escalated(self.run_issue())
+        self.assertNotEqual(lead_run.exit_code(self.run_issue()["status"]), 0)
+        self.io.held.add("needs-coordinator")
         self.drive.on("review-standards", ok(finding("standards")))
         held = []
         merge = self.io.merge
@@ -213,7 +215,8 @@ class LocalDecisionTest(unittest.TestCase):
 
     def test_busy_label_cleared_at_resumed_builder_dispatch(self):
         self.drive.on("review-standards", BUSY)
-        self.assert_escalated(self.run_issue())
+        self.assertNotEqual(lead_run.exit_code(self.run_issue()["status"]), 0)
+        self.io.held.add("needs-coordinator")
         self.drive.on("review-standards", ok(finding("standards")))
         labels = []
         dispatch = self.dispatch
@@ -354,7 +357,7 @@ class LocalDecisionTest(unittest.TestCase):
         self.assertGreaterEqual(len(calls), 2)
         self.assertEqual(calls[0], calls[1])
 
-    def test_unsent_task_is_resent_and_escalates_only_after_bounded_retries(self):
+    def test_unsent_task_is_resent_and_stops_only_after_bounded_retries(self):
         unsent = (4, {"status": "failed", "error": "交派後 agent 沒有開始動作", "screen": ""})
         for replies in ((unsent, ok(finding("standards"))), (unsent,)):
             with self.subTest(recovers=len(replies) == 2):
@@ -367,8 +370,8 @@ class LocalDecisionTest(unittest.TestCase):
                 if len(replies) == 2:
                     self.assert_completed(result)
                 else:
-                    self.assert_escalated(result)
-                    self.assertIn("沒有開始動作", self.io.issue_comments(7)[-1])
+                    self.assertNotEqual(lead_run.exit_code(result["status"]), 0)
+                    self.assertIn("沒有開始動作", json.dumps(result, ensure_ascii=False) + "".join(self.io.issue_comments(7)))
 
     def run_format(self, body=SNAP["body"], redone=None):
         self.setUp()
