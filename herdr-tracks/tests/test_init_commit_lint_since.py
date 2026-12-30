@@ -1,0 +1,71 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+from init_helpers import WsCase, init
+
+
+NAME = "commit-lint-since"
+
+
+class CommitLintSinceTest(WsCase):
+    def setUp(self):
+        super().setUp()
+        init.reset_registry()
+        self.addCleanup(init.reset_registry)
+        self.path = Path(self.ws, ".herdr-tracks/settings/commit_lint_since.json")
+        self.path.parent.mkdir(parents=True)
+        self.path.with_name("target_dir.json").write_text(
+            json.dumps({"key": "target_dir", "value": "project"}), encoding="utf-8")
+        self.repo = Path(self.ws, "project")
+        self.remote = Path(self.tmp, "origin")
+        for repo in (self.repo, self.remote):
+            repo.mkdir()
+            self.git(repo, "init", "-b", "main")
+        self.git(self.repo, "remote", "add", "origin", str(self.remote))
+        self.commit(self.repo, "local only")
+        tag = self.commit(self.remote, "tag only")
+        self.git(self.remote, "tag", "release", tag)
+        self.first = self.commit(self.remote, "first")
+        self.second = self.commit(self.remote, "second")
+        high, low = sorted([self.first, self.second], reverse=True)
+        self.git(self.remote, "branch", "a", high)
+        self.git(self.remote, "branch", "b", low)
+
+    def git(self, repo, *args):
+        return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
+
+    def commit(self, repo, message):
+        self.git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                 "commit", "--allow-empty", "-m", message)
+        return self.git(repo, "rev-parse", "HEAD")
+
+    def cli(self, *args, agent=""):
+        return subprocess.run(
+            [sys.executable, "-I", init.__file__, "--ws", self.ws, "--home", self.home,
+             "--only", NAME, *args], env=dict(os.environ, HERDR_TRACKS_AGENT=agent),
+            capture_output=True, text=True, input="")
+
+    def apply(self):
+        self.assertIn(NAME, [item.name for item in init.items()])
+        return init.run(self.ws, home=self.home, only=[NAME], dry_run=False, consent=True)["items"][0]
+
+    def read(self):
+        return json.loads(self.path.read_text(encoding="utf-8"))
+
+    def test_snapshot_requires_consent_and_contains_only_sorted_unique_remote_heads(self):
+        refused = self.cli("--apply", "--yes", agent="1")
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("HERDR_TRACKS_AGENT", refused.stderr)
+        self.assertFalse(self.path.exists())
+        plan = self.cli()
+        self.assertFalse(self.path.exists())
+        self.assertEqual(plan.returncode, 3, plan.stdout + plan.stderr)
+        self.assertIn(NAME, plan.stdout)
+        result = self.cli("--apply", "--yes")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        data = self.read()
+        self.assertIs(type(data["version"]), int)
+        self.assertEqual(data, {"version": data["version"], "shas": sorted([self.first, self.second])})
