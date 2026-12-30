@@ -132,3 +132,14 @@ class HandoffSince(unittest.TestCase):
                 self.assertIn(error, new["detail"])
                 old = self.gate_bodies(("comments", OLD, "rev", body))
                 self.assertEqual(old["status"], "pass", old["detail"])
+
+    def test_old_handoff_still_requires_the_exact_fields(self):
+        block = dict(GOOD, decisions=["落後 main，合併前要併入"])
+        missing = {k: v for k, v in block.items() if k != "task_hash"}
+        for error, data in (("缺少欄位 task_hash", missing), ("未知欄位 axis", dict(block, axis="spec"))):
+            with self.subTest(error=error):
+                body = "審查\n\n```json\n" + json.dumps(data, ensure_ascii=False) + "\n```"
+                result = self.gate_bodies(("comments", OLD, "rev", body))
+                self.assertEqual(result["status"], "fail")
+                self.assertIn(error, result["detail"])
+                self.assertNotIn("decisions[0]", result["detail"])
