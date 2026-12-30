@@ -112,3 +112,13 @@ class DelegatedUpgrade(WsCase):
         self.assertIn(event["actor"], ("agent", "coordinator"))
         self.assertEqual(event["mode"], "委託執行")
         self.assertFalse(event.get("user_consent"))
+
+    def test_main_only_commit_is_outside_configured_branch(self):
+        self.grant()
+        self.git("checkout", "-b", "main")
+        self.release("1.2.0")
+        before = snapshot(self.ws)
+        output = self.cli("--delegated-upgrade", success=False)
+        self.assertIn("agent", output)
+        self.assertRegex(output, r"(?i)branch|分支")
+        self.assertEqual(snapshot(self.ws), before)
