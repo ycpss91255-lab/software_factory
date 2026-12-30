@@ -195,6 +195,8 @@ def agy_denial(command, cwd):
     paths = []
     unsupported = False
     first = True
+    leading_cd = False
+    chain_ended = False
     for words, separator in shell_commands(command):
         unsupported |= separator not in ("", "&&", ";", "\n")
         if not words:
@@ -207,11 +209,14 @@ def agy_denial(command, cwd):
             args = []
         head = os.path.basename(args[0] if args else words[0])
         if first and words[0] == "cd" and separator == "&&" and len(args) == 2 and not args[1].startswith("-"):
+            leading_cd = True
             if base is not None:
                 base = Path(os.path.normpath(base / args[1]))
         else:
             unsupported |= head in AGY_CONTROL or ("cd" in words and (head in AGY_EXECUTORS or "=" in head))
         first = False
+        uncertain_cwd = chain_ended
+        chain_ended |= leading_cd and separator in (";", "\n")
         if not any(w == "rm" or w.endswith("/rm") for w in words):
             continue
         index = 0
@@ -226,6 +231,8 @@ def agy_denial(command, cwd):
         if unsupported or head in AGY_EXECUTORS or "=" in head:
             return AGY_UNSUPPORTED
         if head == "rm":
+            if uncertain_cwd:
+                return AGY_UNSUPPORTED
             targets = rm_paths(["rm", *args[1:]])
             if not targets:
                 return AGY_UNSUPPORTED
