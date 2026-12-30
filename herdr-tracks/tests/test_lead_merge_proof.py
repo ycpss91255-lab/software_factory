@@ -1,4 +1,5 @@
 import json
+import subprocess
 from pathlib import Path
 import unittest
 
@@ -383,6 +384,85 @@ class LeadMergeProofTest(unittest.TestCase):
         self.h.check(("pass",))
         self.assertEqual(result.get("review"), "pass", result)
         self.assertEqual(runner.fix_rounds(), 0)
+
+    def interrupt_push(self, restore=False):
+        self.merged = self.h.merge("a = 5\n")
+        self.remote = self.merged
+        self.before_push = self.snapshot(12)
+        dispatch = self.dispatch
+
+        def interrupt(argv):
+            if "builder" in val(argv, "--name"):
+                raise lead_run.Waiting("推送前中斷")
+            if restore and "test-writer" in val(argv, "--name"):
+                self.drive(argv)
+                self.h.put("a = 8\n", "tests/test_restored.py")
+                red = self.h.commit("tw-acct", "test(x): red — 補回測試（#7）")
+                return 0, json.dumps(ok(dict(WROTE, red_commits=[red]))[1])
+            return dispatch(argv)
+
+        self.dispatch = interrupt
+        with self.assertRaises(lead_run.Waiting):
+            self.push_runner().verify(7)
+        self.pending = self.h.git("rev-parse", "HEAD")
+        self.assertEqual(self.h.git("rev-parse", "HEAD^"), self.remote)
+
+        def push(argv):
+            reply = dispatch(argv)
+            if "builder" in val(argv, "--name"):
+                self.remote = self.h.git("rev-parse", "HEAD")
+            return reply
+
+        self.dispatch = push
+
+    def push_runner(self):
+        io = ResumeIOForRunner(dict(OPEN, headRefOid=self.remote),
+                               [_comment(dict(_block("builder", "fix"), head_sha=self.merged))])
+        runner = self.runner(io)
+        io.github_waits = {}
+        io.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_ref=runner.branch,
+                                        head_sha=self.remote)
+        runner.snapshot = lambda pr: self.before_push if self.remote == self.merged else self.snapshot(pr)
+        run = runner.sh
+
+        def sh(argv, timeout=None):
+            if argv[0] == "git" and any(op in argv for op in ("rev-parse", "merge-base")):
+                result = subprocess.run(argv, capture_output=True, text=True)
+                return result.returncode, result.stdout
+            return run(argv, timeout=timeout)
+
+        runner.sh = sh
+        self.assertEqual(runner.resume_state(7)["stage"], "verify")
+        return runner
+
+    def test_resume_pushes_only_the_recorded_confirmation_once(self):
+        self.interrupt_push()
+        self.h.git("checkout", "-b", "extra")
+        self.h.commit("tw-acct", "test(x): premise — 確認合併（#7）")
+        result = self.push_runner().verify(7)
+        self.assertEqual(result.get("reason"), "coordinator_decision", result)
+        self.assertEqual(names(self.drive), self.writers())
+        self.h.git("checkout", "feature")
+        push = self.dispatch
+
+        def after_push(argv):
+            reply = push(argv)
+            if "builder" in val(argv, "--name"):
+                raise lead_run.Waiting("推送後中斷")
+            return reply
+
+        self.dispatch = after_push
+        try:
+            result = self.push_runner().verify(7)
+        except lead_run.Waiting:
+            result = None
+        self.assertEqual(self.remote, self.pending, result)
+        self.dispatch = push
+        result = self.push_runner().verify(7)
+        self.assertEqual(self.remote, self.pending, result)
+        self.assertEqual(result.get("review"), "pass", result)
+        self.assertEqual(names(self.drive)[1], "i7-codex-builder")
+        self.assertEqual(names(self.drive).count("i7-codex-builder"), 1)
 
     def test_confirmation_is_pushed_to_the_pr_before_review(self):
         self.check_push()
