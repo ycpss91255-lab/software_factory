@@ -3154,6 +3154,10 @@ class Runner:
                 path = re.match(r"^\w+:? (\S+\.py)(?:\s|::|$)", name)
                 if path:
                     files.add(path[1])
+                elif setup := re.search(r"(?:setUp|tearDown)Class \((?:\w+\.)*(\w+)\.\w+\)", name):
+                    files.add(setup[1] + ".py")
+                elif setup := re.search(r"(?:setUp|tearDown)Module \((?:\w+\.)*(\w+)\)", name):
+                    files.add(setup[1] + ".py")
                 elif broken := re.search(r"\(unittest\.loader\._FailedTest\.(?:\w+\.)*(\w+)\)", name):
                     files.add(broken[1] + ".py")
                 elif module := re.search(r"\((?:\w+\.)*(\w+)\.\w+\.\w+\)", name):
