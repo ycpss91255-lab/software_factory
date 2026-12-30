@@ -449,10 +449,11 @@ def replay_pairs(repo, base, target):
     return pairs, premises, bool(premises) and premise_only
 
 
-def apply_replay_diff(clone, patch, tests):
-    result = subprocess.run(
-        ["git", "apply", "--index", "--unidiff-zero"], cwd=clone, env=replay_env({}),
-        input=patch.encode(), capture_output=True,
+def apply_replay_diff(clone, tmp, patch, tests):
+    with tempfile.NamedTemporaryFile(dir=tmp, delete=False) as body:
+        body.write(patch.encode())
+    result = run_command(
+        ["git", "apply", "--index", "--unidiff-zero", body.name], cwd=clone, hermetic=True,
     )
     if result.returncode:
         raise ValueError("本文 diff 無法套用")
@@ -472,7 +473,7 @@ def run_at(clone, tmp, sha, commands, runner, go_runner=None, *, patch=None, tes
     git_in(clone, "checkout", "-q", "--detach", "-f", sha)
     git_in(clone, "clean", "-qfdx")
     if patch is not None:
-        apply_replay_diff(clone, patch, tests)
+        apply_replay_diff(clone, tmp, patch, tests)
     clone_root = Path(clone).resolve()
     code, outputs = 0, []
     for _, (where, env, argv) in commands:
