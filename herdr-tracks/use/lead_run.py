@@ -1640,8 +1640,7 @@ class Runner:
 
     def _sync_request(self, latest):
         target = re.escape(self.base or "")
-        request = (rf"決定：(?:只|僅)(?:需)?(?:併入|合併)\s*(?:origin/)?{target}\s*"
-                   r"(?:並|與|及)同步測試(?:文件|檔案|檔)。?")
+        request = rf"決定：只(?:併入|合併) origin/{target} 並同步測試文件。?"
         return bool(self.base and re.search(rf"^{request}\n類型：return$", latest, re.M)
                     and re.findall(r"^決定：", latest, re.M) == ["決定："]
                     and re.findall(r"^驗收條件：(.+)$", latest, re.M) == ["不變"])
