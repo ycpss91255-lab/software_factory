@@ -39,6 +39,17 @@ class DecisionScreens(CodedScreens):
         return super().run(argv, **kw)
 
 
+class ReviewerScreens(CodedScreens):
+    def __init__(self, steps):
+        super().__init__(steps)
+        self.prompts = {"review-spec": ["git status"] * 400}
+
+    def run(self, argv, **kw):
+        if argv[:2] == ["claude", "-p"] and self.events.count("lead") == 3:
+            self.prompts = {}
+        return super().run(argv, **kw)
+
+
 class LeadDistinctCauseTest(ScriptedCase):
     def test_denied_builder_passes_existing_decision_and_cause_to_lead(self):
         decision = "維持原分支並繼續實作"
@@ -85,3 +96,11 @@ class LeadDistinctCauseTest(ScriptedCase):
                                     ("format", "branch_behind", "approval_stuck", "denied_stuck")])
         self.escalated(_paths.tmpdir())
         self.assertEqual(self.screen.events, ["stop", "lead"] * 3 + ["stop"])
+
+    def test_other_step_still_gets_a_lead_after_three_in_the_builder_step(self):
+        self.screen = ReviewerScreens([(code, "交接完成後停下") for code in
+                                       ("format", "branch_behind", "denied_stuck")])
+        rc, result = self.cli(_paths.tmpdir())
+        self.assertEqual(self.screen.events, ["stop", "lead"] * 3 + ["lead"], result)
+        self.assertEqual(rc, 0, result)
+        self.assertTrue(self.screen.reviewed)
