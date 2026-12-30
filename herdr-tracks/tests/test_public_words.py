@@ -1,9 +1,11 @@
 import io
+import subprocess
 import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
 import _paths  # noqa: F401
@@ -44,6 +46,17 @@ class PublicWords(unittest.TestCase):
             send()
         self.assertEqual(self.sent, [])
         self.assertIn("blocked_words[1]", log.getvalue())
+
+    def test_default_gh_without_config_blocks_comment(self):
+        def run(cmd, **kwargs):
+            code, output = self.gh(cmd, kwargs["env"], kwargs.get("input"))
+            return subprocess.CompletedProcess(cmd, code, output, "")
+
+        delivery = lead_io.LeadIO("o/r", "lead", box=self.tmp)
+        with patch.object(lead_io.bounded_run, "run", run), redirect_stderr(io.StringIO()) as log:
+            delivery.comment(7, "結論：公開內容")
+        self.assertEqual(self.sent, [])
+        self.assertIn("缺少工作區設定來源", log.getvalue())
 
     def test_issue_word(self):
         delivery = self.delivery()
