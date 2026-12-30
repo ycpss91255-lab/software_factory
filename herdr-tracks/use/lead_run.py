@@ -2445,7 +2445,11 @@ class Runner:
                     self._enter_final((result.get("binding") or {}).get("head_sha"))
                 return result
             except lead_io.StaleBaseError as stale:
-                self.io.update_branch(stale, self.ctx["head"])
+                synced = self.io.update_branch(stale, self.ctx["head"])
+                if "final_lock" in self.ctx:
+                    arrival = round_restart.read_state(self.box, self.n)["final_arrival"]
+                    round_restart.update_state(self.box, self.n, final_arrival=dict(arrival, head=synced),
+                                               active_final=dict(key=arrival["key"], pr=arrival["pr"], head=synced))
 
     def _clear_head_waits(self, new_head):
         old_head = self.ctx.get("seen_head") or self.ctx.get("head")
