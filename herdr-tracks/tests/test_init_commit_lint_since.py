@@ -98,3 +98,11 @@ class CommitLintSinceTest(WsCase):
                 self.path.write_text(raw, encoding="utf-8")
                 self.assertEqual(self.apply()["state"], "conflict")
                 self.assertEqual(self.path.read_text(encoding="utf-8"), raw)
+
+
+    def test_remote_failure_explains_missing_snapshot_without_writing(self):
+        self.git(self.repo, "remote", "set-url", "origin", str(self.remote / "absent"))
+        row = self.apply()
+        self.assertFalse(self.path.exists())
+        self.assertEqual(row["state"], "missing")
+        self.assertRegex(row["detail"], r"(?i)fatal|failed|cannot|unable|could not|error|失敗|無法|錯誤|不存在")
