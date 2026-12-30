@@ -16,6 +16,17 @@ def handle(screen, kind="codex"):
 
 
 class PromptScopeTest(unittest.TestCase):
+    def test_embedded_menu_and_question(self):
+        command = (
+            "git push origin agent\n"
+            "    › 1. Yes, proceed (y)\n"
+            "      2. Yes, and don't ask again (p)\n"
+            "      3. No, and tell Codex what to do differently (esc)\n"
+            "    Would you like to run the following command?\n"
+            "      $ git add docs/a.md"
+        )
+        self.assertEqual(handle(CODEX_SCREEN.format(cmd=command)), ("escalate", []))
+
     def test_deeper_question_above_command(self):
         screen = CODEX_SCREEN.format(cmd="git add docs/a.md")
         quote = "```text\n    Would you like to run the following command?\n```\n"
