@@ -171,6 +171,13 @@ class ReplayableRedTest(unittest.TestCase):
         status, out = self.lint(red_with("指令：python3 -m pytest", summary))
         self.assertEqual(status, 0, out)
 
+    def test_pytest_failure_in_bracketed_directory_is_accepted(self):
+        for line in ("FAILED tests/[unit]/test_x.py::test_outer - assert False",
+                     "ERROR tests/[unit]/test_x.py::T::test_outer - ValueError"):
+            with self.subTest(line=line):
+                status, out = self.lint(red_with("指令：python3 -m pytest", f"失敗輸出摘要：\n  {line}"))
+                self.assertEqual(status, 0, out)
+
     def test_fullwidth_punctuation_after_failure_name_is_accepted(self):
         for suffix in ("（3 個子案例）", "，預期為 3"):
             with self.subTest(suffix=suffix):
