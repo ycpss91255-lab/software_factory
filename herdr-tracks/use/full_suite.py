@@ -153,7 +153,6 @@ def _instrument(cmd, env, events):
 
 
 def _launchers():
-    session = os.getsid(0)
     pid = os.getppid()
     parents = []
     while pid > 1:
@@ -161,7 +160,7 @@ def _launchers():
             fields = Path(f"/proc/{pid}/stat").read_bytes().rsplit(b") ", 1)[1].split()
         except OSError:
             break
-        if int(fields[3]) != session or fields[0] == b"Z":
+        if fields[0] == b"Z":
             break
         parents.append(pid)
         pid = int(fields[1])
