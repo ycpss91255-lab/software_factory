@@ -8,8 +8,10 @@ from test_approve_in_process import ApprovalCase, Screens
 from test_lead import FakeIO as LeadFakeIO
 from test_lead_exit_codes import exit_rows, read
 from test_lead_human_stop import LoginScreens
-from test_lead_run import GOOD_BUILD, finding, make, ok
+from test_lead_local_decisions import FormatIO
+from test_lead_run import GOOD_BUILD, SNAP, finding, make, ok
 from test_lead_run_sync_limit import BehindIO
+from test_review_handoff_gate import GOOD
 from test_round_restart_runner import Setup
 from test_red_by_tester_chain import CHAIN, chain_drive, names, val
 from test_stale_verdict import SPEC_FAIL
@@ -169,6 +171,35 @@ class LeadStartFailureTest(unittest.TestCase):
                 self.assertEqual(lead_run.exit_code(result["status"]), 0, result)
                 self.assertEqual(names(self.drive)[len(before)], builder)
                 self.assertEqual(self.drive.tasks[builder][before.count(builder)], task)
+
+
+    def test_reviewer_failure_during_handoff_correction_stops_for_lead(self):
+        self.io = FormatIO()
+        self.io.body_at_limit = SNAP["body"]
+        self.io.redone = dict(GOOD, task_hash="spec-r1")
+        self.drive = chain_drive()
+        self.drive.on("review-spec", ok(SPEC_FAIL), GONE)
+        heads = iter("bc")
+        inner = self.drive
+
+        def dispatch(argv):
+            response = inner(argv)
+            if "builder" in val(argv, "--name"):
+                self.io.head = next(heads) * 40
+            return response
+
+        def run():
+            runner, _, _ = make(self.tmp, drive=dispatch, io=self.io, resolved=CHAIN,
+                                patch_id_fn=lambda: self.io.head)
+            runner.bind(self.io)
+            return lead.run_issue(7, self.io, max_failures=3)
+
+        stopped = run()
+        self.assertIn("handoff_schema", inner.tasks[names(inner)[-1]][-1])
+        self.assert_local(stopped)
+        detail = json.dumps(stopped, ensure_ascii=False)
+        self.assertRegex(detail, "review(?:er)?-spec|spec-r1")
+        self.assertIn("agent 已不存在", detail)
 
 
 class StartFailedScreens(Screens):
