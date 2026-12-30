@@ -103,6 +103,19 @@ class SecretReads(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertDenied(command)
 
+    def test_search_options_keep_worktree_reads(self):
+        (self.wt / "herdr-tracks").mkdir()
+        (self.wt / "README.md").touch()
+        for command in (
+            "grep -E '[a-z]' README.md",
+            "grep --extended-regexp '[a-z]' README.md",
+            "grep -rn --include=*.py x herdr-tracks",
+            "rg --hidden 'foo.*bar' herdr-tracks",
+            "grep -nP 'a$' README.md",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.check_command(command).stdout.strip(), "allow")
+
     def test_policy_list_is_the_only_source(self):
         custom = self.wt / "custom.toml"
         defaults = (ROOT / "policy.default.toml").read_text()
