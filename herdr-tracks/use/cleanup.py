@@ -454,8 +454,8 @@ def add_retry_cleanup(p, a, comments, env):
         cmd.append("--allow-empty")
     seen = {a.branch}
     for number in sorted(lead_io.ignored_prs(c["body"] for c in comments), reverse=True):
-        rc, out = _json_run(["gh", "pr", "view", str(number), "-R", a.repo, "--json",
-                             "state,headRefName,baseRefName,isCrossRepository"], env=env)
+        fields = "state,headRefName,baseRefName,isCrossRepository"
+        rc, out = _run(["gh", "pr", "view", str(number), "-R", a.repo, "--json", fields], env=env, stdout_only=True)
         if rc:
             continue
         old = json.loads(out)
