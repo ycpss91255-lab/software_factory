@@ -130,7 +130,7 @@ class MultilineCommandTest(unittest.TestCase):
             with patch.dict(os.environ, env), patch.object(sys, "stdin", io.StringIO(json.dumps(event))):
                 with patch.object(sys, "stdout", io.StringIO()) as out, patch.object(sys, "stderr", io.StringIO()) as err:
                     self.assertEqual(policy_guard.main(), 0, err.getvalue())
-            self.assertEqual(json.loads(out.getvalue())["hookSpecificOutput"]["permissionDecision"], "allow")
+            self.assertEqual(out.getvalue(), "")
 
     def test_two_read_only_commands_with_unverifiable_break(self):
         prompt = CODEX.format("git status\n  git status")
