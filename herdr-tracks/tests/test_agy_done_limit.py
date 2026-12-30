@@ -10,6 +10,7 @@ from unittest import mock
 import _paths
 import herdr_drive as drive
 from test_agy_prompt import COMMAND, PROMPT
+from test_drive_login_screen import AGY_IDLE
 
 SCREEN = PROMPT.format(command=COMMAND)
 
@@ -45,7 +46,7 @@ def run_drive(visible_from_start, max_fixes, *, superseded=False):
         elif command == ["agent", "list"]:
             out = json.dumps({"result": {"agents": [{"name": "builder", "pane_id": "p9"}]}})
         elif command in (["agent", "read"], ["pane", "read"]):
-            out = SCREEN if visible_from_start or sent else "\n> \n".join(["─" * 40] * 2)
+            out = SCREEN if visible_from_start or sent else AGY_IDLE
         elif command in (["agent", "get"], ["agent", "wait"]):
             if not started:
                 return subprocess.CompletedProcess(args, 1, "", "agent not found")
