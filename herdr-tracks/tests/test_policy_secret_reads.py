@@ -112,6 +112,27 @@ class SecretReads(unittest.TestCase):
         self.assertDenied("cat ~/.aws/credentials")
         self.assertDenied("grep -r x ~/.vault", extra=extra)
 
+    def test_hook_blocks_bypass_forms(self):
+        (self.home / ".ssh").mkdir()
+        (self.home / ".ssh/config").touch()
+        (self.wt / "alias").symlink_to(self.home / ".ssh/config")
+        env = dict(self.env, HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ROLE="builder",
+                   HERDR_TRACKS_WS=str(self.ws), HERDR_TRACKS_WORKTREE=str(self.wt),
+                   HERDR_TRACKS_BOX=str(self.box))
+        for command, expected in (("head -n 1 notes", 0), ("cat ../../../.box/report", 0), ("grep -r x .", 0),
+                                  ('cat "$HOME/.ssh/config"', 2), ("cat ../../../../.ssh/config", 2),
+                                  ("cat alias", 2), ("head -n 1 ~/.ssh/config", 2),
+                                  ("sed -n '1p' ~/.ssh/config", 2), ("grep -r x ~", 2),
+                                  ('cat "$UNKNOWN/file"', 2)):
+            with self.subTest(command=command):
+                event = {"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                         "tool_input": {"command": command}, "cwd": str(self.wt)}
+                result = subprocess.run(
+                    [sys.executable, "-I", ROOT / "hooks/policy_guard.py"],
+                    env=env, cwd=self.wt, input=json.dumps(event), text=True, capture_output=True,
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
+
     def test_hook_secret_read(self):
         env = dict(self.env, HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ROLE="builder",
                    HERDR_TRACKS_WS=str(self.ws), HERDR_TRACKS_WORKTREE=str(self.wt),
