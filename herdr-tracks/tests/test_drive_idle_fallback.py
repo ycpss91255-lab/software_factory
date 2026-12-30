@@ -174,6 +174,15 @@ class IdleFallbackTest(unittest.TestCase):
         self.assertEqual(output["result"], {"ok": True})
         self.assertEqual((len(prompts), fixes), (1, 0))
 
+    def test_fallback_after_retry_gets_full_timeout(self):
+        explain = dict(MATCHED)
+        code, output, prompts, fixes = self.drive(
+            explain, [(6, lambda: explain.update(FALLBACK)), (12, self.write_result)], status="idle", calls=10)
+        self.assertEqual(output.get("error"), None)
+        self.assertEqual(code, 0)
+        self.assertEqual(output["result"], {"ok": True})
+        self.assertEqual((len(prompts), fixes), (3, 2))
+
     def test_fallback_without_progress_stops_across_poll_slices(self):
         code, output, prompts, fixes = self.drive(FALLBACK, poll_s=4, calls=10)
         self.assertNotIn(code, (0, 5))
