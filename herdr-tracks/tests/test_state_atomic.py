@@ -181,6 +181,20 @@ class OutboxAtomicTest(unittest.TestCase):
         self.assertIn("valid message", self.forge.sent[0])
         self.assertIn(partial.name, warnings.getvalue())
 
+    def test_recorded_comments_warns_on_partial_json_and_reads_pending(self):
+        from lead_io import recorded_comments
+
+        with redirect_stderr(io.StringIO()):
+            self.forge.client.comment(840, "valid message")
+        pending, = self.forge.pending()
+        partial = pending.with_name("000-partial.json")
+        partial.write_bytes(b'{"issue":')
+        self.forge.online = True
+        with redirect_stderr(io.StringIO()) as warnings:
+            bodies = recorded_comments(self.forge.connect(), 840, bodies=True)
+        self.assertEqual(["valid message"], bodies)
+        self.assertIn(partial.name, warnings.getvalue())
+
     def test_pending_message_synced_before_publication(self):
         synced = []
         sync = os.fsync
