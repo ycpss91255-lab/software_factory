@@ -1,0 +1,47 @@
+import io
+import json
+import os
+import sys
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+import _paths
+import herdr_drive as drive
+
+
+class StateAtomicTest(unittest.TestCase):
+    def dispatch(self, box):
+        task = box / "task.md"
+        schema = box / "schema.json"
+        task.write_text("dispatch")
+        schema.write_text("{}")
+        argv = ["herdr_drive.py", "--name", "i840-claude-tester", "--task-file", str(task),
+                "--schema-file", str(schema), "--tab", "i840", "--kind", "claude",
+                "--box", str(box), "--cwd", str(box), "--poll-s", "0"]
+        err = io.StringIO()
+        with (mock.patch.object(sys, "argv", argv), mock.patch.object(drive, "ensure_agent"),
+              mock.patch.object(drive, "herdr", return_value={}) as calls,
+              mock.patch.object(drive, "agent_status", return_value="working"),
+              mock.patch.object(drive, "screen", return_value=""),
+              mock.patch.object(drive, "box_in_worktree", return_value=False),
+              mock.patch.object(drive.time, "sleep"), redirect_stdout(io.StringIO()) as out,
+              redirect_stderr(err), self.assertRaises(SystemExit) as exit_info):
+            drive.main()
+        self.assertEqual(exit_info.exception.code, 5, out.getvalue())
+        self.assertEqual(sum(c.args[:2] == ("agent", "prompt") for c in calls.call_args_list), 1)
+        return err.getvalue()
+
+    def test_corrupt_state_is_preserved_with_warning_and_redispatched(self):
+        for data in (b"", b'{"hash":', b"[]", b"\x00" * 32):
+            with self.subTest(data=data):
+                box = Path(_paths.tmpdir())
+                state = box / "i840-claude-tester.state.json"
+                state.write_bytes(data)
+                original = state.stat()
+                warning = self.dispatch(box)
+                self.assertIn(state.name, warning)
+                self.assertEqual(json.loads(state.read_bytes())["phase"], "submitted")
+                self.assertTrue(any(p != state and p.is_file() and os.path.samestat(original, p.stat())
+                                    and p.read_bytes() == data for p in box.rglob("*")))
