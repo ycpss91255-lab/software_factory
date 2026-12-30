@@ -204,8 +204,10 @@ class LeadStartFailureTest(unittest.TestCase):
     def test_restart_agent_list_failure_on_a_later_role_names_that_role(self):
         for role, name in (("reviewer-standards", "i7-claude-review-standards"), ("tester", "i7-claude-tester")):
             team = Setup()
+            team.fh.fail.add("pane close")
             team.r.verify(7)
             team.r.fix(7, "x")
+            team.fh.fail.remove("pane close")
             pane, close = team.agent(name)["pane_id"], team.fh._close
 
             def fail_after_closing(closed):
@@ -226,9 +228,9 @@ class LeadStartFailureTest(unittest.TestCase):
 
     def test_round_restart_returns_to_lead_and_can_resume(self):
         team = Setup()
+        team.fh.fail.add("pane close")
         team.r.verify(7)
         team.r.fix(7, "x")
-        team.fh.fail.add("pane close")
         io = LeadFakeIO([])
         io.verify = team.r.verify
         stopped = lead.run_issue(7, io)
@@ -247,7 +249,7 @@ class LeadStartFailureTest(unittest.TestCase):
             with self.subTest(case=case):
                 team = Setup()
                 team.r.verify(7)
-                old = team.agent("i7-claude-review-spec")["agent_session"]
+                old = team.drive.launched["i7-claude-review-spec"]["agent_session"]
                 team.r.fix(7, "x")
                 changes = {"agent_session": old} if case == "session" else {"started_at": 1.0}
 
