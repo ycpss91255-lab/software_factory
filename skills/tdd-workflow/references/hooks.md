@@ -53,7 +53,11 @@ init 的 `ws-harness` 項目把下列 Bash 設定（節錄）寫在 `<ws>/.claud
 - 只在 Claude session 生效；遠端電腦（`[machine]`）照 #433 以上傳的設定檔帶入
 
 ## 與操作邊界政策的關係（#161）
-這個 hook 只擋「缺明確帳號的 gh」。更完整的允許與禁止範圍（push 主線、`--admin`、改 repo 設定、`rm` 的範圍等）由 `boundaries.md` 的政策檔定義；hook 要套用政策時，呼叫 `policy.decide_command(...)`，或用命令列 `python3 -I .herdr-tracks/app/shared/policy.py check-command --role <角色> "<指令>"`（結束碼 0＝允許、2＝禁止、3＝未涵蓋）。預檢會檢查本 hook 是否已註冊在 `<ws>/.claude/settings.json`（唯讀）。
+這個 hook 也會檢查 `rm`（#821）。更新工作區後，請在 Codex 重新信任一次 `<ws>/.codex/hooks.json` 中加上 `--codex` 的 `gh_explicit_account.py` 指令。
+
+一般工作階段中，只要有一個 `rm` 目標涉及 Git 工作樹或路徑無法解析，Codex hook 就會把原因寫到 stderr，以結束碼 2 擋下整條指令。Claude 對樹內目標仍回傳 `ask`。所有目標都確認在樹外時，兩者都回傳 `allow`。派工環境另依專屬暫存目錄規則處理。
+
+更完整的允許與禁止範圍（push 主線、`--admin`、改 repo 設定、`rm` 的範圍等）由 `boundaries.md` 的政策檔定義；hook 要套用政策時，呼叫 `policy.decide_command(...)`，或用命令列 `python3 -I .herdr-tracks/app/shared/policy.py check-command --role <角色> "<指令>"`（結束碼 0＝允許、2＝禁止、3＝未涵蓋）。預檢會檢查本 hook 是否已註冊在 `<ws>/.claude/settings.json`（唯讀）。
 
 # hook 範本：no_edit_guard 擋下編輯與刪除 issue、PR、留言（#224）
 
