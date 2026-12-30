@@ -2536,6 +2536,12 @@ class Runner:
         remaining = errors(self.issue_text(issue))
         if remaining:
             return self._stop("補件留言未通過檢查：" + "；".join(remaining), "coordinator_decision")
+        if titles:
+            try:
+                team_layout.mark_finished(f"i{self.n}", self.box, ["researcher"],
+                                          workspace=self.workspace, run=self.herdr_run)
+            except team_layout.TeamLayoutError as e:
+                print(f"警告：把研究位置標為已完成失敗：{e}", file=sys.stderr)
         return None
 
     def verify(self, issue):
