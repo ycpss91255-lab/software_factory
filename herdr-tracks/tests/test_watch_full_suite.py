@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import _paths
 import coordinator
-from test_coordinator_stuck import FakeHerdr, WORK, running
+from test_coordinator_stuck import APPROVAL, FakeHerdr, WORK, running
 
 
 GH = """#!/usr/bin/env python3
@@ -77,6 +77,17 @@ class WatchSuiteTest(unittest.TestCase):
             rc = coordinator.main(self.argv, run=self.herdr, now=self.start + elapsed)
         self.assertEqual(rc, 0)
         return out.getvalue()
+
+    def test_running_suite_preserves_approval_alert(self):
+        proc = self.start_suite()
+        self.herdr.screens["i7-codex-builder"] = APPROVAL
+        first = self.watch(0)
+        self.assertIn("等待完整測試", first)
+        self.assertNotIn("核准提示", first)
+        self.assertNotIn("核准提示", self.watch(119))
+        alert = self.watch(121)
+        self.assertIsNone(proc.poll())
+        self.assertIn("#7 疑似卡住（核准提示）", alert)
 
     def test_current_suite_waits_only_until_timeout(self):
         proc = self.start_suite()
