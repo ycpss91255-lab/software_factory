@@ -5,10 +5,12 @@ import os
 from pathlib import Path
 import re
 import shlex
+import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
 import policy  # noqa: E402
+import single_issue  # noqa: E402
 from policy import SPACE_CONSENT, _canon_tokens, _mask_data, _split, creates_space, mentions_space_creation, shell_command
 
 GIT_VALUE_OPTIONS = {
@@ -195,6 +197,108 @@ def _pr_args(args):
     return args
 
 
+def _body(args, cwd):
+    values = []
+    options = iter(args)
+    for arg in options:
+        flag, eq, value = arg.partition("=")
+        if flag in ("-F", "--body-file", "-b", "--body"):
+            value = value if eq else next(options, "")
+        elif arg.startswith(("-F", "-b")):
+            flag, value = arg[:2], arg[2:]
+        else:
+            continue
+        if flag in ("-F", "--body-file"):
+            path = Path(cwd, value)
+            if value == "-" or not path.is_file():
+                raise ValueError
+            value = path.read_text(encoding="utf-8")
+        values.append(value)
+    if len(values) > 1:
+        raise ValueError
+    return values[0] if values else None
+
+
+def _merge_check(args, cwd, command, repo, issue):
+    if os.getenv("HERDR_TRACKS_AGENT") != "1" or os.getenv("HERDR_TRACKS_ROLE") != "admin" or not issue:
+        return single_issue.RULE
+    number = next((a for a in args if a.isdecimal()), None)
+    if not number or not repo:
+        return single_issue.RULE
+    env = os.environ.copy()
+    user = re.search(r"gh auth token --user ([\w.-]+)", command)
+    if user:
+        env["GH_TOKEN"] = subprocess.check_output(
+            ["gh", "auth", "token", "--user", user[1]], cwd=cwd, text=True, timeout=10,
+            stderr=subprocess.DEVNULL).strip()
+    if not env.get("GH_TOKEN"):
+        return single_issue.RULE
+    fields = "body,headRefName,baseRefName,closingIssuesReferences,commits"
+    pr = json.loads(subprocess.check_output(
+        ["gh", "pr", "view", number, "-R", repo, "--json", fields], cwd=cwd, env=env,
+        timeout=30, stderr=subprocess.DEVNULL))
+    if not isinstance(pr, dict) or any(k not in pr for k in fields.split(",")) or not isinstance(pr["commits"], list):
+        return single_issue.RULE
+    extra = _body(args, cwd)
+    for i, arg in enumerate(args):
+        flag, eq, value = arg.partition("=")
+        if flag in ("--subject", "-t"):
+            extra = (value if eq else args[i + 1]) + "\n" + (extra or "")
+    if extra:
+        pr["commits"].append({"body": extra})
+    return single_issue.validate(pr, issue, repo)
+
+
+def _pr_check(words, cwd, command):
+    repo = os.getenv("HERDR_TRACKS_REPO", "")
+    issue = os.getenv("HERDR_TRACKS_ISSUE")
+    if words[1:2] == ["api"]:
+        args = words[2:]
+        path = next((a.partition("?")[0].rstrip("/") for a in args
+                     if re.search(r"/pulls(?:/\d+(?:/merge)?)?/?$", a.partition("?")[0])), "")
+        if path and _check_api(args)[0] == "deny":
+            if path.endswith("/merge"):
+                messages = [a.partition("=")[2] for a in args if a.startswith(("commit_title=", "commit_message="))]
+                return _merge_check([path.split("/")[-2], "--body", "\n".join(messages)], cwd, command, repo, issue)
+            values = [a.split("=", 1)[1] for a in args if a.startswith(("body=", "-fbody=", "-Fbody="))]
+            if len(values) != 1:
+                return single_issue.RULE
+            return single_issue.validate({"body": values[0]}, issue, repo)
+        if "graphql" in args and re.search(r"(create|update|merge)PullRequest\b", " ".join(args)):
+            return single_issue.RULE
+    if words[1:2] == ["pr"]:
+        args = _pr_args(words[2:])
+        if args[:1] == ["merge"]:
+            return _merge_check(args[1:], cwd, command, repo, issue)
+        if args[:1] in (["create"], ["edit"]):
+            body = _body(args[1:], cwd)
+            if body is not None or args[0] == "create":
+                return single_issue.validate({"body": body}, issue, repo)
+    return ""
+
+
+def pr_denial(command, cwd=None, depth=0):
+    if depth > MAX_SHELL_DEPTH:
+        return single_issue.RULE
+    try:
+        for segment in _split(command):
+            words = _unwrap(_canon_tokens(segment))
+            if not words:
+                continue
+            inner = shell_command(words)
+            if inner:
+                reason = pr_denial(inner, cwd, depth + 1)
+            elif words[0] == "gh":
+                reason = _pr_check(words, cwd or os.getcwd(), command)
+            else:
+                continue
+            if reason:
+                return reason
+    except (ValueError, TypeError, IndexError, AttributeError, OSError, subprocess.SubprocessError):
+        return single_issue.RULE
+    return None
+
+
 def _decide(command, depth, *, space_only=False):
     if mentions_space_creation(command):
         return "deny", SPACE_CONSENT
@@ -368,13 +472,18 @@ def main():
         data = json.load(sys.stdin)
     except ValueError:
         return 0
+    if sys.argv[1:] == ["--agy"]:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from gh_explicit_account import agy_command, agy_deny
+        reason = pr_denial(agy_command(data), data.get("cwd"))
+        return agy_deny(reason) if reason else 0
     if not isinstance(data, dict) or data.get("tool_name") != "Bash":
         return 0
     tool_input = data.get("tool_input")
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str):
         return 0
-    reason = space_denial(command)
+    reason = space_denial(command) or pr_denial(command, data.get("cwd"))
     if os.environ.get("HERDR_TRACKS_AGENT") == "1":
         if not reason:
             _, reason = decide(command)
