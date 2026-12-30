@@ -435,6 +435,19 @@ class LeadMergeProofTest(unittest.TestCase):
         self.assertEqual(runner.resume_state(7)["stage"], "verify")
         return runner
 
+    def actual_status_runner(self):
+        runner = self.push_runner()
+        run = runner.sh
+
+        def sh(argv, timeout=None):
+            if argv[0] == "git" and "status" in argv:
+                result = subprocess.run(argv, capture_output=True, text=True)
+                return result.returncode, result.stdout
+            return run(argv, timeout=timeout)
+
+        runner.sh = sh
+        return runner
+
     def check_writer_timeout(self, restore):
         self.merged = self.remote = self.h.merge("a = 5\n")
         self.before_push = self.snapshot(12)
@@ -713,26 +726,15 @@ class LeadMergeProofTest(unittest.TestCase):
             self.push_runner().verify(7)
         task = self.drive.tasks[builder][-1]
         self.assertIn(self.pending, task)
-        runner = self.push_runner()
-        run = runner.sh
-
-        def sh(argv, timeout=None):
-            if argv[0] == "git" and "status" in argv:
-                result = subprocess.run(argv, capture_output=True, text=True)
-                return result.returncode, result.stdout
-            return run(argv, timeout=timeout)
-
-        runner.sh = sh
         try:
-            result = runner.verify(7)
+            result = self.actual_status_runner().verify(7)
         except lead_run.Waiting:
             result = None
         self.assertEqual(names(self.drive)[1:], [builder, builder], result)
         self.assertIsNone(result)
         self.assertEqual(self.drive.tasks[builder], [task, task])
         self.assertEqual(path.read_text(), "a = 9\n")
-        self.assertIn("src/partial.py", self.h.git("status", "--porcelain"))
-
+        self.assertIn("src/partial.py", self.h.git("status", "--porcelain", "--untracked-files=all"))
 
     def test_completed_return_resumes_pending_push_then_reviews(self):
         self.interrupt_push()
