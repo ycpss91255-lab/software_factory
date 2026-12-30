@@ -28,7 +28,9 @@ class DecisionScreens(CodedScreens):
         if args[:2] == ["issue", "view"]:
             body = f"決定：{self.decision}\n類型：approve\n\n[decision:coordinator-0123456789]"
             comment = dict(author=dict(login="lead-acct"), body=body)
-            return json.dumps(dict(json.loads(out), comments=[comment]))
+            issue = json.loads(out)
+            issue["comments"].insert(0, comment)
+            return json.dumps(issue)
         return out
 
     def run(self, argv, **kw):
