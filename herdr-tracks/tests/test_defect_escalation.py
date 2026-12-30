@@ -58,3 +58,10 @@ class CoordinatorInstructionsTest(unittest.TestCase):
         )
         self.assertTrue(any(workflow.search(section) for section in sections),
                         "缺少從查根因、判斷缺陷、查重、開 issue、派工到回報使用者的流程")
+
+    def test_defect_assessment_is_marked_as_enforced(self):
+        root = Path(__file__).resolve().parents[2]
+        guide = root / "skills/tdd-workflow/references/coordinator.md"
+        lines = guide.read_text(encoding="utf-8").splitlines()
+        self.assertTrue(any(all(word in line for word in ("缺陷", "上報", "強制")) for line in lines),
+                        "缺少以「強制」標明上報須判斷缺陷的規則")
