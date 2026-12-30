@@ -178,6 +178,13 @@ class OfflineLead(unittest.TestCase):
         self.assertRegex(self.sent[0].lstrip("\n"),
                          r"^結論：[^\n]+\n\n<!-- outbox:[0-9a-f]+ -->\n\n## 決定\n")
 
+    def test_outbox_keeps_marker_last_without_json(self):
+        self.online = True
+        self.client.comment(788, "結論：維持範圍\n\n依據：https://example.org/issues/788\n")
+        self.assertEqual(len(self.sent), 1)
+        self.assertRegex(self.sent[0], r"\A結論：維持範圍\n\n依據：https://example\.org/issues/788"
+                                       r"\n\n<!-- outbox:[0-9a-f]+ -->\n\Z")
+
     def test_handoff_lint_treats_marker_like_other_comments(self):
         from body_lint import check_comment
 
