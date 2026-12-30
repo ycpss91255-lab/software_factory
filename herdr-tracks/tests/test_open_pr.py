@@ -119,6 +119,13 @@ class LocalPrecheckTest(Base):
         self.assertEqual(gh.creates(), [])
         return result["reason"]
 
+    def test_suggests_prefixes_for_bare_decision_id(self):
+        body = self.description.replace("lead-789c8d501f 與 coordinator-789c8d501f", "決定 789c8d501f")
+        reason = self.rejected(body)
+        self.assertIn("789c8d501f", reason)
+        self.assertIn("coordinator-", reason)
+        self.assertIn("lead-", reason)
+
     def test_rejects_sha_from_base_history(self):
         reason = self.rejected(self.description + f"\n參照 {self.base}\n")
         self.assertIn(self.base, reason)
