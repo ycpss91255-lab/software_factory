@@ -2,6 +2,7 @@ import unittest
 
 import _paths
 import decisions
+import full_suite
 import lead
 import lead_run
 from test_base_return import install_suite, suite_row
@@ -130,3 +131,8 @@ class FinalOnlyRedoTest(unittest.TestCase):
         roles = self.redo(limit=2)
         self.assertIn("review-final", roles[0], roles)
         self.assertIn(BUILDER, roles)
+
+    def test_redo_without_suite_result_starts_no_reviewer(self):
+        self.stop_at_final((NOT_RUN, "full_suite"), status={})
+        self.exits[self.io.head] = (full_suite.REMOTE_ERROR, NO_RESULT)
+        self.assertEqual(self.redo(), [])
