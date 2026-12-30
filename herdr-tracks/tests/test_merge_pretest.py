@@ -195,6 +195,14 @@ final_reviewer = "final"
         for n in (2, 3):
             self.assertEqual(rows[n]['status'], 'skipped')
 
+    def test_tree_matches_content(self):
+        self.prepare()
+        rows = self.predict()
+        for n in (1, 2, 3):
+            (self.src / f'item{n}').write_text(str(n))
+            self.git('add', '.')
+            self.assertEqual(rows[n]['tree'], self.git('write-tree'))
+
     def test_no_leftover_copies(self):
         for name, first in (('passed', 'passed'), ('failed', 'failed'), ('conflict', 'passed')):
             with self.subTest(name):
