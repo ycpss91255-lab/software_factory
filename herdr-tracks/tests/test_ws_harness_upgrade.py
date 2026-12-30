@@ -83,6 +83,35 @@ class HarnessUpgradeTest(WsCase):
         source = json.loads(self.read(os.path.join(self.ws, ".herdr-tracks/app/source.json")))
         self.assertTrue(os.path.samefile(source["herdr_tracks"], self.release / "herdr-tracks"))
 
+    def assert_reinstalled_hooks(self, previous):
+        self.assertEqual(row(self.install_release(OLD))["state"], "done")
+        for rel in (".claude/settings.json", ".codex/hooks.json", ".agents/hooks.json"):
+            with self.subTest(settings=rel):
+                settings = json.loads(self.read(Path(self.ws) / rel))
+                events = settings["herdr-tracks" if rel.startswith(".agents/") else "hooks"]
+                commands = [hook["command"] for groups in events.values()
+                            for group in groups for hook in group["hooks"]]
+                self.assertTrue(commands)
+                for command in commands:
+                    self.assertIn(os.path.join(self.ws, ".herdr-tracks", "app", "hooks", ""), command)
+                    self.assertNotIn(os.path.join(previous, ""), command)
+
+    def test_same_release_after_workspace_rename(self):
+        previous = self.ws
+        self.ws = os.path.join(self.tmp, "renamed_ws")
+        os.rename(previous, self.ws)
+        self.assert_reinstalled_hooks(previous)
+
+    def test_same_release_from_symlink_then_physical_workspace(self):
+        physical = Path(self.tmp) / "physical_ws"
+        physical.mkdir()
+        alias = Path(self.tmp) / "alias_ws"
+        alias.symlink_to(physical, target_is_directory=True)
+        self.ws = str(alias)
+        self.assertEqual(row(self.install_release(OLD))["state"], "done")
+        self.ws = str(physical)
+        self.assert_reinstalled_hooks(alias)
+
     def test_unmodified_old_file_is_listed_as_an_update_and_written_after_consent(self):
         plan = self.go()
         self.assertEqual(row(plan)["state"], "missing")
