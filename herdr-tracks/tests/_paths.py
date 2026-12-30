@@ -25,6 +25,11 @@ if not os.environ.get("HERDR_TRACKS_TEST_LANG_CONFIG"):
     import isolation
     isolation.install()
 
+import resources  # noqa: E402
+
+resources.local_sample = lambda cfg: dict(reachable=True, recommended_parallel=2, running_teams=0,
+                                          swap_total_mb=0, swap_free_mb=0)
+
 
 def code_files():
     out = []

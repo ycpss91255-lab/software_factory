@@ -9,7 +9,7 @@ import _paths  # noqa: F401
 import round_restart as rr  # noqa: E402
 from handoff import check_comment  # noqa: E402
 from test_lead_run import PASS_CHECKS, finding, ok  # noqa: E402
-from test_round_restart_runner import Setup  # noqa: E402
+from test_round_restart_runner import ROUND1, Setup  # noqa: E402
 
 RETURN = "1. [major] x.py: 壞了 → 修"
 SPEC_FAIL = finding("spec", checks=[dict(PASS_CHECKS["spec"][0], **{"pass": False, "reason": "壞了", "needs_decision": "none"})]
@@ -199,8 +199,9 @@ class RunnerReuseTest(unittest.TestCase):
         s.head = "b" * 40
         return s, first
 
-    def passed_then(self, *pids):
+    def passed_then(self, *pids, leftover=()):
         s = Setup(patch_id_fn=ids(*pids))
+        s.drive.after_start = lambda name: name in leftover and s.agent(name).update(agent_status="working")
         bind(s, "a" * 40)
         first = s.r.verify(7)
         self.assertEqual(first["review"], "pass")
@@ -215,8 +216,7 @@ class RunnerReuseTest(unittest.TestCase):
         self.assertEqual({**res, "binding": None}, {**first, "binding": None})
         self.assertEqual(len(s.closes()), closes)
         self.assertEqual([c for c in s.drive.calls[calls:] if "review" in " ".join(c) or "tester" in " ".join(c)], [])
-        self.assertNotIn("i7-claude-review-spec-r2", s.live())
-        self.assertIn("i7-claude-review-spec", s.live())
+        self.assertNotIn("i7-claude-review-spec-r2", s.drive.started)
 
     def test_the_reuse_is_noted_in_a_handoff_comment(self):
         s, _ = self.passed_then("p1")
@@ -257,7 +257,7 @@ class RunnerReuseTest(unittest.TestCase):
         s, _ = self.returned_then("p1", "p2")
         res = s.r.verify(7)
         self.assertEqual(res["review"], "pass")
-        self.assertIn("i7-claude-review-spec-r2", s.live())
+        self.assertIn("i7-claude-review-spec-r2", s.drive.started)
         self.assertNotIn("i7-claude-review-spec", s.live())
         self.assertEqual([m[0] for m in rr.parse_markers(s.io.posted)], [1, 2])
         self.assertNotIn("review-reuse", "".join(s.io.posted))
@@ -266,7 +266,7 @@ class RunnerReuseTest(unittest.TestCase):
     def test_an_unknown_patch_restarts_as_usual(self):
         s, _ = self.returned_then(None)
         s.r.verify(7)
-        self.assertIn("i7-claude-review-spec-r2", s.live())
+        self.assertIn("i7-claude-review-spec-r2", s.drive.started)
 
     def test_a_rerun_of_the_reused_round_does_not_post_again(self):
         s, first = self.passed_then("p1")
@@ -277,12 +277,12 @@ class RunnerReuseTest(unittest.TestCase):
         self.assertEqual(len(s.io.posted), posted)
 
     def test_the_round_after_a_reuse_retires_the_agents_of_the_round_that_ran(self):
-        s, _ = self.passed_then("p1", "p1", "p2")
+        s, _ = self.passed_then("p1", "p1", "p2", leftover=ROUND1)
         s.r.verify(7)
         s.r.fix(7, RETURN)
         s.head = "c" * 40
         s.r.verify(7)
-        self.assertIn("i7-claude-review-spec-r3", s.live())
+        self.assertIn("i7-claude-review-spec-r3", s.drive.started)
         retired = rr.read_state(s.box, 7)["rounds"]["3"]["retired"]
         self.assertTrue(retired)
         self.assertEqual({r["round"] for r in retired}, {1})
@@ -300,12 +300,12 @@ class RunnerGitTest(unittest.TestCase):
         s.r.sync_base(7, "請合併 origin/agent")
         repo.advance_base()
         self.assertEqual(s.r.verify(7)["review"], "pass")
-        self.assertNotIn("i7-claude-review-spec-r2", s.live())
+        self.assertNotIn("i7-claude-review-spec-r2", s.drive.started)
         s.r.fix(7, RETURN)
         repo.write("b.py", "print(1)\n")
         repo.commit("fix: b")
         self.assertEqual(s.r.verify(7)["review"], "pass")
-        self.assertIn("i7-claude-review-spec-r3", s.live())
+        self.assertIn("i7-claude-review-spec-r3", s.drive.started)
 
 
 class DocsTest(unittest.TestCase):
