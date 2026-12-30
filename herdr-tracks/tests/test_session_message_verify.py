@@ -51,6 +51,25 @@ class VerifyTest(unittest.TestCase):
                 self.assertNotIn(f"{kind} #7 ", out.getvalue())
                 self.assertIn("留言", out.getvalue() + err.getvalue())
 
+    def test_decision_request_text_is_recorded_and_verified(self):
+        cfg = os.path.join(_paths.tmpdir(), "config.toml")
+        with open(cfg, "w", encoding="utf-8") as config:
+            config.write(BASE_CFG % '[coordinator]\nname="main"\n')
+        forge = FakeIO()
+        with redirect_stdout(io.StringIO()) as out:
+            rc = session_message.main(["--config", cfg, "--issue", "7", "--to", "main", "--type", "needs-decision",
+                                       "--text", "發布前請核准：選 A 或 B"], io=forge)
+        self.assertEqual(rc, 0, out.getvalue())
+        payload, line = out.getvalue().splitlines()
+        self.assertEqual(line, f"needs-decision #7 {CMT}")
+        self.assertEqual(json.loads(payload), {"to": "main", "message": line})
+        comments = [entry for entry in forge.log if entry[0] == "comment"]
+        self.assertEqual(len(comments), 1)
+        self.assertEqual(comments[0][1], 7)
+        self.assertIn("發布前請核准：選 A 或 B", comments[0][2])
+        self.assertIn(("label", 7, "needs-decision"), forge.log)
+        self.assertEqual(self.verify(line, forge=ForgeRead(label="needs-decision")), 0)
+
     def test_verify_rejects_cross_issue_to_coordinator(self):
         self.assertEqual(self.verify(f"cross-issue #7 {CMT}", recipient="main"), 1)
 
