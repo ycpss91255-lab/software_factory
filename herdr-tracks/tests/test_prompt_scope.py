@@ -16,6 +16,13 @@ def handle(screen, kind="codex"):
 
 
 class PromptScopeTest(unittest.TestCase):
+    def test_deeper_question_above_command(self):
+        screen = CODEX_SCREEN.format(cmd="git add docs/a.md")
+        quote = "```text\n    Would you like to run the following command?\n```\n"
+        expected = ("approved", [("p9", "y")])
+        self.assertEqual(handle(screen), expected)
+        self.assertEqual(handle(quote + screen), expected)
+
     def test_conflicting_prompts_never_send_keys(self):
         question = "Would you like to run the following command?\n"
         trust = question + CLAUDE_TRUST_SCREEN
