@@ -2,7 +2,7 @@ import json
 import unittest
 
 from test_gates import G, pr
-from test_policy_record import NEW, check, decision
+from test_policy_record import NEW, OLD, check, decision
 
 
 class HandoffRecordsTest(unittest.TestCase):
@@ -27,3 +27,31 @@ class HandoffRecordsTest(unittest.TestCase):
                 for extra in ([], [records[(index + 1) % 3]]):
                     with self.subTest(unrelated=bool(extra)):
                         check(dict(snapshot, comments=[handoff, *extra]), 1)
+
+    def test_record_requirement_cannot_be_bypassed(self):
+        url = "https://example.org/issues/7"
+        record = decision("a1", "批准安裝相依")
+        text = f"批准安裝相依 {url}"
+        entry = dict(id="a1", kind="approve", by="admin", summary=text)
+        proposed = dict(record, body=record["body"].replace("owner 決定", "builder 決定"))
+
+        def handoff(decisions):
+            block = dict(phase="review", role="supervisor", issue=7, pr=8, head_sha=G, status="ok",
+                         next="", task_hash="", blockers=[], decisions=decisions)
+            return dict(author="lead", body=(
+                f"結論：審查結果見 {url}\n\n```json\n{json.dumps(block, ensure_ascii=False)}\n```"))
+
+        snapshot = dict(pr(), createdAt=NEW)
+        check(dict(snapshot, comments=[handoff([])]), 0)
+        check(dict(snapshot, comments=[handoff([text]), handoff([])]), 0)
+        check(dict(snapshot, createdAt=OLD, comments=[handoff([text])]), 0)
+        for name, item, comments in (
+            ("string", text, []),
+            ("string unrelated", text, [decision("s1", "例外跳過驗收")]),
+            ("untrusted", entry, [dict(record, author="guest")]),
+            ("unauthorized", dict(entry, by="builder"), [proposed]),
+        ):
+            with self.subTest(name=name):
+                good = entry if isinstance(item, dict) else item
+                check(dict(snapshot, comments=[handoff([good]), record]), 0)
+                check(dict(snapshot, comments=[handoff([item]), *comments]), 1)
