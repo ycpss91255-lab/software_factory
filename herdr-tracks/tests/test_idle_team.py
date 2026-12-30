@@ -172,6 +172,30 @@ class IdleTeam(Base):
         self.cli("resume", "--issue", "7")
         self.assertEqual(self.refreshed_state({"kind": "needs-decision"}), "需要決定")
 
+    def test_resume_without_lead_command(self):
+        self.check_missing_launch_field("lead_command")
+
+    def test_resume_without_config(self):
+        self.check_missing_launch_field("config")
+
+    def check_missing_launch_field(self, field):
+        self.start_team()
+        table = coordinator.StatusTable.load(self.state)
+        saved = table.rows[7].pop(field)
+        table.save(self.state)
+        self.pause()
+        self.released()
+        args = ["resume", "--issue", "7", "--state", self.state]
+        result = coordinator.main(args, run=self.fh, launcher=self.launch)
+        self.assertFalse(self.launched)
+        self.assertNotEqual(result, 0)
+        table = coordinator.StatusTable.load(self.state)
+        table.rows[7][field] = saved
+        table.save(self.state)
+        self.cli("resume", "--issue", "7")
+        self.assertEqual(self.launched, [(7, self.config, self.ws, "lead-acct", self.command, self.box)])
+        self.preserved()
+
     def test_resume_retries_saved_command_after_slot_creation_failure(self):
         self.start_team()
         self.pause()
