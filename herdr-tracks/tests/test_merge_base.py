@@ -277,6 +277,28 @@ class BuilderTestEditRestoreTest(ConflictRepo):
     def test_index_only_product_deletion_is_restored_after_test_edit(self):
         self.check_staged_deletion("a.txt", "--cached")
 
+    def test_index_only_deletion_of_base_added_files_leaves_no_merge_residue(self):
+        added = ("tests/test_base.py", "new.py")
+        self.put(self.src, added[1], "n = 1\n")
+        self.advance_base(added[0], "def test_base():\n    assert 4 == 4\n")
+        self.put(self.wt, "notes.txt", "mine\n")
+        rc, res, text = self.main()
+        self.assertEqual((rc, res.get("files")), (3, ["a.txt"]), text)
+        self.put(self.wt, "a.txt", "resolved\n")
+        self.git(self.wt, "add", "a.txt")
+        self.git(self.wt, "rm", "--cached", "--", *added)
+        rc, res, text = self.main()
+        self.assertEqual((rc, res.get("status")), (2, "refused"), text)
+        self.assertIn(added[0], res["reason"])
+        self.assertRegex(res["reason"], "tester|test_writer|寫測試")
+        self.assertEqual(self.head(), self.before)
+        self.assertFalse(self.merging(), text)
+        self.assertEqual(self.git(self.wt, "status", "--porcelain", "-uall"), "?? notes.txt")
+        with open(os.path.join(self.wt, "notes.txt"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "mine\n")
+        rc, res, text = self.main()
+        self.assertEqual((rc, res.get("status"), res.get("files")), (3, "conflicts", ["a.txt"]), text)
+
     def check_restored(self, path, content):
         rc, res, text = self.main()
         self.assertEqual((rc, res.get("files")), (3, ["a.txt"]), text)
