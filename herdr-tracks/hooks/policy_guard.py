@@ -145,7 +145,11 @@ def _unwrap(words):
     return words
 
 
-def _substitutions(command, start=0, end=None, depth=0, *, split_groups=False):
+EXPANSION = "__substitution__"
+BODY_RULE = single_issue.RULE + "請用 --body-file 指定固定路徑。"
+
+
+def _substitutions(command, start=0, end=None, depth=0, *, split_groups=False, mark_vars=False):
     if depth > MAX_SHELL_DEPTH:
         raise ValueError("命令替換層數超過檢查上限")
     quote = None
@@ -162,11 +166,14 @@ def _substitutions(command, start=0, end=None, depth=0, *, split_groups=False):
         if quote != "'" and (char == "`" or command.startswith("$(", i)):
             closer = "`" if char == "`" else ")"
             offset = 1 if char == "`" else 2
-            body, children, i = _substitutions(command, i + offset, closer, depth + 1, split_groups=split_groups)
+            body, children, i = _substitutions(command, i + offset, closer, depth + 1,
+                                               split_groups=split_groups, mark_vars=mark_vars)
             nested.extend(children)
             nested.append(body)
-            outer.append("__substitution__")
+            outer.append(EXPANSION)
             continue
+        if mark_vars and quote != "'" and char == "$" and re.match(r"[\w{@*#?$!-]", command[i+1:i+2]):
+            char = EXPANSION
         if quote is None:
             if char in "'\"":
                 quote = char
@@ -197,6 +204,10 @@ def _pr_args(args):
     return args
 
 
+class DynamicBody(ValueError):
+    pass
+
+
 def _body(args, cwd):
     values = []
     options = iter(args)
@@ -208,6 +219,8 @@ def _body(args, cwd):
             flag, value = arg[:2], arg[2:]
         else:
             continue
+        if EXPANSION in value:
+            raise DynamicBody
         if flag in ("-F", "--body-file"):
             path = Path(cwd, value)
             if value == "-" or not path.is_file():
@@ -242,11 +255,37 @@ def _merge_check(args, cwd, command, repo, issue):
     extra = _body(args, cwd)
     for i, arg in enumerate(args):
         flag, eq, value = arg.partition("=")
-        if flag in ("--subject", "-t"):
-            extra = (value if eq else args[i + 1]) + "\n" + (extra or "")
+        if flag in ("--subject", "-t") or arg.startswith("-t"):
+            subject = value if eq else arg[2:] or args[i + 1]
+            if EXPANSION in subject:
+                return BODY_RULE
+            extra = subject + "\n" + (extra or "")
     if extra:
         pr["commits"].append({"body": extra})
     return single_issue.validate(pr, issue, repo)
+
+
+def _api_request(args):
+    method = path = ""
+    fields = []
+    options = iter(args)
+    for arg in options:
+        flag, eq, value = arg.partition("=")
+        if flag in API_VALUE_OPTIONS:
+            if not eq:
+                next(options, None)
+        elif flag in ("-X", "--method"):
+            method = value if eq else next(options)
+        elif arg.startswith("-X"):
+            method = arg[2:]
+        elif flag in ("-f", "-F", "--field", "--raw-field", "--input"):
+            fields.append(value if eq else next(options))
+        elif arg.startswith(("-f", "-F")):
+            fields.append(arg[2:])
+        elif not arg.startswith("-") and not path:
+            path = arg.partition("?")[0].rstrip("/")
+    write = method.upper() not in ("GET", "HEAD") if method else bool(fields)
+    return path, fields, write
 
 
 def _pr_check(words, cwd, command):
@@ -254,16 +293,32 @@ def _pr_check(words, cwd, command):
     issue = os.getenv("HERDR_TRACKS_ISSUE")
     if words[1:2] == ["api"]:
         args = words[2:]
-        endpoint = r"/pulls(?:/(?:\d+|\$\w+|\$\{[^/]+\})(?:/merge)?)?/?$"
-        path = next((a.partition("?")[0].rstrip("/") for a in args
-                     if re.search(endpoint, a.partition("?")[0])), "")
-        if path and _check_api(args)[0] == "deny":
+        path, fields, write = _api_request(args)
+        if not write:
+            return ""
+        if EXPANSION in path:
+            resource = re.search(r"(?:^|/)repos/([^/]+)/(.+)", path)
+            if not resource:
+                return single_issue.RULE
+            owner, rest = resource.groups()
+            first, _, tail = rest.partition("/")
+            if EXPANSION not in owner or first not in ("issues", "pulls"):
+                if not tail or (EXPANSION in owner and EXPANSION in first and
+                                tail.partition("/")[0] not in ("issues", "pulls")):
+                    return single_issue.RULE
+                rest = tail
+            kind = rest.partition("/")[0]
+            if EXPANSION in kind or (kind == "pulls" and EXPANSION in rest):
+                return single_issue.RULE
+        if re.search(r"/pulls(?:/\d+(?:/merge)?)?$", path):
             if path.endswith("/merge"):
-                messages = [a.partition("=")[2] for a in args if a.startswith(("commit_title=", "commit_message="))]
+                messages = [a.partition("=")[2] for a in fields if a.startswith(("commit_title=", "commit_message="))]
                 return _merge_check([path.split("/")[-2], "--body", "\n".join(messages)], cwd, command, repo, issue)
-            values = [a.split("=", 1)[1] for a in args if a.startswith(("body=", "-fbody=", "-Fbody="))]
+            values = [a.partition("=")[2] for a in fields if a.startswith("body=")]
             if len(values) != 1:
                 return single_issue.RULE
+            if EXPANSION in values[0]:
+                return BODY_RULE
             return single_issue.validate({"body": values[0]}, issue, repo)
         if "graphql" in args and re.search(
             r"\b(?:(?:create|update|merge|enqueue)PullRequest|enablePullRequestAutoMerge)\b", " ".join(args)
@@ -284,7 +339,7 @@ def pr_denial(command, cwd=None, depth=0):
     if depth > MAX_SHELL_DEPTH:
         return single_issue.RULE
     try:
-        outer, nested, _ = _substitutions(_mask_data(command), split_groups=True)
+        outer, nested, _ = _substitutions(_mask_data(command), split_groups=True, mark_vars=True)
         for body in nested:
             reason = pr_denial(body, cwd, depth + 1)
             if reason:
@@ -305,7 +360,9 @@ def pr_denial(command, cwd=None, depth=0):
                 continue
             if reason:
                 return reason
-    except (ValueError, TypeError, IndexError, AttributeError, OSError, subprocess.SubprocessError):
+    except DynamicBody:
+        return BODY_RULE
+    except (ValueError, TypeError, IndexError, AttributeError, OSError, subprocess.SubprocessError, StopIteration):
         return single_issue.RULE
     return None
 
