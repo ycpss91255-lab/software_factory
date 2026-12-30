@@ -58,7 +58,8 @@ class DelegatedUpgrade(WsCase):
             result = subprocess.run(cmd, cwd=self.source, env=env, input="yes\n",
                                     capture_output=True, text=True, timeout=15)
             output = result.stdout + result.stderr
-        self.assertEqual(result.returncode == 0, success, output)
+        if success is not None:
+            self.assertEqual(result.returncode == 0, success, output)
         self.assertNotIn("unrecognized arguments", output)
         self.assertNotIn("Traceback", output)
         return output
@@ -243,3 +244,11 @@ class DelegatedUpgrade(WsCase):
         output = self.cli("--delegated-upgrade", success=False)
         self.assertIn("sandbox-consent", output)
         self.assertEqual(self.state(), before)
+
+    def test_uncommitted_source_is_not_installed(self):
+        self.grant()
+        policy = self.app / "policy.default.toml"
+        policy.write_text(policy.read_text() + "\n# uncommitted\n")
+        self.cli("--delegated-upgrade", success=None)
+        installed = self.root / ".herdr-tracks/app/policy.default.toml"
+        self.assertNotIn("# uncommitted", installed.read_text())
