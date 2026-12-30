@@ -346,7 +346,9 @@ def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=
         try:
             fn()
         except Exception as e:  # noqa: BLE001
-            detail = str(e)[:200] if isinstance(e, lead_io.GhError) else type(e).__name__
+            detail = type(e).__name__
+            if isinstance(e, lead_io.GhError):
+                detail = str(e) if name == "cleanup" else str(e)[:200]
             if not stop:
                 incomplete.append(name)
                 if name != "close_agents":

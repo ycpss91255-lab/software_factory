@@ -379,7 +379,7 @@ def render_comment(issue, pr, head_sha, result, ws):
         if r["status"] == "failed":
             continue
         left += [f"- {_rel(ln[len('警告：'):], ws)}" for ln in r["output"].splitlines() if ln.startswith("警告：")]
-    left += [f"- {names.get(r['kind'], r['kind'])} {_rel(str(r['name']), ws)}：失敗（{_rel(r['output'].strip(), ws)[:200]}）" for r in failed]
+    left += [f"- {names.get(r['kind'], r['kind'])} {_rel(str(r['name']), ws)}：失敗（{_rel(r['output'].strip(), ws)}）" for r in failed]
     lines.append("\n未清理的項目與原因：" if left else "\n未清理的項目：無")
     lines += left
     residual = result.get("residual")

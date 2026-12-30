@@ -3940,7 +3940,15 @@ class Runner:
             if text:
                 self.send_handoff(herdr_drive.redact(text), "清理有失敗項目" if rc else "已執行清理")
             if rc != 0:
-                raise lead_io.RequestError(f"清理有失敗項目（結束碼 {rc}）：{msg[:200]}")
+                try:
+                    failures = [f"{r['kind']} {r['name']}：{r['output']}" for r in json.loads(msg)["results"]
+                                if r["status"] == "failed"]
+                except (ValueError, KeyError, TypeError):
+                    detail = msg[:200]
+                else:
+                    detail = "；".join(failures) or "沒有失敗明細"
+                detail = detail.replace(str(self.ws).rstrip("/") + "/", "")
+                raise lead_io.RequestError(f"清理有失敗項目（結束碼 {rc}）：{herdr_drive.redact(detail)}")
             try:
                 ws = getattr(self, "ws", None)
                 if ws is None and Path(self.box).name == ".box":
