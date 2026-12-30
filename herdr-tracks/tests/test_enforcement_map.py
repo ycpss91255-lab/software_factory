@@ -358,6 +358,18 @@ class RepoMapTest(unittest.TestCase):
     def test_single_claim_templates(self):
         self.assert_no_claim("init 只寫到[^，。；]*目標 repo|init 建立到目標 repo|只有經 PR 進 repo|待以 PR 提交")
 
+    def test_single_claim_template_files(self):
+        skills = os.path.join(ROOT, "..", "skills")
+        found = [
+            f"{os.path.relpath(os.path.join(base, name), skills)}:{no}"
+            for skill in ("tdd-workflow", "tdd-workflow-init")
+            for base, _, names in os.walk(os.path.join(skills, skill, "templates"))
+            for name in sorted(names) if name.endswith(".md")
+            for no, line in enumerate(read(os.path.join(base, name)).splitlines(), 1)
+            if re.search("(?<!不)(?<!不會)(?<!不得)建立到[^，。；]*目標 repo", line)
+        ]
+        self.assertEqual(found, [], "仍有矛盾說法：" + "；".join(found))
+
     def test_single_claim_identity(self):
         self.assert_no_claim("^(?!.*(?:不得|禁止|不可|不能)).*git -c user")
 
