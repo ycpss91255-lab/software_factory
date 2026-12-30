@@ -147,6 +147,13 @@ class UpgradePolicyTest(unittest.TestCase):
                 for role in policy.ROLES:
                     self.assert_decision(role, cmd, "deny")
 
+    def test_sh_dollar_quote_does_not_allow_unknown_command(self):
+        cmd = self.sh_dollar_quote_command("unknown_demo_tool x")
+        for role in policy.ROLES:
+            with self.subTest(role=role):
+                verdict, reason = policy.decide_command(self.pol, role, cmd, CTX, CWD)
+                self.assertNotEqual(verdict, "allow", reason)
+
     def sh_quoted_parameter_command(self, command):
         script = f"""echo "${{x:-'}}"; {command}; echo "'}}" """
         return f"sh -c {shlex.quote(script)}"
