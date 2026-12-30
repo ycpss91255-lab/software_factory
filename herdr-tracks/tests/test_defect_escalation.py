@@ -1,8 +1,13 @@
+import io
+import json
 import re
+import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 import _paths  # noqa: F401
+import coordinator
 import report
 from test_report import esc
 
@@ -48,6 +53,31 @@ class DefectEscalationTest(unittest.TestCase):
             with self.subTest(defect_issue=value):
                 errors = report.validate_escalation(release_request(is_defect=True, defect_issue=value))
                 self.assertRegex(" ".join(errors), "(?i)issue|編號")
+
+
+class RelayDefectTest(unittest.TestCase):
+    def relay(self, *options):
+        lookup = {"keywords": ["映像"], "sources": {"references": 3, "issues": 5}, "hits": []}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "lookup.json")
+            path.write_text(json.dumps(lookup), encoding="utf-8")
+            argv = ["relay", "--line", report.format_notify(esc()), "--question", release_request()["question"],
+                    "--lookup-file", str(path), "--decision-kind", "side_effect", *options]
+            output = io.StringIO()
+            with redirect_stdout(output), redirect_stderr(io.StringIO()):
+                try:
+                    code = coordinator.main(argv)
+                except SystemExit as stopped:
+                    code = stopped.code
+        return code, output.getvalue()
+
+    def test_relay_side_effect_requires_defect_assessment(self):
+        code, output = self.relay()
+        self.assertEqual(code, 1)
+        self.assertRegex(output, "缺陷|is_defect")
+        code, output = self.relay("--is-defect", "false")
+        self.assertEqual(code, 0)
+        self.assertIn(release_request()["question"], output)
 
 
 class CoordinatorInstructionsTest(unittest.TestCase):
