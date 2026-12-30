@@ -106,3 +106,23 @@ class ResearcherSlotTest(Base):
         result = self.research_runner(io, ROOT).verify(7)
         self.assertNotIn("blocker", result, result)
         self.assertNotIn("researcher", self.table()["slots"])
+
+    def test_unconfirmed_supplement_keeps_research_slot_until_a_rerun_is_saved(self):
+        self.seed(["builder"])
+        io = Issue(GOOD_ISSUE + EXAMPLE, [])
+        save = io.comment
+
+        def save_as_outsider(issue, body):
+            url = save(issue, body)
+            io.records[-1]["author"] = "outsider"
+            return url
+
+        io.comment = save_as_outsider
+        stopped = self.research_runner(io, ROOT).verify(7)
+        self.assertIn("補件留言未通過檢查", stopped.get("blocker", ""))
+        self.assertIn("researcher", self.table()["slots"])
+        self.assertNotIn("researcher", self.table().get("finished", []))
+        io.comment = save
+        result = self.research_runner(io, ROOT).verify(7)
+        self.assertNotIn("blocker", result, result)
+        self.assertNotIn("researcher", self.table()["slots"])
