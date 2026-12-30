@@ -157,7 +157,7 @@ final_reviewer = "final"
         return {r['pr']: r for r in rows}
 
     def predict_for_suite(self, expected='passed'):
-        self.prepare(conflict=expected == 'conflict', merged=expected == 'skipped')
+        self.prepare(conflict=expected == 'conflict')
         gh = self.root / 'gh'
         gh.write_text(GH.replace("    print('[[]]')", """    url = next(a for a in args if '/statuses' in a)
     sha = url.split('/')[-1 if 'POST' in args else -2]
@@ -172,16 +172,22 @@ final_reviewer = "final"
         print(json.dumps([rows]))"""))
         if expected == 'failed':
             (self.root / 'fail').touch()
+        if expected == 'skipped':
+            (self.root / 'change').touch()
         rows = self.predict()
         self.pr = 1 if expected == 'failed' else 2
         self.assertEqual(rows[self.pr]['status'], expected)
-        (self.root / 'fail').unlink(missing_ok=True)
+        if expected == 'skipped':
+            self.assertIn(['item1', 'item2'], self.contents)
+        for name in ('fail', 'change', 'changed'):
+            (self.root / name).unlink(missing_ok=True)
         if self.pr == 2:
             self.git('merge', '--no-ff', '-m', 'first', self.heads[1])
             (self.root / 'base').write_text(self.git('rev-parse', 'HEAD'))
         self.git('checkout', '-q', '--detach', self.heads[self.pr])
-        if expected == 'passed':
+        if expected in ('passed', 'skipped'):
             self.git('merge', '--no-ff', '-m', 'sync', 'agent')
+        if expected == 'passed':
             self.assertEqual(self.git('rev-parse', 'HEAD^{tree}'), rows[2]['tree'])
 
     def verify_suite(self, reuse=False):
