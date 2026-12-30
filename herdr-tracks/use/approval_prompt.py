@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import re
+import unicodedata
 
 _CODEX_Q = re.compile(r"Would you like to run the following command\?")
 _CODEX_INPUT_Q = re.compile(r"^\s*Would you like to send input to terminal \d+\?\s*$")
@@ -131,11 +132,73 @@ def _join_command(block):
     return cmd, ambiguous
 
 
+def _agy_command(lines, width):
+    block = "\n".join(line.rstrip() for line in lines).strip("\n").splitlines()
+    if not block or not re.match(r"^   \S", block[0]) or _DOLLAR.match(block[0]):
+        return ""
+    for previous, continuation in zip(block, block[1:]):
+        if not continuation or continuation[0].isspace() or previous.endswith(("-", "/")):
+            return ""
+        if width and sum(2 if unicodedata.east_asian_width(c) in "WF" else 1
+                         for c in previous + continuation[0]) > width:
+            return ""
+    block[0] = block[0][3:]
+    command = " ".join(block)
+    if "Command" in block or "Run this command?" in block or re.search(r"…|\.\.\.", command):
+        return ""
+    return command
+
+
+def _agy_options_ready(options):
+    if not options or options[0] != "> 1. Yes, run command":
+        return False
+    rows = [s for s in options if re.match(r"^(?:> )?[1-4]\. ", s)]
+    return (len(rows) == 4 and rows[1].startswith("2. Yes, and always allow")
+            and rows[2].startswith("3. Yes, and always allow") and rows[3] == "4. No, cancel")
+
+
+def _agy_prompt(lines):
+    clean = [line.strip() for line in lines]
+    marker = "Requesting permission for:"
+    for i in reversed(range(len(clean))):
+        if clean[i] != "Run this command?":
+            continue
+        options = clean[i + 1:]
+        if marker not in clean[:i] and options[:1] != ["> 1. Yes, run command"]:
+            continue
+        prompt = {"type": "command", "agy": True, "command": "", "reason": ""}
+        if clean[:i].count(marker) != 1:
+            return prompt
+        start = clean.index(marker)
+        header = next((j for j in reversed(range(start)) if clean[j] == "Command"), None)
+        if header is None or any(lines[j].rstrip() != clean[j] for j in (header, start, i)):
+            return prompt
+        details = [line.rstrip() for line in lines[header + 1:start]]
+        width = None
+        if details and re.fullmatch("─+", details[0]):
+            if len(details) < 2 or details[1]:
+                return prompt
+            width = len(details[0])
+            details = [s for s in details[2:] if s]
+        elif not details:
+            return prompt
+        if details and not details[0].startswith("Reason: "):
+            return prompt
+        prompt["reason"] = " ".join(details).removeprefix("Reason:").strip()
+        prompt["command"] = _agy_command(lines[start + 1:i], width)
+        if not _agy_options_ready(options):
+            prompt["pending_options"] = True
+        return prompt
+
+
 def parse_prompt(screen):
     text = screen or ""
     lines = text.splitlines()
     if _TRUST_Q.search(text):
         return {"type": "trust"}
+    agy = _agy_prompt(lines)
+    if agy:
+        return agy
     for i, ln in enumerate(lines):
         if _question(lines, i, _CODEX_INPUT_Q):
             return {"type": "terminal_input"}
