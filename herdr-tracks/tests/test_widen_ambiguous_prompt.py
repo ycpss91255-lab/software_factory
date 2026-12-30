@@ -205,6 +205,27 @@ class WidenAndRereadTest(unittest.TestCase):
         self.assertTrue([c for c in h.resized() if c[2:4] == ("--pane", PANE) and "left" in c])
         h.unchanged(self)
 
+    def test_api_break_disappears_after_further_widening(self):
+        class ThreeWidths(WidthHerdr):
+            unwrapped = False
+
+            def __call__(self, *args):
+                result = super().__call__(*args)
+                if args[:2] == ("pane", "read") and self.cols() >= 150:
+                    self.unwrapped = True
+                    return {"raw": PILOT_D_UNWRAPPED}
+                return result
+
+        h = ThreeWidths(left=None, right="w1:p8", need_cols=110)
+        res = self.run_handle(h)
+        self.assertEqual(res["action"], "approved", res)
+        self.assertTrue(h.unwrapped)
+        self.assertEqual(h.keys(), [(PANE, "y")])
+        self.assertIn("gh api repos/", res["target"])
+        self.assertIn("issues/comments/746003809", res["target"])
+        self.assertAlmostEqual(h.ratio, 0.5, places=6)
+        self.assertFalse(h.other_moved)
+
     def test_api_break_persists_after_hard_split_is_resolved(self):
         h = WidthHerdr(narrow=PILOT_D_NARROW, wide=PILOT_D_WIDE)
         res = self.run_handle(h)
