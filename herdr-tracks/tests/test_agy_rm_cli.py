@@ -238,6 +238,10 @@ class AgyRelativeRmTest(unittest.TestCase):
         output = self.invoke("taskset -c 0 rm file", cwd=str(self.repo))
         self.assertEqual(self.assertDenied(output), self.unsupported_reason)
 
+    def test_git_rm_submodule_foreach_paths_are_ignored(self):
+        output = self.invoke("git rm -- submodule foreach", cwd=str(self.repo))
+        self.assertEqual(output, "")
+
     def test_rm_as_data_is_ignored(self):
         for command in ("grep rm file", "git rm file", "echo 'rm'", "echo form"):
             with self.subTest(command=command):
