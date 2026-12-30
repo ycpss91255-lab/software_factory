@@ -488,6 +488,64 @@ class RestartTest(Base):
         with self.assertRaises(tl.TeamLayoutError):
             tl.retire_slot("i7", "lead", self.box, run=self.fh)
 
+    def test_restore_lead_above_reviewer_or_left_of_lone_builder(self):
+        for roles in (("builder", "reviewer-spec"), ("builder",)):
+            with self.subTest(roles=roles):
+                tab = f"i{len(roles)}"
+                slots = self.team(roles, tab=tab)
+                tid = self.tid(tab)
+                self.fh.kill_pane(slots.pop("lead"))
+                restored = self.ens("lead", tab=tab)
+                self.assertEqual(restored["tab_id"], tid)
+                self.assertTrue(restored["created"])
+                lead = restored["pane_id"]
+                rects = self.fh.rects(tid)[0]
+                self.assertCountEqual(rects, [lead, *slots.values()])
+                self.assertEqual((rects[lead]["x"], rects[lead]["y"]), (0, 0))
+                self.assertGreater(rects[slots["builder"]]["x"], 0)
+                if "reviewer-spec" in slots:
+                    reviewer = rects[slots["reviewer-spec"]]
+                    self.assertEqual(reviewer["x"], 0)
+                    self.assertGreater(reviewer["y"], 0)
+                self.assertEqual(self.ens("lead", tab=tab)["pane_id"], lead)
+
+    def test_reused_lead_id_never_takes_over_another_agent(self):
+        slots = self.team(("builder",))
+        tid = self.tid()
+        occupied = slots["lead"]
+        self.fh.add_agent("user-shell", occupied)
+        agents = self.fh.agents.copy()
+        try:
+            restored = self.ens("lead")
+        except tl.TeamLayoutError as exc:
+            self.assertTrue(str(exc).strip())
+            expected = list(slots.values())
+        else:
+            self.assertNotEqual(restored["pane_id"], occupied)
+            self.assertEqual(restored["tab_id"], tid)
+            expected = [*slots.values(), restored["pane_id"]]
+        self.assertCountEqual(self.fh.rects(tid)[0], expected)
+        self.assertEqual(self.fh.agents, agents)
+
+    def test_reused_lead_id_never_takes_over_last_team_agent(self):
+        slots = self.team(("builder",))
+        tid = self.tid()
+        occupied = slots["lead"]
+        self.fh.kill_pane(slots["builder"])
+        self.fh.add_agent("i7-codex-builder", occupied)
+        agents = self.fh.agents.copy()
+        try:
+            restored = self.ens("lead")
+        except tl.TeamLayoutError as exc:
+            self.assertTrue(str(exc).strip())
+            expected = [occupied]
+        else:
+            self.assertNotEqual(restored["pane_id"], occupied)
+            self.assertEqual(restored["tab_id"], tid)
+            expected = [occupied, restored["pane_id"]]
+        self.assertCountEqual(self.fh.rects(tid)[0], expected)
+        self.assertEqual(self.fh.agents, agents)
+
     def test_lead_vanished_is_error_not_silent_rebuild(self):
         p = self.team()
         self.fh.kill_pane(p["lead"])

@@ -6,23 +6,23 @@ import tomllib
 from red_message import bats_failure_names
 
 
-def configured_command(config=None):
+def configured_command(config=None, *, key="test"):
     if config is None:
         config = os.environ.get("HERDR_TRACKS_CONFIG")
     if config is None:
         return None
     with open(config, "rb") as stream:
         data = tomllib.load(stream)
-    if "test" not in data:
+    if key not in data:
         return None
-    section = data["test"]
-    if isinstance(section, dict) and section and set(section) <= {"not_tests", "go_command"}:
+    section = data[key]
+    if key == "test" and isinstance(section, dict) and section and set(section) <= {"not_tests", "go_command"}:
         return None
     command = section.get("command") if isinstance(section, dict) else None
     if not isinstance(command, list) or not command or not all(
         isinstance(arg, str) and re.fullmatch(r"[\w./:@%+=,-]+", arg) for arg in command
     ):
-        raise ValueError("無法執行：test.command 缺漏或含不安全參數")
+        raise ValueError(f"無法執行：{key}.command 缺漏或含不安全參數")
     return command
 
 
