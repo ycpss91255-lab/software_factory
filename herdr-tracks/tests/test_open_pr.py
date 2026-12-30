@@ -149,6 +149,13 @@ class LocalPrecheckTest(Base):
         self.assertIn("coordinator-", reason)
         self.assertIn("lead-", reason)
 
+    def test_suggests_prefixes_for_bare_numeric_decision_id(self):
+        body = self.description.replace("lead-789c8d501f4b725d 與 coordinator-789c8d501f", "決定 1234567890")
+        reason = self.rejected(body)
+        self.assertIn("1234567890", reason)
+        self.assertIn("coordinator-", reason)
+        self.assertIn("lead-", reason)
+
     def test_rejects_sha_from_base_history(self):
         reason = self.rejected(self.description + f"\n參照 {self.base}\n")
         self.assertIn(self.base, reason)
