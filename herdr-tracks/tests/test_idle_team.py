@@ -98,6 +98,15 @@ class IdleTeam(Base):
         self.cli("sweep", "--close", "--box", self.box)
         self.released()
 
+    def test_sweep_closes_team_restored_while_paused(self):
+        self.pause()
+        self.start_team()
+        self.cli("sweep", "--close", "--box", self.box)
+        self.released()
+        self.start_team()
+        self.cli("sweep", "--close", "--box", self.box)
+        self.released()
+
     def test_resume_recreates_lead_with_saved_command(self):
         self.start_team()
         self.pause()
