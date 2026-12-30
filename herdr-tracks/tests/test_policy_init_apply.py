@@ -118,6 +118,16 @@ class UpgradePolicyTest(unittest.TestCase):
                     self.assert_decision(role, cmd, "deny")
                     self.assert_decision(role, f"sh -c {shlex.quote(cmd)}", "deny")
 
+    def test_upgrade_flags_after_ansi_c_escaped_quote_redirect_are_denied_even_in_subshell(self):
+        for operator in ("<", "< ", "0<", "<>"):
+            for ending in ("#'", r"<\'"):
+                for option in ("--delegated-upgrade", "--grant-upgrade", "--revoke-upgrade", "--restore-upgrade backup"):
+                    cmd = rf"{self.entry} {self.workspace} {operator}$'a\'' {option} {ending}"
+                    for role in policy.ROLES:
+                        self.assert_decision(role, cmd, "deny")
+                        for shell in ("sh", "bash"):
+                            self.assert_decision(role, f"{shell} -c {shlex.quote(cmd)}", "deny")
+
     def test_redirect_touching_entry_or_upgrade_flag_is_denied(self):
         for role in policy.ROLES:
             for redirect in (">/dev/null", "</dev/null"):
