@@ -152,6 +152,7 @@ class FakeHerdr:
             tid, pid = self.add_tab(o("--label"))
             return ok({"tab": {"tab_id": tid}, "root_pane": {"pane_id": pid}})
         if key == "tab close":
+            self.agents = [a for a in self.agents if self._tab_of(a["pane_id"]) != argv[2]]
             self.tabs.pop(argv[2], None)
             return ok({"type": "ok"})
         if key == "pane send-text":
