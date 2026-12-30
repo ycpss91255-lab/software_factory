@@ -146,6 +146,30 @@ class UpgradePolicyTest(unittest.TestCase):
             for role in policy.ROLES:
                 self.assert_decision(role, cmd, "deny")
 
+    def sh_quoted_parameter_variants(self, command):
+        for script in (
+            """echo "${x:-'}" && COMMAND && echo "'}" """,
+            """echo "${x:-'}"\nCOMMAND\necho "'}" """,
+            """echo "${x:-'}" | COMMAND ; echo "'}" """,
+            """echo "${x:-'}" & COMMAND ; echo "'}" """,
+            """echo "${x-'}"; COMMAND; echo "'}" """,
+            """echo "${HOME:+'}"; COMMAND; echo "'}" """,
+            """echo "${x:-${y:-'}}"; COMMAND; echo "'}}" """,
+            """echo "a ${x:-b'} c"; COMMAND; echo "'}" """,
+            """echo "${x:-\\"'}"; COMMAND; echo "'}" """,
+            """echo "${x:-$'}"; COMMAND; echo "'}" """,
+        ):
+            yield f"sh -c {shlex.quote(script.replace('COMMAND', command))}"
+
+    def test_sh_quoted_parameter_variants_preserve_upgrade_denial(self):
+        for option in ("--delegated-upgrade", "--grant-upgrade", "--revoke-upgrade", "--restore-upgrade backup"):
+            for cmd in self.sh_quoted_parameter_variants(f"{self.entry} {self.workspace} {option}"):
+                for role in policy.ROLES:
+                    self.assert_decision(role, cmd, "deny")
+            for role in policy.ROLES:
+                self.assert_decision(role, f'grep -n -- "{option}" herdr-tracks/init/init.py', "allow")
+            self.assert_decision("lead", f'git commit -m "docs: init.py 的 {option} 說明"', "allow")
+
     def test_parameter_hash_preserves_upgrade_denial(self):
         self.assert_upgrade_context_denied("echo ${{x:- #}} ; {}", ("sh", "bash"))
 
