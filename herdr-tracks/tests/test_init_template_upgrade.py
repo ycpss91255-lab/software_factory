@@ -44,6 +44,18 @@ class TemplateUpgradeTest(WsCase):
         target.write_bytes(b"first\r\nbody\r\n")
         return target
 
+    def test_changed_pr_requires_version_bump(self):
+        original = (self.source / PR).read_bytes()
+        self.assertEqual(self.apply_templates()["state"], "done")
+        changed = original + b"\nNew release\n"
+        (self.source / PR).write_bytes(changed)
+        with self.subTest("version"):
+            self.apply_templates(expected=1)
+        self.assertEqual((self.target / PR).read_bytes(), original)
+        self.bump_version()
+        self.assertEqual(self.apply_templates()["state"], "done")
+        self.assertEqual((self.target / PR).read_bytes(), changed)
+
     def test_crlf_checkout_matches_current_template(self):
         target = self.install_crlf_checkout()
         self.assertEqual(self.apply_templates()["state"], "done")
