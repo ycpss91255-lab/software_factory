@@ -112,6 +112,15 @@ class SecretReads(unittest.TestCase):
                 result = self.check_command(f"git diff {option} HEAD -- notes")
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
+    def test_git_grep_ancestor_paths(self):
+        for pattern in ("/", "-e /"):
+            with self.subTest(pattern=pattern):
+                result = self.check_command(f"git grep {pattern} -- notes")
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        for command in ("git grep x -- /", "git grep -e x -- notes ../../../.."):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+
     def test_git_grep_line_continuations(self):
         (self.home / ".ssh").mkdir()
         (self.home / ".ssh/config").touch()
