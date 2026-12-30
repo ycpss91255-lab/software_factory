@@ -1,5 +1,6 @@
 import unittest
 from textwrap import indent
+from unittest import mock
 
 import _paths
 import approval_prompt
@@ -7,6 +8,7 @@ import approvals
 import policy
 from test_agy_prompt import PROMPT
 from test_approvals import CLAUDE_READ_SCREEN, CLAUDE_TRUST_SCREEN, CODEX_SCREEN, CTX, CWD, FakeHerdr
+from test_collapsed_ambiguous_prompt import CTX as GRID_CTX, PANE, GridHerdr
 
 
 def handle(screen, kind="codex"):
@@ -16,6 +18,16 @@ def handle(screen, kind="codex"):
 
 
 class PromptScopeTest(unittest.TestCase):
+    def test_expanded_prompt_ignores_other_agent_question(self):
+        for quote in ("", "Allow this read outside the working directories?\n"):
+            pane = GridHerdr("B")
+            pane.collapsed, pane.narrow, pane.wide = (
+                quote + screen for screen in (pane.collapsed, pane.narrow, pane.wide))
+            with self.subTest(quote=quote), mock.patch.object(approvals, "_sleep", lambda seconds: None):
+                result = approvals.handle(policy.load(), "reviewer", "codex", pane.agent,
+                                          GRID_CTX, GRID_CTX["worktree"], pane, None)
+                self.assertEqual((result["action"], pane.keys()), ("rejected", [(PANE, "esc")]))
+
     def test_menu_followed_by_output_never_gets_keys(self):
         screen = CODEX_SCREEN.format(cmd="git add docs/a.md")
         footer = "\n  Press enter to confirm or esc to cancel\n"
