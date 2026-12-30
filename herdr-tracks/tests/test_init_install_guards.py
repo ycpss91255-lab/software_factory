@@ -30,3 +30,22 @@ class InstallGuards(WsCase):
 
         item.apply = write
         self.assertTrue(self.apply(item)["failed"])
+
+    def test_changed_content_requires_higher_version(self):
+        def install(content, version):
+            def check(ctx):
+                path = Path(ctx.ws, "content.txt")
+                if path.exists() and path.read_text(encoding="utf-8") == content:
+                    return init.Status("done", fingerprint=content)
+                return init.Status("missing")
+
+            def write(ctx):
+                ctx.write_text(Path(ctx.ws, "content.txt"), content, overwrite=True)
+
+            return self.apply(init.Item("content", version, check, "Install?", write))
+
+        self.assertEqual(init.exit_code(install("first", 2)), 0)
+        self.assertEqual(init.exit_code(install("first", 2)), 0)
+        self.assertNotEqual(init.exit_code(install("second", 2)), 0)
+        self.assertNotEqual(init.exit_code(install("second", 1)), 0)
+        self.assertEqual(init.exit_code(install("second", 3)), 0)
