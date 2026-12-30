@@ -36,6 +36,21 @@ class NoEditGuardTest(unittest.TestCase):
                 self.assertEqual(rc, 2)
                 self.assertIn("coordinator.py decide", err)
 
+    def test_redirection_between_arguments_cannot_hide_label_removal(self):
+        for form in ("gh issue edit 5 2>&1 --remove-label {}",
+                     "gh issue edit 5 >&2 --remove-label {}",
+                     "gh issue edit 5 &>/dev/null --remove-label {}",
+                     "gh 2>/dev/null issue edit 5 --remove-label {}",
+                     "gh issue 2>/dev/null edit 5 --remove-label {}"):
+            with self.subTest(form=form):
+                rc, err = run_hook(form.format("needs-decision"))
+                self.assertEqual(rc, 2)
+                self.assertIn("coordinator.py decide", err)
+                self.assertEqual(run_hook(form.format("bug"))[0], 0)
+        rc, err = run_hook("gh api 2>&1 -X DELETE repos/o/r/issues/5/labels/needs-decision")
+        self.assertEqual(rc, 2)
+        self.assertIn("coordinator.py decide", err)
+
     def test_edit_option_values_before_action_cannot_hide_label_removal(self):
         for option in ("-m v1", "--type Bug", "--parent 42"):
             with self.subTest(option=option):
