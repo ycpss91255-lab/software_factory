@@ -305,6 +305,46 @@ class AgyRelativeRmTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(self.invoke(command, cwd=str(self.repo)), "")
 
+    def test_listed_programs_and_outside_rm_are_silent(self):
+        for command, cwd in (
+            ("echo rm file", self.repo),
+            ("printf rm", self.repo),
+            ("cat rm", self.repo),
+            ("ls /bin/rm", self.repo),
+            ("head rm", self.repo),
+            ("tail rm", self.repo),
+            ("wc rm", self.repo),
+            ("git status && test -f ../file && rm ../file", self.repo),
+            ("touch a; true; rm ../file", self.repo),
+            ("ls\nwc a\nrm ../file", self.repo),
+            ("/bin/rm ../file", self.repo),
+            ("cd sub && git rm file", self.root),
+            ("cd sub && grep rm file", self.root),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.invoke(command, cwd=str(cwd)), "")
+
+    def test_words_resembling_rm_are_ignored(self):
+        for command in ("rmdir a", "sudo rmdir 'a' | cat", "ls a/rm/b | cat"):
+            with self.subTest(command=command):
+                self.assertEqual(self.invoke(command, cwd=str(self.repo)), "")
+
+    def test_operators_touching_rm_do_not_hide_it(self):
+        for command in ("echo ok;rm file", "echo ok&&rm file", "echo ok|rm file"):
+            with self.subTest(command=command):
+                self.assertDenied(self.invoke(command, cwd=str(self.repo)))
+
+    def test_allowed_segment_does_not_excuse_later_rm(self):
+        for command in ("git rm other && rm file", "grep rm file; rm file"):
+            with self.subTest(command=command):
+                reason = self.assertDenied(self.invoke(command, cwd=str(self.repo)))
+                self.assertIn(str(self.repo), reason)
+
+    def test_tilde_cannot_hide_worktree_target(self):
+        for command in ("rm ~/sub/file", "cd ~/sub && rm file"):
+            with self.subTest(command=command):
+                self.assertDenied(self.invoke(command, cwd=str(self.root)))
+
     def test_rm_as_data_is_ignored(self):
         for command in ("grep rm file", "git rm file", "echo form"):
             with self.subTest(command=command):
