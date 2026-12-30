@@ -2671,6 +2671,7 @@ class Runner:
                         return self._stop(f"builder 已回報完成，但 PR #{cap['pr']} 的 head 未變或無法確認"
                                           f"（修正前 {cap['head'][:12]}），不重開審查", "coordinator_decision")
                     self.ctx.pop("cap")
+                    cap = None
                 if bad:
                     return {"gates_ok": False, "review": "return", "feedback": bad}
                 head = (binding or {}).get("head_sha")
@@ -2744,7 +2745,6 @@ class Runner:
                 if self.ctx["pending_feedback"]:
                     fb, self.ctx["pending_feedback"] = self.ctx["pending_feedback"], None
                     return {"gates_ok": False, "review": "return", "feedback": fb}
-                cap = None
             if pr_gates.exit_code(gates) != 0:
                 failed = [g for g in gates if g["level"] == "gate" and g["status"] == "fail"]
                 bad = [f"閘門未通過：{g['name']} {g['detail']}".strip() for g in failed]
