@@ -101,6 +101,16 @@ class CloseDecisionAuditTest(HookCase):
         io = DecisionAuditIO(handoff.render("交接", block(status="blocked")))
         self.assert_stopped(io, "必須列出 blockers 或 decisions", reported=False)
 
+    def test_bypass_unmerged_close_is_audited_too(self):
+        for outcome in ("closed", "abandoned"):
+            with self.subTest(outcome=outcome):
+                io = DecisionAuditIO(handoff.render("交接", block(dec(id="missing-74"))))
+                result = lead.close_team(7, io, outcome, 12, "abc1234", False, reason="需求取消")
+                self.assertNotEqual(result["status"], "done")
+                self.assertNotIn("close_agents", io.log)
+                self.assertNotIn("cleanup", io.log)
+                self.assertRegex(json.dumps([result, io.comments], ensure_ascii=False), "missing-74")
+
     def test_matching_decision_allows_normal_close(self):
         io = DecisionAuditIO(handoff.render("交接", block(dec())), comment_for(dec()))
         result = lead.close_team(7, io, "merged", 12, "abc1234", False)
