@@ -89,3 +89,19 @@ class PretestQueueTest(unittest.TestCase):
         report = self.suite()
         self.assertEqual(self.calls.read_text(), "x")
         self.assertIn(self.source, report)
+
+    def advance_base(self, value):
+        self.git("checkout", "-q", "agent")
+        self.data.write_text(value)
+        self.base = self.commit(value)
+        self.git("checkout", "-q", "feature")
+
+    def test_changed_tree_or_base_requires_new_run(self):
+        self.suite()
+        self.data.write_text("changed")
+        self.commit("new head")
+        self.suite()
+        self.assertEqual(self.calls.read_text(), "xx")
+        self.advance_base("new base")
+        self.suite()
+        self.assertEqual(self.calls.read_text(), "xxx")
