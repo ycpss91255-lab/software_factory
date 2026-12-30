@@ -1128,7 +1128,7 @@ def run():
     def emit(obj, code):
         if obj.get("reason") == "quota":
             obj["kind"] = a.kind
-            if state.get("hash") == h and state.get("phase") == "submitted":
+            if state.get("hash") == h and state.get("phase") in ("submitting", "submitted"):
                 state["phase"] = "quota"
                 write_json_atomic(state_path, state)
         print(json.dumps(obj, ensure_ascii=False))
