@@ -486,7 +486,7 @@ def manual_herdr(words, depth=0):
     if not words:
         return False
     tokens = _herdr_arguments(words)
-    if os.path.basename(next(tokens, "")).lower() not in ("herdr", "herdr.exe"):
+    if not any(os.path.basename(token).lower() in ("herdr", "herdr.exe") for token in tokens):
         return False
     command = []
     for token in tokens:
