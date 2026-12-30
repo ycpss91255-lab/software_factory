@@ -121,6 +121,18 @@ class SecretReads(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertDenied(command)
 
+    def test_git_grep_shell_expansions(self):
+        (self.wt / "herdr-tracks").mkdir()
+        for command in ("git grep $'-Ocat ../../../../.ssh/config' x",
+                        "git grep {-O'cat ../../../../.ssh/config',x}",
+                        "git grep $'--no-index' Host $'../../../../.ssh/config'",
+                        "git grep $'-f../../../../.ssh/config' x",
+                        "git grep $OPTIONS x"):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+        result = self.check_command("git grep -nE 'x{1,2}$' -- herdr-tracks")
+        self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+
     def test_git_grep_line_continuations(self):
         (self.home / ".ssh").mkdir()
         (self.home / ".ssh/config").touch()
