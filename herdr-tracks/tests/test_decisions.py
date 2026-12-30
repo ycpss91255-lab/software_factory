@@ -1,5 +1,6 @@
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 import tempfile
@@ -9,6 +10,9 @@ HERE = os.path.dirname(__file__)
 import _paths  # noqa: F401
 import decisions  # noqa: E402
 import handoff  # noqa: E402
+import lead  # noqa: E402
+from test_lead import FakeIO  # noqa: E402
+from test_lead_run import make  # noqa: E402
 
 TOOL = os.path.join(HERE, "..", "use", "decisions.py")
 
@@ -126,6 +130,34 @@ class CliTest(unittest.TestCase):
                 self.assertEqual(out["missing"], missing)
                 self.assertEqual(out.get("string_count"), 2)
                 self.assertEqual((rc, out["complete"]), (int(bool(missing)), not missing))
+
+    def test_dispatch_closing_and_documented_decisions_audit_as_strings(self):
+        runner, _, _ = make(_paths.tmpdir())
+        task = runner.writer_task({"order": 1, "gh_user": "tw"}, None)
+        self.assertRegex(task, r"decisions(?:、blockers)?\s*是字串陣列")
+        template = handoff.parse(task)
+        self.assertEqual(template["decisions"], [])
+        summary = "保留驗收項目"
+        io = FakeIO([])
+        lead.close_team(7, io, "merged", 12, "abc1234", False, decisions=[summary])
+        closing = io.comments[0]
+        sent = handoff.parse(closing)["decisions"]
+        self.assertEqual(len(sent), 1)
+        self.assertIn(summary, sent[0])
+        doc = Path(HERE).parents[1] / "skills/tdd-workflow/references/decisions.md"
+        example = json.loads(handoff.blocks(doc.read_text(encoding="utf-8"))[0])
+        documented = example.get("decisions", example) if isinstance(example, dict) else example
+        for source, entries in (("派工", [summary]), ("收尾", sent), ("文件", documented)):
+            with self.subTest(source=source):
+                self.assertIsInstance(entries, list)
+                self.assertTrue(entries)
+                for entry in entries:
+                    self.assertIsInstance(entry, str)
+                    self.assertTrue(entry.strip())
+                body = closing if source == "收尾" else handoff.render(
+                    "交接", dict(template, head_sha="abc1234", decisions=entries, next="審查"))
+                rc, result = self.run_cli([body])
+                self.assertEqual((rc, result["complete"], result["string_count"]), (0, True, len(entries)))
 
     def test_cli_exit_codes(self):
         b = block(dec())
