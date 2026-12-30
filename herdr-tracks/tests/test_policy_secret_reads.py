@@ -57,6 +57,23 @@ class SecretReads(unittest.TestCase):
             with self.subTest(target=target):
                 self.assertDenied(f"git diff --no-index /dev/null {target}")
 
+    def test_git_diff_outside_paths(self):
+        secret = "../../../../.ssh/config"
+        (self.wt / "tree").mkdir()
+        for command in ("git diff", "git diff HEAD -- notes", "git diff origin/agent...HEAD", "git diff HEAD^",
+                        "git diff -G 'a$' -- notes", "git diff -S 'a$' -- notes",
+                        "git diff notes ../../../.box/report", "git diff --no-index tree ../../../.box",
+                        "git diff --no-index -G 'a$' notes ../../../.box/report"):
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        for command in (f"git diff /dev/null {secret}", f"git diff {secret} notes",
+                        f"git diff --stat -p notes {secret}", f"git diff --no-index {secret} /dev/null",
+                        f"git diff --no-index -- /dev/null {secret}", "git diff tree ../../../..",
+                        "git diff --no-index tree ../../../..", "git diff --no-index ../../../.. tree"):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+
     def test_git_blame_contents(self):
         (self.wt / "linked").symlink_to(self.home / ".ssh/config")
         for target in ("notes", "../../../.box/report"):
