@@ -122,6 +122,15 @@ CHAIN_ACCOUNTS = {"lead": "lead-acct", "builder": "bld", "test_writer": "tw", "a
 CHAIN_CFG = {"forge": {"accounts": dict(CHAIN_ACCOUNTS)}}
 CHAIN_TOML = "[forge.accounts]\n" + "".join(f'{k} = "{v}"\n' for k, v in CHAIN_ACCOUNTS.items())
 FAKE_GH = '#!/bin/sh\nif [ "$1 $2" = "auth token" ]; then echo fake-token; exit 0; fi\nexit 1\n'
+EMPTY_GH = """#!/bin/sh
+case "$1 $2" in
+"auth token") echo "$4" ;;
+"api user") echo "$GH_TOKEN" ;;
+"issue view") echo '{"body":"","labels":[],"comments":[]}' ;;
+"pr list") echo '[]' ;;
+*) exit 1 ;;
+esac
+"""
 
 
 def fake_gh_env(root, script=FAKE_GH):
@@ -140,6 +149,11 @@ def fake_gh_login():
     p = mock.patch.object(use_check, "gh_logged_in", lambda acct, host: True)
     p.start()
     unittest.addModuleCleanup(p.stop)
+    root = tempfile.mkdtemp()
+    unittest.addModuleCleanup(shutil.rmtree, root, True)
+    env = mock.patch.dict(os.environ, PATH=fake_gh_env(root, EMPTY_GH)["PATH"])
+    env.start()
+    unittest.addModuleCleanup(env.stop)
 
 
 class FakeItem:
