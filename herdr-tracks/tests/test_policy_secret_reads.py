@@ -38,6 +38,20 @@ class SecretReads(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertTrue(result.stderr.strip())
 
+    def test_reader_line_continuations(self):
+        join = "\\\n"
+        for role in ("builder", "lead", "tester"):
+            for command in (f"cat {join}~/.ssh/config", f"head ~/.s{join}sh/config",
+                            f'head "$HOME/.s{join}sh/config"', f"grep -r x {join}~"):
+                with self.subTest(role=role, command=command):
+                    self.assertDenied(command, role)
+            for command in (f"cat {join}notes", f"head no{join}tes",
+                            f'head "no{join}tes"', f"grep -r x {join}.",
+                            f"cat '{self.home}/.s{join}sh/config'"):
+                with self.subTest(role=role, command=command):
+                    result = self.check_command(command, role)
+                    self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+
     def test_diff_paginate_ignore_pattern(self):
         for target in ("notes", "../../../.box/report"):
             with self.subTest(target=target):
