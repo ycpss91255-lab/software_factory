@@ -3247,6 +3247,7 @@ class Runner:
             self.ctx["packet_prefix"] = f"packet_{generation + 1}_"
             if completed:
                 data.setdefault("reviewed_diff", hashlib.sha256(data["checks"][0]["output"].encode()).hexdigest())
+                data.setdefault("review_passed_at_upgrade", record["stages"].get("code_review") == "pass")
                 replay = next((c["command"] for c in data["checks"] if c["kind"] == "replay"), None)
                 if replay:
                     saved = data.setdefault("completed_replays", {})
@@ -3263,7 +3264,7 @@ class Runner:
                 and data.get("body") == snap["body"] and data.get("decisions") == self.ctx["review_decisions"]
                 and data.get("issue") == self.issue_text(self.n)):
             self.ctx["completed_replays"] = data.get("completed_replays", {})
-            if (record["stages"].get("code_review") == "pass"
+            if (data.get("review_passed_at_upgrade") and record["stages"].get("code_review") == "pass"
                     and round_restart.FINAL not in self.ctx["completed_replays"]):
                 self.ctx["resumed_review"] = self._first_stage(record)
         if not failure and snap.get("diff") and not data["checks"][0]["output"].strip():
