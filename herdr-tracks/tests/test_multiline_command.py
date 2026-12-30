@@ -151,6 +151,13 @@ class RereadScreenTest(unittest.TestCase):
                                       os.path.join(cwd, "audit"), expected_screen=screens[0] if expected else None)
         return result, [call[-1] for call in herdr.keys()]
 
+    def test_unchanged_break_escalates_when_joined_command_is_denied(self):
+        first = "python3 -I herdr-tracks/use/open_pr.py --config sf.toml --worktree w --title-file t.txt --body-file"
+        second = "test/long-directory-name/pull-request-body.md --draft"
+        prompt = first + "\n" + second
+        result, keys = self.handle(prompt, prompt)
+        self.assertEqual((result["action"], keys), ("escalate", []))
+
     def test_line_break_kept_while_a_later_fold_moves(self):
         result, keys = self.handle("git status\ngit log --oneline -5 --\nherdr-tracks/use\nsudo ls",
                                    "git status\ngit log --oneline -5 -- herdr-tracks/use\nsudo ls")
