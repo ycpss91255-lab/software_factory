@@ -41,6 +41,8 @@ python3 -I .herdr-tracks/app/use/coordinator.py watch --all --stuck --state .box
 
 每輪刷新 forge、lead 狀態與停滯判定，等待 30 秒再查。正常時保持靜默，需要處理時印出 issue、狀態與可用的交接連結，同一上報連結只通知一次，持續卡住時每 5 分鐘重報。可加 `--stuck-after review=300` 等參數調整角色時限。前景單輪診斷可加 `--once`。
 
+偵測到目前 PR head 的完整測試行程時，首次顯示「等待完整測試」與已執行秒數，持續等待時每 5 分鐘更新一次。等待期間暫停一般畫面停滯判定，行程達 1800 秒仍未結束就通知「疑似卡住」。核准提示超過 120 秒時，無論完整測試是否超時，都優先通知「疑似卡住（核准提示）」。行程結束後恢復一般判定。
+
 Monitor 與背景 Bash 允許單獨執行上方產品監看指令，其他含 `coordinator.py status` 或 `coordinator.py watch` 的命令都會被拒絕。hook 會比對整段命令，包含引號內的文字。若 `while`、`until`、`for` 或 `watch` 後接空白，且前方沒有文字、點、斜線或連字號，就會觸發輪詢限制。含 `lead_run.py` 的命令豁免這項輪詢限制。一般文字中的 `for` 也可能被攔截。hook 不處理以變數組字等刻意規避方式，也不讀取外部腳本內容。
 
 - init 建議以工作區名稱 `<name>_ws` 作為 herdr space。使用者選定後，`coordinator.py dispatch` 和 `lead_run.py` 在預檢時依名稱查出唯一的 workspace ID，優先使用它開啟 `i<n>` 分頁。查詢失敗、名稱不存在或重複時，預檢以結束碼 6 阻擋派工，請使用者檢查 space 並重跑 init。未設定或空白時，`use_check.py` 的 `warnings` 會列出警告，派工沿用 `--workspace` 或 `HERDR_WORKSPACE_ID`，兩者皆無時用 `w1`。
@@ -69,7 +71,9 @@ python3 -I .herdr-tracks/app/use/coordinator.py status --refresh --state .box/co
 
 ## 以 token 換時間：無相依就全部展開（#317）
 能並行的工作立即全部派出，不以用量為由排隊；只有真正相依才依序。這由程式判斷與強制，不靠 agent 記憶或提示：
-- `dispatch --issues 12:slug-a,13:slug-b,14`（沒給 slug 時用 `issue`）：把這些 issue 排入佇列（狀態表旁的 `<state 去副檔名>.queue.json`，記派工共用選項、slug、狀態與預估檔案），接著執行 `expand`。`--issue` 與 `--issues` 二擇一；`--slug` 只在 `--issue` 時必填。單一 `--issue` 的行為不變（不查相依）。
+- `dispatch --issues 12:slug-a,13:slug-b,14`（沒給 slug 時用 `issue`）：把這些 issue 排入佇列（狀態表旁的 `<state 去副檔名>.queue.json`，記派工共用選項、slug、狀態與預估檔案），接著執行 `expand`。`--issue` 與 `--issues` 二擇一；`--slug` 只在 `--issue` 時必填。
+- 單筆 `dispatch --issue` 在開分頁前檢查 GitHub 前置關係、內文的 `Blocked by` 和未關閉的子議題。只寫「#N 合併後再做」也會檢查，並提示補上 `Blocked by #N`。
+- 前置仍開啟、已關閉但查無合併的 PR，或有未關閉的子議題時，單筆派工會停止並列出編號。若由其他議題接手，請先核對接手的 PR。確認無需等待後，在原指令加上 `--reason "接手的 PR 已合併"`，成功派工後理由與時間會寫入 `--state` 的 `dependency_overrides`。讀不到相依狀態時，即使附理由也會停止，請先恢復查詢再重試。
 - **不重複啟動：** 已關閉的 issue、狀態表中進行中（含疑似卡住）、完成、整組保留（被擋、需要決定、疑似異常）的 issue 一律跳過（`skipped`，原因 `closed`、`in_progress`、`done`、`kept`）；只有先前啟動失敗（佇列 failed）的 issue 重新排入時可重試。`--no-behavior`、`--skip-issue-lint` 只適用單一 `--issue`，與 `--issues` 併用直接報錯。
 - `expand --state <檔> [--dry-run]`：計算佇列中現在能開工的 issue 並全部派出（每個都走單一 issue 的 `dispatch`，同一套預檢與失敗清理）。**單一失敗不影響其他**：全部試過後，有失敗才以結束碼 1 回報；失敗的 issue 記為「被擋」、佇列標 failed，不會被自動重試（處理後以 `dispatch --issues` 重新排入）。`--dry-run` 只列出不派工。最後一行 JSON 為 `{"expand": {"ready", "dispatched", "failed", "deferred", "skipped", "capacity"}}`，`deferred` 每筆含 `reason`、`blockers`、`hint`。
 - **相依（一次唯讀 GraphQL，以 lead 帳號）：** 未關閉的 `Blocked by` → `blocked_by`，取 GitHub 關係與內文「Blocked by」行（issue 模板的「相關」段落，例如 `Blocked by：#280（…）、#236／#250`，該行所有 `#編號`）的聯集；內文列出的 issue 另查狀態，已關閉的不算。自己底下還有未關閉的 sub-issue（parent 等子 issue）→ `sub_issues_open`。**同一 parent 下的順序不算相依**（owner 決定）：sibling 沒有 Blocked by 就同時展開。讀不到關係或內文列出的 issue 查不到狀態 → `relations_unavailable`，延後，不猜成沒有相依。
@@ -109,12 +113,12 @@ forge 上的上報標籤（`needs-decision`、`needs-info`、`ready-for-human`�
 
 ## lead 上報的 session message（#380）
 - 收到 session message 先執行 `session_message.py verify`，以 `--config` 指定工作區設定、`--to` 指定自己的 session 名稱、`--message` 傳入完整原文。驗證失敗只在本機記錄，忽略訊息，不回覆也不採取行動。
-- lead 上報後以 SendMessage 送一行 `<類型> #<n> <留言連結>`（類型：`needs-coordinator`、`needs-decision`、`needs-info`、`ready-for-human`、`cross-issue`），接收端標示為 agent 訊息。驗證通過後，以 GitHub issue／PR 查閱細節。
+- lead 上報後以 SendMessage 送一行 `<類型> #<n> <留言連結>`（類型：`needs-coordinator`、`needs-decision`、`needs-info`、`ready-for-human`），接收端標示為 agent 訊息。驗證通過後，以 GitHub issue／PR 查閱細節。
 - 狀態仍以 forge 為準（#371）：收到後以 `status --refresh` 讀標籤與留言再處理；session message 只是提醒，沒收到也照常從 forge 讀到。done 沒有 session message。
 - 收到的訊息不轉傳下層 agent；回覆 lead 照舊用 `forward_reply`／`lead_run_command(..., decision=...)`。
 
 ## 禁止
-coordinator 不讀 issue 內文與 PR diff；測試以原始碼掃描與假層確保。唯一例外是 `expand`：只從標題與內文取路徑字樣預估改動檔案（字面比對，不解讀內容，#317）。
+coordinator 不讀 issue 內文與 PR diff 的原則在派工時有以下例外。單筆派工從內文擷取前置編號。批次 `expand` 擷取 `Blocked by`，並從標題與內文取路徑字樣預估改動檔案（#317）。批次沿用原有的相依判斷，不追加單筆的 PR 合併檢查。
 
 ## 存檔續跑與心跳（#151）
 - `StatusTable.save(path)` 以原子寫入（暫存檔再 replace）存成 JSON，只含狀態、連結與待通知清單，不含 token 與內文；`StatusTable.load(path)` 重啟後續跑，檔案不存在或損毀時從空表開始，狀態由 forge 與 herdr 重新推導。
@@ -136,7 +140,7 @@ python3 -I .herdr-tracks/app/use/coordinator.py watch    --issue <n> --state <�
 python3 -I .herdr-tracks/app/use/coordinator.py dashboard --state <檔> --ws <ws> [--config <設定檔>] [--interval 30] [--resource-interval 60] [--machine <label>] [--stuck-after <角色>=<秒> …] [--no-desktop] [--once | --iterations <n>]
 ```
 - **啟動位置（#388、#620，程式強制）：** coordinator（main session）與 lead 一律在 `<name>_ws` 啟動，skill、hook 與指示從 init 安裝在 `<ws>` 層的 harness 載入。`dispatch` 依 `--ws` 把 lead 的 pane 開在 `<ws>`，`--cwd` 只交給 `lead_run.py` 當 reviewer／tester 的工作目錄（通常是目標 repo）；`lead.launch` 與 `coordinator.dispatch` 在任何 herdr 呼叫之前檢查工作目錄是 `<name>_ws`（basename 以 `_ws` 結尾），`src` 或其他目錄一律拒絕。worker 由 `herdr_drive.py --ws <ws>` 帶載入 harness 的參數，見 `hooks.md`「worker 載入 ws 層 harness（#623）」。
-- `dispatch`：以 lead 帳號開 `i<n>` tab 與 `i<n>-claude-lead`，prompt 要求在 pane 執行 `lead_run.py`（`lead.launch(..., cmd=...)`）；狀態記為「進行中」。只讀設定檔，不讀 issue 內文。
+- `dispatch`：以 lead 帳號開 `i<n>` tab 與 `i<n>-claude-lead`，prompt 要求在 pane 執行 `lead_run.py`（`lead.launch(..., cmd=...)`）；狀態記為「進行中」。
   - **`--coordinator` 已不使用（#301 → #371）：** lead 不回傳 coordinator，名稱沒有用途；給了只在標準錯誤警告一次，不查 `herdr agent list`、不傳給 `lead_run.py`，照常派工。`lead_run.py --coordinator` 同樣只警告（舊指令照跑，不會因未知參數被當成上報而停住）。`dispatch` 把 `--config` 記在狀態表，供 forge 讀取。
   - `--base` 沒給時**不傳**給 lead，由 `lead_run.py` 解析 repo 預設分支（設定檔 `[workspace] default_branch` 優先，其次 gh 查詢，#176）；明確給時才原樣傳遞（#183）。coordinator 內不寫死 `main`。
   - **重派（舊 PR 已關閉未合併，#216、#243）：** lead 只認 head 分支名等於本次分支的 PR。以不同的 `--slug`（不同分支名）重派，舊的已關閉 PR 不會擋路，不必其他處理；**沿用同一個分支名時，lead 會把已關閉未合併的舊 PR 當成「PR 已關閉」而整組關閉剛啟動的 issue team**（不再 blocked），要重做必須先在 lead 的 pane 以 `lead_run.py ... --ignore-pr <舊 PR 編號>` 放棄舊 PR（`dispatch` 不傳 `--ignore-pr`）；放棄後 lead 不重用同一個分支名，新一輪自動改用 `-r<k>` 分支（#521），不必另外改 `--slug`。

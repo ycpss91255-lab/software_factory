@@ -233,6 +233,8 @@ def check_pr(text):
     ids = sorted(set(pr_gates.CLOSES_RX.findall(text)))
     if len(ids) != 1:
         errs.append(f"需要恰好一個 Closes #n（目前 {len(ids)} 個）")
+    elif reason := pr_gates.single_issue.validate({"body": text}):
+        errs.append(reason)
     for title in pr_gates.DESC_SECTIONS:
         if not (pr_gates._section(text, title) or "").strip():
             errs.append(f"缺少或為空的段落：## {title}")
