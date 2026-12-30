@@ -97,7 +97,7 @@ def screen(name, lines=80):
 
 
 TRUST_SCREEN = re.compile(
-    r"^Quick safety check: [Ii]s this a project you created or one you trust\?\n"
+    r"^Quick\s+safety\s+check:\s+[Ii]s\s+this\s+a\s+project\s+you\s+created\s+or\s+one\s+you\s+trust\?\n"
     r"(?:1\. Yes, I trust this folder(?:\n2\. No, exit)?|No, exit\nYes, I trust this folder)\Z"
     r"|^Folder access\n.+\nTrust this folder\? (?s:.*?)^Your trust decision will be saved\.\n"
     r"1\. Trust and continue\n2\. Back to Agent Command Center\nenter continue · esc back · \^c quit\Z"
@@ -178,10 +178,10 @@ def classify_block(text, ws=None, kind=None):
     text = strip_input_box(text)
     lines = (" ".join(line.split()) for line in text.splitlines())
     frame = "\n".join(re.sub(r"^[❯›>] ", "", line) for line in lines if line)
-    for reason, rx, hint in BLOCK_RULES:
-        if rx.search(frame):
-            return {"reason": reason, "hint": hint}
     p = parse_prompt(text, kind)
+    for reason, rx, hint in BLOCK_RULES:
+        if rx.search(frame) or (reason == "trust_folder" and p and p["type"] == "trust"):
+            return {"reason": reason, "hint": hint}
     if p and p["type"] in ("command", "edit", "terminal_input", "conflict"):
         return {"reason": "approval_prompt", "hint": APPROVAL_HINT}
     return {"reason": "unknown",
