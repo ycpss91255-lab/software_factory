@@ -62,6 +62,45 @@ class WriterConflictTest(Repo):
         self.assertEqual(self.git(self.wt, "status", "--porcelain"), "")
         self.assertRegex(reason, "tester|test_writer|寫測試")
 
+    def assert_builder_edit_rolled_back(self):
+        reason = self.expect(2, "refused")["reason"]
+        self.assertEqual(self.head(), self.before)
+        with self.subTest(check="rollback"):
+            self.assertFalse(self.merging(), reason)
+            self.assertEqual(self.git(self.wt, "status", "--porcelain"), "")
+        with self.subTest(check="handoff"):
+            self.assertRegex(reason, "tester|test_writer|寫測試")
+
+    def test_unstaged_builder_edit_after_writer_handoff_rolls_back(self):
+        self.start(RED_MSG, self.common + self.theirs)
+        self.assert_builder_stopped(self.path, self.before)
+        self.as_writer()
+        self.stage(self.common + self.ours + self.theirs)
+        self.expect(0, "resolved")
+        self.as_builder()
+        self.put(self.wt, self.path, self.common + self.ours)
+        self.assert_builder_edit_rolled_back()
+
+    def test_builder_staging_one_of_two_test_conflicts_rolls_back(self):
+        self.start(RED_MSG, self.common + self.theirs)
+        other = "tests/test_x.py"
+        self.advance_base(other, "x = 2\n")
+        self.assertCountEqual(self.expect(3, "red_conflict")["files"], [self.path, other])
+        self.stage(self.common + self.ours + self.theirs)
+        self.assertEqual(self.git(self.wt, "diff", "--name-only", "--diff-filter=U"), other)
+        self.assert_builder_edit_rolled_back()
+
+    def test_builder_resolution_in_manually_started_merge_rolls_back(self):
+        self.advance_base("tests/test_x.py", "x = 2\n")
+        self.before = self.head()
+        with self.assertRaises(AssertionError):
+            self.git(self.wt, "merge", "--no-ff", "--no-commit", "origin/agent")
+        self.assertTrue(self.merging())
+        self.assertEqual(self.git(self.wt, "diff", "--name-only", "--diff-filter=U"), "tests/test_x.py")
+        self.put(self.wt, "tests/test_x.py", "x = 1\n")
+        self.git(self.wt, "add", "tests/test_x.py")
+        self.assert_builder_edit_rolled_back()
+
     def test_clean_replacement_needs_writer_confirmation_of_both_sides(self):
         self.common += "    assert 4 == 4\n"
         base = self.theirs + self.common.replace("1 == 1", "5 == 5")
