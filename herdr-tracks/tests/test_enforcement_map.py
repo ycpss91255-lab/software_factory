@@ -202,6 +202,29 @@ def check(root):
 
 
 class RepoMapTest(unittest.TestCase):
+    def assert_classified(self, name, topic, obsolete=None):
+        docs = doc_paths(ROOT)
+        content = read(docs[name])
+        if obsolete:
+            for line in content.splitlines():
+                if re.search(obsolete, line, re.I):
+                    self.fail(f"{name} 仍有矛盾說法：{line[:60]}")
+        rows, _ = parse_map(read(os.path.join(ROOT, MAP_REL)))
+        anchors = {
+            anchor for row in rows if row["level"] in LEVELS
+            for doc, anchor in row["anchors"] if doc == name
+        }
+        self.assertTrue(
+            any(re.search(topic, line, re.I) and any(a in line for a in anchors)
+                for line in content.splitlines()),
+            f"{name} 缺少對應分類錨點：{topic}",
+        )
+
+    def test_classified_background(self):
+        self.assert_classified(
+            "tdd-workflow/SKILL.md", "背景|subagent",
+        )
+
     def test_requires_receiver_docs(self):
         docs = doc_paths(ROOT)
         for name in ("coordinator.md", "lead.md"):
