@@ -34,3 +34,7 @@ class CodexIdleTest(unittest.TestCase):
         for status in (STATUS, reordered, "\n  weekly 48% left\n  ← for agents · ? for shortcuts\n", ""):
             with self.subTest(status=status):
                 self.assert_dispatch_once(IDLE + status)
+
+    def test_quoted_quota_above_idle_codex_allows_dispatch(self):
+        quote = f"文件中的提示如下：\n{AGY}\n\n以上為畫面說明。\n\n"
+        self.assert_dispatch_once(quote + IDLE + STATUS)
