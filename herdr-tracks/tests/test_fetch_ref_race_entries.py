@@ -2,8 +2,10 @@ import io
 import json
 import os
 import subprocess
+import time
 from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import _paths
@@ -14,6 +16,7 @@ from test_approve_in_process import ApprovalCase, Screens
 ERROR = "error: fetching ref refs/remotes/origin/agent failed: incorrect old value provided"
 LIMIT = 62
 REAL_RUN = subprocess.run
+PROCESS_CLOCK = SimpleNamespace(sleep=time.sleep)
 SCRIPTS = Path(__file__).resolve().parents[2] / "worktree-tools" / "scripts"
 HEAD = "a" * 40
 PR = json.dumps(dict(state="MERGED", headRefOid=HEAD, baseRefName="agent", mergeCommit=dict(oid=HEAD)))
@@ -93,7 +96,7 @@ class EntryScreens(Screens):
         if not any(str(arg).endswith("/" + self.entry) for arg in argv):
             return super().run(argv, **kw)
         start = len(self.lines("wait"))
-        with mock.patch.dict(os.environ, self.env):
+        with mock.patch.dict(os.environ, self.env), mock.patch("subprocess.time", PROCESS_CLOCK):
             done = self.add(argv) if self.entry == "worktree-add.sh" else self.clean(argv)
         if self.waited_in(start) > kw["timeout"]:
             raise subprocess.TimeoutExpired(argv, kw["timeout"])
