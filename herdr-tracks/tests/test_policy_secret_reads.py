@@ -138,6 +138,33 @@ class SecretReads(unittest.TestCase):
                 result = self.check_command(f"{search} directory")
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
+    def test_less_common_reader_flags(self):
+        for prefix in (
+            "rg --no-pre --no-crlf --no-auto-hybrid-regex --pcre2-unicode --unicode TDD",
+            "rg --auto-hybrid-regex --binary --require-git --messages -. TDD",
+            "rg --pre-glob x --hyperlink-format none --maxdepth 2 TDD",
+            "rg --no-binary --no-one-file-system --no-include-zero --no-trim --no-column TDD",
+            "rg --no-byte-offset --no-stats --no-json --no-text --no-multiline --no-multiline-dotall TDD",
+            "rg --no-fixed-strings --no-invert-match --no-search-zip --no-encoding TDD",
+            "rg --no-block-buffered --no-line-buffered --no-max-columns-preview TDD",
+            "rg --no-sort-files --no-glob-case-insensitive TDD",
+            "tail --use-polling", "tail --debug", "wc --debug", "uniq --all-repeated", "uniq --group=append",
+            "sort -m", "sort --check", "ls -k -T4", "ls --dired --literal", "ls --escape", "ls --quote-name",
+            "ls --show-control-chars --dereference --hyperlink", "ls --dereference-command-line-symlink-to-dir",
+            "file -S --uncompress", "file --uncompress-noreport --no-sandbox --special-files",
+            "file --checking-printout", "file --debug", "date --uct -r", "date -uIhours -r",
+            "diff --text --suppress-common-lines -y notes", "diff --ed notes", "diff -e notes", "diff --rcs notes",
+            "diff -n notes", "diff --show-function-line=x notes", "diff -P --unidirectional-new-file notes",
+            "diff --ignore-file-name-case --no-ignore-file-name-case --starting-file=x notes",
+            "diff --ifdef=X notes", "diff --changed-group-format=x --unchanged-group-format=x notes",
+            "diff --old-group-format=x --new-group-format=x notes", "diff --line-format=%L notes",
+            "diff --old-line-format=%L --new-line-format=%L --unchanged-line-format=%L notes",
+        ):
+            with self.subTest(prefix=prefix):
+                self.assertDenied(f"{prefix} ~/.ssh/config")
+                result = self.check_command(f"{prefix} notes")
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+
     def test_protected_reads_across_roles(self):
         for role in ("builder", "lead", "tester", "test_writer", "reviewer", "coordinator",
                      "researcher", "supervisor", "admin"):
