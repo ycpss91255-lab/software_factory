@@ -74,6 +74,17 @@ class DispatchPublishTest(unittest.TestCase):
                 self.assertNotIn("open_pr.py", msg)
                 self.assertNotRegex(msg, target)
 
+    def test_builder_push_permission_is_complete_and_not_contradicted(self):
+        denied = r"不|未|沒有|無|禁止|勿"
+        other_target = r"force|整合分支|預設分支|其他|別人|\bagent\b|\bmain\b"
+        for name in ("sf-i1031-builder", "i1031-codex-builder", "i1031-claude-builder"):
+            with self.subTest(agent=name):
+                msg = dispatch_agent(name)
+                self.assertRegex(msg, rf"已授權(?:(?!{denied})[^。！？；\n])*push_branch\.py"
+                                      rf"(?:(?!{denied})[^。！？；\n])*自己的功能分支(?:(?!{denied})[^。！？；\n])*origin")
+                self.assertEqual([c for c in push_clauses(msg)
+                                  if re.search(denied, c) and not re.search(other_target, c)], [])
+
     def test_push_permission_depends_on_role(self):
         grant = r"(?<![不未])(?:授權|允許|可(?:以)?|必須|須依|應依)[^。，]*(?:推送|push\b)"
         with self.subTest(role="builder"):
