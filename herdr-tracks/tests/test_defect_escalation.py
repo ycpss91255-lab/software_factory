@@ -79,6 +79,14 @@ class RelayDefectTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn(release_request()["question"], output)
 
+    def test_relay_defect_requires_and_shows_tracking_issue(self):
+        code, output = self.relay("--is-defect", "true")
+        self.assertEqual(code, 1)
+        self.assertRegex(output, "(?i)issue|編號")
+        code, output = self.relay("--is-defect", "true", "--defect-issue", "42")
+        self.assertEqual(code, 0)
+        self.assertRegex(output, r"#42(?!\d)")
+
 
 class CoordinatorInstructionsTest(unittest.TestCase):
     def test_defect_workflow_before_reporting(self):
