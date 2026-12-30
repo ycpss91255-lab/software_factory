@@ -479,6 +479,23 @@ class LeadMergeProofTest(unittest.TestCase):
         self.assertEqual(names(self.drive)[1:], ["i7-codex-builder"], result)
         self.assertIn(self.pending, self.drive.tasks["i7-codex-builder"][-1])
 
+    def check_reported_then_pushed(self, restore_state):
+        stopped = self.push_runner().verify(7)
+        self.assertEqual(stopped.get("reason"), "coordinator_decision", stopped)
+        self.assertEqual(names(self.drive), self.writers())
+        restore_state()
+        result = self.push_runner().verify(7)
+        self.assertEqual(names(self.drive)[1:2], ["i7-codex-builder"], result)
+        self.assertEqual(self.remote, self.pending, result)
+
+    def test_resume_rejects_a_replacement_of_the_recorded_confirmation(self):
+        self.interrupt_push()
+        message = self.h.git("show", "-s", "--format=%B", self.pending)
+        self.h.git("reset", "--hard", self.remote)
+        self.h.put("a = 9\n", "tests/test_unknown.py")
+        self.assertNotEqual(self.h.commit("tw-acct", message), self.pending)
+        self.check_reported_then_pushed(lambda: self.h.git("reset", "--hard", self.pending))
+
     def test_confirmation_is_pushed_to_the_pr_before_review(self):
         self.check_push()
 
