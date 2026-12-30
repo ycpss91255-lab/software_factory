@@ -134,6 +134,43 @@ class HandleTest(unittest.TestCase):
         with open(self.audit, encoding="utf-8") as f:
             return [json.loads(x) for x in f if x.strip()]
 
+    def test_claude_hook_rejects_with_reason_and_alternative(self):
+        for folder in (".box/tmp/demo", "/w/demo_ws/.box/tmp/test-repo"):
+            with self.subTest(folder=folder):
+                reason = f"rm 目標 {folder} 涉及 Git 工作樹 {folder}/plugins"
+                screen = f""" Bash command
+ Remove temporary folder
+ │ rm -rf {folder}
+ │ Hook PreToolUse:Bash requires confirmation for this command:
+ │ {reason}
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+"""
+                res, h = self.run_handle(screen, kind="claude", role="test_writer")
+                self.assertEqual(res["action"], "rejected")
+                self.assertEqual(h.keys(), [("p9", "esc")])
+                self.assertEqual(res["target"], f"rm -rf {folder}")
+                self.assertIn(reason, res["basis"])
+                self.assertRegex(res["basis"].replace(reason, ""), r"改用|改以|改成|保留|略過|跳過|替代|不要刪|避免刪|留待")
+                entry = self.entries()[-1]
+                self.assertEqual((entry["target"], entry["verdict"]), (res["target"], "deny"))
+
+    def test_claude_hook_overrides_allowed_command(self):
+        screen = """ Bash command
+ Run tests
+ │ python3 -m unittest discover -s tests
+ │ Hook PreToolUse:Bash requires confirmation for this command:
+ │ 需要人工確認測試範圍
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+"""
+        res, h = self.run_handle(screen, kind="claude")
+        self.assertEqual(res["action"], "rejected")
+        self.assertEqual(h.keys(), [("p9", "esc")])
+        self.assertIn("需要人工確認測試範圍", res["basis"])
+
     def test_allowed_codex_command_sends_y_and_logs(self):
         res, h = self.run_handle(CODEX_SCREEN.format(cmd="python3 -m unittest discover -s tests"))
         self.assertEqual(res["action"], "approved")
