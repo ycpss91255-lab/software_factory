@@ -287,6 +287,24 @@ class AgyRelativeRmTest(unittest.TestCase):
                 output = self.invoke(command, cwd=str(self.repo))
                 self.assertEqual(self.assertDenied(output), self.unsupported_reason)
 
+    def test_rm_requires_allowlisted_command_and_plain_spelling(self):
+        for command in (
+            "strace rm file",
+            "fictional_runner_822 rm file",
+            '"rm" file',
+            r"\rm file",
+            "r''m file",
+            "r\\\nm file",
+        ):
+            with self.subTest(command=command):
+                output = self.invoke(command, cwd=str(self.repo))
+                self.assertEqual(self.assertDenied(output), self.unsupported_reason)
+
+    def test_allowed_commands_with_rm_are_silent(self):
+        for command in ("git -C . rm file", f"mkdir a && rm {self.root / 'file'}"):
+            with self.subTest(command=command):
+                self.assertEqual(self.invoke(command, cwd=str(self.repo)), "")
+
     def test_rm_as_data_is_ignored(self):
         for command in ("grep rm file", "git rm file", "echo form"):
             with self.subTest(command=command):
