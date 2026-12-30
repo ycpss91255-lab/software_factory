@@ -278,6 +278,19 @@ class IdleTeam(Base):
             self.assertTrue(any(call[:3] == ["pane", "close", table["slots"][key]]
                                 for call in self.fh.calls[:split]))
 
+    def test_reclaim_blocked_first_tester_before_new_tester(self):
+        kept = self.team(("builder", "tester"))
+        old = kept.pop("tester")
+        self.fh.add_agent("i7-claude-tester", old)
+        self.fh.agents[-1]["agent_status"] = "blocked"
+        table = self.table()
+        table["finished"] = ["tester"]
+        tl.save_table(self.box, 7, table)
+        kept["tester#2"] = self.ens("tester", instance=2)["pane_id"]
+        self.assertEqual(self.table()["slots"], kept)
+        self.assertCountEqual(self.fh.rects(self.tid())[0], kept.values())
+        self.assertFalse(self.fh.agents)
+
     def test_reclaim_idle_writer_even_with_spare_room(self):
         self.team(("builder",))
         old = self.ens("tester", instance=2)["pane_id"]
