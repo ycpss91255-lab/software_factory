@@ -107,6 +107,14 @@ class SecretReads(unittest.TestCase):
             with self.subTest(option=option):
                 self.assertDenied(f"git grep {option}'cat ../../../../.ssh/config' x")
 
+    def test_git_diff_clustered_order_file(self):
+        secret = "../../../../.ssh/config"
+        for option in ("-wO", "-wO "):
+            with self.subTest(option=option):
+                result = self.check_command(f"git diff {option}notes HEAD")
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+                self.assertDenied(f"git diff {option}{secret} HEAD")
+
     def test_git_diff_no_index(self):
         (self.wt / "linked").symlink_to(self.home / ".ssh/config")
         for target in ("notes", "../../../.box/report"):
