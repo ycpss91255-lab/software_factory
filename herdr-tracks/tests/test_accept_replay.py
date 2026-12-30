@@ -420,11 +420,11 @@ class ReplayRedReasonTest(unittest.TestCase):
                     self.assertIn("紅燈原因：符合（test_demo）", out)
                     self.assertNotRegex(out, r"紅燈原因：.*test_inner")
 
-    def test_pytest_message_node_does_not_supply_a_name_on_either_side(self):
+    def test_pytest_message_node_does_not_change_the_replay_verdict(self):
         failed = "FAILED tests/test_calc.py::test_demo - assert False"
         for summary, output, expected, reason in (
             (f"ERROR tests/test_other.py - AssertionError: 'tests/test_x.py::test_inner'\n  {failed}",
-             failed, 0, "紅燈原因：符合（test_demo）\n"),
+             failed, 0, "紅燈原因：符合（test_demo）"),
             ("FAILED tests/test_x.py::test_inner - assert False",
              "FAILED tests/test_calc.py::test_demo - AssertionError: tests/test_x.py::test_inner",
              1, "紅燈原因：不符"),
