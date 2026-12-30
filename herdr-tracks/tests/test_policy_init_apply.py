@@ -123,6 +123,17 @@ class UpgradePolicyTest(unittest.TestCase):
                 for option in ("--delegated-upgrade", "--grant-upgrade", "--revoke-upgrade", "--restore-upgrade backup"):
                     self.assert_decision(role, f"{entry} {self.workspace} {option}", "deny")
 
+    def test_every_touching_redirect_form_is_denied_even_in_subshell(self):
+        for role in policy.ROLES:
+            for flag in ("--delegated-upgrade", "--grant-upgrade", "--revoke-upgrade", "--restore-upgrade"):
+                value = " backup" if flag == "--restore-upgrade" else ""
+                for redirect in (">&2", ">>/dev/null", ">|/dev/null", "&>/dev/null", "<>/dev/null"):
+                    self.assert_decision(role, f"{self.entry}{redirect} {self.workspace} {flag}{value}", "deny")
+                    self.assert_decision(role, f"{self.entry} {self.workspace} {flag}{redirect}{value}", "deny")
+                for redirect in (">/dev/null", "</dev/null"):
+                    self.assert_decision(role, f"sh -c '{self.entry}{redirect} {self.workspace} {flag}{value}'", "deny")
+                    self.assert_decision(role, f"sh -c '{self.entry} {self.workspace} {flag}{redirect}{value}'", "deny")
+
     def test_mentioning_upgrade_options_without_running_init_is_allowed(self):
         for option in ("--delegated-upgrade", "--grant-upgrade"):
             for role in policy.ROLES:
