@@ -64,3 +64,9 @@ class LeadStartFailureTest(unittest.TestCase):
         self.assertIn("tester", val(call, "--name"))
         self.assertEqual(val(call, "--kind"), CHAIN["chain"]["acceptance"])
         self.assertEqual(self.drive.tasks[val(call, "--name")][-1], task)
+
+    def test_lead_switches_acceptance_without_new_decision(self):
+        alternate = CHAIN["roles"]["research"]
+        resolved = dict(CHAIN, chain=dict(CHAIN["chain"], acceptance=alternate))
+        call, _ = self.resume(resolved)
+        self.assertEqual(val(call, "--kind"), alternate)
