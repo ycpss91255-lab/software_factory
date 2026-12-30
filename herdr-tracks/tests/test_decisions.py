@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -158,6 +159,17 @@ class CliTest(unittest.TestCase):
                     "交接", dict(template, head_sha="abc1234", decisions=entries, next="審查"))
                 rc, result = self.run_cli([body])
                 self.assertEqual((rc, result["complete"], result["string_count"]), (0, True, len(entries)))
+
+    def test_documented_rule_matches_dispatched_string_format(self):
+        doc = Path(HERE).parents[1] / "skills/tdd-workflow/references/decisions.md"
+        sections = doc.read_text(encoding="utf-8").split("\n## ")
+        rules = next(section for section in sections if handoff.blocks(section))
+        prose = handoff.JSON_BLOCK.sub("", rules)
+        current = [s for s in re.split(r"[。\n]", prose) if not re.search("舊格式|舊留言|既有|已存在", s)]
+        for sentence in current:
+            with self.subTest(sentence=sentence):
+                self.assertNotRegex(sentence, r"每一?筆(?:都)?(?:必須)?是物件|不能只是一句話")
+        self.assertRegex(prose, r"`decisions`[^\n]*(?:字串陣列|每一?筆[^\n]*是字串)")
 
     def test_cli_exit_codes(self):
         b = block(dec())
