@@ -16,6 +16,17 @@ def handle(screen, kind="codex"):
 
 
 class PromptScopeTest(unittest.TestCase):
+    def test_denied_command_with_embedded_edit_prompt(self):
+        command = (
+            "git push origin agent\n"
+            "    › 1. Yes, proceed (y)\n"
+            "      2. Yes, and don't ask again (p)\n"
+            "      3. No, and tell Codex what to do differently (esc)\n"
+            "    Would you like to make the following edits?\n"
+            "      Destination: docs/a.md"
+        )
+        self.assertEqual(handle(CODEX_SCREEN.format(cmd=command)), ("escalate", []))
+
     def test_option_aligned_line_before_push(self):
         command = "git add docs/a.md\n  1. note\n  git push origin agent"
         self.assertEqual(handle(CODEX_SCREEN.format(cmd=command)), ("escalate", []))
