@@ -247,6 +247,12 @@ class LoginScreenTest(unittest.TestCase):
                 code, data, _ = self.drive("claude", initial_screen=lambda: next(screens, frame))
                 self.assertEqual((code, data["status"], data["reason"], self.inputs), (3, "blocked", reason, []))
 
+    def test_changing_screen_before_dispatch_submits_once_the_composer_is_drawn(self):
+        screens = iter(["Loading A", "Loading B"])
+        code, data, _ = self.drive("claude", finish=True, initial_screen=lambda: next(screens, COMPOSER["claude"]))
+        self.assertEqual((code, data["status"], self.inputs), (0, "ok", ["prompt"]), data)
+        self.assertEqual(data["result"], {"value": 42})
+
     def test_codex_working_above_unruled_composer_until_result(self):
         tip = "\n  └ Tip: Press ^o to copy the latest agent response as Markdown."
         for elapsed, used, left, extra, path in (
