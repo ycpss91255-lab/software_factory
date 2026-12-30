@@ -377,6 +377,26 @@ class HandleTest(unittest.TestCase):
         self.assertEqual(res["target"], "git push origin agent")
         self.assertEqual(h.keys(), [("p9", "esc")])
 
+    def test_claude_live_prompt_after_other_quote_decides_key(self):
+        path = "/w/demo_ws/src/README.md"
+        partial = "使用者引用畫面：\n Bash command\n Run tests\n │ ls\n\n"
+        codex = "使用者引用畫面：\n" + CODEX_SCREEN.format(cmd="python3 -m unittest discover -s tests") + "\n"
+        push = """ Bash command
+ Push changes
+ │ git push origin agent
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+"""
+        for screen, action, target, key in (
+                (partial + CLAUDE_READ_SCREEN.format(path=path), "approved", path, "4"),
+                (codex + push, "rejected", "git push origin agent", "esc")):
+            with self.subTest(target=target):
+                res, h = self.run_handle(screen, kind="claude")
+                self.assertEqual(res["action"], action)
+                self.assertEqual(res["target"], target)
+                self.assertEqual(h.keys(), [("p9", key)])
+
     def test_allowed_codex_command_sends_y_and_logs(self):
         res, h = self.run_handle(CODEX_SCREEN.format(cmd="python3 -m unittest discover -s tests"))
         self.assertEqual(res["action"], "approved")
