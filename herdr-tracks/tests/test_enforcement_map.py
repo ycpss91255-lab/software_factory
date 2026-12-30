@@ -284,52 +284,52 @@ class RepoMapTest(unittest.TestCase):
 
     def test_classified_trust_check(self):
         self.assert_classified(
-            "preflight.md", "hook.*(?:擋|阻|失敗|6|不放行)",
-            "hook.*(?:仍放行|只警告)",
+            "preflight.md", "hook.*(?:擋|阻|失敗|結束碼 6|不放行)",
+            "^(?!.*(?:擋下|阻擋|不放行|結束碼 6)).*hook.*(?:仍放行|只警告)",
         )
 
     def test_classified_templates(self):
         self.assert_classified(
             "init-settings.md", "<ws>/[.]github",
-            "模板.*在.*目標 repo.*建立|模板經 PR 進 repo|init_templates.py.*--target <ws>/src",
+            "模板.*(?<!不)在[^，。；]*目標 repo[^，。；]*建立|模板經 PR 進 repo|init_templates.py.*--target <ws>/src",
         )
         self.assert_classified(
             "install.md", "<ws>/[.]github",
-            "模板.*在.*目標 repo.*建立|模板經 PR 進 repo|init_templates.py.*--target <ws>/src",
+            "模板.*(?<!不)在[^，。；]*目標 repo[^，。；]*建立|模板經 PR 進 repo|init_templates.py.*--target <ws>/src",
         )
         self.assert_classified(
             "templates.md", "<ws>/[.]github",
-            "模板.*在.*目標 repo.*建立|模板經 PR 進 repo|init_templates.py.*--target <ws>/src",
+            "模板.*(?<!不)在[^，。；]*目標 repo[^，。；]*建立|模板經 PR 進 repo|init_templates.py.*--target <ws>/src",
         )
 
     def test_classified_launch(self):
         self.assert_classified(
             "install.md", "(?:ws|工作區).*啟動",
-            "在 .*<ws>/src.*啟動 Claude",
+            "(?<!不)在 [^，。；（]*<ws>/src[^，。；]*啟動 Claude",
         )
 
     def test_classified_create_issue(self):
         self.assert_classified(
             "decisions.md", "開.*issue|建立.*issue|issue.*admin",
-            "沒有相關 issue 就新開",
+            "^(?!.*admin).*沒有相關 issue 就新開",
         )
 
     def test_classified_escalation_order(self):
         self.assert_classified(
             "escalation.md", "留言.*(?:加|套用).*標籤",
-            "^1[.] .*加標籤",
+            "^1[.] (?!.*留言.*標籤).*加標籤",
         )
 
     def test_classified_leak(self):
         self.assert_classified(
             "privacy.md", "留言.*(?:刪|上報|通報)|(?:上報|通報|禁止刪除).*留言",
-            "留言要刪除|刪除重發",
+            "^(?!.*(?:不得|禁止|不可|不能)).*(?:留言.*刪除|刪除.*留言)",
         )
 
     def test_classified_identity(self):
         self.assert_classified(
             "pitfalls.md", "commit_tdd|git -c user|提交身分",
-            "必須明示作者.*git -c user|把數字字面寫進 commit",
+            "^(?!.*(?:不得|禁止|不可|不能)).*git -c user",
         )
 
     def test_classified_codex_guard(self):
