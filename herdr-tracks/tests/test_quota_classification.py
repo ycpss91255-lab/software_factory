@@ -8,11 +8,12 @@ from test_quota_screen import AGY
 
 class ClassificationTest(unittest.TestCase):
     def test_quota_reports_reset(self):
-        unverified = {
-            "claude": ("You've hit your limit · resets 4pm (Asia/Taipei)", "4pm"),
-            "codex": ("You've hit your usage limit. Try again at 5:30 PM.", "5:30 PM"),
+        recorded = {
+            "agy": (AGY, "3:22 AM"),
+            "claude": ("You've hit your weekly limit · resets Dec 10, 10am (Asia/Taipei)", "Dec 10, 10am"),
         }
-        for kind, (screen, reset) in {"agy": (AGY, "3:22 AM"), **unverified}.items():
+        unverified = {"codex": ("You've hit your usage limit. Try again at 5:30 PM.", "5:30 PM")}
+        for kind, (screen, reset) in {**recorded, **unverified}.items():
             with self.subTest(kind=kind):
                 block = drive.classify_block(screen, "/w")
                 self.assertEqual(block["reason"], "quota")
