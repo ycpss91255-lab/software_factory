@@ -70,6 +70,7 @@ class IdleFallbackTest(unittest.TestCase):
                 mock.patch.object(hd, "herdr", side_effect=herdr), \
                 redirect_stdout(out), self.assertRaises(SystemExit) as stop:
             hd.main()
+        self.elapsed = clock.time.return_value - 1000
         return stop.exception.code, json.loads(out.getvalue()), prompts, json.loads(state.read_text())["fixes"]
 
     def test_matched_idle_retries_missing_result(self):
@@ -86,3 +87,10 @@ class IdleFallbackTest(unittest.TestCase):
                 self.assertEqual(code, 0)
                 self.assertEqual(output["result"], {"ok": True})
                 self.assertEqual((len(prompts), fixes), (1, 0))
+
+    def test_fallback_without_progress_stops_at_timeout(self):
+        code, output, prompts, fixes = self.drive(True, finish=False)
+        self.assertNotIn(code, (0, 5))
+        self.assertIn("無法判斷狀態", json.dumps(output, ensure_ascii=False))
+        self.assertGreaterEqual(self.elapsed, 10)
+        self.assertEqual((len(prompts), fixes), (1, 0))
