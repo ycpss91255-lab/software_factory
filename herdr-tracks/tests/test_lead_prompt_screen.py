@@ -1,10 +1,11 @@
+import json
 import tempfile
 import unittest
 
 import _paths  # noqa: F401
 import coordinator
 import lead
-from test_drive_login_screen import COMPOSER, LOGIN, TRUST
+from test_drive_login_screen import AGY_IDLE, COMPOSER, LOGIN, TRUST
 from test_lead import FakeHerdr
 
 
@@ -48,6 +49,45 @@ class ForwardReplyScreen(unittest.TestCase):
         result, inputs = self.forward(COMPOSER["claude"])
         self.assertEqual(result, (0, "sent"))
         self.assertEqual(inputs, [["agent", "prompt", "i7-claude-lead", "reply"]])
+
+
+class DispatchScreen(unittest.TestCase):
+    def dispatch(self, kind, frame, inputs):
+        shell = FakeHerdr()
+        started = False
+
+        def run(argv):
+            nonlocal started
+            if argv[:2] == ["agent", "read"]:
+                return 0, frame
+            if started:
+                inputs.append(argv)
+            if argv[:2] == ["agent", "start"]:
+                started = True
+            return 0, json.dumps(shell(*argv))
+
+        with tempfile.TemporaryDirectory() as box:
+            coordinator.dispatch(7, run, cwd="/w_ws", kind=kind, box=box)
+
+    def test_blocked_dispatch_reports_no_delivery_without_input(self):
+        for kind, login in LOGIN.items():
+            frames = BLOCKED if kind == "claude" else {"login": login, "unknown": BLOCKED["unknown"]}
+            for stage, frame in {**frames, "blank": ""}.items():
+                with self.subTest(kind=kind, stage=stage):
+                    inputs = []
+                    try:
+                        with self.assertRaisesRegex(RuntimeError, "未送出"):
+                            self.dispatch(kind, frame, inputs)
+                    finally:
+                        self.assertEqual([argv[:2] for argv in inputs], [])
+
+    def test_dispatch_sends_one_brief_with_composer(self):
+        for kind, frame in (*COMPOSER.items(), ("agy", AGY_IDLE)):
+            with self.subTest(kind=kind):
+                inputs = []
+                self.dispatch(kind, frame, inputs)
+                self.assertEqual([argv[:2] for argv in inputs], [["agent", "prompt"]])
+                self.assertIn("#7", inputs[0][3])
 
 
 class LaunchScreen(unittest.TestCase):
