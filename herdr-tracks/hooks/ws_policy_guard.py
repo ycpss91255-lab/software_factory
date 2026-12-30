@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -12,6 +13,15 @@ import target
 import tool_paths
 import uncovered
 import ws_harness
+
+
+def worker_tests(args, cwd):
+    env = os.environ
+    issue = env.get("HERDR_TRACKS_ISSUE", "")
+    return (args[:4] == ["-I", "-m", "unittest", "discover"]
+            and env.get("HERDR_TRACKS_AGENT") == "1" and env.get("HERDR_TRACKS_AGENT_NAME")
+            and env.get("HERDR_TRACKS_WS") == str(WS) and issue.isdecimal()
+            and cwd.resolve().is_relative_to(WS / "worktree" / issue))
 
 
 def installed(args, cwd):
@@ -53,7 +63,7 @@ def shell_allowed(command, cwd, writable, pol, ctx):
                 return False
             cwd = Path(paths[0])
         elif prog in ("python", "python3"):
-            if not installed(args, cwd):
+            if not worker_tests(args, cwd) and not installed(args, cwd):
                 return False
         elif prog in ("git", "gh", "herdr"):
             if policy.decide_command(pol, "coordinator", segment.strip(), ctx, str(cwd))[0] != "allow":
