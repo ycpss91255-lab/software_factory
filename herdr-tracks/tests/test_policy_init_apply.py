@@ -176,6 +176,24 @@ class UpgradePolicyTest(unittest.TestCase):
             for args in ("--config ~/demo_ws/sf.toml", "--home ~/demo"):
                 self.assert_decision(role, f"{self.entry} {self.workspace} {args}", "allow")
 
+    def test_redirect_form_and_position_do_not_change_init_permissions(self):
+        log = "/w/demo_ws/.box/init.log"
+        for role in policy.ROLES:
+            for redirect in (">/dev/null", "> /dev/null", "2> /dev/null", "&>/dev/null", "</dev/null", ">&2",
+                             f"> {log}", f"2>{log}", f"> {log} 2>&1"):
+                self.assert_decision(role, f"{self.entry} {self.workspace} {redirect}", "allow")
+            for redirect in ("2>&1", "2>/dev/null"):
+                self.assert_decision(role, f"{self.entry} {redirect} {self.workspace}", "allow")
+                self.assert_decision(role, f"{self.entry} {self.workspace} {redirect} --json", "allow")
+                self.assert_decision(role, f"sh -c '{self.entry} {self.workspace} {redirect}'", "allow")
+                self.assert_decision(role, f"{self.entry} {self.workspace} {redirect} backup", "deny")
+                self.assert_decision(role, f"{self.entry} {self.workspace} --restore-upgrade {redirect} backup", "deny")
+                for option in ("--delegated-upgrade", "--grant-upgrade", "--revoke-upgrade", "--restore-upgrade backup"):
+                    self.assert_decision(role, f"{self.entry} {self.workspace} {redirect} {option}", "deny")
+                    self.assert_decision(role, f"{self.entry} {redirect} {option} {self.workspace}", "deny")
+                    self.assert_decision(role, f"sh -c '{self.entry} {self.workspace} {redirect} {option}'", "deny")
+            self.assert_decision(role, f"{self.entry} {self.workspace} > /etc/init.log", "deny")
+
     def test_read_only_init_with_home_relative_workspace_stays_allowed(self):
         for role in policy.ROLES:
             for option in ("", " --json"):
