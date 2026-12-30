@@ -103,6 +103,15 @@ class SecretReads(unittest.TestCase):
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
         self.assertDenied("git diff -- notes ../../../../.ssh/config")
 
+    def test_git_blame_clustered_revs_file(self):
+        for option in ("-wS ", "-wS"):
+            for target in ("notes", "../../../.box/report"):
+                with self.subTest(option=option, target=target):
+                    result = self.check_command(f"git blame {option}{target} -- notes")
+                    self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+            with self.subTest(option=option):
+                self.assertDenied(f"git blame {option}../../../../.ssh/config -- notes")
+
     def test_git_file_options(self):
         secret = "../../../../.ssh/config"
         for command in ("git blame notes", "git blame -L '/a$/,+2' --contents=notes -- notes",
