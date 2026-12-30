@@ -587,6 +587,29 @@ class ReplayRedReasonTest(unittest.TestCase):
                 self.assertEqual(status, 0, out)
                 self.assertIn("紅燈原因：符合（test_demo）", out)
 
+    def test_pytest_failure_in_subdirectory_matches_on_replay(self):
+        for path in ("tests/test_demo.py", "sub/tests/test_demo.py"):
+            with self.subTest(path=path):
+                r = ReplayRepo(self)
+                r.write("sub/tests/test_demo.py", "def test_demo(): assert False\n", r.wt)
+                summary = f"FAILED {path}::test_demo - assert False"
+                red = r.commit(red_message("cd sub && python3 -I -m pytest", summary), r.wt)
+                r.green(red, rel="sub/fixed", body="done\n")
+                r.write("python3", (
+                    "#!/bin/sh\n"
+                    '[ "$*" = "-I -m pytest" ] || exit 2\n'
+                    "if [ -f fixed ]; then exit 0; fi\n"
+                    f"echo '{summary}'\nexit 1\n"
+                ), r.root)
+                stub = Path(r.root, "python3")
+                stub.chmod(0o755)
+                with mock.patch.object(sys, "executable", str(stub)):
+                    status, out = r.replay()
+                self.assertIn("紅 退出碼 1", out)
+                self.assertIn("綠 退出碼 0", out)
+                self.assertEqual(status, 0, out)
+                self.assertIn("紅燈原因：符合（test_demo）", out)
+
     def test_pytest_dash_in_path_matches_on_replay(self):
         r = ReplayRepo(self)
         path = "tests/unit - api/test_calc.py"
