@@ -23,7 +23,12 @@ def validate(pr, issue=None, repo=""):
         return RULE
     if "closingIssuesReferences" in pr:
         refs = pr["closingIssuesReferences"]
-        if not isinstance(refs, list) or len(refs) != 1 or not isinstance(refs[0], dict) or refs[0].get("number") != number:
+        default = (pr.get("defaultBranchRef") or {}).get("name")
+        base = pr.get("baseRefName")
+        if refs == []:
+            if not default or not base or base == default:
+                return RULE
+        elif not isinstance(refs, list) or len(refs) != 1 or not isinstance(refs[0], dict) or refs[0].get("number") != number:
             return RULE
     head = pr.get("headRefName") or ""
     integration = pr.get("baseRefName") == "main" and (head == "agent" or head.startswith("milestone/"))

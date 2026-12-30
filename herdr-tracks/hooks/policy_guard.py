@@ -252,6 +252,10 @@ def _merge_check(args, cwd, command, repo, issue):
         timeout=30, stderr=subprocess.DEVNULL))
     if not isinstance(pr, dict) or any(k not in pr for k in fields.split(",")) or not isinstance(pr["commits"], list):
         return single_issue.RULE
+    if pr["closingIssuesReferences"] == []:
+        pr["defaultBranchRef"] = json.loads(subprocess.check_output(
+            ["gh", "repo", "view", repo, "--json", "defaultBranchRef"], cwd=cwd, env=env,
+            timeout=30, stderr=subprocess.DEVNULL)).get("defaultBranchRef")
     extra = _body(args, cwd)
     for i, arg in enumerate(args):
         flag, eq, value = arg.partition("=")

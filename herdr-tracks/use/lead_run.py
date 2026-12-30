@@ -569,6 +569,8 @@ def _pull_rows(io, repo, pr, head, key, fields):
 def fetch_snapshot(io, repo, pr, worktree=None):
     view = ("pr", "view", str(pr), "-R", repo, "--json")
     info = json.loads(io.gh(*view, "title,body,headRefOid,baseRefName,headRefName,closingIssuesReferences"))
+    if info.get("closingIssuesReferences") == []:
+        info["defaultBranchRef"] = json.loads(io.gh("repo", "view", repo, "--json", "defaultBranchRef")).get("defaultBranchRef")
     head = info.get("headRefOid")
     if not head:
         raise RuntimeError("缺少 PR headRefOid")
@@ -611,7 +613,7 @@ def fetch_snapshot(io, repo, pr, worktree=None):
     if json.loads(io.gh(*view, "headRefOid")).get("headRefOid") != head:
         raise IncompleteSnapshot("commits", head, len(entries), len(entries), "讀取 PR 期間 headRefOid 改變")
     return {"number": pr, "head_sha": head, "statuses": [], "repo": repo,
-            **{k: info[k] for k in ("baseRefName", "headRefName", "closingIssuesReferences") if k in info},
+            **{k: info[k] for k in ("baseRefName", "headRefName", "closingIssuesReferences", "defaultBranchRef") if k in info},
             "title": info.get("title", ""), "body": info.get("body", ""), "commits": commits, "diff": diff, "sources": sources,
             "files": [{"path": f["path"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0)}
                       for f in info.get("files", [])],
