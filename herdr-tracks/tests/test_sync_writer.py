@@ -1,3 +1,4 @@
+import json
 import subprocess
 import unittest
 from pathlib import Path
@@ -18,7 +19,7 @@ INITIAL = "i7-codex-test-writer"
 
 class SyncWriterTest(unittest.TestCase):
     def dispatch(self, *, request=SYNC, available=True, extra="", kind="premise", replace=("", ""), earlier=None,
-                 new_file=False):
+                 new_file=False, generator=None):
         io = self.io = CapIO()
         if request:
             io.comment(7, decisions.coordinator_comment("return", "#976", request, "2026-12-30"))
@@ -42,7 +43,15 @@ class SyncWriterTest(unittest.TestCase):
                 git("commit", "-qam", f"test(demo): {kind} — 同步測試文件（#7）\n\n原因：同步基底。")
             return drive(argv)
 
-        runner, _, _ = make(_paths.tmpdir(), drive=dispatch_writer, io=io, resolved=CHAIN, base="main")
+        tmp = _paths.tmpdir()
+        config = None
+        if generator is not None:
+            script = Path(tmp) / "sync.py"
+            script.write_text(generator, encoding="utf-8")
+            config = str(Path(tmp) / "project.toml")
+            command = json.dumps(["python3", "-I", str(script)])
+            Path(config).write_text(f"[test]\nsync_command = {command}\n", encoding="utf-8")
+        runner, _, _ = make(tmp, drive=dispatch_writer, io=io, resolved=CHAIN, base="main", config=config)
         runner.bind(io)
         path = Path(runner.wt_path) / "tests/test_demo.py"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -77,6 +86,19 @@ class SyncWriterTest(unittest.TestCase):
         self.assertEqual(self.dispatch(kind="red"), both)
         self.assertEqual(self.dispatch(request="併入 origin/main 並同步測試文件，另請新增邊界案例。"), both)
         self.assertEqual(self.dispatch(), [FIRST, BUILDER])
+
+    def test_regenerated_content_requires_success_and_full_match(self):
+        generator = (
+            "from pathlib import Path\n"
+            "p = Path('tests/test_demo.py')\n"
+            "p.write_text(p.read_text().replace('v1', 'v3'))\n"
+        )
+        change = ("v2", "v3")
+        both = [FIRST, SECOND, BUILDER]
+        self.assertEqual(self.dispatch(replace=change), both)
+        self.assertEqual(self.dispatch(replace=change, generator=generator + "raise SystemExit(1)"), both)
+        self.assertEqual(self.dispatch(replace=change, generator=generator, extra="    assert False\n"), both)
+        self.assertEqual(self.dispatch(replace=change, generator=generator), [FIRST, BUILDER])
 
     def test_added_file_requires_exact_base_content(self):
         self.assertEqual(self.dispatch(new_file=True, extra="    assert False\n"), [FIRST, SECOND, BUILDER])
