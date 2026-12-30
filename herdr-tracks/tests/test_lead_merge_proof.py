@@ -435,6 +435,59 @@ class LeadMergeProofTest(unittest.TestCase):
         self.assertEqual(runner.resume_state(7)["stage"], "verify")
         return runner
 
+    def check_writer_timeout(self, restore):
+        self.merged = self.remote = self.h.merge("a = 5\n")
+        self.before_push = self.snapshot(12)
+        dispatch = self.dispatch
+
+        def work(argv):
+            if restore and "test-writer" in val(argv, "--name"):
+                self.drive(argv)
+                self.h.put("a = 8\n", "tests/test_restored.py")
+                red = self.h.commit("tw-acct", "test(x): red — 補回測試（#7）")
+                return 0, json.dumps(ok(dict(WROTE, red_commits=[red]))[1])
+            return dispatch(argv)
+
+        self.dispatch = work
+        self.cache_results()
+        cached = self.dispatch
+
+        def timeout(argv):
+            cached(argv)
+            return 5, json.dumps({"agent_status": "running"})
+
+        self.dispatch = timeout
+        with self.assertRaises(lead_run.Waiting):
+            self.push_runner().verify(7)
+        pending = self.h.git("rev-parse", "HEAD")
+        self.assertEqual(self.h.git("rev-parse", "HEAD^"), self.remote)
+        recovered = []
+
+        def resume(argv):
+            if "builder" in val(argv, "--name"):
+                self.drive(argv)
+                raise lead_run.Waiting("收到續派任務")
+            reply = cached(argv)
+            if json.loads(reply[1]).get("cached"):
+                recovered.append(val(argv, "--name"))
+            return reply
+
+        self.dispatch = resume
+        try:
+            result = self.push_runner().verify(7)
+        except lead_run.Waiting:
+            result = None
+        self.assertEqual(names(self.drive)[1:], ["i7-codex-builder"], result)
+        self.assertEqual(recovered, self.writers())
+        if restore:
+            self.assertIn(pending, self.drive.tasks["i7-codex-builder"][-1])
+
+    def test_resume_after_confirmation_driver_timeout(self):
+        self.check_writer_timeout(False)
+
+    def test_resume_after_restored_red_driver_timeout(self):
+        self.check_writer_timeout(True)
+
     def test_resume_pushes_only_the_recorded_confirmation_once(self):
         self.interrupt_push()
         self.h.git("checkout", "-b", "extra")
