@@ -232,3 +232,10 @@ class Prelaunch(unittest.TestCase):
                 self.assertEqual(rc == 0, closed, out)
                 rc, status = self.call("status", "--ws", str(self.team.ws))
                 self.assertIn("| #7 | 完成 |" if closed else "| #7 | 進行中 |", status)
+
+    def test_failed_preflight_blocks_batch_dispatch(self):
+        self.rows.append((False, "herdr", "offline", "restart herdr"))
+        rc, out = self.batch()
+        self.assertNotEqual(rc, 0, out)
+        self.assertEqual(self.team.effects, [], out)
+        self.assertRegex(out, "restart herdr|offline")
