@@ -324,10 +324,15 @@ def _pr_check(words, cwd, command):
             if EXPANSION in values[0]:
                 return BODY_RULE
             return single_issue.validate({"body": values[0]}, issue, repo)
-        if "graphql" in args and re.search(
-            r"\b(?:(?:create|update|merge|enqueue)PullRequest|enablePullRequestAutoMerge)\b", " ".join(args)
-        ):
-            return single_issue.RULE
+        if path.rsplit("/", 1)[-1] == "graphql":
+            queries = [field.partition("=")[2].strip() for field in fields if field.startswith("query=")]
+            if len(queries) != 1 or any(arg.partition("=")[0] == "--input" for arg in args):
+                return single_issue.RULE
+            query = queries[0]
+            if not query or query.startswith("@") or EXPANSION in query:
+                return single_issue.RULE
+            if re.search(r"\b(?:(?:create|update|merge|enqueue)PullRequest|enablePullRequestAutoMerge)\b", query):
+                return single_issue.RULE
     if words[1:2] == ["pr"]:
         args = _pr_args(words[2:])
         if args[:1] == ["merge"]:
