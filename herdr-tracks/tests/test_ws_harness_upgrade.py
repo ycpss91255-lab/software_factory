@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import os
 import unittest
@@ -20,6 +21,7 @@ class HarnessUpgradeTest(WsCase):
     def setUp(self):
         super().setUp()
         self.agents = os.path.join(self.ws, "AGENTS.md")
+        self.item = dataclasses.replace(next(i for i in init.items() if i.name == NAME))
         old = os.path.join(self.tmp, "old_agents.md")
         with open(old, "w", encoding="utf-8") as f:
             f.write(OLD)
@@ -27,9 +29,10 @@ class HarnessUpgradeTest(WsCase):
             plan = self.go(dry_run=False, consent=True)
         self.assertEqual(row(plan)["state"], "done")
         self.assertEqual(self.read(self.agents), OLD)
+        self.item.version += 1
 
     def go(self, **kw):
-        return init.run(self.ws, home=self.home, only=[NAME], **kw)
+        return init.run(self.ws, home=self.home, registry=[self.item], **kw)
 
     def read(self, path):
         with open(path, encoding="utf-8") as f:
@@ -53,6 +56,7 @@ class HarnessUpgradeTest(WsCase):
         with open(newer, "w", encoding="utf-8") as f:
             f.write("# newer\n")
         with mock.patch.object(ws_harness, "AGENTS_TEMPLATE", newer):
+            self.item.version += 1
             plan = self.go(dry_run=False, consent=True)
         self.assertEqual(row(plan)["state"], "done")
         self.assertEqual(self.read(self.agents), "# newer\n")

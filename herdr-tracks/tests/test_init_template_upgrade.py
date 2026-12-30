@@ -32,6 +32,11 @@ class TemplateUpgradeTest(WsCase):
         self.assertEqual(result.returncode, expected, result.stderr + result.stdout)
         return json.loads(result.stdout)["items"][0]
 
+    def bump_version(self):
+        contract = self.release / "herdr-tracks/shared/init_contract.py"
+        with contract.open("a", encoding="utf-8") as stream:
+            stream.write(f"\nREQUIRED_ITEMS[{ITEM!r}] += 1\n")
+
     def install_crlf_checkout(self):
         (self.source / PR).write_bytes(b"first\nbody\n")
         self.apply_templates()
@@ -47,6 +52,7 @@ class TemplateUpgradeTest(WsCase):
     def test_crlf_checkout_upgrades_installed_template(self):
         target = self.install_crlf_checkout()
         (self.source / PR).write_bytes(b"second\nbody\n")
+        self.bump_version()
         self.assertEqual(self.apply_templates()["state"], "done")
         self.assertEqual(target.read_text(encoding="utf-8"), "second\nbody\n")
 
@@ -57,12 +63,14 @@ class TemplateUpgradeTest(WsCase):
         for name in (FEATURE, PR):
             self.assertEqual((self.target / name).read_bytes(), (self.source / name).read_bytes())
             (self.source / name).write_bytes(b"second release\n" + (ROOT / TEMPLATES / name).read_bytes())
+        self.bump_version()
         self.assertEqual(self.apply_templates()["state"], "done")
         for name in (FEATURE, PR):
             self.assertEqual((self.target / name).read_bytes(), (self.source / name).read_bytes())
         mine = b"custom PR template\n"
         (self.target / PR).write_bytes(mine)
         (self.source / PR).write_bytes(b"third release\n")
+        self.bump_version()
         conflict = self.apply_templates(expected=3)
         self.assertEqual(conflict["state"], "conflict")
         self.assertIn(PR, conflict["diff"])
