@@ -203,3 +203,12 @@ time.sleep(9)
         self.wait_for(lambda: self.proc.poll() is not None, 4)
         self.assertNotEqual(self.proc.returncode, 0)
         self.assertEqual([pid for pid in self.pids if running(pid)], [])
+
+    def test_plain_command_total_timeout_stops_nested_and_keeps_log(self):
+        self.start_nested(total=2)
+        self.wait_for(lambda: self.proc.poll() is not None, 5)
+        output = self.output.read_text()
+        self.assertNotEqual(self.proc.returncode, 0, output)
+        self.assertEqual([pid for pid in self.pids if running(pid)], [])
+        self.assertIn("full-suite failure", output)
+        self.assertIn("outer-marker", self.log.read_text())
