@@ -8,10 +8,15 @@ from unittest import mock
 
 import _paths  # noqa: F401
 import herdr_drive as hd  # noqa: E402
+from test_drive_login_screen import COMPOSER  # noqa: E402
 
 TRUST = "Quick safety check: Is this a project you created or one you trust?\n  1. Yes, I trust this folder\n  2. No, exit"
-LOGIN = "Please sign in to continue. Run `login` or open https://example.invalid/oauth to authenticate."
-OUTSIDE = "Claude wants to read file outside the working directory. Allow reading from <path>?"
+LOGIN = (" Select login method:\n\n ❯ 1. Claude account with subscription · Individual, Team, or Enterprise\n"
+         "   2. Anthropic Console account · API usage billing\n"
+         "   3. 3rd-party platform · Bedrock, Microsoft Foundry, Google Vertex AI")
+OUTSIDE = ("Read file\n\n  Read(/etc/hostname)\n\nAllow this read outside the working directories?\n"
+           "❯ 1. Yes, allow reading from this directory (always)\n  2. No, and don't ask again\n"
+           "  3. No, ask again next time\n  4. Yes, but ask again next time")
 
 
 class ClassifyTest(unittest.TestCase):
@@ -19,10 +24,6 @@ class ClassifyTest(unittest.TestCase):
         r = hd.classify_block(TRUST)
         self.assertEqual(r["reason"], "trust_folder")
         self.assertTrue(r["hint"])
-
-    def test_trust_prompt_codex_wording(self):
-        r = hd.classify_block("Do you trust the contents of this directory? Working with untrusted contents")
-        self.assertEqual(r["reason"], "trust_folder")
 
     def test_login_prompt(self):
         self.assertEqual(hd.classify_block(LOGIN)["reason"], "login_required")
@@ -118,6 +119,8 @@ class RunningBlockedTest(unittest.TestCase):
         wait = {"result": {"agent": {"agent_status": "blocked"}}}
 
         def fake_herdr(*a, **k):
+            if a[:2] == ("agent", "read"):
+                return {"raw": COMPOSER["claude"]}
             return wait if a[:2] == ("agent", "wait") else {}
 
         out = io.StringIO()

@@ -8,7 +8,7 @@ import _paths  # noqa: F401
 import handoff  # noqa: E402
 import lead  # noqa: E402
 import report  # noqa: E402
-from test_no_prompt_suggestion import box_screen  # noqa: E402
+from idle_screens import COMPOSER  # noqa: E402
 
 URL = "https://example.invalid/org/repo/issues/7"
 CMT = URL + "#issuecomment-9"
@@ -25,7 +25,7 @@ class FakeHerdr:
         if args[:2] == ("tab", "create"):
             return {"result": {"tab": {"tab_id": "t1"}, "root_pane": {"pane_id": "p1"}}}
         if args[:2] == ("agent", "read"):
-            return {"raw": box_screen()}
+            return {"raw": COMPOSER["claude"]}
         return {}
 
 

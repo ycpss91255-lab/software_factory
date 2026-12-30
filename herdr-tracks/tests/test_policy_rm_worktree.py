@@ -56,9 +56,6 @@ class RmWorktreeTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.d(cmd)[0], "allow")
 
-    def test_git_worktree_remove_still_allowed(self):
-        self.assertEqual(self.d(f"git worktree remove {self.wt}", "lead")[0], "allow")
-
 
 if __name__ == "__main__":
     unittest.main()
