@@ -152,6 +152,7 @@ class AgyRelativeRmTest(unittest.TestCase):
             "{ rm file; }",
             "sudo rm file",
             "env rm file",
+            "stdbuf -oL rm AGENTS.md",
             "if true; then rm file; fi",
             "cat <<EOF\nrm file\nEOF",
             "while true; do rm file; done",
