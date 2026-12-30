@@ -12,7 +12,7 @@ SINCE = "2020-01-02T00:00:00Z"
 NEW = "2020-01-03T00:00:00Z"
 
 
-def check(snapshot, expected, trusted=("lead", "owner"), *, decision_since=None):
+def check(snapshot, expected, trusted=("lead", "owner"), *, decision_since=None, extra_config=""):
     script = Path(__file__).resolve().parents[1] / "gates" / "pr_gates.py"
     with tempfile.TemporaryDirectory() as tmp:
         setting = Path(tmp, ".herdr-tracks/settings/commit_lint_since.json")
@@ -22,7 +22,7 @@ def check(snapshot, expected, trusted=("lead", "owner"), *, decision_since=None)
             setting.with_name("decision_records_since.json").write_text(
                 json.dumps({"since": decision_since}), encoding="utf-8")
         config = Path(tmp, "gates.toml")
-        config.write_text(f"trusted_authors = {json.dumps(list(trusted))}\n", encoding="utf-8")
+        config.write_text(f"trusted_authors = {json.dumps(list(trusted))}\n{extra_config}", encoding="utf-8")
         result = subprocess.run([sys.executable, "-I", str(script), "/dev/stdin", "--config", str(config)],
                                 input=json.dumps(snapshot), text=True, capture_output=True, cwd=tmp)
     if result.returncode != expected:

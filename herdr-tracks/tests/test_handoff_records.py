@@ -27,6 +27,19 @@ class HandoffRecordsTest(unittest.TestCase):
                 check(dict(snapshot, comments=[fixed, current]), 1)
                 check(dict(snapshot, comments=[report(role, phase, G, blockers), fixed]), 0)
 
+    def test_resume_review_defers_pending_blockers_only_for_active_head(self):
+        url = "https://example.org/issues/7"
+        active = f'review_in_progress_head = "{G}"\n'
+        for role, phase in (("reviewer", "review"), ("tester", "test")):
+            with self.subTest(role=role):
+                block = dict(phase=phase, role=role, issue=7, pr=8, head_sha=G, status="blocked",
+                             next="", task_hash="", blockers=[f"blocker 輸入錯誤 {url}"], decisions=[])
+                handoff = dict(author="lead", body=f"結論：交接見 {url}\n\n```json\n{json.dumps(block)}\n```")
+                snapshot = dict(pr(comments=[handoff]), createdAt=NEW, number=8, head_sha=G)
+                check(snapshot, 1, extra_config=f'review_in_progress_head = "{F}"')
+                check(snapshot, 1, extra_config=active + "merging = true")
+                check(snapshot, 0, extra_config=active)
+
     def test_new_head_does_not_waive_other_records(self):
         url = "https://example.org/issues/7"
         snapshot = dict(pr(), createdAt=NEW, number=8, head_sha=F)
