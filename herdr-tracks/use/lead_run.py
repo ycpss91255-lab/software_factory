@@ -658,6 +658,22 @@ def _default_sh(argv, timeout=300, *, cwd=None):
 _ANY_PR = object()
 
 
+def supplemented_issue(body, records, trusted):
+    extra = [str(r.get("body") or "") for r in records if isinstance(r, dict) and r.get("author") in trusted]
+    supplements = [c for c in extra if (handoff.parse(c) or {}).get("phase") != "report"]
+    return body_lint.with_supplements(body, supplements) if supplements else body
+
+
+def issue_problems(body, fix, research, bug, lint):
+    problems = [] if research else [f"Test seams：{error}" for error in seams.parse_seams(body)[1]]
+    if lint:
+        labels = ["research"] if research else []
+        if bug:
+            labels.append("bug")
+        problems.extend(body_lint.check_issue_submission(body, "bug" if fix else "feature", labels))
+    return problems
+
+
 class Runner:
     _description_rule = (
         "PR 描述建立後不得編輯（#224）。對照表、缺口與項數的補充以 PR 留言為準，留言齊全就視為完成。"
@@ -1255,10 +1271,7 @@ class Runner:
         except Exception:  # noqa: BLE001
             records = []
         body = self.io.issue_body(issue)
-        trusted = self.trusted_authors()
-        extra = [str(r.get("body") or "") for r in records if isinstance(r, dict) and r.get("author") in trusted]
-        supplements = [c for c in extra if (handoff.parse(c) or {}).get("phase") != "report"]
-        return body_lint.with_supplements(body, supplements) if supplements else body
+        return supplemented_issue(body, records, self.trusted_authors())
 
     def _seam_text(self):
         sm, errs = seams.parse_seams(self.issue_text(self.n))
@@ -2371,17 +2384,12 @@ class Runner:
         return self._step(name, kind, self.acct["researcher"], "research", task, RESEARCH_SCHEMA)
 
     def _complete_sections(self, issue, text, research):
-        kind = "bug" if self.branch.startswith("fix/") else "feature"
-        labels = ["research"] if research else []
+        lint = self.lint_applies()
         has_label = getattr(self.io, "has_label", None)
-        if self.lint_applies() and has_label and has_label(issue, "bug"):
-            labels.append("bug")
+        bug = lint and has_label and has_label(issue, "bug")
 
         def errors(body):
-            problems = [] if research else [f"Test seams：{error}" for error in seams.parse_seams(body)[1]]
-            if self.lint_applies():
-                problems = problems + body_lint.check_issue_submission(body, kind, labels)
-            return problems
+            return issue_problems(body, self.branch.startswith("fix/"), research, bug, lint)
 
         problems = errors(text)
         if not problems:

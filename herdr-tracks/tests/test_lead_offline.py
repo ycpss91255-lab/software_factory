@@ -51,6 +51,161 @@ class OfflineLead(unittest.TestCase):
             return 0, ""
         return 0, "[]"
 
+    def handoff_body(self, ending):
+        data = dict(phase="test", role="tester", issue=788, pr=None, head_sha="a" * 40,
+                    status="ok", decisions=[], blockers=[], next="交由 builder 實作",
+                    task_hash="226425a37dd2c4d2")
+        return (f"結論：已驗證 https://example.org/issues/788\n\n{ending}\n\n"
+                f"```json\n{json.dumps(data)}\n```\n")
+
+    def test_worker_record_accepts_target_file_evidence_from_workspace(self):
+        from body_lint import check_comment
+
+        workspace = self.box
+        self.box = workspace / ".box"
+        self.box.mkdir()
+        settings = workspace / ".herdr-tracks" / "settings"
+        settings.mkdir(parents=True)
+        (settings / "target_dir.json").write_text(json.dumps(dict(key="target_dir", value="src")))
+        repo = workspace / "src"
+        (repo / ".git").mkdir(parents=True)
+        (repo / "sample.py").write_text("value = 1\n")
+        body = self.handoff_body("已完成").replace("https://example.org/issues/788", "`sample.py:1`")
+        with contextlib.chdir(repo):
+            self.assertEqual(check_comment(body, "handoff"), [])
+        self.online = True
+        with contextlib.chdir(workspace):
+            self.connect().worker_record(788, None, body, None, source="file-evidence")
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("`sample.py:1`", self.sent[0])
+
+    def test_outbox_preserves_handoff_lint_on_replay(self):
+        from body_lint import check_comment
+
+        self.online = True
+        for source, ending in (
+            ("decision", "## 決定\n- 採用 https://example.org/issues/788"),
+            ("output", "## 阻擋\n- 查無檔案\n```\n$ ls missing\nNo such file\n```"),
+        ):
+            with self.subTest(source=source):
+                body = self.handoff_body(ending)
+                self.assertEqual(check_comment(body, "handoff"), [])
+                for comment in ("<!-- note -->", "<!-- outbox:bad key -->"):
+                    self.assertTrue(check_comment(self.handoff_body(ending + "\n" + comment), "handoff"))
+                count = len(self.sent)
+                for _ in range(2):
+                    self.connect().worker_record(788, None, body, None, source=source)
+                self.assertEqual(len(self.sent), count + 1)
+                sent = self.sent[-1]
+                self.assertIn(ending, sent)
+                self.assertRegex(sent, r"(?m)^<!-- outbox:[0-9a-f]{64} -->$")
+                self.assertEqual(check_comment(sent, "handoff"), [])
+
+
+    def test_outbox_rejects_invalid_comment_before_gh_write(self):
+        self.online = True
+
+        def forge(cmd, env=None, stdin=None):
+            if cmd[1:3] == ["pr", "view"]:
+                return 0, json.dumps({"headRefOid": "a" * 40})
+            if cmd[1:3] == ["pr", "review"]:
+                self.sent.append(stdin)
+                return 0, ""
+            return self.gh(cmd, env, stdin)
+
+        for pr, head in ((None, None), (12, "a" * 40)):
+            with self.subTest(pr=pr):
+                self.sent.clear()
+                client = lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box))
+                body = self.handoff_body("## 決定\n<!-- note -->")
+                with contextlib.redirect_stderr(io.StringIO()) as errors:
+                    client.worker_record(788, pr, body, head, source="invalid")
+                self.assertEqual(self.sent, [])
+                self.assertIn("決定只接受清單", errors.getvalue())
+
+    def test_outbox_rejects_record_without_conclusion(self):
+        def forge(cmd, env=None, stdin=None):
+            if cmd[1:3] == ["pr", "view"]:
+                return 0, json.dumps({"headRefOid": "a" * 40})
+            if cmd[1:3] == ["pr", "review"]:
+                self.sent.append(stdin)
+                return 0, ""
+            return self.gh(cmd, env, stdin)
+
+        self.online = True
+        body = self.handoff_body("已完成").replace("結論：", "", 1)
+        for pr, head in ((None, None), (12, "a" * 40)):
+            with self.subTest(pr=pr):
+                self.sent.clear()
+                client = lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box))
+                with contextlib.redirect_stderr(io.StringIO()) as errors:
+                    client.worker_record(788, pr, body, head, source="no-conclusion")
+                self.assertEqual(self.sent, [])
+                self.assertIn("第一個非空白行須以「結論：」開頭", errors.getvalue())
+
+    def test_outbox_preserves_lint_with_leading_blank_line(self):
+        from body_lint import check_comment
+
+        self.online = True
+        body = "\n" + self.handoff_body("已完成")
+        self.assertEqual(check_comment(body, "handoff"), [])
+        for _ in range(2):
+            self.connect().worker_record(788, None, body, None, source="leading-blank")
+        self.assertEqual(len(self.sent), 1)
+        self.assertRegex(self.sent[0], r"(?m)^<!-- outbox:[0-9a-f]{64} -->$")
+        self.assertEqual(check_comment(self.sent[0], "handoff"), [])
+
+    def test_outbox_preserves_lint_with_table_ending(self):
+        from body_lint import check_comment
+
+        self.online = True
+        table = "## 驗證\n| 項目 | 結果 |\n| --- | --- |\n| 測試 | 通過 |"
+        for ending in (table, table + "\n<!-- note -->"):
+            with self.subTest(ending=ending):
+                self.sent.clear()
+                body = self.handoff_body(ending)
+                self.assertEqual(check_comment(body, "handoff"), [])
+                self.connect().worker_record(788, None, body, None, source="table")
+                self.assertEqual(len(self.sent), 1)
+                self.assertIn(ending, self.sent[0])
+                self.assertEqual(check_comment(self.sent[0], "handoff"), [])
+
+    def test_outbox_places_marker_after_first_nonblank_line_for_json(self):
+        self.online = True
+        body = "\n" + self.handoff_body("## 決定\n- 採用 https://example.org/issues/788")
+        self.client.comment(788, body)
+        self.assertEqual(len(self.sent), 1)
+        self.assertRegex(self.sent[0].lstrip("\n"),
+                         r"^結論：[^\n]+\n\n<!-- outbox:[0-9a-f]+ -->\n\n## 決定\n")
+
+    def test_outbox_places_marker_first_for_json_without_conclusion(self):
+        self.online = True
+        block = '```json\n{"status": "ok"}\n```\n'
+        for body in (block, "進度更新\n\n" + block):
+            with self.subTest(body=body):
+                self.sent.clear()
+                self.client.comment(788, body)
+                self.assertEqual(len(self.sent), 1)
+                self.assertRegex(self.sent[0], r"\A<!-- outbox:[0-9a-f]+ -->\n")
+                self.assertTrue(self.sent[0].endswith("\n" + body), self.sent[0])
+
+    def test_outbox_keeps_marker_last_without_json(self):
+        self.online = True
+        self.client.comment(788, "結論：維持範圍\n\n依據：https://example.org/issues/788\n")
+        self.assertEqual(len(self.sent), 1)
+        self.assertRegex(self.sent[0], r"\A結論：維持範圍\n\n依據：https://example\.org/issues/788"
+                                       r"\n\n<!-- outbox:[0-9a-f]+ -->\n\Z")
+
+    def test_handoff_lint_treats_marker_like_other_comments(self):
+        from body_lint import check_comment
+
+        for comment in ("note", "outbox:" + "a" * 32, "outbox:" + "a" * 64):
+            with self.subTest(comment=comment):
+                body = self.handoff_body(
+                    f"## 決定\n- 採用 https://example.org/issues/788\n\n<!-- {comment} -->")
+                self.assertEqual(check_comment(body, "handoff"),
+                                 ["決定只接受清單，請使用「- 項目」並縮排續行"])
+
     def pending(self):
         return [p for p in (self.box / "outbox").rglob("*") if p.is_file()]
 
@@ -416,7 +571,7 @@ class OfflineLead(unittest.TestCase):
             with self.subTest(fault=fault.__name__):
                 self.sent.clear()
                 self.online = False
-                self.connect().worker_record(788, None, "first", None, "tester")
+                self.connect().worker_record(788, None, self.handoff_body("first"), None, "tester")
                 self.connect().comment(789, "second")
                 self.online = True
                 client = lead_io.LeadIO("org/repo", "lead", box=str(self.box), sleep=self.waits.append,
@@ -430,7 +585,9 @@ class OfflineLead(unittest.TestCase):
                 self.connect().flush()
                 self.assertEqual(kept, 3)
                 self.assertRegex(warning.getvalue(), "帳號|token|401|憑證")
-                self.assertEqual([body.splitlines()[-1] for body in self.sent], ["first", "second", "third"])
+                self.assertEqual(len(self.sent), 3)
+                for text, body in zip(("first", "second", "third"), self.sent):
+                    self.assertIn(text, body.splitlines())
 
     def test_label_lookup_uses_labels(self):
         @issue_views
@@ -462,7 +619,7 @@ class OfflineLead(unittest.TestCase):
             return self.gh(cmd, env, stdin)
 
         client = lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box))
-        client.worker_record(788, 12, "obsolete-review", "a" * 40)
+        client.worker_record(788, 12, self.handoff_body("obsolete-review"), "a" * 40)
         client.comment(788, "next-stage")
         self.online = True
         with contextlib.redirect_stderr(io.StringIO()) as warning:
@@ -556,7 +713,7 @@ class OfflineLead(unittest.TestCase):
             schema = json.loads(Path(argv[argv.index("--schema-file") + 1]).read_text())
             digest = hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
             axis = "tester" if "tester" in name else "spec"
-            (self.box / f"{name}.{digest}.comment.md").write_text(axis)
+            (self.box / f"{name}.{digest}.comment.md").write_text(self.handoff_body(axis))
             return 0, json.dumps(fixture.ok(fixture.finding(axis, checks=[]))[1])
 
         def connect():
@@ -676,7 +833,7 @@ class OfflineLead(unittest.TestCase):
             return self.gh(cmd, env, stdin)
 
         client = lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box))
-        client.worker_record(788, 12, "worker-handoff", None)
+        client.worker_record(788, 12, self.handoff_body("worker-handoff"), None)
         self.online = True
         with contextlib.redirect_stderr(io.StringIO()) as warning:
             try:
@@ -698,7 +855,7 @@ class OfflineLead(unittest.TestCase):
         client = lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box))
         with contextlib.redirect_stderr(io.StringIO()) as warning:
             try:
-                client.worker_record(788, 12, "obsolete-review", "a" * 40)
+                client.worker_record(788, 12, self.handoff_body("obsolete-review"), "a" * 40)
             except lead_io.StaleVerificationError as exc:
                 self.fail(str(exc))
         self.assertIn("PR #12", warning.getvalue())
@@ -730,7 +887,7 @@ class OfflineLead(unittest.TestCase):
             task = Path(argv[argv.index("--task-file") + 1]).read_text()
             schema = json.loads(Path(argv[argv.index("--schema-file") + 1]).read_text())
             digest = hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
-            (self.box / f"{name}.{digest}.comment.md").write_text("final-handoff")
+            (self.box / f"{name}.{digest}.comment.md").write_text(self.handoff_body("final-handoff"))
             return 0, json.dumps(fixture.ok(dict(verdict="pass", fixes=[], summary="可合併"))[1])
 
         self.online = True
@@ -980,7 +1137,7 @@ class OfflineLead(unittest.TestCase):
             Path(f"{prefix}.result.json").write_text(json.dumps(result))
             block = task.rsplit("```json", 1)[1].split("```")[0]
             record = dict(json.loads(block), status="ok", next="完成")
-            body = f"{axis}-r1 local-{axis}\n\n```json\n{json.dumps(record)}\n```"
+            body = f"結論：{axis}-r1 local-{axis} https://example.org/issues/7\n\n```json\n{json.dumps(record)}\n```"
             Path(f"{prefix}.comment.md").write_text(body)
             return 0, json.dumps(fixture.ok(result)[1])
 
