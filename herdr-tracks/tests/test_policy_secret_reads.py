@@ -152,7 +152,9 @@ class SecretReads(unittest.TestCase):
         defaults = (ROOT / "policy.default.toml").read_text()
         custom.write_text(defaults.replace('"~/.aws"', '"~/.vault"'))
         extra = ("--policy", custom)
-        self.assertNotEqual(self.check_command("cat ~/.aws/credentials", extra=extra).stdout.strip(), "deny")
+        unlisted = self.check_command("cat ~/.aws/credentials", extra=extra)
+        self.assertEqual(unlisted.stdout.strip(), "allow", unlisted.stderr)
+        self.assertEqual(unlisted.returncode, 0)
         self.assertDenied("cat ~/.aws/credentials")
         self.assertDenied("grep -r x ~/.vault", extra=extra)
 
