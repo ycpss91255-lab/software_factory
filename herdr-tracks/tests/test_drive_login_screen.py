@@ -179,6 +179,17 @@ class LoginScreenTest(unittest.TestCase):
                 code, data, _ = self.drive(kind, quote)
                 self.assertEqual((code, data["status"], data["reason"]), (3, "blocked", "unknown"))
 
+    def test_removal_confirmation_is_not_login(self):
+        frame = ("Bash command\n\n"
+                 "  rm -r <workdir>/login-home <workdir>/login-trust\n\n"
+                 "  rm_guard.py 要求確認刪除暫存資料夾\n\n"
+                 "  Do you want to proceed?\n"
+                 "  ❯ 1. Yes\n"
+                 "    2. No")
+        code, data, _ = self.drive("claude", frame)
+        self.assertEqual((code, data["status"]), (3, "blocked"))
+        self.assertNotEqual(data["reason"], "login_required")
+
     def test_trust_screen_for_repository_and_home(self):
         frame = (TRUST.replace("Trust this folder?", "Trust this repository and your home folder?")
                  .replace(" /w/demo\n", " /w\n Opened from /w/demo\n")
