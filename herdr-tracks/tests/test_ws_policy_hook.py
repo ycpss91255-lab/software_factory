@@ -16,10 +16,11 @@ class WorkspacePolicyTest(WsCase):
         settings = self.root / ".claude/settings.json"
         self.groups = json.loads(settings.read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
 
-    def denial(self, tool, *, cwd=None, **args):
+    def denial(self, tool, *, cwd=None, session=None, **args):
         cwd = str(cwd or self.ws)
         event = dict(hook_event_name="PreToolUse", cwd=cwd, tool_name=tool, tool_input=args)
         env = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_TRACKS_")}
+        env.update(session or {})
         commands = [
             hook["command"] for group in self.groups
             if group.get("matcher", "") in ("", "*") or re.fullmatch(group["matcher"], tool)
@@ -148,6 +149,14 @@ class WorkspacePolicyTest(WsCase):
     def test_monitor_commands_are_checked_like_bash(self):
         self.assert_protected("cp a.json .herdr-tracks/identity/i762-builder.json", tool="Monitor")
         self.assertIsNone(self.denial("Monitor", command="tail -f .box/run.log"))
+
+    def test_worker_can_run_unit_tests(self):
+        cwd = self.root / "worktree/923/ws-policy-hook"
+        cwd.mkdir(parents=True)
+        session = dict(HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ISSUE="923", HERDR_TRACKS_WS=self.ws,
+                       HERDR_TRACKS_AGENT_NAME="sf-i923-builder")
+        command = "python3 -I -m unittest discover -s herdr-tracks/tests -p test_example.py"
+        self.assertIsNone(self.denial("Bash", cwd=cwd, session=session, command=command))
 
     def test_claude_file_tools_are_judged_by_real_target(self):
         (self.root / ".herdr-tracks/identity").mkdir(exist_ok=True)
