@@ -46,3 +46,13 @@ class PacketUpgradeTest(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--config") + 1], str(self.config))
         self.assertEqual(cmd[cmd.index("--head") + 1], shared.G)
         self.assertEqual(replay["exit_code"], 0)
+
+    def test_upgrade_returns_failed_replay_for_correction(self):
+        self.review.failed = "replay"
+        result = self.review.s.r.verify(7)
+        verdict = self.round_data().get("verdict", {})
+        self.assertEqual(verdict.get("review"), "return", result)
+        self.assertIn("unique_check_error", verdict["feedback"])
+        self.assertEqual(self.review.events.count("replay"), 1)
+        self.assertFalse(any("review-" in e for e in self.review.events))
+        self.assertEqual(self.replay()["exit_code"], 1)
