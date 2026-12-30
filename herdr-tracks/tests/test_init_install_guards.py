@@ -57,6 +57,22 @@ class InstallGuards(WsCase):
                 self.assertTrue(path.exists(), "global file deleted")
                 self.assertTrue(plan["failed"])
 
+    def test_linked_global_files_survive(self):
+        dotfiles = Path(self.tmp, "dotfiles")
+        (dotfiles / "skills").mkdir(parents=True)
+        claude = Path(self.home, ".claude")
+        claude.mkdir()
+        for rel, inner in (("settings.json", ""), ("skills", "SKILL.md")):
+            with self.subTest(rel=rel):
+                real = dotfiles / rel / inner
+                real.write_text("mine", encoding="utf-8")
+                (claude / rel).symlink_to(dotfiles / rel)
+                item = FakeItem("outside").item()
+                item.apply = lambda ctx: (claude / rel / inner).write_bytes(b"changed")
+                plan = self.apply(item)
+                self.assertEqual(real.read_bytes(), b"mine")
+                self.assertTrue(plan["failed"])
+
     def test_direct_workspace_write_fails(self):
         item = FakeItem("direct").item()
 
