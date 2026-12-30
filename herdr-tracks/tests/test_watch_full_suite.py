@@ -89,6 +89,14 @@ class WatchSuiteTest(unittest.TestCase):
         self.assertIsNone(proc.poll())
         self.assertIn("#7 疑似卡住（核准提示）", alert)
 
+    def test_suite_over_timeout_preserves_approval_alert(self):
+        proc = self.start_suite()
+        self.herdr.screens["i7-codex-builder"] = APPROVAL
+        self.watch(0)
+        alert = self.watch(1805)
+        self.assertIsNone(proc.poll())
+        self.assertIn("#7 疑似卡住（核准提示）", alert)
+
     def test_suite_wait_repeats_after_300_seconds(self):
         proc = self.start_suite()
         times = (0, 30, 299, 300)
