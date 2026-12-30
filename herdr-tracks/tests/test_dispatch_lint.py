@@ -44,7 +44,9 @@ class DispatchLintTest(Env):
             if "graphql" in args:
                 return FakeGh({7: relation_issue(7, body=body)})(*args)
             issue = {"number": 7, "body": body, "labels": [{"name": name} for name in labels],
-                     "comments": [{"author": {"login": login}, "body": text} for login, text in comments],
+                     "comments": [{"author": {"login": login}, "body": text, "createdAt": "2026-12-30T01:00:00Z",
+                                   "url": f"https://github.com/o/r/issues/7#issuecomment-{number}"}
+                                  for number, (login, text) in enumerate(comments, 1)],
                      "state": "OPEN"}
             return json.dumps(issue)
 
