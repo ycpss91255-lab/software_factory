@@ -211,6 +211,11 @@ class FirstDispatch(unittest.TestCase):
         self.prs = [pr(2824, "CLOSED", self.branch, body="Closes #99")]
         self.rejected_everywhere("2824")
 
+    def test_closed_pr_is_rejected_without_local_git_metadata(self):
+        (self.src / ".git").rename(self.ws / "saved-git")
+        self.prs = [pr(2824, "CLOSED", self.branch)]
+        self.rejected_everywhere("2824")
+
     def test_unowned_closed_pr_is_rejected(self):
         self.prs = [pr(2824, "CLOSED", self.branch)]
         self.rejected("2824")
