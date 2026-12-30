@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import remote_suite as remote_test  # noqa: E402
 
 CONTEXT = "full-suite"
+TIMEOUT = 1800
 REMOTE_RETRY = 75
 REMOTE_ERROR = remote_test.RemoteConfigError.exit_code
 CI_ACCOUNT = "github-actions[bot]"
@@ -145,14 +146,14 @@ def _load_settings(config):
 
 def _run_suite(cmd, *, head=None, worktree=None, remote_cfg=None):
     if remote_cfg is not None:
-        result = remote_test.run_remote(worktree, cmd, remote_cfg, timeout=1800)
+        result = remote_test.run_remote(worktree, cmd, remote_cfg, timeout=TIMEOUT)
         print(f"遠端測試機 commit={head} parallel={result['parallel']}", flush=True)
         print(result["stdout"], end="")
         print(result["stderr"], end="", file=sys.stderr)
         count = result["count"]
         return result["returncode"] or (0 if count else 1), count
     print(shlex.join(cmd), flush=True)
-    result = _run(cmd, timeout=1800)
+    result = _run(cmd, timeout=TIMEOUT)
     print(result.stdout, end="")
     print(result.stderr, end="", file=sys.stderr)
     count = remote_test.parse_count(result.stdout, result.stderr)
