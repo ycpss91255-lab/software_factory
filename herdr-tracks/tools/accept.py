@@ -22,7 +22,7 @@ from file_runner import check_execution, configured_command, file_command  # noq
 from go_runner import configured_go_command, go_red_markers, validate_go_test_args  # noqa: E402
 from path_rules import configured_paths, is_test_path  # noqa: E402
 from pr_gates import PRIVACY  # noqa: E402
-from red_message import bats_failure_names, replay_commands, summary_failure_details  # noqa: E402
+from red_message import bats_failure_names, legacy_python_names, replay_commands, summary_failure_details  # noqa: E402
 import tool_paths  # noqa: E402
 
 ROOT = Path(tool_paths.clone_dir() or os.getcwd())
@@ -488,6 +488,10 @@ def run_at(clone, tmp, sha, commands, runner, go_runner=None):
 
 def red_reason(message, output):
     kind, names = summary_failure_details(message)
+    if kind == "python" and not names:
+        names = legacy_python_names(message)
+        if names == []:
+            return False, "不符（失敗輸出摘要有測試名稱但缺少失敗結果行）"
     if not names:
         if kind == "go":
             return False, "不符（失敗輸出摘要沒有列出 Go 測試失敗或編譯缺符號）"

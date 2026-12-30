@@ -12,7 +12,10 @@ from go_runner import go_build_failures, go_failure_names, go_red_markers, valid
 COMMAND = "指令"
 SUMMARY = "失敗輸出摘要"
 HEADER = re.compile(rf"^(?:{COMMAND}|{SUMMARY}|為何因預期原因失敗|對應 seam)[:：]")
-SUMMARY_NAME = re.compile(r"\b(test_\w+)\b(?!\.)", re.ASCII)
+LEGACY_NAME = re.compile(r"\btest_\w+\b(?!\.)", re.ASCII)
+PYTHON_FAILURE = re.compile(
+    r"(?:(?:FAIL|ERROR):[ \t]+|(?:FAILED|ERROR)[ \t]+[^\s\[]+::)(test_\w+)(?=\s|\[|$)"
+)
 BATS_FAILURE = re.compile(r"^[ \t]*not ok[ \t]+\d+[ \t]+(\S.*)$", re.M)
 BATS_PATH = re.compile(r"test/bats/(?:[\w-][\w.-]*/)*[\w-][\w.-]*\.bats")
 REPLAY_ENV = {"PYTHONDONTWRITEBYTECODE"}
@@ -107,6 +110,28 @@ def bats_failure_names(text):
     return list(dict.fromkeys(names))
 
 
+def legacy_python_names(message):
+    summary = BATS_FAILURE.sub("", section(message, SUMMARY))
+    if not LEGACY_NAME.search(summary):
+        return None
+    return list(dict.fromkeys(match[0] for line in summary.splitlines()
+                              if (match := LEGACY_NAME.match(line.lstrip()))))
+
+
+def python_failure_names(summary):
+    names = []
+    continuation = False
+    for line in summary.splitlines():
+        line = line.strip()
+        if line.startswith("AssertionError:"):
+            continuation = not names or line.endswith(":")
+        elif line.startswith("==="):
+            continuation = False
+        elif not continuation and (match := PYTHON_FAILURE.match(line)):
+            names.append(match[1])
+    return list(dict.fromkeys(names))
+
+
 def summary_failure_details(message):
     summary = section(message, SUMMARY)
     if section(message, COMMAND):
@@ -131,7 +156,7 @@ def summary_failure_details(message):
         return kind, bats_failure_names(summary)
     if kind == "go":
         return kind, go_red_markers(summary)
-    return kind, list(dict.fromkeys(SUMMARY_NAME.findall(BATS_FAILURE.sub("", summary))))
+    return kind, python_failure_names(summary)
 
 
 def summary_failures(message):
