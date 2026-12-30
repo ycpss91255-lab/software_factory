@@ -344,6 +344,20 @@ class RepoMapTest(unittest.TestCase):
             "目前沒有自動觸發|merge 後手動執行",
         )
 
+    def assert_no_claim(self, claim):
+        docs = dict(doc_paths(ROOT))
+        docs["enforcement-map.md"] = os.path.join(ROOT, MAP_REL)
+        found = [
+            f"{name}:{no} {line.strip()[:60]}"
+            for name, path in docs.items()
+            for no, line in enumerate(read(path).splitlines(), 1)
+            if re.search(claim, line, re.I)
+        ]
+        self.assertEqual(found, [], "仍有矛盾說法：" + "；".join(found))
+
+    def test_single_claim_templates(self):
+        self.assert_no_claim("init 只寫到[^，。；]*目標 repo|init 建立到目標 repo|只有經 PR 進 repo|待以 PR 提交")
+
     def test_requires_receiver_docs(self):
         docs = doc_paths(ROOT)
         for name in ("coordinator.md", "lead.md"):
