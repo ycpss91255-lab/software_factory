@@ -43,6 +43,17 @@ class LocalSuiteBypassTest(unittest.TestCase):
             "python3 -I -m pytest \\\n  herdr-tracks/tests/test_a.py",
         )
 
+    def test_line_continuations_in_shell_wrapper_and_comments(self):
+        self.check_rejected(
+            "bash -c 'python3 -I -m unittest \\\n# test_a'",
+            f"bash -c '{DISCOVER} \\\n# full'",
+            f"true # note \\\n{DISCOVER}",
+        )
+        self.check_approved(
+            f"bash -c '{DISCOVER} \\\n  -p test_a.py'",
+            "bash -c 'python3 -I -m pytest \\\n  herdr-tracks/tests/test_a.py'",
+        )
+
     def test_input_redirection_does_not_supply_test_targets(self):
         for redirect in ("< /dev/null", "</dev/null"):
             self.check_rejected(
