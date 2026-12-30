@@ -656,6 +656,7 @@ _ANY_PR = object()
 
 
 class Runner:
+    resource_cfg = None
     autonomous = False
     test_host = None
 
@@ -824,6 +825,12 @@ class Runner:
         return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
     def _drive_step(self, name, kind, gh_user, role, task, schema, poll_s, instance):
+        if self.resource_cfg is not None and role in ("review", "tester", "final_review", "test_writer"):
+            import resources
+            cfg = self.resource_cfg
+            ok, reason = resources.wait_until_admit(lambda: resources.local_sample(cfg), cfg)
+            if not ok:
+                raise RestartFailed(f"{name} 等待資源逾時，未啟動，原因 {reason}")
         if self.code:
             rnd = self.ctx.get("round") or 1
             names = [s["name"] for s in self.steps(rnd) if s["role"] != "test_writer"]
@@ -4097,6 +4104,7 @@ def main(argv=None, run=None, home=None):
                     no_behavior=a.no_behavior, branch_type=a.branch_type, config=a.config,
                     ignore_prs=a.ignore_pr, issue_lint_since=lint_since, skip_issue_lint=skip_reason is not None,
                     policy_file=policy.config_file(cfg))
+    runner.resource_cfg = cfg
     if a.dry_run:
         runner._research = False
         out = plan(runner, acct["lead"])

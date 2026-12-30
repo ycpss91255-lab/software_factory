@@ -26,6 +26,7 @@ FORMULA = ("recommended_parallel = max(0, min(floor(max(0, cpu_cores - load_1m) 
            "floor(mem_available_mb / per_job_mem_mb))); remote without docker -> 0; "
            f"when limited, cap at floor(pids_remaining / {PIDS_PER_TEAM})")
 METRICS = ("cpu_cores", "load_1m", "mem_total_mb", "mem_available_mb", "disk_free_mb", "gpu_count", "gpu_models", "docker",
+           "swap_total_mb", "swap_free_mb",
            "cpu_busy_pct", "mem_available_pct", "psi_cpu_some_avg10", "psi_mem_some_avg10",
            "pids_remaining", "pids_status")
 
@@ -33,6 +34,7 @@ PROBE = r"""
 echo "cpu_cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null)"
 echo "load_1m=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null)"
 awk '/^MemTotal:/{print "mem_total_kb="$2} /^MemAvailable:/{print "mem_available_kb="$2}' /proc/meminfo 2>/dev/null
+awk '/^SwapTotal:/{print "swap_total_kb="$2} /^SwapFree:/{print "swap_free_kb="$2}' /proc/meminfo 2>/dev/null
 echo "disk_free_kb=$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2{print $4}')"
 if command -v nvidia-smi >/dev/null 2>&1; then
   nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | sed 's/^/gpu=/'
@@ -164,8 +166,11 @@ def parse_probe(text):
     if not cores or total is None or avail is None:
         return None
     disk = num("disk_free_kb", int)
+    swap_total, swap_free = num("swap_total_kb", int), num("swap_free_kb", int)
     remaining, status = _pids(kv)
     return {"cpu_cores": cores, "load_1m": num("load_1m", float), "mem_total_mb": total // 1024,
+            "swap_total_mb": swap_total // 1024 if swap_total is not None else None,
+            "swap_free_mb": swap_free // 1024 if swap_free is not None else None,
             "pids_remaining": remaining, "pids_status": status,
             "mem_available_mb": avail // 1024, "disk_free_mb": disk // 1024 if disk is not None else None,
             "gpu_count": len(gpus), "gpu_models": gpus, "docker": kv.get("docker") == "1",
@@ -322,6 +327,18 @@ def pids_low(h):
     return h.get("pids_remaining") is not None and h["pids_remaining"] < PIDS_PER_TEAM
 
 
+def swap_reason(h, cfg):
+    low = (cfg.get("resources") or {}).get("swap_free_low_mb", 512)
+    if not _is_num(low) or not math.isfinite(low) or low < 0:
+        raise ConfigError("swap_free_low_mb 必須是非負有限數字")
+    total, free = h.get("swap_total_mb"), h.get("swap_free_mb")
+    if not _is_num(total) or not _is_num(free) or not 0 <= free <= total:
+        return "swap_unknown"
+    if total and free < low:
+        return f"swap_free={free}MB<{low}MB"
+    return None
+
+
 def overload_reasons(h, th):
     out = []
     if pids_low(h):
@@ -385,6 +402,8 @@ def can_admit(host_sample, cfg, running=None):
     if not h.get("reachable"):
         return False, f"unreachable:{h.get('reason') or 'unknown'}"
     reasons = overload_reasons(h, monitor_thresholds(cfg))
+    if reason := swap_reason(h, cfg):
+        reasons.append(reason)
     if "pids" in reasons:
         return False, "pids"
     if reasons:
@@ -398,6 +417,22 @@ def can_admit(host_sample, cfg, running=None):
     if not _is_num(rp) or rp <= n:
         return False, "no_capacity"
     return True, "ok"
+
+
+def local_sample(cfg):
+    host = probe_host(hosts_from_config(cfg)[0], per_job_from_config(cfg))
+    return dict(host, running_teams=0)
+
+
+def wait_until_admit(sample_fn, cfg, timeout=300, interval=DEFAULT_INTERVAL, sleep=time.sleep, clock=time.monotonic):
+    deadline = clock() + timeout
+    while True:
+        ok, reason = can_admit(sample_fn(), cfg)
+        left = deadline - clock()
+        if ok or left <= 0:
+            return ok, reason
+        print(f"等待資源恢復，剩餘 {left:.0f} 秒，原因 {reason}", file=sys.stderr)
+        sleep(min(interval, left))
 
 
 def stderr_notify(event):
