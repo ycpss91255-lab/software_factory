@@ -12,8 +12,6 @@ __doc__ = """核准提示處理（#205）：agent 在 herdr pane 內遇到核准
   - 提示辨識在 approval_prompt.parse_prompt，herdr_drive.classify_block（lead_run 的 blocked 歸類）共用同一個函式
   - 讀取工作目錄外的提示：以 policy.decide_path(read) 判定，同上
   - 信任資料夾提示：永遠不代按，上報給使用者（信任記錄見 #168、#180）
-  - 只會送出三種按鍵：y（codex 單次批准）、4（claude 單次批准，「Yes, but ask again next time」）、esc（拒絕）。
-    永遠允許（codex 的 p、claude 的 1、2）與 Enter 一律不送；其他 tools 的原始碼不得自己送 send-keys
   - 每次判定都追加一行稽核紀錄（JSON Lines，<box>/approvals-<issue>.jsonl）：時間、角色、類型、動作、判定、
     分類（policy／auto／contract／major）與規則 id、指令摘要（經 redact、去除家目錄、截斷）、依據；
     `audit_section()` 把紀錄整理成留言的「## 核准紀錄」段落與自動判定摘要（只寫角色，不寫 agent 名稱，#24）
@@ -44,7 +42,7 @@ from command_approval import classify_command, test_writer_may_edit, test_writer
 import uncovered  # noqa: E402
 
 ALLOWED_KEYS = {"y": "codex 單次批准", "4": "claude 單次批准（Yes, but ask again next time）", "esc": "拒絕"}
-ALLOWED_KEYS["1"] = "agy 單次批准"
+ALLOWED_KEYS["1"] = "agy 或 claude 指令單次批准"
 APPROVE_KEY = {"codex": "y", "claude": "4", "agy": "1"}
 REJECT_KEY = "esc"
 TARGET_MAX = 120
@@ -111,6 +109,12 @@ def classify_prompt(pol, role, prompt, ctx, cwd=None):
         return "escalate", "核准選項不完整或未選中單次批准", "major", "unverifiable"
     if prompt.get("agy") and not prompt["command"]:
         return "escalate", "agy 提示不完整或換行有歧義，請放大 pane 後重讀", "major", "ambiguous"
+    if prompt.get("claude") and not prompt["command"]:
+        return "escalate", "Claude 指令確認畫面不完整或換行有歧義", "major", "unverifiable"
+    if "hook_reason" in prompt:
+        reason = prompt["hook_reason"]
+        alternative = "暫存的 Git repo 不要自行刪除，留給流程清理" if "Git 工作樹" in reason else "請改用符合政策的替代做法"
+        return "reject", f"Hook 已要求確認，已拒絕。原因：{reason}。{alternative}，請繼續任務。", "contract", "hook"
     if t == "terminal_input":
         return "reject", "禁止送出終端機輸入，請改用 git add <檔案> 或 git commit -m <訊息> 等非互動寫法", "contract", "terminal_input"
     if t == "trust":
@@ -291,16 +295,16 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None, *, exp
     if "result_hash" not in rctx:
         rctx["result_hash"] = uncovered.round_hash(ctx.get("box"), agent)
     verdict, why, cls, rule = classify_prompt(pol, role, prompt, rctx, cwd)
-    if bool(prompt.get("agy")) != (kind == "agy"):
+    if bool(prompt.get("agy")) != (kind == "agy") or (prompt.get("claude") and kind != "claude"):
         verdict, why, cls, rule = "escalate", "提示與 agent 種類不符", "major", "unverifiable"
-    elif kind == "agy" and verdict != "escalate" and _read_screen(herdr, pane) != screen:
+    elif (kind == "agy" or prompt.get("claude")) and verdict != "escalate" and _read_screen(herdr, pane) != screen:
         verdict, why, cls, rule = "escalate", "提示已改變", "major", "unverifiable"
     if expected_screen is not None and ((not resolve and verdict != "approve") or _read_screen(herdr, pane) != screen):
         return {"action": "none", "reason": "未獲准或提示已改變"}
     action = {"approve": "approved", "reject": "rejected", "escalate": "escalate"}[verdict]
     key = None
     if verdict == "approve":
-        key = APPROVE_KEY.get(kind)
+        key = "1" if prompt.get("claude") else APPROVE_KEY.get(kind)
         if prompt["type"] == "edit" and kind != "codex":
             key = None
         if key is None:
@@ -316,8 +320,16 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None, *, exp
     verdict_name = "auto" if (action == "approved" and cls == "auto") else \
         {"approved": "allow", "rejected": "deny", "escalate": "uncovered"}[action]
     entry = {"ts": now or _now(), "role": role, "type": prompt["type"], "action": action, "verdict": verdict_name,
-             "class": cls, "rule": rule, "target": _mask(target), "basis": _mask(why)}
+             "class": cls, "rule": rule, "target": _mask(target), "basis": _mask(why, truncate=rule != "hook")}
     _log(audit_file, entry)
+    if action == "rejected" and rule == "hook":
+        for attempt in range(READ_TRIES):
+            if attempt:
+                _sleep(READ_WAIT_S)
+            sent = herdr_drive.prompt_agent(lambda args: herdr(*args), lambda: _read_screen(herdr, pane),
+                                            agent, entry["basis"], kind=kind)
+            if sent.get("waiting") != "approval_prompt":
+                break
     result = {"action": action, "type": prompt["type"], "target": entry["target"], "basis": entry["basis"]}
     if prompt.get("agy") and action == "escalate":
         result.update(pane=pane, reason=_mask(prompt["reason"], truncate=False), target=_mask(target, truncate=False))

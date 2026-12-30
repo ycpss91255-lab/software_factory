@@ -191,6 +191,50 @@ def _agy_prompt(lines):
         return prompt
 
 
+def _claude_command(lines):
+    rows = [line.strip() for line in lines if line.strip()]
+    question = "Do you want to proceed?"
+    title = "Bash command"
+    marker = "│ Hook PreToolUse:Bash requires confirmation for this command:"
+    incomplete = {"type": "command", "claude": True, "command": ""}
+    q = next((i for i in reversed(range(len(rows))) if rows[i] == question), None)
+    if q is None or title in rows[q + 1:]:
+        return incomplete if title in rows and any(row.startswith("│ ") for row in rows) else None
+    tail = rows[q + 1:]
+    if tail[:2] != ["❯ 1. Yes", "2. No"]:
+        return incomplete if title in rows or marker in rows or tail[:1] == ["❯ 1. Yes"] else None
+    if any(not re.fullmatch(r"tab to amend .*esc to cancel|─+.*─", row) for row in tail[2:]):
+        return None
+    start = next((i for i in reversed(range(q)) if rows[i] == title), None)
+    if start is None or start + 2 >= q or rows[start + 1].startswith(("│", "╌")):
+        return incomplete
+    body = rows[start + 2:q]
+    prompt = dict(incomplete)
+    if marker in body:
+        split = body.index(marker)
+        reason = body[split + 1:]
+        body = body[:split]
+        if reason and reason[-1] == "settings.json to update hooks":
+            reason.pop()
+        if not reason or not all(row.startswith("│ ") for row in reason):
+            return incomplete
+        prompt["hook_reason"] = " ".join(row[1:].strip() for row in reason).removesuffix(" [settings]")
+    if body and re.fullmatch("╌+", body[0]):
+        if len(body) < 3 or body[-1] != body[0]:
+            return incomplete
+        body = body[1:-1]
+    elif not all(row.startswith("│ ") for row in body):
+        return incomplete
+    block = [row.removeprefix("│ ").strip() for row in body]
+    if not block or any(re.search(r"…|\.\.\.|^Hook |^╌", row) for row in block):
+        return incomplete
+    command, ambiguous = _join_command(block)
+    if ambiguous or _DOLLAR.match(block[0]):
+        return incomplete
+    prompt["command"] = command
+    return prompt
+
+
 def parse_prompt(screen):
     text = screen or ""
     lines = text.splitlines()
@@ -199,6 +243,9 @@ def parse_prompt(screen):
     agy = _agy_prompt(lines)
     if agy:
         return agy
+    claude = _claude_command(lines)
+    if claude:
+        return claude
     for i, ln in enumerate(lines):
         if _question(lines, i, _CODEX_INPUT_Q):
             return {"type": "terminal_input"}
