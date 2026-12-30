@@ -65,3 +65,32 @@ class CodexIdleTest(unittest.TestCase):
         for name, screen in screens.items():
             with self.subTest(screen=name):
                 self.assert_dispatch_once(quote + screen)
+
+    CONTEXT_FIRST = "\n  Context 14% used · weekly 92% left · ~/ws\n  ← for agents · ? for shortcuts\n"
+
+    def assert_blocked_without_input(self, screen, reason):
+        run = QuotaDrive("codex", screen)
+        code, result = run.run(max_fixes=0)
+        self.assertEqual(run.sent, [], result)
+        self.assertEqual((code, result["status"], result["reason"]), (3, "blocked", reason), result)
+
+    def test_single_line_draft_still_dispatches_once(self):
+        self.assert_dispatch_once("• DONE\n\n› 未送出的內容\n" + self.CONTEXT_FIRST)
+
+    def test_multiline_draft_still_gets_no_input(self):
+        for name, status in (("context_first", self.CONTEXT_FIRST), ("wrapped", STATUS)):
+            with self.subTest(status=name):
+                self.assert_blocked_without_input("• DONE\n\n› 未送出的內容\n  第二行\n" + status, "unknown")
+
+    def test_input_row_followed_by_output_gets_no_input(self):
+        screens = {"submitted_task": "› 前一個任務\n\n• 已讀取檔案，正在整理結果。",
+                   "longer_output": "› 前一個任務\n\n• 已讀取檔案。\n\n• 正在整理結果。\n\n  第一項\n  第二項",
+                   "quoted_idle_screen": IDLE + STATUS + "\n以上是說明文字。"}
+        for name, screen in screens.items():
+            with self.subTest(screen=name):
+                self.assert_blocked_without_input(screen, "unknown")
+
+    def test_approval_below_submitted_task_gets_no_input(self):
+        approval = ("  Would you like to run the following command?\n\n  $ git add a.py\n\n"
+                    "› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)")
+        self.assert_blocked_without_input("› 前一個任務\n\n• 執行中\n\n" + approval, "approval_prompt")
