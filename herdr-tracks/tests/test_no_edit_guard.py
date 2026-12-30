@@ -21,6 +21,11 @@ def run_hook(command, tool="Bash", raw=None, agent=False):
 
 
 class NoEditGuardTest(unittest.TestCase):
+    def test_csv_quoted_escalation_label_cannot_be_removed(self):
+        rc, err = run_hook("""gh issue edit 5 --remove-label '"needs-decision"'""")
+        self.assertEqual(rc, 2)
+        self.assertIn("coordinator.py decide", err)
+
     def test_shell_syntax_cannot_hide_escalation_label_removal(self):
         for cmd in ("gh issue edit 5 --remove-label needs-decision>/dev/null",
                     "gh issue edit 5 --remove-label=needs-{decision,info}",
