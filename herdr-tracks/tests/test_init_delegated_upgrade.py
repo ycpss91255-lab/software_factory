@@ -212,7 +212,7 @@ class DelegatedUpgrade(WsCase):
             source.write_text(source.read_text() + "\n# updated\n")
         self.release("1.2.0")
         before = self.state()
-        self.cli("--delegated-upgrade")
+        output = self.cli("--delegated-upgrade")
         after = self.state()
         for path in updates:
             self.assertTrue((self.root / path).read_text().endswith("\n# updated\n"), path)
@@ -220,8 +220,11 @@ class DelegatedUpgrade(WsCase):
         delegated = {*updates, "CLAUDE.md", ".agents/" + guide, ".herdr-tracks/app/VERSION",
                      ".herdr-tracks/harness.json", ".herdr-tracks/init.json"}
         self.assertLessEqual(changed, {f"{self.root.name}/{path}" for path in delegated})
-        records = f"{self.root.name}/.herdr-tracks/upgrade"
-        self.assertEqual([path for path in after if path not in before and not path.startswith(records)], [])
+        backup = re.search(r"--restore-upgrade (\w+)", output)
+        self.assertIsNotNone(backup, output)
+        records = {f"{self.root.name}/.herdr-tracks/{name}"
+                   for name in ("upgrades.jsonl", f"upgrade-{backup.group(1)}.json")}
+        self.assertEqual(set(after) - set(before), records)
         log = self.root / ".herdr-tracks/upgrades.jsonl"
         files = json.loads(log.read_text().splitlines()[-1])["files"]
         self.assertLessEqual(set(updates), set(files))
