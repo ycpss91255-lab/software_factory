@@ -306,6 +306,12 @@ class AgyRelativeRmTest(unittest.TestCase):
                 output = self.invoke(command, cwd=str(self.repo))
                 self.assertEqual(self.assertDenied(output), self.unsupported_reason)
 
+    def test_rm_after_escaped_newline_requires_rewrite(self):
+        for command in (r'printf "ok\nrm file\n" | sh', r"bash -c $'ok\nrm file'"):
+            with self.subTest(command=command):
+                output = self.invoke(command, cwd=str(self.repo))
+                self.assertEqual(self.assertDenied(output), self.unsupported_reason)
+
     def test_quotes_cannot_hide_rm(self):
         for command in (
             'bash -c "rm file"',
