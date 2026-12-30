@@ -1088,41 +1088,53 @@ _GIT_READ_OPTIONS = {
     "grep": ("fO", "ABCem", ""),
 }
 _GIT_BLOCKED_LONG = ("--no-index", "--contents", "--ext-diff", "--output", "--open-files-in-pager")
-_GIT_DIFF_REQUIRED = frozenset((
+_GIT_DIFF_TEXT = frozenset((
     "--ignore-matching-lines", "--anchored", "--line-prefix", "--src-prefix", "--dst-prefix",
-    "--word-diff-regex", "--diff-algorithm", "--find-object", "--diff-filter", "--rotate-to",
-    "--skip-to", "--output-indicator-new", "--output-indicator-old", "--output-indicator-context",
-    "--inter-hunk-context", "--stat-width", "--stat-name-width", "--stat-graph-width", "--stat-count",
+    "--word-diff-regex",
 ))
 
 
 def _git_checked_operands(verb, args):
     blocked, required, optional = _GIT_READ_OPTIONS[verb]
-    positional = []
+    targets = []
+    pattern = verb == "grep"
     tokens = iter(args)
     for arg in tokens:
         if arg == "--":
-            positional.extend(tokens)
+            if pattern:
+                next(tokens, None)
+            targets.extend(tokens)
             break
         if arg.startswith("--"):
-            name = arg.partition("=")[0]
+            name, equal, value = arg.partition("=")
             if any(option.startswith(name) for option in _GIT_BLOCKED_LONG):
                 return None
-            if verb == "diff" and arg in _GIT_DIFF_REQUIRED:
-                next(tokens, None)
-        elif arg.startswith("-"):
+            if verb == "diff" and name in _GIT_DIFF_TEXT:
+                if not equal:
+                    next(tokens, None)
+                continue
+            if equal:
+                targets.append(value)
+        elif arg.startswith("-") and arg != "-":
             for index, flag in enumerate(arg[1:], 2):
                 if flag in blocked:
                     return None
-                if flag in optional:
+                if flag in required or flag in optional:
+                    if (verb == "diff" and flag in "GSI") or (verb == "grep" and flag == "e"):
+                        pattern = False
+                        if index == len(arg):
+                            next(tokens, None)
+                    else:
+                        targets.append(arg[index:] or (next(tokens, "") if flag in required else ""))
                     break
-                if flag in required:
-                    if index == len(arg):
-                        next(tokens, None)
+                if verb == "diff" and arg[index:index + 1] in ("/", ".", "~"):
+                    targets.append(arg[index:])
                     break
-        else:
-            positional.append(arg)
-    return positional
+        elif pattern:
+            pattern = False
+            continue
+        targets.append(arg)
+    return targets
 
 
 def _mark_git_home(body):
@@ -1145,23 +1157,17 @@ def _git_read_guard(pol, args, ctx, cwd):
     if not args or args[0] not in _GIT_READ_OPTIONS:
         return None
     verb, *operands = args
-    positional = _git_checked_operands(verb, operands)
-    if positional is None:
+    targets = _git_checked_operands(verb, operands)
+    if targets is None:
         return "deny", "Git 選項可存取外部檔案或執行外部程式"
     roots = _roots(pol["paths"]["deny"], ctx)
-    for arg in operands:
-        target = arg.partition("=")[2] if arg.startswith("--") and "=" in arg else arg
+    for target in targets:
         path = os.path.join(cwd or "", target)
         if not target or not os.path.exists(path):
             continue
         real = _real(path)
-        if any(_under(real, root) for root in roots):
+        if any(_under(real, root) or (verb == "diff" and _under(root, real)) for root in roots):
             return "deny", "Git 讀取範圍含禁止存取的位置"
-    if verb == "diff" and len(positional) == 2:
-        directories = [os.path.join(cwd or "", arg) for arg in positional]
-        if all(os.path.isdir(path) for path in directories):
-            if any(_under(root, _real(path)) for path in directories for root in roots):
-                return "deny", "Git 目錄比對範圍含禁止存取的位置"
     return None
 
 
@@ -1186,7 +1192,6 @@ def _join_read_lines(body):
 
 
 def _read_guard(pol, body, ctx, cwd):
-    body = _join_read_lines(body)
     prefix = re.match(r"^(\w+)\b", body)
     if "<" not in body and (not prefix or prefix[1] not in _READERS and prefix[1] != "git"):
         return None
@@ -1355,8 +1360,9 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
     output = _git_output(pol, role, htoks, ctx, body, outer_error)
     if output:
         return output
+    read_body = _join_read_lines(body)
     for directory in ctx.get("read_dirs", (cwd,)):
-        denied = _read_guard(pol, body, ctx, directory)
+        denied = _read_guard(pol, read_body, ctx, directory)
         if denied:
             return denied
     if re.match(r"^(?:node\b|git\s+(?:fetch|ls-remote)\b)", body):
