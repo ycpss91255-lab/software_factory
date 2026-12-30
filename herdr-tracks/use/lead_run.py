@@ -897,7 +897,7 @@ class Runner:
                     continue
             rc, data = self.parse_drive(*self.drive(argv))
             quota = rc == 3 and data.get("reason") == "quota"
-            if not quota and not (record and rc in (0, 5)):
+            if not quota and (not record or rc not in (0, 5) or data.get("cached")):
                 return rc, data
             with path.with_suffix(".lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
