@@ -122,3 +122,16 @@ class DelegatedUpgrade(WsCase):
         self.assertIn("agent", output)
         self.assertRegex(output, r"(?i)branch|分支")
         self.assertEqual(snapshot(self.ws), before)
+
+    def test_workspace_and_init_required(self):
+        self.grant(str(self.root.parent / "another_ws"))
+        before = snapshot(self.ws)
+        output = self.cli("--delegated-upgrade", success=False)
+        self.assertRegex(output, r"(?i)workspace|工作區")
+        self.assertEqual(snapshot(self.ws), before)
+        self.grant()
+        (self.root / ".herdr-tracks/init.json").unlink()
+        before = snapshot(self.ws)
+        output = self.cli("--delegated-upgrade", success=False)
+        self.assertRegex(output, r"(?i)init|初始化")
+        self.assertEqual(snapshot(self.ws), before)
