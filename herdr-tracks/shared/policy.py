@@ -457,16 +457,37 @@ HERDR_MANUAL = "herdr 需指定子命令，machine add 與 machine reconnect 由
 def mentions_manual_machine(command):
     text = re.sub(r"\\\r?\n", "", command).lower()
     text = re.sub(r"""['"\\]""", "", text)
-    return "herdr" in text and bool(re.search(r"\bmachine\s+(?:add|reconnect)\b", text))
+    if "herdr" not in text:
+        return False
+    return bool(re.search(r"\bmachine\s+(?:add|reconnect)\b", text)
+                or re.search(r"\bmachine\s+(?:add|reconnect)\b", " ".join(_herdr_arguments(text.split()))))
+
+
+_HERDR_REDIRECT = re.compile(r"(?:^\d+|&)?(?:>>?|<)[&|]?")
+
+
+def _herdr_arguments(args):
+    tokens = iter(args)
+    for token in tokens:
+        redirect = _HERDR_REDIRECT.search(token)
+        if redirect:
+            if redirect.end() == len(token):
+                next(tokens, None)
+            token = token[:redirect.start()]
+            if not token:
+                continue
+        yield token
 
 
 def manual_herdr(words, depth=0):
     inner = shell_command(words)
     if inner and depth < 12:
         return any(manual_herdr(_canon_tokens(seg), depth + 1) for seg in _split(inner))
-    if not words or os.path.basename(words[0]).lower() not in ("herdr", "herdr.exe"):
+    if not words:
         return False
-    tokens = iter(words[1:])
+    tokens = _herdr_arguments(words)
+    if os.path.basename(next(tokens, "")).lower() not in ("herdr", "herdr.exe"):
+        return False
     command = []
     for token in tokens:
         if token in ("--help", "--version"):
@@ -474,7 +495,7 @@ def manual_herdr(words, depth=0):
         if token in ("--machine", "--session", "--remote", "--remote-keybindings"):
             next(tokens, None)
         elif not token.startswith("-"):
-            command.append(re.split(r"[<>]", token)[0])
+            command.append(token)
             if len(command) == 2:
                 break
     return not command or not command[0] or command in (["machine", "add"], ["machine", "reconnect"])
