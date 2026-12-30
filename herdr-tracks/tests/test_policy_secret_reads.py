@@ -160,6 +160,12 @@ class SecretReads(unittest.TestCase):
         result = self.check_command(f"sed -nf{secret} notes")
         self.assertIn(result.stdout.strip(), ("deny", "uncovered"))
 
+    def test_read_write_redirect(self):
+        secret = self.home / ".ssh/config"
+        secret.parent.mkdir()
+        secret.touch()
+        self.assertDenied(f"cat <>{secret}")
+
     def test_policy_list_is_the_only_source(self):
         custom = self.wt / "custom.toml"
         defaults = (ROOT / "policy.default.toml").read_text()
