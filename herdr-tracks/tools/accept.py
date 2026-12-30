@@ -21,7 +21,7 @@ import commit_lint  # noqa: E402
 from file_runner import check_execution, configured_command, file_command  # noqa: E402
 from go_runner import configured_go_command, go_red_markers, validate_go_test_args  # noqa: E402
 from path_rules import configured_paths, is_test_path  # noqa: E402
-from pr_gates import PRIVACY  # noqa: E402
+from pr_gates import CODE_RX, PRIVACY  # noqa: E402
 from red_message import bats_failure_names, replay_commands, summary_failure_details  # noqa: E402
 import tool_paths  # noqa: E402
 
@@ -222,8 +222,80 @@ def discover_options(argv):
     return opts, keep
 
 
+def hint_tests(repo, red, path, touched=None):
+    try:
+        tree = ast.parse(git_in(repo, "show", f"{red}:{path}"))
+    except (ValueError, SyntaxError):
+        if touched is None:
+            raise ValueError(f"{red} 無法解析 {path}")
+        return []
+    classes = {}
+    mixins = {"object"}
+    for node in tree.body:
+        if not isinstance(node, ast.ClassDef):
+            continue
+        methods = {}
+        if all(isinstance(base, ast.Name) and base.id in mixins for base in node.bases):
+            mixins.add(node.name)
+        for base in reversed(node.bases):
+            if isinstance(base, ast.Name):
+                methods.update(classes.get(base.id, {}))
+        for item in node.body:
+            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test"):
+                methods[item.name] = item
+        classes[node.name] = methods
+
+    def first_line(item):
+        if item.decorator_list:
+            return item.decorator_list[0].lineno
+        return item.lineno
+
+    return [f"*.{cls}.{item.name}" for cls, methods in classes.items() if cls not in mixins
+            for item in methods.values()
+            if touched is None or touched & set(range(first_line(item), item.end_lineno + 1))]
+
+
+class DiscoveryParser(argparse.ArgumentParser):
+    def error(self, message):
+        raise ValueError(message)
+
+
+def hint_options(argv):
+    if argv[2:5] != ["-m", "unittest", "discover"]:
+        return None
+    parser = DiscoveryParser(add_help=False, argument_default=argparse.SUPPRESS)
+    parser.add_argument("-s", "--start-directory", dest="start")
+    parser.add_argument("-p", "--pattern")
+    parser.add_argument("-t", "--top-level-directory", dest="top")
+    for key in ("start", "pattern", "top"):
+        parser.add_argument(key, nargs="?")
+    parser.add_argument("-k", action="append")
+    parser.add_argument("--durations")
+    for flag in ("verbose", "quiet", "failfast", "catch", "buffer"):
+        short = "-" + flag[0]
+        parser.add_argument(short, "--" + flag, dest="flags", action="append_const", const=short)
+    parser.add_argument("--locals", dest="flags", action="append_const", const="--locals")
+    try:
+        opts = vars(parser.parse_args(argv[5:]))
+    except (ValueError, argparse.ArgumentError):
+        return None
+    if "k" in opts:
+        opts["k"] = [p if "*" in p else f"*{p}*" for p in opts["k"]]
+    opts.setdefault("start", ".")
+    keep = ["-s", opts["start"], *opts.pop("flags", [])]
+    if "top" in opts:
+        keep.extend(["-t", opts["top"]])
+    if "durations" in opts:
+        keep.extend(["--durations", opts["durations"]])
+    return opts, keep
+
+
+def discovery_module(path, top):
+    return os.path.splitext(os.path.relpath(path, top))[0].replace(os.sep, ".")
+
+
 def selected_tests(names, path, top, filters):
-    module = os.path.splitext(os.path.relpath(path, top))[0].replace(os.sep, ".")
+    module = discovery_module(path, top)
     return [name for name in names
             if any(fnmatch.fnmatchcase(module + name[1:], pattern) for pattern in filters)]
 
@@ -234,13 +306,15 @@ def shown(where, env, argv):
     return (f"cd {shlex.quote(where)} && " if where else "") + shlex.join(words)
 
 
-def narrow(repo, red, commands, runner):
+def narrow(repo, red, commands, runner, *, for_hint=False):
+    parse_options = hint_options if for_hint else discover_options
+    collect_tests = hint_tests if for_hint else changed_tests
     runs = []
     tests = set()
     unmatched = []
     fallback = []
     for line, (where, env, argv) in commands:
-        found = discover_options(argv)
+        found = parse_options(argv)
         narrowed = []
         if found:
             opts, keep = found
@@ -250,11 +324,14 @@ def narrow(repo, red, commands, runner):
                 base = os.path.basename(path)
                 if not fnmatch.fnmatchcase(base, opts.get("pattern", "test*.py")):
                     continue
-                names = changed_tests(repo, red, path, touched)
+                names = collect_tests(repo, red, path, touched)
                 if "k" in opts:
                     names = selected_tests(names, path, top, opts["k"])
                 if names:
                     tests.update((path, name) for name in names)
+                    if for_hint:
+                        module = discovery_module(path, top)
+                        names = [module + "[.*]" + name[2:] for name in names]
                     ks = [part for name in names for part in ("-k", name)]
                     if runner:
                         narrowed.append(("", env, [*runner, path]))
@@ -278,6 +355,39 @@ def narrow(repo, red, commands, runner):
             runs.extend(batch)
     actual = [(shlex.join(run[2]) if runner else shown(*run), run) for run in runs or fallback]
     return actual, tests, unmatched
+
+
+def commit_hints(repo, sha, message):
+    for command in replay_commands(message):
+        line, (where, env, argv) = command
+        found = hint_options(argv)
+        if not found or "k" not in found[0]:
+            continue
+        opts, keep = found
+        runs, changed, _ = narrow(repo, sha, [command], None, for_hint=True)
+        if not changed:
+            discovery = [*argv[:5], *keep, "-p", opts.get("pattern", "test*.py")]
+            runs, changed, _ = narrow(repo, sha, [(line, (where, env, discovery))], None, for_hint=True)
+        if not changed:
+            continue
+        start = os.path.normpath(os.path.join(where, opts["start"]))
+        top = os.path.join(where, opts["top"]) if "top" in opts else start
+        files = git_in(repo, "ls-tree", "-r", "--name-only", "-z", sha, "--", start)
+        paths = set(files.split("\0"))
+        for path in sorted(paths):
+            if not path.endswith(".py") or not fnmatch.fnmatchcase(os.path.basename(path), opts.get("pattern", "test*.py")):
+                continue
+            parents = Path(path).relative_to(start).parents
+            if any(str(Path(start) / parent / "__init__.py") not in paths for parent in parents if parent.parts):
+                continue
+            try:
+                names = hint_tests(repo, sha, path)
+            except ValueError:
+                continue
+            selected = selected_tests(names, path, top, opts["k"])
+            if any((path, name) not in changed for name in selected):
+                yield from (line for line, _ in runs)
+                break
 
 
 def snapshot_tests(repo, sha, paths):
@@ -339,9 +449,31 @@ def replay_pairs(repo, base, target):
     return pairs, premises, bool(premises) and premise_only
 
 
-def run_at(clone, tmp, sha, commands, runner, go_runner=None):
+def apply_replay_diff(clone, tmp, patch, tests):
+    with tempfile.NamedTemporaryFile(dir=tmp, delete=False) as body:
+        body.write(patch.encode())
+    result = run_command(
+        ["git", "apply", "--index", "--unidiff-zero", body.name], cwd=clone, hermetic=True,
+    )
+    if result.returncode:
+        raise ValueError("本文 diff 無法套用")
+    changes = git_in(clone, "diff", "--cached", "--raw", "--no-renames", "-z").split("\0")[:-1]
+    if not changes:
+        raise ValueError("本文 diff 沒有生效")
+    cfg = configured_paths()
+    test_paths = {path for path, _ in tests}
+    for meta, path in zip(changes[::2], changes[1::2]):
+        old, new, _, _, status = meta[1:].split()
+        if (status != "M" or old != new or old not in {"100644", "100755"}
+                or path in test_paths or is_test_path(path, cfg, refactor=True) or not CODE_RX.search(path)):
+            raise ValueError("本文 diff 只能修改既有程式檔")
+
+
+def run_at(clone, tmp, sha, commands, runner, go_runner=None, *, patch=None, tests=()):
     git_in(clone, "checkout", "-q", "--detach", "-f", sha)
     git_in(clone, "clean", "-qfdx")
+    if patch is not None:
+        apply_replay_diff(clone, tmp, patch, tests)
     clone_root = Path(clone).resolve()
     code, outputs = 0, []
     for _, (where, env, argv) in commands:
@@ -479,6 +611,20 @@ def replay(args):
                         cache[key] = run_at(clone, tmp, sha, runs, runner)
                 results.append(cache[key])
             (red_code, red_out), (green_code, green_out) = results
+            patches = re.findall(r"^```diff[ \t]*\n(.*?)^```[ \t]*$", message, re.M | re.S)
+            if red_code == 0 and patches:
+                head += "（附diff）"
+                try:
+                    if not summary_failure_details(message)[1]:
+                        raise ValueError("附 diff 的紅燈摘要沒有列出失敗測試")
+                    red_code, red_out = run_at(
+                        clone, tmp, red, commands if is_go else runs, None if is_go else runner,
+                        go_runner if is_go else None, patch="".join(patches), tests=tests,
+                    )
+                except ValueError as exc:
+                    failed += 1
+                    print(f"{head}：不通過\n  無法重跑：{exc}")
+                    continue
             matched, reason = red_reason(message, red_out)
             passed = not empty and red_code != 0 and green_code == 0 and matched
             failed += not passed

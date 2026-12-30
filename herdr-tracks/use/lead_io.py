@@ -563,16 +563,27 @@ class LeadIO:
         scope = hashlib.sha256(f"{self.repo}:{self.gh_user}".encode()).hexdigest()[:16]
         return Path(self.box) / "outbox" / scope
 
+    @staticmethod
+    def _read_item(path):
+        row = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(row, dict) or not row.keys() >= {"issue", "action", "target", "body", "key", "head"}:
+            raise ValueError("欄位不完整")
+        if row["action"] not in ("issue", "pr", "review", "add", "remove"):
+            raise ValueError("未知的 outbox 動作")
+        return row
+
     def _pending_comments(self, issue):
         if not self.box:
             return
         for path in sorted(self._outbox().glob("*.json")):
             try:
-                row = json.loads(path.read_text(encoding="utf-8"))
-            except (FileNotFoundError, ValueError):
+                row = self._read_item(path)
+            except FileNotFoundError:
                 continue
-            if (isinstance(row, dict) and row.get("action") == "issue" and row.get("target") == issue
-                    and isinstance(row.get("body"), str)):
+            except ValueError as exc:
+                print(f"outbox/{path.name} 損毀：{exc}", file=sys.stderr)
+                continue
+            if row["action"] == "issue" and row["target"] == issue and isinstance(row["body"], str):
                 yield {"author": row.get("author") or self.gh_user, "body": row["body"]}
 
     def _recorded_bodies(self, issue):
@@ -591,19 +602,24 @@ class LeadIO:
             if item:
                 item["created"] = time.time_ns()
                 current = folder / f"{item['created']:020}-{uuid.uuid4().hex}.json"
-                tmp = root / current.name
-                tmp.write_text(json.dumps(item, ensure_ascii=False), encoding="utf-8")
-                tmp.replace(current)
+                herdr_drive.write_json_atomic(current, item)
+            for path in sorted((root / "failed-outbox").glob("*")):
+                if not path.is_file():
+                    continue
+                try:
+                    self._read_item(path)
+                except ValueError as exc:
+                    print(f"failed-outbox/{path.name} 損毀：{exc}", file=sys.stderr)
             result = ""
             for path in sorted(folder.iterdir()):
+                if not path.is_file():
+                    continue
                 owner = "outbox"
                 try:
-                    row = json.loads(path.read_text(encoding="utf-8"))
-                    if not isinstance(row, dict) or not row.keys() >= {"issue", "action", "target", "body", "key", "head"}:
-                        raise ValueError("欄位不完整")
+                    if path.suffix != ".json":
+                        raise ValueError("留言尚未完成換檔")
+                    row = self._read_item(path)
                     owner = f"issue #{row['issue']}"
-                    if row["action"] not in ("issue", "pr", "review", "add", "remove"):
-                        raise ValueError("未知的 outbox 動作")
                     replay = path != current or row["action"] in ("issue", "pr", "review")
                     result = self._try_once(self._deliver, row, replay)
                 except AccountError as exc:
