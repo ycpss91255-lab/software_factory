@@ -205,6 +205,10 @@ class GitHubWaiting(Waiting):
     pass
 
 
+class DriverRunning(Waiting):
+    pass
+
+
 class DriveFailed(RuntimeError):
     def __init__(self, *args):
         super().__init__(*(herdr_drive.redact(a) if isinstance(a, str) else a for a in args))
@@ -1056,7 +1060,7 @@ class Runner:
         if rc == 5:
             if self.autonomous:
                 self._deliver_major_escalations()
-            raise Waiting("running", data.get("agent_status") or "")
+            raise DriverRunning("running", data.get("agent_status") or "")
         raise DriveFailed(data.get("error") or f"herdr_drive 結束碼 {rc}")
 
     def _screen_seen(self, name, screen):
@@ -1995,11 +1999,12 @@ class Runner:
         try:
             r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
                            task, TESTW_SCHEMA, instance=st["instance"])
-        except Waiting:
+        except Waiting as wait:
             sha = self._merge_writer_head(head, task, st["gh_user"])
             if not expected and sha:
                 round_restart.update_state(self.box, self.n, pending_merge_push={
-                    "pr": self.ctx["pr"], "sha": sha, "task": task, "cycle": cycle, "head": head})
+                    "pr": self.ctx["pr"], "sha": sha, "task": task, "cycle": cycle, "head": head,
+                    "running": isinstance(wait, DriverRunning)})
             raise
         if r["status"] != "done":
             self._hold("tester 無法確認合併：" + blocked_reason(r), "unrecoverable")
@@ -2011,10 +2016,19 @@ class Runner:
         if not sha or (expected and sha != expected):
             self._hold("本機提交與 tester 的合併確認或紅燈清單不符", "coordinator_decision")
             return
-        round_restart.update_state(self.box, self.n, pending_merge_push={
-            "pr": self.ctx["pr"], "sha": sha, "feedback": feedback})
+        push = {"pr": self.ctx["pr"], "sha": sha, "feedback": feedback}
+        round_restart.update_state(self.box, self.n, pending_merge_push=push)
         self.retire_writers(cycle)
-        self._builder(feedback)
+        self._push_merge_confirmation(push)
+
+    def _push_merge_confirmation(self, push):
+        task = push.get("builder_task") or self.build_task(push["feedback"])
+        try:
+            self._builder(push["feedback"], task=task)
+        except DriverRunning:
+            round_restart.update_state(self.box, self.n, pending_merge_push={
+                **push, "builder_task": task, "running": True})
+            raise
 
     def _stale_merge(self, error):
         return f"進行中的 merge（MERGE_HEAD）不是 origin/{self.base} 的目前版本" in error
@@ -2689,13 +2703,14 @@ class Runner:
                         rc, branch = self.sh(git + ["branch", "--show-current"])
                         if rc or branch.strip() != self.branch:
                             return self._stop(f"工作樹未切到 {self.branch}", "coordinator_decision")
-                        problem = self._align_review_head(sha, syncing=True)
-                        if problem:
-                            return self._stop(problem, "coordinator_decision")
+                        if not push.get("running"):
+                            problem = self._align_review_head(sha, syncing=True)
+                            if problem:
+                                return self._stop(problem, "coordinator_decision")
                         if "task" in push:
                             self._finish_merge_confirmation(push["head"], push["task"], push["cycle"], sha)
                         else:
-                            self._builder(push["feedback"])
+                            self._push_merge_confirmation(push)
                         if self.ctx["blocker"]:
                             return self._held()
                         if self.ctx["pending_feedback"]:
