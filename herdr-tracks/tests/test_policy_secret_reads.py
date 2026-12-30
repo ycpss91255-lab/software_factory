@@ -194,6 +194,12 @@ class SecretReads(unittest.TestCase):
         (directory / "b.py").symlink_to(secret)
         self.assertDenied("wc -l herdr-tracks/tests/*.py")
 
+    def test_sort_separator(self):
+        (self.wt / "AGENTS.md").touch()
+        result = self.check_command("sort -t'$' -k1 AGENTS.md")
+        self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        self.assertDenied("sort -t'$' -k1 ~/.ssh/config")
+
     def test_policy_list_is_the_only_source(self):
         custom = self.wt / "custom.toml"
         defaults = (ROOT / "policy.default.toml").read_text()
