@@ -1688,11 +1688,34 @@ class Runner:
                 ["git", "-C", self.wt_path, *args], stderr=subprocess.PIPE, timeout=30
             )
 
+        def interval(spec):
+            line, _, count = spec.partition(b",")
+            size = int(count or b"1")
+            begin = int(line) - bool(size)
+            return begin, begin + size
+
         def hunks(parent, revision, path):
             diff = git("--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color",
                        "-U0", parent, revision, "--", path)
-            parts = re.split(rb"^@@ (-[0-9,]+) \+[0-9,]+ @@[^\n]*\n", diff, flags=re.M)
-            return set(zip(parts[1::2], parts[2::2]))
+            parts = re.split(rb"^@@ -([\d,]+) \+([\d,]+) @@[^\n]*\n", diff, flags=re.M)
+            return [(interval(old), interval(new), body)
+                    for old, new, body in zip(parts[1::3], parts[2::3], parts[3::3])]
+
+        def matches_base(parent, commit, path):
+            changes = hunks(parent, commit, path)
+            upstream = {(old, body) for old, _, body in hunks(ancestor, base, path)}
+            branch = hunks(ancestor, parent, path)
+            for (begin, end), _, body in changes:
+                offset = 0
+                for (_, original_end), (left, right), _ in branch:
+                    if end <= left:
+                        break
+                    if begin < right:
+                        return False
+                    offset = original_end - right
+                if ((begin + offset, end + offset), body) not in upstream:
+                    return False
+            return bool(changes)
 
         try:
             head = self._worktree_head()
@@ -1700,7 +1723,7 @@ class Runner:
                 return False
             base = git("rev-parse", "--verify", f"refs/remotes/origin/{self.base}^{{commit}}").decode().strip()
             cfg = configured_paths(self.config)
-            merged = git("merge-tree", "--write-tree", start, base).decode().strip()
+            ancestor = git("merge-base", start, base).decode().strip()
             pending = []
             parent = start
             for row in git("log", "--reverse", "--format=%H %P%x09%s", f"{start}..{head}").splitlines():
@@ -1715,14 +1738,13 @@ class Runner:
                     if not is_test_path(path.decode(), cfg):
                         return False
                     if meta.endswith(b" A") and meta.startswith((b":000000 100644 ", b":000000 100755 ")):
-                        if any(git("--literal-pathspecs", "diff", "--raw", revision, commit, "--", path)
-                               for revision in (base, merged)):
+                        if (git("--literal-pathspecs", "ls-tree", ancestor, "--", path)
+                                or git("--literal-pathspecs", "diff", "--raw", base, commit, "--", path)):
                             pending.append((commit, path.decode(), meta.split()[1]))
                         continue
                     if not meta.startswith(b":100644 100644 ") or not meta.endswith(b" M"):
                         return False
-                    changes = hunks(parent, commit, path)
-                    if not changes or not changes <= hunks(parent, merged, path) & hunks(parent, base, path):
+                    if not matches_base(parent, commit, path):
                         pending.append((commit, path.decode(), meta.split()[1]))
                 parent = commit
             if parent != head:
