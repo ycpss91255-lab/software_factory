@@ -1,3 +1,6 @@
+from contextlib import redirect_stderr
+from io import StringIO
+
 import _paths  # noqa: F401
 import team_layout as layout
 from test_lead_run import GOOD_ISSUE, FakeDrive, make, ok
@@ -41,3 +44,29 @@ class ResearcherSlotTest(Base):
         self.assertCountEqual(after["slots"], ["lead", "builder", "tester#2", "tester#3"])
         for key in ("lead", "builder", "tester#2"):
             self.assertEqual(full["slots"][key], after["slots"][key])
+
+    def test_failed_research_mark_warns_and_continues_to_second_writer(self):
+        io = Issue(GOOD_ISSUE + EXAMPLE, [])
+        drive = SlotDrive(self.fh, self.box)
+        drive.on("research", ok(dict(status="done", summary=ROOT, blockers=[], approvals=[])))
+        errors = StringIO()
+        warnings_before_writer = []
+
+        def dispatch(argv):
+            if "--research" in argv:
+                pane = layout.ensure_slot("i7", "researcher", self.box, research=True, run=self.fh)["pane_id"]
+                self.fh.add_agent(val(argv, "--name"), pane)
+                self.fh.flaky["tab list"] = 1
+                return FakeDrive.__call__(drive, argv)
+            if "test-writer" in val(argv, "--name"):
+                warnings_before_writer.append(errors.getvalue())
+                self.fh.flaky.clear()
+            return drive(argv)
+
+        runner, _, _ = make(self.tmp, resolved=TEAM, branch_type="fix", io=io,
+                            drive=dispatch, herdr_run=self.fh)
+        with redirect_stderr(errors):
+            result = runner.verify(7)
+        self.assertNotIn("blocker", result, result)
+        self.assertEqual(len(warnings_before_writer), 2)
+        self.assertRegex(warnings_before_writer[0], "警告.*boom")
