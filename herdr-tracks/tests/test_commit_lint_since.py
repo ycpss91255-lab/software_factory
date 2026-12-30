@@ -31,32 +31,35 @@ class CommitLintSince(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        ws = Path(tmp.name)
-        repo = ws / "src"
-        repo.mkdir()
+        ws = Path(tmp.name) / "demo_ws"
+        self.repo = ws / "product"
+        self.repo.mkdir(parents=True)
         self.addCleanup(os.chdir, Path.cwd())
-        os.chdir(repo)
+        os.chdir(ws)
         self.git("init", "-q")
         self.setting = ws / ".herdr-tracks/settings/commit_lint_since.json"
         self.setting.parent.mkdir(parents=True)
+        self.setting.with_name("target_dir.json").write_text(
+            json.dumps({"key": "target_dir", "value": "product"}))
 
     def git(self, *args):
         env = dict(os.environ, GIT_AUTHOR_DATE="2020-01-01T00:00:00Z",
                    GIT_COMMITTER_DATE="2020-01-01T00:00:00Z")
         return subprocess.check_output(
             ["git", "-c", "user.name=Tester", "-c", "user.email=test@example.invalid", *args],
-            env=env, text=True).strip()
+            cwd=self.repo, env=env, text=True).strip()
 
     def commit(self, message=RED):
         self.git("commit", "-q", "--allow-empty", "-m", message)
         subject, _, body = message.partition("\n\n")
-        return dict(sha=self.git("rev-parse", "HEAD"), subject=subject, body=body)
+        return dict(sha=self.git("rev-parse", "HEAD"), subject=subject, body=body, files=[])
 
     def snapshot(self, *tips):
         self.setting.write_text(json.dumps({"version": 1, "shas": tips}))
 
     def gate(self, *commits):
-        return pr_gates.gate_messages({"commits": list(commits)})
+        results = pr_gates.evaluate({"commits": list(commits)})
+        return next(r for r in results if r["name"] == "commit_messages")
 
     def test_only_snapshot_tips_and_ancestors_skip_replay_checks(self):
         base = self.commit("docs(base): 起點（#7）")
