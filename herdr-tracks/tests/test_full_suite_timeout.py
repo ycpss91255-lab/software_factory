@@ -212,3 +212,30 @@ time.sleep(9)
         self.assertEqual([pid for pid in self.pids if running(pid)], [])
         self.assertIn("full-suite failure", output)
         self.assertIn("outer-marker", self.log.read_text())
+
+    def start_stuck_suite(self, command, folder, total, single):
+        source = PROBE
+        for index in range(10):
+            source += f"    def test_done_{index}(self): time.sleep(0.12)\n"
+        (self.root / folder).mkdir(parents=True)
+        (self.root / folder / "test_sample.py").write_text(source)
+        self.start(command, total=total, single=single)
+        worker = self.root / "worker"
+        self.wait_for(lambda: worker.exists() and worker.read_text(), 6)
+        self.pids = [int(worker.read_text())]
+
+    def assert_stuck_report(self):
+        self.wait_for(lambda: self.proc.poll() is not None, 5)
+        output = self.output.read_text()
+        self.assertNotEqual(self.proc.returncode, 0, output)
+        self.assertFalse(running(self.pids[0]), output)
+        self.assertIn("full-suite failure", output)
+        self.assertIn("test_stuck", output)
+        seconds = r"\d+\.\d+\s*(?:s|秒)"
+        for index in range(10):
+            name = f"test_done_{index}"
+            self.assertRegex(output, rf"{name}.*{seconds}|{seconds}.*{name}")
+
+    def test_total_timeout_reports_active_and_slowest(self):
+        self.start_stuck_suite("python3 -I -m unittest discover -s tests", "tests", total=4, single=120)
+        self.assert_stuck_report()
