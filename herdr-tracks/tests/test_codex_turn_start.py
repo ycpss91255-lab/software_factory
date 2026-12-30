@@ -84,6 +84,15 @@ class CodexTurnStartFailureTest(unittest.TestCase):
         self.assertIn("重新啟動", data["error"])
         self.assertIn("screen", data)
 
+    def test_codex_turn_error_before_dispatch_stops_without_sending(self):
+        d = TurnFailDrive(PILOT_SCREEN, reply=STALLED)
+        with mock.patch.object(d, "screen", return_value=PILOT_SCREEN):
+            code, data = d.run()
+        self.assertEqual(d.prompts, [])
+        self.assertEqual(d.keys, [])
+        self.assertEqual(code, 4, data)
+        self.assertEqual(data.get("reason"), "codex_turn_start_failed", data)
+
     def test_stalled_prompt_with_codex_turn_error_reports_the_codex_reason(self):
         d = TurnFailDrive(PILOT_SCREEN, reply=STALLED)
         code, data = d.run()
