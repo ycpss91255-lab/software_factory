@@ -10,20 +10,27 @@ import unittest
 CLI = Path(__file__).resolve().parents[1] / "use/merge_pretest.py"
 
 GH = """#!/usr/bin/env python3
-import json, sys
+import json, os, sys
 from pathlib import Path
 root = Path(__file__).parent
 args = sys.argv[1:]
 if args[:2] == ['auth', 'token']:
-    print('fixture')
+    print(args[args.index('--user') + 1] if '--user' in args else os.environ['GH_TOKEN'])
+elif args[:2] == ['api', 'user']:
+    login = os.environ['GH_TOKEN']
+    print(login if '--jq' in args else json.dumps(dict(login=login)))
 elif args[:2] == ['pr', 'view']:
-    row = json.loads((root / args[2]).read_text())
+    number = next(arg for arg in args if arg.isdigit())
+    row = json.loads((root / number).read_text())
     row['baseRefOid'] = (root / 'base').read_text()
-    if (root / 'changed').exists() and args[2] == '2':
+    if (root / 'changed').exists() and number == '2':
         row['headRefOid'] = (root / 'changed').read_text()
     print(json.dumps(row))
 elif any('/branches/' in arg for arg in args):
-    print((root / 'base').read_text())
+    tip = (root / 'base').read_text()
+    print(tip if '--jq' in args else json.dumps(dict(commit=dict(sha=tip))))
+elif args[:2] == ['issue', 'comment'] or any(arg.endswith('/comments') for arg in args):
+    print('{}')
 elif any('/statuses' in arg for arg in args):
     print('[[]]')
 else:
@@ -104,6 +111,7 @@ final_reviewer = "final"
             row = dict(number=n, headRefOid=self.heads[n], headRefName=branch,
                        baseRefName='agent', baseRefOid=self.base,
                        state='MERGED' if merged and n == 2 else 'OPEN',
+                       body=f'Closes #{n}', closingIssuesReferences=[dict(number=n)],
                        url=f'https://github.com/demo/project/pull/{n}')
             (self.root / str(n)).write_text(json.dumps(row))
         self.git('checkout', '-q', 'agent')
