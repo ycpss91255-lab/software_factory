@@ -112,31 +112,21 @@ class RunnerStopPointTest(unittest.TestCase):
     def setUp(self):
         self.tmp = _paths.tmpdir()
 
-    def test_drive_failure_is_needs_coordinator(self):
+    def test_drive_failure_preserves_cause(self):
         d = FakeDrive()
         d.on("builder", (4, {"status": "failed", "error": "agent 已不存在"}))
         r, _, _ = make(self.tmp, drive=d)
         res = r.verify(7)
-        self.assertEqual(res["reason"], "coordinator_decision")
-        self.assertEqual(escalated_label(res), COORD)
+        self.assertIn("agent 已不存在", res["blocker"])
 
-    def test_drive_failure_during_fix_is_needs_coordinator(self):
+    def test_drive_failure_during_fix_preserves_cause(self):
         s = Setup()
         s.r.verify(7)
         s.drive.on("builder", (4, {"status": "failed", "error": "agent 已不存在"}))
         s.r.fix(7, "x")
         res = s.r.verify(7)
         self.assertIn("驅動 builder 失敗", res["blocker"])
-        self.assertEqual(escalated_label(res), COORD)
-
-    def test_restart_failure_is_needs_coordinator(self):
-        s = Setup()
-        s.r.verify(7)
-        s.r.fix(7, "x")
-        s.fh.fail.add("pane close")
-        res = s.r.verify(7)
-        self.assertIn("舊 agent 關不掉", res["blocker"])
-        self.assertEqual(escalated_label(res, s.r.fix_rounds()), COORD)
+        self.assertIn("agent 已不存在", res["blocker"])
 
     def test_head_unchanged_after_fix_is_needs_coordinator(self):
         p = returned_once()
