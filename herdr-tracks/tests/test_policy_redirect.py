@@ -11,7 +11,7 @@ from test_approvals import CODEX_SCREEN, FakeHerdr  # noqa: E402
 WT = "/w/demo_ws/worktree/303/x"
 BOX = "/w/demo_ws/.box"
 CTX = {"worktree": WT, "box": BOX, "ws": "/w/demo_ws", "skill": "/s/skill", "config_dir": "/c"}
-T = "python3 -I -m unittest discover -s herdr-tracks/tests"
+T = "python3 -I -m unittest discover -s herdr-tracks/tests -p test_a.py"
 ALLOWED = [
     f"{T} -q 2>&1 | tail -5",
     f"PYTHONDONTWRITEBYTECODE=1 {T} > {BOX}/t.log 2>&1",

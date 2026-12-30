@@ -179,7 +179,7 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(self.d("git commit -m 'x (#1)'", "lead"), "allow")
         for c in ("git status", "git add herdr-tracks/tools/x.py",
                   "python3 -I herdr-tracks/use/push_branch.py --config /c/config.toml --worktree /w/demo_ws/.worktree/feat-1-x",
-                  "python3 -I -m unittest discover -s herdr-tracks/tests",
+                  "python3 -I -m unittest discover -s herdr-tracks/tests -p test_a.py",
                   "git merge origin/agent",
                   "GH_TOKEN=$(gh auth token --user a1) gh pr create --title t --body-file /x/b.md"):
             self.assertEqual(self.d(c), "allow", c)

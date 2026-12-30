@@ -93,7 +93,7 @@ class DecideTest(unittest.TestCase):
         return approvals.decide(self.pol, role, {"type": "command", "command": cmd}, CTX, CWD)
 
     def test_allowed_command_approved(self):
-        self.assertEqual(self.d("python3 -m unittest discover -s tests")[0], "approve")
+        self.assertEqual(self.d("python3 -m unittest discover -s tests -p test_a.py")[0], "approve")
 
     def test_denied_command_rejected(self):
         v, why = self.d("git push origin agent")
@@ -135,7 +135,7 @@ class HandleTest(unittest.TestCase):
             return [json.loads(x) for x in f if x.strip()]
 
     def test_allowed_codex_command_sends_y_and_logs(self):
-        res, h = self.run_handle(CODEX_SCREEN.format(cmd="python3 -m unittest discover -s tests"))
+        res, h = self.run_handle(CODEX_SCREEN.format(cmd="python3 -m unittest discover -s tests -p test_a.py"))
         self.assertEqual(res["action"], "approved")
         self.assertEqual(h.keys(), [("p9", "y")])
         e = self.entries()

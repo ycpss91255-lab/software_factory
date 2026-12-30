@@ -160,7 +160,7 @@ class AutoAllowTest(Base):
         self.assertEqual(c["verdict"], "auto", c)
 
     def test_policy_allow_unchanged(self):
-        self.assertEqual(self.cls("python3 -m unittest discover -s tests")["verdict"], "allow")
+        self.assertEqual(self.cls("python3 -m unittest discover -s tests -p test_a.py")["verdict"], "allow")
 
 
 class MajorEscalatesTest(Base):
@@ -337,7 +337,7 @@ class PipefailScreenTest(Base):
 
     def test_two_line_pipefail_test_command_on_codex_screen_approved(self):
         cmd, v = self.screen_verdict("set -o pipefail",
-                                     "python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 | rg -A 10 '^(FAIL:|ERROR:|Ran )'")
+                                     "python3 -I -m unittest discover -s herdr-tracks/tests -p test_a.py -q 2>&1 | rg -A 10 '^(FAIL:|ERROR:|Ran )'")
         self.assertTrue(cmd.startswith("set -o pipefail\npython3 "), cmd)
         self.assertEqual(v, "approve")
 
