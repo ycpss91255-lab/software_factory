@@ -35,6 +35,17 @@ class PromptScopeTest(unittest.TestCase):
         screen = CODEX_SCREEN.format(cmd="git add docs/a.md")
         self.assertEqual(handle(quote * 2 + screen), ("approved", [("p9", "y")]))
 
+    def test_agy_after_codex_question(self):
+        quote = "Would you like to run the following command?\n\n"
+        for command, expected in (
+            ("git status", ("approved", [("p9", "1")])),
+            ("git push origin agent", ("rejected", [("p9", "esc")])),
+        ):
+            screen = PROMPT.format(command=command)
+            with self.subTest(command=command):
+                self.assertEqual(handle(screen, "agy"), expected)
+                self.assertEqual(handle(quote + screen, "agy"), expected)
+
     def test_unprefixed_trust_line_follows_policy(self):
         trust = "Quick safety check: Is this a project you created or one you trust?\n"
         allowed = CODEX_SCREEN.format(cmd="git add docs/a.md")
