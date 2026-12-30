@@ -154,7 +154,8 @@ def agent_removal(cwd, paths):
 
 AGY_UNSUPPORTED = "無法判斷 rm 的目標。請單獨執行 rm，並使用絕對路徑；受版控的檔案請用 git rm"
 AGY_EXECUTORS = set(("sudo env xargs command exec find sh bash dash zsh ksh eval time nice nohup timeout "
-                     "doas builtin busybox runuser setsid watch stdbuf flock ionice chroot coproc").split())
+                     "doas builtin busybox runuser setsid watch stdbuf flock ionice chroot coproc "
+                     "taskset setarch unshare prlimit chrt").split())
 AGY_CONTROL = set("{ } cd pushd popd exit if then else elif fi while until for do done case esac select function !".split())
 
 
