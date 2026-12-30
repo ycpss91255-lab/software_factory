@@ -1,6 +1,8 @@
 import json
+import io
 import os
 import shlex
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -25,9 +27,62 @@ CFG = {
 }
 MACHINE = {"label": "Win", "ssh_target": "u@h", "ssh_key": "/k"}
 
+USER_IDS = {"a1": 101, "a2": 102, "a3": 103, "outsider": 200}
+NOT_FOUND = (1, json.dumps({"message": "Not Found", "status": "404"}), "gh: Not Found (HTTP 404)")
+
+
+def api_path(args):
+    return next((a for a in args if "/" in a), "").lstrip("/").split("?")[0]
+
+
+def fake_accounts(args, teams, org_admins, hidden_admins):
+    parts = api_path(args).split("/")
+    infos = [{"id": tid, "slug": slug, "name": slug} for tid, (slug, _) in teams.items()]
+
+    def ok(data):
+        return 0, json.dumps([data] if "--slurp" in args else data), ""
+
+    if parts in (["orgs", "o", "teams"], ["repos", "o", "r", "teams"]):
+        return ok(infos)
+    if parts[:3] == ["orgs", "o", "teams"]:
+        key, rest = parts[3], parts[4:]
+    elif parts[0] == "teams":
+        key, rest = parts[1], parts[2:]
+    elif parts[0] == "organizations" and parts[2:3] == ["team"]:
+        key, rest = parts[3], parts[4:]
+    else:
+        key, rest = None, None
+    if key is not None:
+        found = [(info, teams[info["id"]][1]) for info in infos if key in (info["slug"], str(info["id"]))]
+        if not found:
+            return NOT_FOUND
+        info, members = found[0]
+        if not rest:
+            return ok(info)
+        if rest == ["members"]:
+            return ok([{"login": m, "id": USER_IDS[m.lower()]} for m in members])
+        if rest[0] in ("members", "memberships") and rest[1].lower() in {m.lower() for m in members}:
+            return ok({"state": "active", "role": "member"}) if rest[0] == "memberships" else (0, "", "")
+        return NOT_FOUND
+    if parts[0] in ("user", "users") and len(parts) == 2:
+        hit = [(u, i) for u, i in USER_IDS.items() if parts[1].lower() in (u, str(i))]
+        return ok({"login": hit[0][0], "id": hit[0][1]}) if hit else NOT_FOUND
+    if parts[:3] == ["orgs", "o", "memberships"] and hidden_admins:
+        return 1, "", "gh: You must be a member of o to see membership information (HTTP 403)"
+    if parts == ["user", "memberships", "orgs", "o"] and not hidden_admins:
+        return ok({"state": "active", "role": "admin" if "a1" in org_admins else "member"})
+    if parts[:3] == ["orgs", "o", "members"] and len(parts) == 4 and not hidden_admins:
+        return (0, "", "") if parts[3].lower() in USER_IDS else NOT_FOUND
+    if parts[:3] == ["orgs", "o", "memberships"] and parts[3].lower() in USER_IDS:
+        return ok({"state": "active", "role": "admin" if parts[3].lower() in org_admins else "member"})
+    if parts == ["orgs", "o", "members"]:
+        return ok([{"login": u, "id": USER_IDS[u]} for u in org_admins if u not in hidden_admins])
+    return NOT_FOUND if parts[0] in ("orgs", "organizations", "user", "users", "teams") else None
+
 
 def fake_run(fail=(), machines=None, perms=None, rulesets=None, scopes="repo, read:org",
-             remote_perms=None, calls=None, remote_logged_out=(), panes=None, remote_status=""):
+             remote_perms=None, calls=None, remote_logged_out=(), panes=None, remote_status="",
+             teams=None, org_admins=("a1",), hidden_admins=()):
     perms = {"a1": "ADMIN", "a2": "WRITE", "a3": "TRIAGE", **(perms or {})}
     rulesets = [] if rulesets is None else rulesets
     rperms = {**perms, **(remote_perms or {})}
@@ -42,6 +97,9 @@ def fake_run(fail=(), machines=None, perms=None, rulesets=None, scopes="repo, re
         if args[:2] == ["repo", "view"]:
             return 0, json.dumps({"viewerPermission": pm.get(acct, "READ")}), ""
         if args[:1] == ["api"] and args[1:2] != ["-i"]:
+            found = fake_accounts(args, teams or {}, org_admins, hidden_admins)
+            if found is not None:
+                return found
             if args[1].endswith("/rulesets"):
                 return (0, json.dumps([{"id": r["id"]} for r in rulesets]), "") if rulesets is not False else (1, "", "403")
             if "/rulesets/" in args[1]:
@@ -304,18 +362,104 @@ class PermissionTest(unittest.TestCase):
         self.assertTrue(row[0])
         self.assertIn("沒有", row[2])
 
-    def test_ruleset_bypass_present_is_undeterminable_not_failure(self):
+    def test_ruleset_bypass_unresolved_team_identifies_actor_type(self):
         rows = self._local(rulesets=[{"id": 1, "bypass_actors": [{"actor_type": "Team", "actor_id": 9}]}])
         row = [r for r in rows if r[1] == "ruleset bypass 名單"][0]
-        self.assertTrue(row[0])
-        self.assertIn("無法判定", row[2])
+        self.assertIs(row[0], False)
         self.assertIn("Team", row[2])
 
-    def test_ruleset_unreadable_is_undeterminable(self):
-        rows = self._local(rulesets=False)
-        row = [r for r in rows if r[1] == "ruleset bypass 名單"][0]
-        self.assertTrue(row[0])
-        self.assertIn("無法判定", row[2])
+    def test_ruleset_bypass_agent_in_team(self):
+        team = {"actor_type": "Team", "actor_id": 9, "bypass_mode": "always"}
+        calls = []
+        rows = self._local(rulesets=[{"id": 1, "bypass_actors": []}, {"id": 2, "bypass_actors": [team]}],
+                           teams={9: ("dev", ["A2"])}, calls=calls)
+        tokens = {(env or {}).get("GH_TOKEN") for cmd, env in calls if cmd[:2] == ["gh", "api"]
+                  and any(part in api_path(cmd) for part in ("rulesets", "teams", "/team/"))}
+        self.assertEqual(tokens, {"tok-a1"})
+        row = next(r for r in rows if r[1] == "ruleset bypass 名單")
+        self.assertIs(row[0], False)
+        self.assertRegex(row[2] + row[3], "(?i)a2")
+        self.assertNotRegex(row[2], "未確認|無法判定")
+
+    def test_ruleset_bypass_agent_listed_directly(self):
+        cfg = {"forge": dict(CFG["forge"], accounts={"admin": "a1", "builder": "a2", "reviewer": "a3"})}
+        for actor_id, login in ((102, "a2"), (103, "a3")):
+            with self.subTest(login=login):
+                actors = [{"actor_type": "User", "actor_id": i, "bypass_mode": "pull_request"} for i in (101, actor_id)]
+                rows = self._local(cfg, rulesets=[{"id": 1, "bypass_actors": actors}])
+                row = next(r for r in rows if r[1] == "ruleset bypass 名單")
+                self.assertIs(row[0], False)
+                self.assertIn(login, row[2] + row[3])
+                self.assertNotRegex(row[2], "未確認|無法判定")
+
+    def _bypass_report(self, passed, accounts='admin="a1", builder="a2"', **kwargs):
+        run = fake_run(**kwargs)
+
+        def command(cmd, **options):
+            return subprocess.CompletedProcess(cmd, *run(cmd, env=options.get("env")))
+
+        with tempfile.TemporaryDirectory() as root:
+            config = os.path.join(root, "config.toml")
+            with open(config, "w", encoding="utf-8") as stream:
+                stream.write(f'forge.repo = "o/r"\nforge.accounts = {{{accounts}}}\n')
+            for name in ("gh", "gh.exe"):
+                path = os.path.join(root, name)
+                with open(path, "wb"):
+                    pass
+                os.chmod(path, 0o700)
+            with mock.patch.dict(os.environ, PATH=root), mock.patch("subprocess.run", command), \
+                    mock.patch.object(sys, "argv", ["preflight.py", config]), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as output, \
+                    self.assertRaises(SystemExit):
+                preflight.main()
+        lines = output.getvalue().splitlines()
+        rows = [line for line in lines if line.startswith(("✓ ", "✗ "))]
+        self.assertIn("✓ gh 帳號 builder=a2", [line.rstrip() for line in rows])
+        bypass = [line for line in rows if "ruleset bypass 名單" in line]
+        self.assertEqual(len(bypass), 1)
+        self.assertTrue(bypass[0].startswith("✓ " if passed else "✗ "), bypass)
+        count = sum(line.startswith("✓ ") for line in rows)
+        self.assertEqual(lines[-1], f"{count}/{len(rows)} 通過")
+        index = lines.index(bypass[0])
+        return "\n".join(lines[index:index + (1 if passed else 2)])
+
+    def test_ruleset_bypass_agent_through_role_is_not_passed(self):
+        for actor in ({"actor_type": "RepositoryRole", "actor_id": 4}, {"actor_type": "OrganizationAdmin", "actor_id": 1}):
+            with self.subTest(actor=actor["actor_type"]):
+                self._bypass_report(False, rulesets=[{"id": 1, "bypass_actors": [actor]}], org_admins=("a1", "a2"))
+
+    def test_ruleset_bypass_without_agents_passes(self):
+        actors = [{"actor_type": "Team", "actor_id": 9}, {"actor_type": "User", "actor_id": 101},
+                  {"actor_type": "User", "actor_id": 200}, {"actor_type": "OrganizationAdmin", "actor_id": 1}]
+        report = self._bypass_report(True, rulesets=[{"id": 1, "bypass_actors": actors}],
+                                     teams={9: ("ops", ["a1", "outsider"])})
+        self.assertNotRegex(report, "未確認|無法判定")
+
+    def test_ruleset_bypass_unknown(self):
+        team = {"actor_type": "Team", "actor_id": 9}
+        for rulesets, fail in (
+            (False, ()),
+            ([{"id": 1}], ("rulesets/1",)),
+            ([{"id": 1}], ()),
+            ([{"id": 1, "bypass_actors": [team]}], ("teams/",)),
+            ([{"id": 1, "bypass_actors": [{"actor_type": "User", "actor_id": 102}]}], ("api user",)),
+            ([{"id": 1, "bypass_actors": [{"actor_type": "OrganizationAdmin", "actor_id": 1}]}], ("orgs/o/",)),
+        ):
+            with self.subTest(rulesets=rulesets, fail=fail):
+                report = self._bypass_report(False, rulesets=rulesets, fail=fail, teams={9: ("dev", ["a2"])})
+                self.assertIn("未確認", report)
+                self.assertRegex(report, r"gh api|Settings|/rulesets|設定頁")
+
+    def test_ruleset_bypass_without_admin_account_is_unconfirmed(self):
+        agent = {"actor_type": "User", "actor_id": 102}
+        report = self._bypass_report(False, accounts='builder="a2"', rulesets=[{"id": 1, "bypass_actors": [agent]}])
+        self.assertIn("未確認", report)
+        self.assertRegex(report, r"gh api|Settings|/rulesets|設定頁")
+
+    def test_ruleset_bypass_hidden_org_admin_is_not_passed(self):
+        actor = {"actor_type": "OrganizationAdmin", "actor_id": 1}
+        self._bypass_report(False, rulesets=[{"id": 1, "bypass_actors": [actor]}],
+                            org_admins=("outsider", "a2"), hidden_admins=("a2",))
 
     def test_missing_repo_scope_fails(self):
         rows = self._local(scopes="gist")

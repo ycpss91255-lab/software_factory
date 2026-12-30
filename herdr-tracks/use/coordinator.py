@@ -961,8 +961,69 @@ def run_expand(a, run, launcher, ts, gh, resources):
     return 1 if summary["failed"] else 0
 
 
+def _human_input(row):
+    if row.get("type") != "user" or any(row.get(k) for k in (
+            "isSidechain", "agentId", "isMeta", "isCompactSummary")):
+        return ""
+    if "origin" in row:
+        origin = row["origin"]
+        if not isinstance(origin, dict) or origin.get("kind") != "human":
+            return ""
+    message = row.get("message")
+    if not isinstance(message, dict) or message.get("role") != "user":
+        return ""
+    text = message.get("content")
+    if isinstance(text, list):
+        if not all(isinstance(b, dict) and b.get("type") == "text"
+                   and isinstance(b.get("text"), str) for b in text):
+            return ""
+        text = "\n".join(b["text"] for b in text)
+    if not isinstance(text, str):
+        return ""
+    text = text.strip()
+    if report.parse_session_message(text) or text.startswith((
+            "<system-reminder", "<task-notification", "<teammate-message", "[Request interrupted by user")):
+        return ""
+    return text
+
+
+def _owner_proof(config, basis):
+    import roles
+    import tomllib
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    quote = basis.partition("\n使用者原話：")[2].strip()
+    if not quote or not re.fullmatch(r"[\w-]+", session):
+        return False
+    root = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    project = re.sub(r"[^A-Za-z0-9]", "-", str(Path.cwd()))
+    title = None
+    matched = False
+    try:
+        with open(config, "rb") as f:
+            expected = roles.coordinator_session(tomllib.load(f), os.getcwd())
+        with (root / "projects" / project / f"{session}.jsonl").open(encoding="utf-8") as transcript:
+            for line in transcript:
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(row, dict) or row.get("sessionId") != session:
+                    continue
+                if row.get("type") == "custom-title":
+                    title = row.get("customTitle")
+                elif row.get("type") == "agent-name":
+                    title = row.get("agentName")
+                elif not matched and _human_input(row) == quote:
+                    matched = True
+    except (OSError, ValueError):
+        return False
+    return bool(expected and title == expected and matched)
+
+
 def run_decide(a, io=None):
     try:
+        if a.by == "owner" and not _owner_proof(a.config, a.basis):
+            raise ValueError("主控對話查無相符輸入，請在 --basis 另起一行附上「使用者原話：」全文，或改用 --by coordinator")
         if io is None:
             import tomllib
             import lead_io
