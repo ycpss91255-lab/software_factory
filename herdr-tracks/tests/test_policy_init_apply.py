@@ -145,6 +145,14 @@ class UpgradePolicyTest(unittest.TestCase):
     def test_pid_before_quote_preserves_upgrade_denial(self):
         self.assert_upgrade_context_denied(r"echo $$'a\' ; {} #' \'", ("sh", "bash"))
 
+    def test_expansions_do_not_allow_unknown_commands(self):
+        command = "unknown_demo_tool x"
+        for template in ("echo ${{x:- #}} ; {}", r"echo $$'a\' ; {} #' \'"):
+            cmd = template.format(command)
+            with self.subTest(cmd=cmd):
+                verdict, reason = policy.decide_command(self.pol, "lead", cmd, CTX, CWD)
+                self.assertNotEqual(verdict, "allow", reason)
+
     def test_quote_in_comment_cannot_hide_next_upgrade_command(self):
         for suffix in ("", " #'"):
             self.assert_upgrade_context_denied("ls # it's\n{}" + suffix, ("sh", "bash"))
