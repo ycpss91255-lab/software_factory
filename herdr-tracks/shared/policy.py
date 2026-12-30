@@ -581,7 +581,7 @@ def _manual_shell(command, depth):
     return False
 
 
-_HERDR_WORD = re.compile(r"(?<![\w-])herdr(?![\w-])", re.I)
+_HERDR_WORD = re.compile(r"herdr(?![\w-])", re.I)
 _FIXED_ARGUMENT = re.compile(r"""(?:[\w./:@%+=,-]+|'[^'\r\n]*'|"[^"\\$`\r\n]*")(?=[ \t]|\Z)""")
 _HERDR_QUERIES = {
     ("machine", "list"), ("agent", "list"), ("agent", "get"), ("agent", "read"),
@@ -606,7 +606,6 @@ def _unsafe_forward(args):
     normalized = re.sub(r"\\\r?\n", "", content)
     normalized = re.sub(r"[\r\n]", " ", normalized)
     normalized = re.sub(r"""['"\\]""", "", normalized)
-    normalized = re.sub(r"(?<!\S)-S(?=\S)", "-S ", normalized)
     if not _HERDR_WORD.search(normalized):
         return False
     words = []
