@@ -509,6 +509,24 @@ class RestartTest(Base):
                     self.assertGreater(reviewer["y"], 0)
                 self.assertEqual(self.ens("lead", tab=tab)["pane_id"], lead)
 
+    def test_reused_lead_id_never_takes_over_another_agent(self):
+        slots = self.team(("builder",))
+        tid = self.tid()
+        occupied = slots["lead"]
+        self.fh.add_agent("user-shell", occupied)
+        agents = self.fh.agents.copy()
+        try:
+            restored = self.ens("lead")
+        except tl.TeamLayoutError as exc:
+            self.assertTrue(str(exc).strip())
+            expected = list(slots.values())
+        else:
+            self.assertNotEqual(restored["pane_id"], occupied)
+            self.assertEqual(restored["tab_id"], tid)
+            expected = [*slots.values(), restored["pane_id"]]
+        self.assertCountEqual(self.fh.rects(tid)[0], expected)
+        self.assertEqual(self.fh.agents, agents)
+
     def test_lead_vanished_is_error_not_silent_rebuild(self):
         p = self.team()
         self.fh.kill_pane(p["lead"])
