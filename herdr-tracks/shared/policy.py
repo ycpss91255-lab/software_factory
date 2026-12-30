@@ -751,6 +751,9 @@ def _git_output(pol, role, toks, ctx, body, outer_error):
                 break
             if arg == "--":
                 break
+            if arg == "--sort":
+                next(words, None)
+                continue
             if re.match(r"^-[a-zA-Z]*[dD]", arg) or (arg.startswith("--d") and "--delete".startswith(arg)):
                 return "deny", hint
         return None
