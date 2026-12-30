@@ -9,6 +9,7 @@ import _paths  # noqa: F401
 import lead
 import lead_run
 from handoff import check_comment
+from init_helpers import complete_marker
 from test_approve_in_process import ApprovalCase, Screens
 from test_lead import FakeIO as LeadFakeIO
 from test_lead_exit_codes import exit_rows, read
@@ -19,6 +20,7 @@ from test_lead_run_sync_limit import BehindIO
 from test_review_handoff_gate import GOOD
 from test_round_restart_runner import Setup
 from test_red_by_tester_chain import CHAIN, WROTE, chain_drive, names, val
+from test_session_message import BASE_CFG
 from test_stale_verdict import SPEC_FAIL
 
 CAUSE = "交派後 agent 沒有開始動作"
@@ -299,6 +301,8 @@ class StartFailedScreens(Screens):
 
 
 class LeadCommandStartFailureTest(ApprovalCase):
+    flags = ["--no-behavior"]
+
     def start_failure(self, role, **records):
         self.tmp = self.scenario({})
         for key, value in records.items():
@@ -332,10 +336,39 @@ class LeadCommandStartFailureTest(ApprovalCase):
         cfg.write_text(table + "[forge]" + rest)
         before, out = len(self.calls), io.StringIO()
         args = ["--config", str(cfg), "--issue", "7", "--slug", "demo", "--ws", str(Path(self.tmp, "p_ws")),
-                "--cwd", self.tmp, "--box", str(Path(self.tmp, "box")), "--no-behavior"]
+                "--cwd", self.tmp, "--box", str(Path(self.tmp, "box")), *self.flags]
         with mock.patch("subprocess.run", self.screen.run), mock.patch("time.sleep", self.wait), redirect_stdout(out):
             rc = lead_run.main(args, home=str(Path(self.tmp, "home")))
         return rc, out.getvalue(), self.calls[before:]
+
+    def test_cli_switches_failed_test_writer_with_init_record(self):
+        self.tmp = self.scenario({})
+        self.screen.repo = "o/r"
+        ws, home = Path(self.tmp, "p_ws"), str(Path(self.tmp, "home"))
+        complete_marker(str(ws), home=home)
+        record = ws / ".herdr-tracks/settings/role_test_writers.json"
+        record.parent.mkdir(parents=True, exist_ok=True)
+        original = json.dumps(dict(key="role_test_writers", value="claude"))
+        record.write_text(original)
+        self.config = BASE_CFG % 'test_writers=["claude"]\ncode_review="codex"\n[workspace]\ndefault_branch="agent"\n'
+        self.calls, self.flags, drive = [], [], self.screen.drive
+
+        def dispatch(argv):
+            role = val(argv, "--name").split("-", 2)[2]
+            self.calls.append((role, val(argv, "--kind")))
+            if role != "test-writer":
+                return drive(argv)
+            rc, data = GONE if val(argv, "--kind") == "claude" else ok(WROTE)
+            return rc, json.dumps(data)
+
+        self.screen.drive = dispatch
+        rc, out, calls = self.rerun()
+        self.assertEqual((rc, calls), (2, [("test-writer", "claude")]), out)
+        self.assertIn("start_failed", out)
+        self.config = self.config.replace('test_writers=["claude"]', 'test_writers=["agy"]')
+        rc, out, calls = self.rerun()
+        self.assertEqual(calls[:2], [("test-writer", "agy"), ("builder", "codex")], out)
+        self.assertEqual(record.read_text(), original)
 
     def test_cli_reviewer_switch_without_init_record_reuses_finished_review(self):
         self.start_failure("review-standards")
