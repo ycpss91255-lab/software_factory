@@ -67,3 +67,8 @@ class SecretReads(unittest.TestCase):
         extra = ("--policy", custom)
         self.assertEqual(self.check_command("cat notes", extra=extra).stdout.strip(), "allow")
         self.assertDenied("cat ~/.private/data", extra=extra)
+
+    def test_recursive_read(self):
+        (self.home / ".ssh").mkdir()
+        self.assertEqual(self.check_command("grep -r x .").stdout.strip(), "allow")
+        self.assertDenied("grep -r x ~")
