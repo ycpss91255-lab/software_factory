@@ -63,6 +63,17 @@ class LocalSuiteBypassTest(unittest.TestCase):
             "python3 -I -m pytest herdr-tracks/tests/test_a.py herdr-tracks/tests",
         )
 
+    def test_pytest_option_value_is_not_a_target(self):
+        self.check_rejected(
+            "python3 -I -m pytest --ignore herdr-tracks/tests/test_a.py",
+            "python3 -I -m pytest --ignore=herdr-tracks/tests/test_a.py",
+            "python3 -I -m pytest --deselect herdr-tracks/tests/test_a.py herdr-tracks/tests",
+        )
+        self.check_approved(
+            "python3 -I -m pytest herdr-tracks/tests/test_a.py -k foo",
+            "python3 -I -m pytest -q --maxfail 1 herdr-tracks/tests/test_a.py",
+        )
+
     def test_wrapped_suite_is_rejected(self):
         self.check_rejected(
             f"set -o pipefail; {DISCOVER} -q 2>&1 | tail -n 5",
