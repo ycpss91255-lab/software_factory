@@ -1663,6 +1663,7 @@ class Runner:
                 return False
             base = git("rev-parse", "--verify", f"refs/remotes/origin/{self.base}^{{commit}}").decode().strip()
             cfg = configured_paths(self.config)
+            merged = git("merge-tree", "--write-tree", start, base).decode().strip()
             parent = start
             for row in git("log", "--reverse", "--format=%H %P%x09%s", f"{start}..{head}").splitlines():
                 ids, subject = row.decode().split("\t", 1)
@@ -1675,10 +1676,15 @@ class Runner:
                 for meta, path in zip(files[::2], files[1::2]):
                     if not is_test_path(path.decode(), cfg):
                         return False
+                    if meta.endswith(b" A") and meta.startswith((b":000000 100644 ", b":000000 100755 ")):
+                        if any(git("--literal-pathspecs", "diff", "--raw", revision, commit, "--", path)
+                               for revision in (base, merged)):
+                            return False
+                        continue
                     if not meta.startswith(b":100644 100644 ") or not meta.endswith(b" M"):
                         return False
                     changes = hunks(parent, commit, path)
-                    if not changes or not changes <= hunks(parent, base, path):
+                    if not changes or not changes <= hunks(parent, merged, path) & hunks(parent, base, path):
                         return False
                 parent = commit
             if parent != head:
