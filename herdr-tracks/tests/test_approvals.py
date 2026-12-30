@@ -162,7 +162,7 @@ class HandleTest(unittest.TestCase):
 """
 
     def test_hook_allowed_once(self):
-        command = "python3 -m unittest discover -s tests"
+        command = "python3 -m unittest discover -s tests -p test_a.py"
         for border in ("╌", "─"):
             with self.subTest(border=border):
                 screen = self.hook_screen(command, "確認測試範圍", border)
@@ -244,7 +244,7 @@ class HandleTest(unittest.TestCase):
 
     def test_hook_decision_is_logged_once(self):
         denied = "rm -rf /w/demo_ws/src/vendor"
-        allowed = "python3 -m unittest discover -s tests"
+        allowed = "python3 -m unittest discover -s tests -p test_a.py"
         for border in ("╌", "─"):
             screen = self.hook_screen(allowed, "確認測試範圍", border)
             for action, verdict, target, shown in (
@@ -330,7 +330,7 @@ class HandleTest(unittest.TestCase):
                 self.assertEqual(result["action"], "escalate")
 
     def test_hook_prompt_below_indented_quote_is_handled_once(self):
-        command = "python3 -m unittest discover -s tests"
+        command = "python3 -m unittest discover -s tests -p test_a.py"
         quoted = self.hook_screen("rm -rf /w/demo_ws/src/vendor", "確認刪除範圍")
         quoted = "引用畫面：\n" + "".join(f"    {line}\n" for line in quoted.splitlines()) + "\n"
         _, h = self.run_handle(quoted + "一般輸出\n", kind="claude")
