@@ -38,6 +38,20 @@ class PublicAuditBasis(unittest.TestCase):
         self.assertNotIn(audit.name, sent[0])
         return sent[0]
 
+    def test_role_counts_include_policy_decisions(self):
+        body = self.publish([
+            {"ts": "2026-01-02T03:04:05Z", "role": "reviewer", "type": "command", "action": action,
+             "verdict": verdict, "class": category, "rule": rule, "target": "", "basis": ""}
+            for action, verdict, category, rule in [
+                ("approved", "allow", "policy", "policy"),
+                ("approved", "allow", "policy", "policy"),
+                ("approved", "auto", "auto", "local"),
+                ("rejected", "deny", "policy", "policy"),
+            ]
+        ])
+        self.assertIn("共 4 次：批准 3、拒絕 1、上報 0", body)
+        self.assertIn("reviewer：批准 3、拒絕 1、上報 0", body)
+
     def test_basis_hides_command_content(self):
         body = self.publish([
             {"ts": "2026-01-02T03:04:05Z", "role": "builder", "type": "edit", "action": "rejected",
