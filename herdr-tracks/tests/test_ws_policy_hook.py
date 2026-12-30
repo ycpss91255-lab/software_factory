@@ -228,6 +228,10 @@ class WorkspacePolicyTest(WsCase):
             with self.subTest(command=command):
                 self.assert_protected(command)
 
+    def test_program_named_in_environment_prefix_is_denied(self):
+        target = ".herdr-tracks/identity/i762-builder.json"
+        self.assert_protected(f"GIT_EXTERNAL_DIFF='cp a.json {target} #' git diff")
+
     def test_claude_file_tools_are_judged_by_real_target(self):
         (self.root / ".herdr-tracks/identity").mkdir(exist_ok=True)
         (self.root / ".box").mkdir(exist_ok=True)
