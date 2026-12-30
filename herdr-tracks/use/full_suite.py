@@ -7,6 +7,7 @@ import shlex
 import subprocess
 import sys
 import tomllib
+from urllib.parse import quote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import remote_suite as remote_test  # noqa: E402
@@ -69,11 +70,19 @@ def _verify(pr, head):
         raise ValueError("請在指定 head 的工作樹根目錄執行")
     if _output("git", "status", "--porcelain", "--untracked-files=all"):
         raise ValueError("工作樹有未提交的修改")
-    info = json.loads(_gh("pr", "view", str(pr), "--json", "url,state,headRefOid,baseRefOid"))
+    info = json.loads(_gh("pr", "view", str(pr), "--json", "url,state,headRefOid,baseRefName"))
     match = re.fullmatch(rf"https://[^/]+/([^/]+/[^/]+)/pull/{pr}", info["url"])
     if not match or info["state"] != "OPEN" or info["headRefOid"] != head:
         raise ValueError("PR 已關閉或 head 不符")
-    return match.group(1), info.get("baseRefOid")
+    repo = match.group(1)
+    branch = info.get("baseRefName")
+    if not branch:
+        return repo, None
+    try:
+        tip = _gh("api", f"repos/{repo}/branches/{quote(branch, safe='')}", "--jq", ".commit.sha")
+    except (ValueError, OSError, subprocess.TimeoutExpired):
+        return repo, None
+    return repo, tip if re.fullmatch(r"[0-9a-f]{40}", tip) else None
 
 
 def _prediction(pr, repo, account, head, base, command):
