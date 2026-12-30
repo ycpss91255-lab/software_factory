@@ -55,3 +55,31 @@ class StateAtomicTest(unittest.TestCase):
             with self.assertRaises(KeyboardInterrupt):
                 self.dispatch(box)
         self.assertEqual(json.loads(state.read_bytes()), previous)
+
+
+class OutboxAtomicTest(unittest.TestCase):
+    def setUp(self):
+        from test_lead_offline import OfflineLead
+
+        self.forge = OfflineLead()
+        self.forge.setUp()
+        self.addCleanup(self.forge.doCleanups)
+
+    def test_flush_reports_corruption_in_both_queues_and_delivers_valid_item(self):
+        with redirect_stderr(io.StringIO()):
+            self.forge.client.comment(840, "valid message")
+        pending, = self.forge.pending()
+        failed = self.forge.box / "failed-outbox"
+        failed.mkdir(exist_ok=True)
+        damaged = [pending.with_name("000-empty.json"), failed / "partial.json",
+                   failed / "array.json", failed / "nul.json"]
+        for path, content in zip(damaged, (b"", b'{"key":', b"[]", bytes(32))):
+            path.write_bytes(content)
+        self.forge.online = True
+        with redirect_stderr(io.StringIO()) as warnings:
+            self.forge.connect().flush()
+        self.assertEqual(len(self.forge.sent), 1)
+        self.assertIn("valid message", self.forge.sent[0])
+        for path in damaged:
+            with self.subTest(path=path.name):
+                self.assertIn(path.name, warnings.getvalue())
