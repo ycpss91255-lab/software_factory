@@ -607,15 +607,21 @@ class LeadIO:
                 item["created"] = time.time_ns()
                 current = folder / f"{item['created']:020}-{uuid.uuid4().hex}.json"
                 herdr_drive.write_json_atomic(current, item)
-            for path in sorted((root / "failed-outbox").glob("*.json")):
+            for path in sorted((root / "failed-outbox").glob("*")):
+                if not path.is_file():
+                    continue
                 try:
                     self._read_item(path)
                 except ValueError as exc:
                     print(f"failed-outbox/{path.name} 損毀：{exc}", file=sys.stderr)
             result = ""
-            for path in sorted(folder.glob("*.json")):
+            for path in sorted(folder.iterdir()):
+                if not path.is_file():
+                    continue
                 owner = "outbox"
                 try:
+                    if path.suffix != ".json":
+                        raise ValueError("留言尚未完成換檔")
                     row = self._read_item(path)
                     owner = f"issue #{row['issue']}"
                     replay = path != current or row["action"] in ("issue", "pr", "review")
