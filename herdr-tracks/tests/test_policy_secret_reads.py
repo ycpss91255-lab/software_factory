@@ -67,6 +67,15 @@ class SecretReads(unittest.TestCase):
             with self.subTest(target=target):
                 self.assertDenied(f"git blame --contents {target} -- notes")
 
+    def test_diff_paginate_known_option_values(self):
+        for options in ("-lI'a$'", "-l --ignore-matching-lines='a$'", "--paginate -I 'a$'", "-I 'a$' -l",
+                        "-l -x '*.pyc'", "-l --exclude='*.pyc'", "-l --label '$a'"):
+            with self.subTest(options=options):
+                result = self.check_command(f"diff {options} notes notes")
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+                self.assertDenied(f"diff {options} notes ~/.ssh/config")
+                self.assertDenied(f"diff {options} -X ~/.ssh/config notes notes")
+
     def test_literal_less_than(self):
         for literal in ("'<'", '"<"', r"\<"):
             for prefix, safe, forbidden in (("grep", "notes", "~/.ssh/config"),
