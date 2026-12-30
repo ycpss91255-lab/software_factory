@@ -26,7 +26,11 @@
 | `no_functional_comments` | PR 新增或修改的程式行（Python、shell）沒有功能說明註解或 docstring，只有允許清單內的標記（#415，清單見 `rules.md`「程式內不寫功能說明註解」） | 由 `gates/no_comment_lint.py` 判定；快照沒有 `diff` 時略過，`lead_run` 產生的快照一律帶 `diff` 與 `sources`，取不到程式檔內容就失敗；本機可用 `no_comment_lint.py --range <base>..HEAD` |
 | `handoff_schema` | 有交接留言時，每個作者與角色**最新**的 JSON 區塊都通過 `use/handoff.py` 的 `validate`（與 lead 同一套，#316：欄位齊全、型別與列舉正確、沒有未知欄位與 agent 名稱）。留言不能編輯，所以較新的合格區塊取代同一作者、同一角色較舊的不合格區塊；較舊合格、較新不合格仍失敗。`trusted_authors`（lead_run 傳設定檔 `[forge.accounts]` 的帳號）以外的作者，區塊一律忽略、不算數 | 預設沒有交接留言就略過；設定 `require_handoff = true` 才要求存在。欄位依 #122 |
 
-尚未實作：「每個 blocker、例外、批准都有對應留言」。它依賴 #124 定義決策記錄的格式，格式定下來才有東西可比對。
+`decision_records` 確認每個 blocker、例外、批准都有對應留言（#1052）。只豁免 PR 的 `createdAt` 早於升級快照 `since` 的情況。時間缺失或無效時照常檢查。
+
+- lead 在審查與合併前核對 issue 和 PR 的決策留言，只採信 lead、admin 帳號。離線快照用 `decision_authors`，未設定時沿用 `trusted_authors`。
+- 最新交接的 `decisions` 與 `blockers` 逐項填寫決策原文，可在末尾加空格與來源網址或檔案行號。物件形式還須符合決策編號、角色與權限。
+- 修改或改名政策檔時，決策本文須列出政策檔名，例如 `policy.default.toml`。有類型時須為 `approve`。
 
 ## 警示
 
@@ -68,7 +72,7 @@ reviewer（Spec、Standards）與 tester 回報的發現中，`severity` 為 `bl
 
 - **擋**：`repro` 三欄都有內容且 SHA 屬於本 PR。
 - **降為建議（不擋）**：缺 `repro`、任一欄空白（含只貼結論沒有指令）、SHA 不是十六進位或少於 7 位、SHA 不屬於本 PR（例如他 PR 的 SHA）。退回修正時，降級的建議附在回饋後面供 builder 參考。
-- **既有問題（不擋）**：`base.reproduces` 為真且 base 的三欄齊全、SHA 不屬於本 PR。跨輪累積，合併後由 lead 列在最終交接留言的「既有問題」段落並在 `next` 註明要開後續 issue；**目前不自動開 issue**，由人依清單開。base 證據不齊或 SHA 屬於本 PR 時不採信，照一般發現判定。
+- **既有問題（不擋）**：`base.reproduces` 為真且 base 的三欄齊全、SHA 不屬於本 PR。跨輪累積，合併後由 lead 列在最終交接留言的「既有問題」段落。審查發現的 `issue` 欄可寫 `後續 issue #123` 或在「後續 issue」後附 issue 網址。只引用規則編號仍列為缺項，`next` 只統計缺項，**目前不自動開 issue**，由人依清單開。base 證據不齊或 SHA 屬於本 PR 時不採信，照一般發現判定。
 - `minor` 不受影響；未通過的檢查項（`checks`）與缺面向、缺必填檢查項仍照舊視為必須修正，不在此規則內。
 - **限制**：程式只能檢查欄位是否齊全與 SHA 歸屬，**無法驗證輸出是否真實**，也無法確認 base 上真的重現。
 
