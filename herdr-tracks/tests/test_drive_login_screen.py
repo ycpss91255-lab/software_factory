@@ -145,6 +145,13 @@ class LoginScreenTest(unittest.TestCase):
                 code, data, _ = self.drive(kind, quote)
                 self.assertEqual((code, data["status"], data["reason"]), (3, "blocked", "unknown"))
 
+    def test_trust_screen_for_repository_and_home(self):
+        frame = (TRUST.replace("Trust this folder?", "Trust this repository and your home folder?")
+                 .replace(" /w/demo\n", " /w\n Opened from /w/demo\n")
+                 .replace("I trust this folder", "I trust this repository and my home folder"))
+        code, data, _ = self.drive("claude", frame)
+        self.assertEqual((code, data["status"], data["reason"]), (3, "blocked", "trust_folder"))
+
     def test_quotation_above_the_composer(self):
         for kind, frame, reason in PROMPTS:
             if kind in COMPOSER:
