@@ -310,6 +310,31 @@ class PermissionTest(unittest.TestCase):
         row = [r for r in rows if r[1] == "ruleset bypass 名單"][0]
         self.assertIn("Team", row[2])
 
+    def test_ruleset_bypass_agent_in_team(self):
+        team = {"actor_type": "Team", "actor_id": 9, "bypass_mode": "always"}
+        base = fake_run(rulesets=[{"id": 1, "bypass_actors": []},
+                                  {"id": 2, "bypass_actors": [team]}])
+        queries = []
+
+        def run(cmd, timeout=15, env=None):
+            if cmd[:2] == ["gh", "api"]:
+                path = next((arg.lstrip("/") for arg in cmd if "/" in arg), "")
+                if "rulesets" in path or "teams/" in path:
+                    queries.append((env or {}).get("GH_TOKEN"))
+                if "teams/" in path:
+                    if "/memberships/a2" in path:
+                        return 0, json.dumps({"state": "active"}), ""
+                    if "/memberships/" in path:
+                        return 1, "", "404"
+                    if path.endswith("/members"):
+                        return 0, json.dumps([{"login": "a2"}]), ""
+                    return 0, json.dumps({"id": 9, "slug": "dev"}), ""
+            return base(cmd, timeout=timeout, env=env)
+
+        rows = preflight.collect(CFG, settings_files=SETTINGS, run=run, which=W)
+        self.assertEqual(set(queries), {"tok-a1"})
+        self.assertIn("ruleset bypass 名單", names(rows, False))
+
     def test_ruleset_bypass_unknown(self):
         team = {"actor_type": "Team", "actor_id": 9}
         for rulesets, fail in (
