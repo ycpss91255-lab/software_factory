@@ -9,6 +9,7 @@ from unittest import mock
 
 import _paths  # noqa: F401
 import herdr_drive as hd  # noqa: E402
+from test_no_prompt_suggestion import box_screen
 
 
 class DispatchReturnsTest(unittest.TestCase):
@@ -23,6 +24,8 @@ class DispatchReturnsTest(unittest.TestCase):
         spent = []
 
         def fake_herdr(*a, **k):
+            if a[:2] == ("agent", "read"):
+                return {"raw": box_screen()}
             if a[:2] == ("agent", "prompt"):
                 states = [a[i + 1] for i, x in enumerate(a) if x == "--until"] or ["idle", "done", "blocked"]
                 spent.append(1 if "working" in states else self.TURN_S)
@@ -288,7 +291,7 @@ class CodexHookReviewTest(unittest.TestCase):
         quotes = {"menu": self.MENU, "full menu": self.NARROW_STARTUP_MENU,
                   "list": HOOK_REVIEW, "events": self.EVENTS_PAGE,
                   "untrusted hook": self.UNTRUSTED_HOOK_PAGE, "managed hook": self.MANAGED_HOOK_PAGE}
-        endings = {"text": "以上為畫面說明。",
+        endings = {"text": "以上為畫面說明。\n\n› ",
                    "composer": "› Ask Codex to do anything\n\n\n  ? for shortcuts          100% context left  "}
         for name, quote in quotes.items():
             for kind, ending in endings.items():

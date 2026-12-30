@@ -25,6 +25,8 @@ class FakeHerdr:
             return 0, '{"result":{"tabs":[]}}'
         if "tab create" in joined:
             return 0, '{"result":{"tab":{"tab_id":"t1"},"root_pane":{"pane_id":"p1"}}}'
+        if "agent read" in joined:
+            return 0, f"{'─' * 60}\n❯\n{'─' * 60}\n"
         return 0, "{}"
 
 
@@ -126,7 +128,8 @@ class Notify(unittest.TestCase):
 
 class Relay(unittest.TestCase):
     def test_relay_to_user_is_short(self):
-        msg = coordinator.relay_to_user(report.format_notify(esc()), question="是否放寬範圍？", lookup=looked())
+        msg = coordinator.relay_to_user(report.format_notify(esc()), question="是否放寬範圍？", decision_kind="scope_change",
+                                        lookup=looked())
         self.assertIn("#7", msg)
         self.assertIn(URL, msg)
         self.assertNotIn("多改兩個檔", msg)
@@ -153,7 +156,8 @@ class NoRead(unittest.TestCase):
         coordinator.watch(7, h)
         t.dispatched(7, NOW)
         t.on_forge(7, forge("needs-decision"), NOW)
-        coordinator.relay_to_user(report.format_notify(esc()), question="是否放寬範圍？", lookup=looked())
+        coordinator.relay_to_user(report.format_notify(esc()), question="是否放寬範圍？", decision_kind="scope_change",
+                                  lookup=looked())
         coordinator.forward_reply(7, "選 B", h)
         t.on_forge(7, forge("done"), NOW)
         self.assertIsNotNone(gh)

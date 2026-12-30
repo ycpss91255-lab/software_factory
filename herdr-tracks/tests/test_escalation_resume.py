@@ -14,6 +14,7 @@ import lead_io  # noqa: E402
 import lead_run  # noqa: E402
 from fake_herdr import FakeHerdr  # noqa: E402
 from test_lead_run import GOOD_BUILD, GOOD_ISSUE, RESOLVED, SNAP, finding  # noqa: E402
+from test_no_prompt_suggestion import box_screen  # noqa: E402
 
 BLOCKED = dict(GOOD_BUILD, status="blocked_real", pr="", blockers=["政策未涵蓋 docker compose"],
                needs_decision="rule")
@@ -44,6 +45,8 @@ class DriveHarness:
                 return {}
             if a[:2] == ("agent", "wait"):
                 return {"result": {"agent": {"agent_status": "idle"}}}
+            if a[:2] == ("agent", "read"):
+                return {"raw": box_screen()}
             return {}
 
         out = io.StringIO()
