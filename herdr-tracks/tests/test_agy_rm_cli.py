@@ -88,6 +88,17 @@ class AgyRelativeRmTest(unittest.TestCase):
         self.assertIn(str(self.repo), reason)
         self.assertIn("git rm", reason)
 
+    def test_rm_before_and_uses_cwd(self):
+        command = "rm file && echo ok"
+        with self.subTest(target="outside"):
+            self.assertEqual(self.invoke(command, cwd=str(self.root)), "")
+        with self.subTest(target="inside"):
+            reason = self.assertDenied(self.invoke(command, cwd=str(self.repo)))
+            self.assertIn(str(self.repo), reason)
+            self.assertIn("git rm", reason)
+        with self.subTest(target="missing cwd"):
+            self.assertDenied(self.invoke(command))
+
     def test_agent_flag_keeps_worktree_decision(self):
         entry = Path(__file__).resolve().parents[1] / "hooks" / "gh_explicit_account.py"
 
