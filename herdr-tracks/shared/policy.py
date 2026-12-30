@@ -100,6 +100,9 @@ def load(path=None):
             raise ValueError(f"政策檔不是合法 TOML：{e}")
     if raw.get("version") != 1:
         raise ValueError(f"不支援的政策版本：{raw.get('version')!r}（目前只支援 1）")
+    prefixes = raw.get("allowed_env_prefixes", [])
+    if not isinstance(prefixes, list) or not all(isinstance(name, str) for name in prefixes):
+        raise ValueError("allowed_env_prefixes 必須是字串清單")
     paths = raw.get("paths", {})
     for k in ("write", "read", "deny", "deny_write"):
         v = paths.get(k, [])
@@ -141,6 +144,7 @@ def load(path=None):
     whitelist = {name: rule for name, rule in rules.items()
                  if name in LEAD_CHECKS and rule == {"script": "lead_decision.py", "checks": LEAD_CHECKS[name]}}
     return {"version": 1, "source": path, "herdr": hcfg, "lead_whitelist": whitelist,
+            "allowed_env_prefixes": prefixes,
             "paths": {k: list(paths.get(k, [])) for k in ("write", "read", "deny", "deny_write")},
             "trust": {k: list(v) for k, v in trust.items()},
             "trust_remove": {k: list(v) for k, v in trust_rm.items()},
@@ -1069,7 +1073,12 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
         if not seg:
             continue
         v, why = _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error)
-        if re.match(r"^cd\s", _assignments(seg)[1]):
+        names, body = _assignments(_TOKEN_SUBST.sub("<tok>", seg))
+        if v == "allow":
+            for name in names:
+                if name not in pol["allowed_env_prefixes"]:
+                    return "deny", f"前置環境變數 {name} 未列入允許清單"
+        if re.match(r"^cd\s", body):
             go_cwd = ctx.get("go_cwd", cwd)
             target = re.fullmatch(r"""cd\s+(['"]?)([\w./-]+)\1""", seg)
             chained = v == "allow" and seps[i:i+1] == ["&&"] and all(s == "&&" for s in seps[:i])

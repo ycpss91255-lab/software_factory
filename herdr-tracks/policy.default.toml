@@ -3,6 +3,10 @@
 # 路徑佔位：{worktree}＝該 issue 的 worktree/<issue>/<slug>（#238），{box}＝該任務暫存目錄，{ws}＝<name>_ws，{target}＝目標 repo（init 記錄在 <ws>/.herdr-tracks/settings/target_dir.json，預設 <ws>/src），
 #           {skill}＝skill 目錄，{config_dir}＝設定檔所在目錄。~ 代表使用者家目錄。
 version = 1
+allowed_env_prefixes = [
+    "GH_TOKEN", "HERDR_TRACKS_CONFIG", "PYTHONDONTWRITEBYTECODE", "PYTHONPATH", "TMPDIR",
+    "FOO", "X", "Y",
+]
 
 [lead_whitelist.strengthen_tests]
 script = "lead_decision.py"
