@@ -87,6 +87,12 @@ class MultilineCommandTest(unittest.TestCase):
                 result, keys = self.claude_command(narrow, raw, "approve")
                 self.assertEqual((result["action"], keys), ("escalate", []))
 
+    def test_claude_escalation_preserves_confirmed_wrap(self):
+        first = "git status -- " + "x" * 44
+        raw = first + " herdr-tracks/use"
+        result, keys = self.claude_command(first + "\nherdr-tracks/use", raw, "approve")
+        self.assertEqual((result["action"], result["target"], keys), ("escalate", raw, []))
+
     def test_two_read_only_commands_with_confirmed_break(self):
         raw = "git status\ngit status"
         with self.subTest(source="prompt"), tempfile.TemporaryDirectory() as cwd:
