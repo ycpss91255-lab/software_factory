@@ -10,6 +10,7 @@ from unittest import mock
 
 import _paths  # noqa: F401
 import herdr_drive as drive
+from test_claude_add_dir_prompt import DIALOG, NARROW_DIALOG
 
 LOGIN = {
     "claude": """Welcome to Claude Code v2.1.358
@@ -192,6 +193,23 @@ class LoginScreenTest(unittest.TestCase):
             with self.subTest(stage=stage):
                 code, data, _ = self.drive("claude", frame, initial_screen=frame)
                 self.assertEqual((code, data["status"], self.inputs), (3, "blocked", []))
+
+    def test_every_drawing_stage_of_trust_screens_before_dispatch(self):
+        home = (TRUST.replace("Trust this folder?", "Trust this repository and your home folder?")
+                .replace("I trust this folder", "I trust this repository and my home folder"))
+        wrapped = "Quick safety check: Is this a project you created or one you\ntrust?\n❯ No, exit\n  Yes, I trust this folder"
+        screens = {"folder": (TRUST, "Trust this"), "home": (home, "Trust this"), "wrapped_project": (wrapped, "trust?"),
+                   "add_directory": (DIALOG, "Adding a new"), "narrow_add_directory": (NARROW_DIALOG, "directory:")}
+        for name, (frame, title) in screens.items():
+            lines = frame.rstrip().splitlines()
+            start = next(i for i, line in enumerate(lines) if line.strip().startswith(title))
+            for end in range(start + 1, len(lines)):
+                last = lines[end - 1].strip()
+                if last and (name, last) != ("folder", "❯ No, exit"):
+                    with self.subTest(screen=name, last=last[:40]):
+                        partial = "\n".join(lines[:end])
+                        code, data, _ = self.drive("claude", partial, initial_screen=partial)
+                        self.assertEqual((code, data["status"], self.inputs), (3, "blocked", []))
 
     def test_working_until_result(self):
         for field in ("login", "name"):
