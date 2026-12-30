@@ -607,8 +607,19 @@ def _previous_review(block, pr, cfg):
     return any(c["sha"].startswith(reviewed) for c in pr.get("commits", []))
 
 
+def _decision_cutoff():
+    try:
+        with open(".herdr-tracks/settings/decision_records_since.json", encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return _handoff_cutoff()[0]
+    except (OSError, ValueError, RecursionError):
+        return None
+    return _handoff_time(data.get("since"), "決策起算時間")[0] if isinstance(data, dict) else None
+
+
 def gate_decision_records(pr, cfg):
-    since, _ = _handoff_cutoff()
+    since = _decision_cutoff()
     created, _ = _handoff_time(pr.get("createdAt"), "PR 建立時間")
     if since and created and created < since:
         return _res("decision_records", "gate", "skip", "PR 早於升級")
