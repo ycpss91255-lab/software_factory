@@ -330,6 +330,14 @@ class SecretReads(unittest.TestCase):
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
         self.assertDenied(f"cd {self.box} && git diff -S / . ../.. notes")
 
+    def test_git_diff_directories_after_unlisted_option_value(self):
+        (self.home / ".ssh").mkdir()
+        (self.box / "tree").mkdir()
+        prefix = f"cd {self.box} && git diff --color-moved-ws no ."
+        result = self.check_command(f"{prefix} tree")
+        self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        self.assertDenied(f"{prefix} ../..")
+
     def test_git_blame_contents(self):
         (self.wt / "linked").symlink_to(self.home / ".ssh/config")
         for target in ("notes", "../../../.box/report"):
