@@ -316,6 +316,17 @@ class HandleTest(unittest.TestCase):
                 self.assertEqual(h.keys(), [])
                 self.assertEqual(result["action"], "escalate")
 
+    def test_hook_prompt_below_indented_quote_is_handled_once(self):
+        command = "python3 -m unittest discover -s tests"
+        quoted = self.hook_screen("rm -rf /w/demo_ws/src/vendor", "確認刪除範圍")
+        quoted = "引用畫面：\n" + "".join(f"    {line}\n" for line in quoted.splitlines()) + "\n"
+        _, h = self.run_handle(quoted + "一般輸出\n", kind="claude")
+        self.assertEqual(h.keys(), [])
+        result, h = self.run_handle(quoted + self.hook_screen(command, "確認測試範圍"), kind="claude")
+        self.assertEqual(result["action"], "approved")
+        self.assertEqual(h.keys(), [("p9", "1")])
+        self.assertEqual(result["target"], command)
+
     def test_allowed_codex_command_sends_y_and_logs(self):
         res, h = self.run_handle(CODEX_SCREEN.format(cmd="python3 -m unittest discover -s tests"))
         self.assertEqual(res["action"], "approved")
