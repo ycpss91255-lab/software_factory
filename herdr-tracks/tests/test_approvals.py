@@ -266,6 +266,14 @@ class HandleTest(unittest.TestCase):
         self.assertEqual(res["action"], "escalate")
         self.assertEqual(self.entries()[-1]["action"], "escalate")
 
+    def test_claude_framed_screen_without_question_escalates(self):
+        rule, dash = "─" * 80, "╌" * 80
+        screen = f"{rule}\n Bash command\n Run tests\n{dash}\n python3 -m unittest discover -s tests\n{dash}\n"
+        res, h = self.run_handle(screen, kind="claude")
+        self.assertEqual(h.keys(), [])
+        self.assertEqual(res["action"], "escalate")
+        self.assertEqual([e["action"] for e in self.entries()], ["escalate"])
+
     def test_claude_hook_overrides_allowed_command(self):
         screen = """ Bash command
  Run tests
