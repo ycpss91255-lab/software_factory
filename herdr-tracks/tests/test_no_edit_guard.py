@@ -21,6 +21,13 @@ def run_hook(command, tool="Bash", raw=None, agent=False):
 
 
 class NoEditGuardTest(unittest.TestCase):
+    def test_edit_option_values_before_action_cannot_hide_label_removal(self):
+        for option in ("-m v1", "-a alice", "-P roadmap"):
+            with self.subTest(option=option):
+                rc, err = run_hook(f"gh issue {option} edit 5 --remove-label needs-decision")
+                self.assertEqual(rc, 2)
+                self.assertIn("coordinator.py decide", err)
+
     def test_api_header_before_endpoint_cannot_hide_label_removal(self):
         path = "repos/o/r/issues/5/labels"
         for flag in ("-H", "--header"):
