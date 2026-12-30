@@ -38,6 +38,8 @@ def installed(args, cwd):
 
 
 def transfer_allowed(prog, args, sources, destinations, cwd, writable):
+    direct = any(a == "--no-target-directory" or (
+        a.startswith("-") and not a.startswith("--") and "T" in a) for a in args)
     symbolic = prog == "ln" and any(a == "--symbolic" or (
         a.startswith("-") and not a.startswith("--") and "s" in a) for a in args)
     for dest in destinations:
@@ -47,8 +49,11 @@ def transfer_allowed(prog, args, sources, destinations, cwd, writable):
         out = Path(paths[0])
         link_base = out if out.is_dir() else out.parent
         for source in sources:
-            if out.is_dir() and not writable(Path(source).name, out):
-                return False
+            if out.is_dir():
+                contents = direct or source.rstrip("/").split("/")[-1] in ("", ".", "..")
+                name = "." if contents else Path(source).name
+                if not writable(name, out, tree=prog == "cp" and contents):
+                    return False
             if prog == "ln" and not writable(source, link_base if symbolic else cwd):
                 return False
     return True
@@ -145,8 +150,10 @@ def allowed(event):
     ctx = dict(ws=str(WS), target=target.path(str(WS)), box=str(WS / ".box"))
     roots = policy._roots(pol["paths"]["deny_write"], ctx)
 
-    def writable(path, base):
+    def writable(path, base, *, tree=False):
         paths = uncovered._resolve(path, str(base)) if path else None
+        if tree and paths and any(policy._under(root, p) for p in paths for root in roots):
+            return False
         return bool(paths) and not any(uncovered._in(p, roots) for p in paths)
 
     tool, data = event["tool_name"], event["tool_input"]
