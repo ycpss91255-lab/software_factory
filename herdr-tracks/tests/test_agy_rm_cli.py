@@ -187,6 +187,15 @@ class AgyRelativeRmTest(unittest.TestCase):
                 reason = self.assertDenied(self.invoke(command, cwd=str(self.root)))
                 self.assertEqual(reason, self.unsupported_reason)
 
+    def test_rm_command_word_variants_are_denied(self):
+        for command in (
+            "/usr/local/bin/rm file",
+            "LC_ALL=C rm file",
+            "echo ok && \\\n  rm file",
+        ):
+            with self.subTest(command=command):
+                self.assertDenied(self.invoke(command, cwd=str(self.repo)))
+
     def test_rm_as_data_is_ignored(self):
         for command in ("grep rm file", "git rm file", "echo 'rm'", "echo form"):
             with self.subTest(command=command):
