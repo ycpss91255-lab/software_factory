@@ -1,6 +1,6 @@
 import unittest
 
-from test_merge_base import BLD, BLD_EMAIL, Repo, commit_tdd
+from test_merge_base import BLD, BLD_EMAIL, RED_MSG, Repo, commit_tdd
 
 
 class WriterConflictTest(Repo):
@@ -35,6 +35,105 @@ class WriterConflictTest(Repo):
     def stage(self, content):
         self.put(self.wt, self.path, content)
         self.git(self.wt, "add", self.path)
+
+    def test_clean_replacement_needs_writer_confirmation_of_both_sides(self):
+        self.common += "    assert 4 == 4\n"
+        base = self.theirs + self.common.replace("1 == 1", "5 == 5")
+        self.start(RED_MSG, base)
+        self.assert_builder_stopped(self.path, self.before)
+        both = base + self.ours
+        self.assertEqual(self.git(self.wt, "show", ":" + self.path), both.strip())
+        rc, _, text = self.main()
+        self.assertNotEqual(rc, 0, text)
+        self.assertTrue(self.merging())
+        self.assertEqual(self.head(), self.before)
+        self.as_writer()
+        for incomplete in (base, both.replace(self.theirs, ""), both.replace("5 == 5", "1 == 1")):
+            self.stage(incomplete)
+            self.expect(2, "refused")
+        self.stage(both)
+        self.expect(0, "resolved")
+        self.assertEqual(self.head(), self.before)
+        self.as_builder()
+        self.stage(base)
+        self.expect(2, "refused")
+        self.assertEqual(self.head(), self.before)
+        self.stage(both)
+        self.expect(0, "merged")
+        self.assertEqual(self.parents(), [self.before, self.target])
+        self.assertEqual(self.git(self.wt, "show", "HEAD:" + self.path), both.strip())
+
+    def assert_not_committed(self):
+        rc, _, text = self.main()
+        self.assertNotEqual(rc, 0, text)
+        self.assertEqual(self.head(), self.before)
+        self.assertTrue(self.merging())
+
+    def test_builder_cannot_finish_a_clean_replacement_without_the_writer(self):
+        self.common += "    assert 4 == 4\n"
+        base = self.common.replace("1 == 1", "5 == 5")
+        self.start(RED_MSG, base)
+        self.git(self.wt, "merge", "--no-ff", "--no-commit", "origin/agent")
+        self.assert_not_committed()
+        self.git(self.wt, "merge", "--abort")
+        self.assert_builder_stopped(self.path, self.before)
+        for content in (self.common + self.ours, base, base + self.ours):
+            with self.subTest(content=content):
+                self.stage(content)
+                self.assert_not_committed()
+        self.git(self.wt, "merge", "--abort")
+        self.git(self.wt, "merge", "--no-ff", "--no-commit", "origin/agent")
+        self.assert_not_committed()
+
+    def test_untouched_clean_replacement_is_still_handed_to_the_writer_on_rerun(self):
+        self.common += "    assert 4 == 4\n"
+        self.start(RED_MSG, self.common.replace("1 == 1", "5 == 5"))
+        self.assert_builder_stopped(self.path, self.before)
+        self.assert_builder_stopped(self.path, self.before)
+
+    def test_untouched_clean_replacement_and_text_conflict_are_still_handed_over_on_rerun(self):
+        other = "tests/test_other.py"
+        common = "def test_other():\n    assert 6 == 6\n    assert 7 == 7\n"
+        self.put(self.src, other, common)
+        self.start(RED_MSG, self.common + self.theirs)
+        self.put(self.wt, other, common + "\ndef test_other_feature():\n    assert 8 == 8\n")
+        self.commit(self.wt, RED_MSG)
+        self.advance_base(other, common.replace("6 == 6", "9 == 9"))
+        self.before = self.head()
+        for attempt in ("first", "rerun"):
+            with self.subTest(attempt=attempt):
+                self.assertEqual(self.expect(3, "red_conflict")["files"], [other, self.path])
+                self.assertTrue(self.merging())
+                self.assertEqual(self.head(), self.before)
+
+    def test_clean_replacement_and_text_conflict_are_confirmed_together(self):
+        other = "tests/test_other.py"
+        common = "def test_other():\n    assert 6 == 6\n    assert 7 == 7\n"
+        feature = "\ndef test_other_feature():\n    assert 8 == 8\n"
+        updated = common.replace("6 == 6", "9 == 9")
+        self.put(self.src, other, common)
+        self.start(RED_MSG, self.common + self.theirs)
+        self.put(self.wt, other, common + feature)
+        self.commit(self.wt, RED_MSG)
+        self.advance_base(other, updated)
+        self.before = self.head()
+        self.target = self.git(self.wt, "rev-parse", "origin/agent")
+        self.assertEqual(self.expect(3, "red_conflict")["files"], [other, self.path])
+        both = self.common + self.ours + self.theirs
+        self.stage(both)
+        self.assert_not_committed()
+        self.as_writer()
+        self.put(self.wt, other, updated)
+        self.git(self.wt, "add", other)
+        self.expect(2, "refused")
+        self.put(self.wt, other, updated + feature)
+        self.git(self.wt, "add", other)
+        self.expect(0, "resolved")
+        self.as_builder()
+        self.expect(0, "merged")
+        self.assertEqual(self.parents(), [self.before, self.target])
+        self.assertEqual(self.git(self.wt, "show", "HEAD:" + self.path), both.strip())
+        self.assertEqual(self.git(self.wt, "show", "HEAD:" + other), (updated + feature).strip())
 
     def check_flow(self, message):
         self.start(message, self.common + self.theirs)
