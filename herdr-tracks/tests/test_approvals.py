@@ -171,6 +171,36 @@ class HandleTest(unittest.TestCase):
         self.assertEqual(h.keys(), [("p9", "esc")])
         self.assertIn("需要人工確認測試範圍", res["basis"])
 
+    def test_claude_command_approves_only_once(self):
+        for command in ("python3 -m unittest discover -s tests", "python3 -m unittest\n │ discover -s tests"):
+            with self.subTest(command=command):
+                screen = f""" Bash command
+ Run tests
+ │ {command}
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+"""
+                res, h = self.run_handle(screen, kind="claude")
+                self.assertEqual(res["action"], "approved")
+                self.assertEqual(h.keys(), [("p9", "1")])
+                self.assertEqual(res["target"], "python3 -m unittest discover -s tests")
+                entry = self.entries()[-1]
+                self.assertEqual((entry["target"], entry["verdict"]), (res["target"], "allow"))
+
+    def test_claude_command_rejects_policy_violation(self):
+        screen = """ Bash command
+ Push changes
+ │ git push origin agent
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+"""
+        res, h = self.run_handle(screen, kind="claude")
+        self.assertEqual(res["action"], "rejected")
+        self.assertEqual(h.keys(), [("p9", "esc")])
+        self.assertEqual(self.entries()[0]["verdict"], "deny")
+
     def test_allowed_codex_command_sends_y_and_logs(self):
         res, h = self.run_handle(CODEX_SCREEN.format(cmd="python3 -m unittest discover -s tests"))
         self.assertEqual(res["action"], "approved")
