@@ -8,6 +8,7 @@ from pathlib import Path
 
 from fake_herdr import FakeHerdr
 from init_helpers import WsCase, complete_marker
+from test_resources import probe_out
 from test_use_check_coordinator import CFG
 from test_ws_code_names import configure_code
 import round_restart
@@ -94,6 +95,9 @@ class LeadEmptyPane(WsCase):
                            f"sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})\n"
                            + inspect.getsource(command) + "\ncommand()\n")
             exe.chmod(0o755)
+        shell = root / "sh"
+        shell.write_text(f"#!/bin/sh\n[ \"$*\" = -s ] || exec /bin/sh \"$@\"\ncat <<'EOF'\n{probe_out()}\nEOF\n")
+        shell.chmod(0o755)
         src = Path(self.ws, "src")
         src.mkdir()
         wt = Path(self.ws, "worktree", "7", "demo")

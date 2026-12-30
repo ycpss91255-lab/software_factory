@@ -65,6 +65,7 @@ import tool_paths  # noqa: E402
 import pr_gates  # noqa: E402
 import full_suite  # noqa: E402
 import roles  # noqa: E402
+import resources  # noqa: E402
 import round_restart  # noqa: E402
 import final_queue  # noqa: E402
 import sandbox  # noqa: E402
@@ -714,12 +715,13 @@ class Runner:
     def __init__(self, io, drive, sh, snapshot, resolved, issue, slug, repo, ws, cwd, box, driver, workspace,
                  base="main", prune=None, add=None, no_behavior=False, branch_type="feat", config=None,
                  ignore_prs=(), issue_lint_since=None, skip_issue_lint=False, herdr_run=None, clock=None, policy_file=None,
-                 patch_id_fn=None):
+                 patch_id_fn=None, resource_cfg=None):
         self.io, self.drive, self.sh, self.snapshot = io, drive, sh, snapshot
         self.herdr_run = herdr_run or team_layout.subprocess_run
         self.clock = clock or time.time
         self.expired_prompts = set()
         self.patch_id_fn = patch_id_fn
+        self.resource_cfg = resource_cfg or {}
         self.R, self.n, self.repo = resolved, issue, repo
         self.ws, self.cwd, self.box, self.driver, self.workspace = ws, cwd, box, driver, workspace
         self.base, self.prune, self.add, self.no_behavior = base, prune, add, no_behavior
@@ -879,7 +881,21 @@ class Runner:
         identity = [agent.get(k) for k in ("pane_id", "agent_session", "started_at")]
         return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
-    def _drive_with_quota(self, argv, kind):
+    def _wait_for_swap(self, name, role, digest):
+        if role == "test_writer" or role in REPLAY_ROLES:
+            state = herdr_drive.load_state(Path(self.box) / f"{name}.state.json")
+            cached = (state.get("hash") == digest and state.get("phase") == "done"
+                      and (Path(self.box) / f"{name}.{digest}.result.json").is_file())
+            if not cached and self._prompt_agent(name) is None:
+                try:
+                    ready, reason = resources.wait_until_admit(
+                        lambda: resources.local_sample(self.resource_cfg), self.resource_cfg)
+                except resources.ConfigError as exc:
+                    raise DriveFailed(str(exc)) from exc
+                if not ready:
+                    raise DriveFailed(f"{name} 等待 swap 恢復逾時：{reason}")
+
+    def _drive_with_quota(self, argv, kind, name, role, digest):
         path = Path(self.box) / f"quota-{kind}.json"
         deadline = time.time() + lead_io.RATE_LIMIT_TIMEOUT
         while True:
@@ -900,6 +916,7 @@ class Runner:
                     finally:
                         self.set_quota_until(None)
                     continue
+            self._wait_for_swap(name, role, digest)
             rc, data = self.parse_drive(*self.drive(argv))
             quota = rc == 3 and data.get("reason") == "quota"
             if not quota and (not record or rc not in (0, 5) or data.get("cached")):
@@ -1019,7 +1036,7 @@ class Runner:
                                  screen=screen, consecutive=count)
             round_restart.update_state(self.box, self.n, prompt_waits=pending)
         while True:
-            rc, data = self._drive_with_quota(argv, kind)
+            rc, data = self._drive_with_quota(argv, kind, name, role, digest)
             error = data.get("error") or ""
             if rc == 4 and (data.get("code") == "agent_pane_busy"
                             or "agent_pane_busy" in error or "交派後 agent 沒有開始動作" in error):
@@ -2786,7 +2803,9 @@ class Runner:
         message = f"無法從 origin 取得 {target}：{detail}"
         permanent = auth or re.search(r"repository .*not found", diagnostic, re.I) or any(
             code.startswith("4") and not lead_io.temporary_http_status(code) for code in codes)
-        temporary = rc == 124 or any(map(lead_io.temporary_http_status, codes)) or re.search(
+        ref_race = re.search(r"^error: fetching ref refs/remotes/origin/\S+ failed: incorrect old value provided$",
+                             detail, re.M)
+        temporary = ref_race or rc == 124 or any(map(lead_io.temporary_http_status, codes)) or re.search(
             r"failed to connect|could not connect|\bconnection\b|\bEOF\b|no route to host|"
             r"remote end hung up unexpectedly|end of response with \d+ bytes? missing|"
             r"(?<![\w/.-])timed? ?out(?![\w/.-])|could not resolve host|network is unreachable|empty reply from server",
@@ -4540,7 +4559,7 @@ def main(argv=None, run=None, home=None):
                     base=base, prune=a.prune, add=a.add,
                     no_behavior=a.no_behavior, branch_type=a.branch_type, config=a.config,
                     ignore_prs=a.ignore_pr, issue_lint_since=lint_since, skip_issue_lint=skip_reason is not None,
-                    policy_file=policy.config_file(cfg))
+                    policy_file=policy.config_file(cfg), resource_cfg=cfg)
     if a.dry_run:
         runner._research = False
         out = plan(runner, acct["lead"])
