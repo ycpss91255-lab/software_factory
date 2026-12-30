@@ -894,37 +894,82 @@ def _go_test_decision(role, names, body, cwd, worktree):
     return "allow", ""
 
 
-_READERS = frozenset("ls cat head tail wc grep rg diff sort uniq stat file tree sed date".split())
+_SEARCH_FLAGS = (
+    "ignore-case fixed-strings line-number word-regexp line-regexp invert-match files-with-matches "
+    "files-without-match only-matching count quiet with-filename no-filename text no-messages "
+    "byte-offset line-buffered null null-data after-context= before-context= context= max-count= regexp= file= "
+)
+_READERS = {
+    "grep": ("abcEFGHiIhLlnoPqrsRTUVvwxyzZA:B:C:d:D:e:f:m:", _SEARCH_FLAGS +
+             "extended-regexp basic-regexp perl-regexp recursive dereference-recursive directories= "
+             "include= exclude= exclude-dir= exclude-from= label= binary-files= devices= group-separator= "
+             "no-group-separator initial-tab no-ignore-case binary silent unix-byte-offsets color? colour?"),
+    "rg": ("0abcFhHiIlLnNoPpqsSuUVvwxzA:B:C:d:e:E:f:g:j:m:M:r:T:t:", _SEARCH_FLAGS +
+           "hidden files no-ignore no-heading heading smart-case follow pcre2 glob= iglob= type= type-not= "
+           "max-depth= ignore-file= replace= color= stats trim column case-sensitive no-line-number multiline "
+           "multiline-dotall crlf no-ignore-vcs no-ignore-parent unrestricted count-matches include-zero json "
+           "vimgrep passthru sort= sortr= colors= max-columns= max-filesize= threads= encoding= engine= type-add= "
+           "type-clear= path-separator= field-match-separator= field-context-separator= context-separator= "
+           "no-config type-list no-hidden no-follow no-ignore-dot no-ignore-global no-ignore-exclude no-unicode "
+           "no-require-git no-mmap mmap debug trace block-buffered pretty max-columns-preview search-zip "
+           "sort-files no-filename no-context-separator no-pcre2-unicode regex-size-limit= dfa-size-limit="),
+    "cat": ("AbEenstTuv", "show-all number-nonblank show-ends number squeeze-blank show-tabs show-nonprinting"),
+    "head": ("qvzc:n:", "bytes= lines= quiet silent verbose zero-terminated"),
+    "tail": ("fFqvzc:n:s:", "bytes= lines= follow? pid= retry quiet silent verbose zero-terminated sleep-interval="),
+    "wc": ("clLmw", "bytes chars lines max-line-length words files0-from="),
+    "uniq": ("cdiuzf:s:w:", "count repeated ignore-case unique zero-terminated skip-fields= skip-chars= check-chars="),
+    "sort": ("bcCdfghiMnRrsuVzk:o:S:t:T:", "field-separator= key= numeric-sort reverse unique stable "
+             "files0-from= random-source= parallel= buffer-size= temporary-directory= output= sort= zero-terminated"),
+    "ls": ("aAbBcCdDfFgGhHiLlmNnopqQrRsStTuUvWxXZ1I:w:T:", "all almost-all directory human-readable "
+           "recursive reverse ignore= hide= color? format= sort= time= time-style= group-directories-first classify?"),
+    "stat": ("Lftc:", "dereference file-system format= printf= terse cached="),
+    "file": ("bcdEhikLlNnprsvzZ0f:F:m:e:P:", "brief mime mime-type mime-encoding files-from= magic-file= "
+             "separator= exclude= parameter= dereference no-dereference preserve-date"),
+    "date": ("RuId:f:r:", "date= file= reference= iso-8601? rfc-email rfc-3339= utc universal debug"),
+    "tree": ("adflxDFpugsiACnrtvJSQhL:I:P:o:", "gitfile= gitignore filelimit= dirsfirst depthfirst "
+             "noreport prune sort= charset= matchdirs ignore-case fromfile"),
+    "diff": ("abBcdEHiNpqrsTtuwyZC:D:F:I:L:S:U:W:x:X:", "recursive brief unified? context? exclude= "
+             "exclude-from= ignore-matching-lines= label= ignore-case ignore-all-space ignore-space-change "
+             "ignore-blank-lines no-dereference new-file from-file= to-file= side-by-side color?"),
+    "sed": ("Enrsuzf:e:", "quiet silent regexp-extended file= expression= separate unbuffered null-data"),
+}
+_FILE_OPTIONS = {
+    "grep": "-f --file --exclude-from", "rg": "-f --file --ignore-file", "sed": "-f --file",
+    "file": "-f -m --files-from --magic-file", "date": "-f -r --file --reference",
+    "diff": "-X --exclude-from --from-file --to-file", "tree": "--gitfile",
+    "sort": "--files0-from --random-source", "wc": "--files0-from",
+}
 
 
-def _search_targets(cmd, args):
-    short = "abcFHiIlnNoPqsUvwxyzA:B:C:e:f:m:"
-    long = ("after-context= before-context= context= max-count= regexp= file= "
-            "ignore-case fixed-strings line-number word-regexp line-regexp invert-match "
-            "files-with-matches only-matching count quiet with-filename no-filename").split()
-    if cmd == "grep":
-        short += "EGhLrRZd:D:"
-        long += ("extended-regexp basic-regexp perl-regexp recursive dereference-recursive "
-                 "directories= include= exclude= exclude-dir= exclude-from= files-without-match").split()
-    else:
-        short += "LSug:t:T:d:r:M:"
-        long += ("hidden files no-ignore no-heading heading smart-case follow pcre2 "
-                 "glob= iglob= type= type-not= max-depth= ignore-file= replace= color=").split()
-    options, paths = getopt.gnu_getopt(args, short, long)
-    recursive = cmd == "rg"
-    pattern = True
+def _reader_targets(cmd, args):
+    short, long = _READERS[cmd]
+    flags = long.split() + ["help", "version"]
+    normalized = []
+    for arg in args:
+        if arg.startswith("--") and arg[2:].partition("=")[0] + "?" in flags:
+            arg = arg.partition("=")[0]
+        if cmd in ("head", "tail", "grep") and re.fullmatch(r"-\d+", arg):
+            arg = ("-C" if cmd == "grep" else "-n") + arg[1:]
+        normalized.append(arg)
+    options, paths = getopt.gnu_getopt(normalized, short, [flag.rstrip("?") for flag in flags])
+    recursive = cmd in ("rg", "tree")
+    pattern = cmd in ("grep", "rg", "sed")
     inputs = []
     for option, value in options:
-        if option in ("-f", "--file", "--exclude-from", "--ignore-file"):
-            inputs.append(value)
-        if option in ("-e", "--regexp", "-f", "--file", "--files"):
+        if option in _FILE_OPTIONS.get(cmd, "").split():
+            inputs.extend(value.split(":") if cmd == "file" and option in ("-m", "--magic-file") else [value])
+        if option in ("-e", "--regexp", "--expression", "-f", "--file", "--files"):
             pattern = False
-        if option in ("--recursive", "--dereference-recursive", "-R") or (cmd == "grep" and option == "-r"):
+        if option in ("--recursive", "--dereference-recursive") or (cmd, option) in {
+            ("grep", "-r"), ("grep", "-R"), ("diff", "-r"), ("ls", "-R")
+        }:
             recursive = True
-        if option in ("-d", "--directories") and value == "recurse":
+        if cmd == "grep" and option in ("-d", "--directories") and "recurse".startswith(value):
             recursive = True
     if pattern:
         paths = paths[1:]
+    if cmd == "date":
+        paths = [path for path in paths if not path.startswith("+")]
     return inputs, paths or (["."] if recursive else []), recursive
 
 
@@ -949,45 +994,14 @@ def _read_guard(pol, body, ctx, cwd):
         else:
             args.append(word)
     cmd = args.pop(0) if args else ""
-    recursive = cmd in ("rg", "tree")
+    recursive = False
     paths = []
-    if cmd in ("grep", "rg"):
+    if cmd in _READERS:
         try:
-            files, paths, recursive = _search_targets(cmd, args)
+            files, paths, recursive = _reader_targets(cmd, args)
         except getopt.GetoptError:
-            return "deny", "無法解析搜尋選項與讀取目標"
+            return "deny", "無法解析選項與讀取目標"
         inputs.extend(files)
-    elif cmd in _READERS:
-        pattern = cmd == "sed"
-        options = True
-        operands = iter(args)
-        for arg in operands:
-            if options and arg == "--":
-                options = False
-                continue
-            if options and arg.startswith("-") and arg != "-":
-                if cmd == "sed" and arg in ("-e", "--expression", "-f", "--file"):
-                    pattern = False
-                    value = next(operands, "")
-                    if arg in ("-f", "--file"):
-                        inputs.append(value)
-                    continue
-                if arg in ("--recursive", "--dereference-recursive", "--directories=recurse", "-drecurse") or re.match(r"^-[^-]*[rR]", arg):
-                    recursive = True
-                if re.fullmatch(r"-[inrvRwlHFEsxqohc]+|--(?:recursive|dereference-recursive|files-with-matches)", arg):
-                    continue
-                pattern = False
-                if "=" in arg:
-                    paths.append(arg.split("=", 1)[1])
-                elif re.match(r"^-[a-zA-Z].", arg) and not arg.startswith("--"):
-                    paths.append(arg[2:])
-                continue
-            if pattern:
-                pattern = False
-                continue
-            paths.append(arg)
-        if recursive and not paths:
-            paths.append(".")
     if not inputs and not paths:
         return None
     roots = _roots(pol["paths"]["deny"], ctx)
