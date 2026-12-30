@@ -949,7 +949,7 @@ class Runner:
         if prior.get("task") != task_id and not (prior.get("restart") and prior["round"] == self.ctx["round"]
                                                 and prior["pr"] == self.ctx["pr"]):
             prior = {}
-        retry = self.R.get("review_retries", {}).get(slot)
+        retry = getattr(self, "R", {}).get("review_retries", {}).get(slot)
         if retry and (not prior or retry["kind"] != kind):
             raise DriveFailed(f"{slot} 任務已變更，請恢復原設定再派工")
         attempts = prior.get("attempts", 0)
