@@ -1008,6 +1008,31 @@ def _compound_deny(pol, role, segs):
     return None
 
 
+def _upgrade_denial(role, cmd, ctx):
+    if "--" not in cmd:
+        return None
+    canon = _canon(cmd)
+    if not re.search(r"(?:^|[\s/])init\.py\b", canon):
+        return None
+    flags = re.findall(r"--[a-z-]+", canon)
+    if any(option.startswith(flag) for flag in flags
+           for option in ("--grant-upgrade", "--revoke-upgrade", "--restore-upgrade")):
+        return "建立、撤回委託與還原升級只限使用者在終端機執行"
+    if not any("--delegated-upgrade".startswith(flag) for flag in flags):
+        return None
+    ws = ctx.get("ws")
+    clone = ctx.get("skill")
+    if not clone:
+        import tool_paths
+        source = tool_paths.source_root()
+        clone = os.path.dirname(source) if source else None
+    if role == "coordinator" and clone and ws:
+        entry = os.path.join(clone, "herdr-tracks", "init", "init.py")
+        if cmd == shlex.join(["python3", "-I", entry, "--ws", ws, "--delegated-upgrade"]):
+            return None
+    return "委託升級只允許 coordinator 使用固定指令 python3 -I <clone>/herdr-tracks/init/init.py --ws <ws> --delegated-upgrade"
+
+
 def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_error=None):
     if role not in ROLES:
         raise ValueError(f"未知角色：{role!r}（可用：{', '.join(ROLES)}）")
@@ -1015,6 +1040,9 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
     worst = ("allow", "")
     rank = {"allow": 0, "uncovered": 1, "deny": 2}
     masked = _mask_data(cmd)
+    denial = _upgrade_denial(role, masked, ctx)
+    if denial:
+        return "deny", denial
     parts, seps, balanced = _scan_seps(masked)
     segs = [s.strip() for s in parts if s.strip()]
     if not balanced:
