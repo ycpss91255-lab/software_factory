@@ -53,3 +53,10 @@ class SegmentTest(unittest.TestCase):
         self.check("echo x \\\necho ok", "allow")
         for quote in ("'", '"'):
             self.check(f"echo {quote}#\\\ntext{quote}", "allow")
+
+    def test_forbidden_command_after_ambiguous_segment(self):
+        self.check("echo x\ngh pr merge 1", "deny")
+        self.check("echo x # text\\\ngh pr merge 1", "uncovered", "deny")
+        for shell in ("sh", "dash"):
+            self.check(f"{shell} -c 'echo a; gh pr merge 1'", "deny")
+            self.check(f"{shell} -c 'echo a &>/dev/null gh pr merge 1'", "uncovered", "deny")
