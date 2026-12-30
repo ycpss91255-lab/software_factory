@@ -71,5 +71,5 @@ class NamedInputBoxTest(unittest.TestCase):
                 d.top, d.bottom = top, bottom
                 d.draft = "一般輸出"
                 d.reply = None
-                d.run("claude")
-                self.assertEqual(d.keys, [])
+                code, data = d.run("claude")
+                self.assertEqual((code, data["status"], d.prompts, d.keys), (3, "blocked", [], []))
