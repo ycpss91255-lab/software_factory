@@ -263,6 +263,9 @@ class WorkspacePolicyTest(WsCase):
         with self.subTest(command="rg"):
             self.assertIsNone(self.denial("Bash", command="rg -n x .herdr-tracks/identity"))
 
+    def test_search_hostname_program_is_denied(self):
+        self.assert_protected("rg --hostname-bin .box/pre.sh --hyperlink-format 'file://{host}{path}' x a.json")
+
     def test_claude_file_tools_are_judged_by_real_target(self):
         (self.root / ".herdr-tracks/identity").mkdir(exist_ok=True)
         (self.root / ".box").mkdir(exist_ok=True)
