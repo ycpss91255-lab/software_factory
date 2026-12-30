@@ -169,7 +169,8 @@ class OwnerProofTest(unittest.TestCase):
             folder.mkdir(parents=True)
             records = [{"type": "custom-title", "customTitle": title}, *rows]
             (folder / f"{session}.jsonl").write_text("".join(
-                json.dumps({"sessionId": session, "cwd": str(Path.cwd()), **row}) + "\n"
+                (row if isinstance(row, str) else
+                 json.dumps({"sessionId": session, "cwd": str(Path.cwd()), **row})) + "\n"
                 for row in records), encoding="utf-8")
             config = Path(home) / "demo.toml"
             config.write_text('[coordinator]\nname = "demo-coordinator"\n', encoding="utf-8")
@@ -289,6 +290,19 @@ class OwnerProofTest(unittest.TestCase):
         self.assertEqual(result, 0, output)
         self.assertEqual(len(posted), 1)
         self.assertIn("owner 決定（", posted[0][2])
+
+    def test_broken_transcript_line_neither_hides_nor_proves_user_input(self):
+        user = {"type": "user", "message": {"role": "user", "content": self.text}}
+        broken = json.dumps(user, ensure_ascii=False)[:-1]
+        for rows in ([broken, user], [user, broken]):
+            with self.subTest(rows=rows):
+                result, posted, output = self.decide(rows)
+                self.assertEqual(result, 0, output)
+                self.assertEqual(len(posted), 1)
+        result, posted, output = self.decide([broken])
+        self.assertNotEqual(result, 0)
+        self.assertEqual(posted, [])
+        self.assertIn("coordinator", output)
 
     def test_coordinator_needs_no_user_input(self):
         result, posted, output = self.decide([], by="coordinator")
