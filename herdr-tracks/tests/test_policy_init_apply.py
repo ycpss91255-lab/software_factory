@@ -171,6 +171,11 @@ class UpgradePolicyTest(unittest.TestCase):
         for template in (r"echo $$$$'a\' ; {} #' \'", r"echo $$$'a\'' ; {} #'"):
             self.assert_upgrade_context_denied(template, ("sh", "bash"))
 
+    def test_sh_quoted_parameter_cannot_allow_unknown_command(self):
+        cmd = self.sh_quoted_parameter_command("unknown_demo_tool x")
+        verdict, reason = policy.decide_command(self.pol, "lead", cmd, CTX, CWD)
+        self.assertNotEqual(verdict, "allow", reason)
+
     def test_expansions_do_not_allow_unknown_commands(self):
         command = "unknown_demo_tool x"
         for template in ("echo ${{x:- #}} ; {}", r"echo $$'a\' ; {} #' \'"):
