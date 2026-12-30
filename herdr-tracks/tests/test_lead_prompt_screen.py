@@ -38,6 +38,12 @@ class ForwardReplyScreen(unittest.TestCase):
                 self.assertNotEqual(code, 0)
                 self.assertIn("未送出", message)
 
+    def test_blank_screen_reports_no_delivery_without_input(self):
+        (code, message), inputs = self.forward("")
+        self.assertEqual(inputs, [])
+        self.assertNotEqual(code, 0)
+        self.assertIn("未送出", message)
+
     def test_reply_sent_once_with_composer(self):
         result, inputs = self.forward(COMPOSER["claude"])
         self.assertEqual(result, (0, "sent"))
@@ -72,6 +78,14 @@ class LaunchScreen(unittest.TestCase):
                         self.launch(frame, inputs)
                 finally:
                     self.assertEqual([args[:2] for args in inputs], [])
+
+    def test_blank_screen_reports_no_delivery_without_input(self):
+        inputs = []
+        try:
+            with self.assertRaisesRegex(RuntimeError, "未送出"):
+                self.launch("", inputs)
+        finally:
+            self.assertEqual([args[:2] for args in inputs], [])
 
     def test_launch_sends_one_brief_with_composer(self):
         inputs = []
