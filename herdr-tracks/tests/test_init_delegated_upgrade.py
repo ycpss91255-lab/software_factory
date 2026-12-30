@@ -124,6 +124,20 @@ class DelegatedUpgrade(WsCase):
         self.assertRegex(output, r"(?i)branch|分支")
         self.assertEqual(snapshot(self.ws), before)
 
+    def test_out_of_scope_changes_are_listed_before_writes(self):
+        self.grant()
+        path = self.root / ".herdr-tracks/init.json"
+        marker = json.loads(path.read_text())
+        pending = ("role-chain", "sandbox-consent", "target-repo", "herdr-space", "trust")
+        for name in pending:
+            marker["items"][name].update(state="missing", completed_at=None)
+        path.write_text(json.dumps(marker))
+        before = snapshot(self.ws)
+        output = self.cli("--delegated-upgrade", success=False)
+        for name in pending:
+            self.assertIn(name, output)
+        self.assertEqual(snapshot(self.ws), before)
+
     def test_workspace_and_init_required(self):
         self.grant(str(self.root.parent / "another_ws"))
         before = snapshot(self.ws)
