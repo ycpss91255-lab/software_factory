@@ -12,6 +12,10 @@ def setUpModule():
 
 
 class DispatchLintTest(Env):
+    SEAMS = "## Test seams\n- 介面：app.py query｜抓得到：查詢失敗｜抓不到：畫面排版\n"
+    NO_SEAMS = ("## 任務目標\n新增查詢\n## 內容\n修改 app.py\n"
+                "## 驗收標準\n- [ ] 可查詢\n## 相關\n上層：#1\n")
+
     def setUp(self):
         super().setUp()
         self.launch = Mock(return_value="i7-claude-lead")
@@ -23,25 +27,34 @@ class DispatchLintTest(Env):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"key": "issue_lint_since", "value": str(number)}))
 
-    def dispatch(self, body):
+    def dispatch(self, body, *extra, target=("--issue", "7", "--slug", "demo"), labels=(), comments=()):
         def gh(*args):
-            issue = {"number": 7, "body": body, "labels": [], "comments": [], "state": "OPEN"}
+            issue = {"number": 7, "body": body, "labels": [{"name": name} for name in labels],
+                     "comments": [{"author": {"login": login}, "body": text} for login, text in comments],
+                     "state": "OPEN"}
             if "graphql" in args:
                 return json.dumps({"data": {"repository": {"issue": issue}}})
             return json.dumps(issue)
 
-        return cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo",
-                    "--ws", self.tmp, "--cwd", self.tmp, "--state", self.state],
-                   gh=gh, launcher=self.launch, run=self.run, now=100)
+        return cli(["dispatch", "--config", self.cfg, *target,
+                    "--ws", self.tmp, "--cwd", self.tmp, "--state", self.state, *extra],
+                   gh=gh, launcher=self.launch, run=self.run, now=100,
+                   resources=lambda *a, **k: {"slots": 8, "source": "test"})
 
-    def assert_blocked(self, body, *missing):
-        rc, out = self.dispatch(body)
+    def assert_blocked(self, body, *missing, extra=(), **kw):
+        rc, out = self.dispatch(body, *extra, **kw)
         self.assertNotEqual(rc, 0, out)
         self.launch.assert_not_called()
         for call in self.run.call_args_list:
             self.assertNotEqual(list(call.args[0][:2]), ["tab", "create"])
         for title in missing:
             self.assertIn(title, out)
+
+    def assert_dispatched(self, body, *extra, **kw):
+        rc, out = self.dispatch(body, *extra, **kw)
+        self.assertEqual(rc, 0, out)
+        self.launch.assert_called_once()
+        self.launch.reset_mock()
 
     def test_missing_sections_reported_before_launch(self):
         body = "## 任務目標\n新增查詢\n## 內容\n修改 app.py"
@@ -66,3 +79,8 @@ class DispatchLintTest(Env):
         rc, out = self.dispatch(body + "使用者核准：https://github.com/o/r/issues/7#issuecomment-9")
         self.assertEqual(rc, 0, out)
         self.launch.assert_called_once()
+
+    def test_batch_dispatch_reports_missing_sections_before_launch(self):
+        batch = ("--issues", "7:demo")
+        self.assert_blocked("## 任務目標\n新增查詢\n## 內容\n修改 app.py", "Test seams", "驗收標準", "相關", target=batch)
+        self.assert_dispatched(self.NO_SEAMS + self.SEAMS, target=batch)
