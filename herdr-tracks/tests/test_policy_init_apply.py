@@ -169,6 +169,18 @@ class UpgradePolicyTest(unittest.TestCase):
                 verdict, reason = policy.decide_command(self.pol, "lead", cmd, CTX, CWD)
                 self.assertNotEqual(verdict, "allow", reason)
 
+    def test_expansion_variants_preserve_existing_command_restrictions(self):
+        parameters = ("echo ${{x:-${{y:- #}}}} ; {}", "echo ${{x:-\n#}} ; {}", "echo ${{x:-(#}} ; {}",
+                      "echo ${{x:- #}} && {}", "echo ${{x:- #}} | {}")
+        for role in policy.ROLES:
+            for template in parameters:
+                self.assert_decision(role, template.format("git remote add demo ./demo"), "deny")
+            for template in parameters + (r"echo $$$$'a\' ; {} #' \'", "echo $\\\n$'a\\' ; {} #' \\'"):
+                cmd = template.format("unknown_demo_tool x")
+                with self.subTest(role=role, cmd=cmd):
+                    verdict, reason = policy.decide_command(self.pol, role, cmd, CTX, CWD)
+                    self.assertNotEqual(verdict, "allow", reason)
+
     def test_expansions_preserve_remote_add_denial(self):
         command = "git remote add demo ./demo"
         self.assert_decision("lead", command, "deny")
