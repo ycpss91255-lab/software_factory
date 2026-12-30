@@ -27,6 +27,7 @@ import fcntl
 import shutil
 import socket
 import subprocess
+import tarfile
 import sys
 import tempfile
 import threading
@@ -1645,6 +1646,42 @@ class Runner:
                     and re.findall(r"^決定：", latest, re.M) == ["決定："]
                     and re.findall(r"^驗收條件：(.+)$", latest, re.M) == ["不變"])
 
+    def _matches_regeneration(self, git, start, base, pending):
+        def changed_lines(before, after, path, side):
+            diff = git("--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color",
+                       "-U0", before, after, "--", path)
+            for pair in re.findall(rb"^@@ -([\d,]+) \+([\d,]+) @@", diff, re.M):
+                line, _, count = pair[side].partition(b",")
+                yield range(int(line), int(line) + int(count or b"1"))
+
+        command = configured_command(self.config, key="sync")
+        if not command:
+            return False
+        ancestor = git("merge-base", start, base).decode().strip()
+        with tempfile.TemporaryDirectory(dir=self.box) as tmp:
+            root = Path(tmp).resolve()
+            with tempfile.TemporaryFile(dir=self.box) as stream:
+                subprocess.run(["git", "-C", self.wt_path, "archive", "--format=tar", start],
+                               stdout=stream, stderr=subprocess.PIPE, timeout=30, check=True)
+                stream.seek(0)
+                with tarfile.open(fileobj=stream) as archive:
+                    archive.extractall(root, filter="data")
+            subprocess.run(command, cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=30, check=True)
+            for commit, path, mode in pending:
+                owned = list(changed_lines(ancestor, start, path, 1))
+                removed = changed_lines(start, commit, path, 0)
+                if any(max(a.start, b.start) < min(a.stop, b.stop) for a in removed for b in owned):
+                    return False
+                target = root / path
+                if target.resolve() != target or not target.is_file():
+                    return False
+                if bool(target.stat().st_mode & 0o100) != (mode == b"100755"):
+                    return False
+                if target.read_bytes() != git("cat-file", "blob", f"{commit}:{path}"):
+                    return False
+            return True
+
     def _verified_sync(self, start):
         def git(*args):
             return subprocess.check_output(
@@ -1664,6 +1701,7 @@ class Runner:
             base = git("rev-parse", "--verify", f"refs/remotes/origin/{self.base}^{{commit}}").decode().strip()
             cfg = configured_paths(self.config)
             merged = git("merge-tree", "--write-tree", start, base).decode().strip()
+            pending = []
             parent = start
             for row in git("log", "--reverse", "--format=%H %P%x09%s", f"{start}..{head}").splitlines():
                 ids, subject = row.decode().split("\t", 1)
@@ -1679,22 +1717,25 @@ class Runner:
                     if meta.endswith(b" A") and meta.startswith((b":000000 100644 ", b":000000 100755 ")):
                         if any(git("--literal-pathspecs", "diff", "--raw", revision, commit, "--", path)
                                for revision in (base, merged)):
-                            return False
+                            pending.append((commit, path.decode(), meta.split()[1]))
                         continue
                     if not meta.startswith(b":100644 100644 ") or not meta.endswith(b" M"):
                         return False
                     changes = hunks(parent, commit, path)
                     if not changes or not changes <= hunks(parent, merged, path) & hunks(parent, base, path):
-                        return False
+                        pending.append((commit, path.decode(), meta.split()[1]))
                 parent = commit
             if parent != head:
                 return False
+            if pending and not self._matches_regeneration(git, start, base, pending):
+                return False
+            source = "或 [sync] command 在輪次起點的重產結果" if pending else ""
             body = (f"結論：第 1 位已完成純同步，略過其餘測試撰寫者。\n\n"
                     f"依據：{self.issue_link()}\n"
-                    f"{start}..{head} 全為 premise，逐筆變更與 origin/{self.base}（{base}）相符。")
+                    f"{start}..{head} 全為 premise，逐筆變更與 origin/{self.base}（{base}）{source}相符。")
             digest = hashlib.sha256(body.encode()).hexdigest()[:16]
             return bool(lead_io.send_generated(self.io, self.n, f"{body}\n\n[decision:lead-{digest}]"))
-        except (OSError, subprocess.SubprocessError, ValueError):
+        except (OSError, subprocess.SubprocessError, ValueError, tarfile.TarError):
             return False
 
     def _writers(self, cycle=1, feedback=None):
