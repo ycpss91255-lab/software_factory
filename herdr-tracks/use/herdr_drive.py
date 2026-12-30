@@ -371,7 +371,8 @@ def matches_draft(scr, message):
     return not message
 
 
-def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_stall=None):
+def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_stall=None,
+                 require_input_box=False):
     def send_key(value):
         call(["agent", "send-keys", target, value])
 
@@ -389,6 +390,8 @@ def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_
             if reason in ("approval_prompt", "outside_cwd"):
                 return {"waiting": "approval_prompt"}
             box = input_box(scr)
+            if require_input_box and scr and box is None:
+                return {"waiting": reason}
             if not box:
                 break
             if n >= CLEAR_MAX:
@@ -1173,7 +1176,7 @@ def run():
         sent = prompt_agent(lambda argv: herdr(*argv, check=False),
                             lambda: read_text(herdr("agent", "read", a.name, "--source", "visible", check=False)),
                             a.name, msg, "--wait", *PROMPT_UNTIL, "--timeout", "600000", kind=a.kind,
-                            on_stall=on_stall)
+                            on_stall=on_stall, require_input_box=True)
         if "waiting" in sent:
             unsent()
             scr = redact(screen(a.name))
