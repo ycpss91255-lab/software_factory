@@ -196,6 +196,14 @@ class FetchTransientTest(ApprovalCase):
                 self.assertNotEqual(rc, 0)
                 self.assertIn("non-fast-forward", "\n".join(self.screen.comments))
 
+    def test_ssh_source_name_does_not_trigger_retry(self):
+        rc, result = self.fetch("From example.invalid:o/fix-connection\n"
+                                " ! [rejected]        main       -> origin/main  (non-fast-forward)")
+        self.assertEqual(self.screen.fetches, 1, result)
+        self.assertEqual(self.screen.waits, [])
+        self.assertNotEqual(rc, 0)
+        self.assertIn("non-fast-forward", "\n".join(self.screen.comments))
+
     def test_exhausted_retries_keep_credentials_out_of_output(self):
         log = io.StringIO()
         with redirect_stderr(log):
