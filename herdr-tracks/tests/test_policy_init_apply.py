@@ -108,6 +108,12 @@ class UpgradePolicyTest(unittest.TestCase):
                 for argument in ("$F", "${F}", f"-{{{option[1:]},}}", f"-?{option[2:]}", f"-[-]{option[2:]}"):
                     self.assert_decision(role, cmd.replace(option, argument), "deny")
 
+    def test_mentioning_upgrade_options_without_running_init_is_allowed(self):
+        for option in ("--delegated-upgrade", "--grant-upgrade"):
+            for role in policy.ROLES:
+                self.assert_decision(role, f"grep -n -- {option} herdr-tracks/init/init.py", "allow")
+            self.assert_decision("lead", f"git commit -m 'docs: init.py 的 {option} 說明'", "allow")
+
     def test_delegation_management_is_denied_from_any_entry(self):
         for cmd in (
             "python3 -I herdr-tracks/init/init.py --ws /w/demo_ws --grant-upgrade",
