@@ -356,6 +356,19 @@ time.sleep(9)
                 finally:
                     self.stop()
 
+    def test_single_timeout_with_env_assignment_keeps_variable(self):
+        (self.root / "test_sample.py").write_text(
+            PROBE + "    def test_first(self): Path('value').write_text(os.environ['PROBE931'])\n"
+        )
+        self.start("env PROBE931=kept python3 -I -m unittest discover", total=30, single=1)
+        self.wait_for(lambda: self.proc.poll() is not None, 6)
+        output = self.output.read_text()
+        self.assertEqual((self.root / "value").read_text(), "kept")
+        self.assertNotEqual(self.proc.returncode, 0, output)
+        self.assertIn("full-suite failure", output)
+        self.assertIn("test_stuck", output)
+        self.assertFalse(running(int((self.root / "worker").read_text())), output)
+
     def test_total_timeout_reports_active_and_slowest(self):
         self.start_stuck_suite("python3 -I -m unittest discover -s tests", "tests", total=4, single=120)
         self.assert_stuck_report()
