@@ -100,3 +100,14 @@ class RereadScreenTest(unittest.TestCase):
         result, keys = self.handle("git status\ngit log --oneline -5 --\nherdr-tracks/use\nsudo ls",
                                    "git status\ngit log --oneline -5 -- herdr-tracks/use\nsudo ls")
         self.assertIn((result["action"], keys), [("rejected", ["esc"]), ("escalate", [])])
+
+    def test_expected_screen_line_break(self):
+        with self.subTest(wrapped=False):
+            result, keys = self.handle("git status\nsudo ls", "git status\nsudo ls", expected=True)
+            self.assertNotEqual(result["action"], "approved", result)
+            self.assertNotIn("y", keys)
+        with self.subTest(wrapped=True):
+            result, keys = self.handle("git log --oneline -5\nherdr-tracks/use", "git log --oneline -5 herdr-tracks/use",
+                                       expected=True)
+            self.assertEqual((result["action"], result.get("target"), keys),
+                             ("approved", "git log --oneline -5 herdr-tracks/use", ["y"]))
