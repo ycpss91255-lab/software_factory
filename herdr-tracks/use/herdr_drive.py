@@ -343,11 +343,30 @@ def _input_spans(lines, prompt=_INPUT):
     return spans
 
 
+def codex_composer_start(lines):
+    spans = _input_spans(lines, re.compile(r"^\s*›(?!\s*\d+\.)"))
+    if spans and spans[-1][1] >= len(lines) - 3:
+        return spans[-1][0]
+    if not lines or not lines[-1].strip().endswith("? for shortcuts"):
+        return None
+    for i in range(len(lines) - 3, max(-1, len(lines) - INPUT_MAX_LINES), -1):
+        if re.match(r"^\s*›(?!\s*\d+\.)", lines[i]) and not lines[i + 1].strip():
+            if " · " in lines[i + 2]:
+                return i
+    return None
+
+
 def working_screen(text):
     lines = text.rstrip().splitlines()
-    spans = _input_spans(lines, re.compile(r"^\s*[❯›>]"))
-    if spans and spans[-1][1] >= len(lines) - 3:
-        lines = lines[:spans[-1][0]]
+    start = codex_composer_start(lines)
+    if start is not None:
+        lines = [line for line in lines[:start] if line.strip()]
+        if lines and lines[-1].strip().startswith("└ Tip:"):
+            lines.pop()
+    else:
+        spans = _input_spans(lines)
+        if spans and spans[-1][1] >= len(lines) - 3:
+            lines = lines[:spans[-1][0]]
     last = next((line.strip() for line in reversed(lines) if line.strip()), "")
     return re.fullmatch(r"• Working \([^)]*esc to interrupt\)|[✽✻✶✢✳✺*] \w+… \([^)]*\)", last)
 
