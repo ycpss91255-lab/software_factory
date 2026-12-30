@@ -84,6 +84,35 @@ elif "--paginate" in sys.argv:
                 self.fail(self.output.read_text())
             time.sleep(0.02)
 
+    def test_worker_output_streams_and_survives_suite_timeout(self):
+        shutil.copy2(ROOT / "test-all", self.root)
+        for suite in ("herdr-tracks", "worktree-tools"):
+            folder = self.root / suite / "tests"
+            folder.mkdir(parents=True)
+            (folder / "test_stream.py").write_text("""
+import sys, time, unittest
+
+class Stream(unittest.TestCase):
+    def test_stream(self):
+        print("MARK931-out", flush=True)
+        print("MARK931-err", file=sys.stderr, flush=True)
+        time.sleep(10)
+""")
+        self.start("python3 -I test-all --jobs 1", total=3)
+        markers = ("MARK931-out", "MARK931-err")
+        deadline = time.monotonic() + 2.5
+        streamed = False
+        while time.monotonic() < deadline and self.proc.poll() is None:
+            if self.log.exists() and all(m in self.log.read_text() for m in markers):
+                streamed = True
+                break
+            time.sleep(0.02)
+        self.assertNotEqual(self.proc.wait(timeout=6), 0)
+        self.assertIn("test_stream", self.output.read_text())
+        for marker in markers:
+            self.assertIn(marker, self.log.read_text())
+        self.assertTrue(streamed)
+
     def test_suite_timeout_stops_uncooperative_worker(self):
         shutil.copy2(ROOT / "test-all", self.root)
         quick = "import unittest\nclass Quick(unittest.TestCase):\n    def test_ok(self): pass\n"
