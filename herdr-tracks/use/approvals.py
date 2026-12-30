@@ -276,7 +276,7 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None, *, exp
     if not pane:
         return {"action": "none", "reason": f"找不到 agent {agent}"}
     screen = _read_screen(herdr, pane)
-    prompt = parse_prompt(screen)
+    prompt = parse_prompt(screen, kind)
     if expected_screen is not None:
         if expected_screen.strip() not in (screen.strip(), herdr_drive.redact(screen).strip()) or _unreadable_prompt(prompt):
             return {"action": "none", "reason": "提示已改變或無法辨識"}

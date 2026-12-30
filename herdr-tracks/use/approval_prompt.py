@@ -2,11 +2,12 @@
 import re
 import unicodedata
 
-_CODEX_Q = re.compile(r"Would you like to run the following command\?")
+_CODEX_Q = re.compile(r"^\s*Would you like to run the following command\?\s*$")
 _CODEX_INPUT_Q = re.compile(r"^\s*Would you like to send input to terminal \d+\?\s*$")
-_CODEX_EDIT_Q = re.compile(r"Would you like to make the following edits\?")
-_CLAUDE_READ_Q = re.compile(r"Allow this read outside the working directories\?")
-_TRUST_Q = re.compile(r"Quick safety check|Is this a project you created or one you trust|Yes, I trust this folder")
+_CODEX_EDIT_Q = re.compile(r"^\s*Would you like to make the following edits\?\s*$")
+_CLAUDE_READ_Q = re.compile(r"^\s*Allow this read outside the working directories\?\s*$")
+_TRUST_Q = re.compile(r"^\s*(?:Quick safety check|Is this a project you created or one you trust|"
+                      r"(?:[›❯>]\s*)?(?:\d+[.)]\s+)?Yes, I trust this folder)")
 _OPTION = re.compile(r"^\s*(?:[›❯>]\s*)?\d+[.)]\s")
 _PATH = re.compile(r"(/[^\s)\"']+|[A-Za-z]:[\\/][^\s)\"']*)")
 _DEST = re.compile(r"^\s*Destinations?:\s*(.*)$")
@@ -191,14 +192,37 @@ def _agy_prompt(lines):
         return prompt
 
 
-def parse_prompt(screen):
-    text = screen or ""
-    lines = text.splitlines()
-    if _TRUST_Q.search(text):
+def parse_prompt(screen, kind=None):
+    lines = (screen or "").splitlines()
+    if lines:
+        lines[0] = re.sub(r"^[\w-]+：", "", lines[0])
+    start = boundary = 0
+    questions = []
+    for i, ln in enumerate(lines):
+        if _TRUST_Q.match(ln):
+            question = "trust"
+        elif ln.strip() == "Run this command?":
+            question = "agy"
+        elif any(_question(lines, i, rx) for rx in (_CODEX_INPUT_Q, _CODEX_EDIT_Q, _CODEX_Q, _CLAUDE_READ_Q)):
+            question = "standard"
+        else:
+            question = None
+        if question:
+            if boundary > start:
+                start = boundary
+                questions.clear()
+            if question == "standard" and kind != "agy" and questions == ["agy"]:
+                questions.clear()
+            questions.append(question)
+        if _OPTION.match(ln):
+            boundary = i + 1
+    lines = lines[start:]
+    if "trust" in questions:
         return {"type": "trust"}
-    agy = _agy_prompt(lines)
-    if agy:
-        return agy
+    if "agy" in questions and "standard" not in questions:
+        return _agy_prompt(lines)
+    if len(questions) > 1:
+        return {"type": "conflict"}
     for i, ln in enumerate(lines):
         if _question(lines, i, _CODEX_INPUT_Q):
             return {"type": "terminal_input"}
