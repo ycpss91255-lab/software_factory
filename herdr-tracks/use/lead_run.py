@@ -205,8 +205,14 @@ class GitHubWaiting(Waiting):
 
 
 class DriveFailed(RuntimeError):
+    reason = "coordinator_decision"
+
     def __init__(self, *args):
         super().__init__(*(herdr_drive.redact(a) if isinstance(a, str) else a for a in args))
+
+
+class StartFailed(DriveFailed):
+    reason = "start_failed"
 
 
 HUMAN_SCREEN_REASONS = tuple(r for r, _, _ in herdr_drive.BLOCK_RULES)
@@ -931,7 +937,8 @@ class Runner:
             prompt_id = hashlib.sha256(json.dumps(prompt, sort_keys=True).encode()).hexdigest() if prompt else None
             if self.autonomous and (data.get("reason") in ("login_required", "trust_folder")
                                     or (prompt and prompt["type"] == "trust")):
-                raise PolicyEscalation(f"{name} 需要人處理登入或信任提示：{data.get('reason') or 'trust_folder'}")
+                raise PolicyEscalation(f"{name} 已試 {retries + 1} 次，需要人處理登入或信任提示："
+                                       f"{data.get('reason') or 'trust_folder'}")
             if prompt is None:
                 pending_screen = None
                 code = "unknown" if data.get("reason") in (None, "unknown") else "worker_blocked"
@@ -1032,7 +1039,18 @@ class Runner:
             if self.autonomous:
                 self._deliver_major_escalations()
             raise Waiting("running", data.get("agent_status") or "")
-        raise DriveFailed(data.get("error") or f"herdr_drive 結束碼 {rc}")
+        error = data.get("error") or f"herdr_drive 結束碼 {rc}"
+        if rc != 4 or error.startswith("結果檔仍不合格"):
+            raise DriveFailed(error)
+        chain = self.R.get("chain") or {}
+        configured = set(self.roles.values()) | set(chain.get("test_writers", []))
+        configured.update(chain.get(k) for k in ("acceptance", "code_review", "final_review"))
+        alternatives = sorted((configured & set(roles.AGENTS)) - {kind})
+        detail = f"{role_slot or role}（{kind}）已試 {retries + 1} 次：{error}"
+        if not alternatives and ("額度" in error or data.get("code") == "quota_exhausted"):
+            raise DriveFailed(detail)
+        switch = f"或換用設定中的 {'、'.join(alternatives)}" if alternatives else ""
+        raise StartFailed(f"{detail}。請 lead 以同一任務重跑{switch}")
 
     def _screen_seen(self, name, screen):
         st = round_restart.read_state(self.box, self.n)
@@ -2099,7 +2117,7 @@ class Runner:
 
     @staticmethod
     def _stop(text, reason):
-        if reason not in report.STOP_REASONS:
+        if reason != "start_failed" and reason not in report.STOP_REASONS:
             raise ValueError(f"停止點的原因不合法：{reason!r}（可用：{', '.join(report.STOP_REASONS)}）")
         return {"blocker": text, "reason": reason}
 
@@ -2695,9 +2713,9 @@ class Runner:
             return self._verdict_result(o["ok"], o["feedback"], o["suggestions"], o["pre_existing"], binding, previous,
                                         o["review_items"])
         except DriveFailed as e:
-            return self._stop(f"驅動 agent 失敗：{e}", "coordinator_decision")
+            return self._stop(f"驅動 agent 失敗：{e}", e.reason)
         except RestartFailed as e:
-            return self._stop(f"每輪重啟失敗：{e}", "coordinator_decision")
+            return self._stop(f"每輪重啟失敗：{e}。請 lead 確認舊角色已關閉後重跑或換家", "start_failed")
 
     def _poll_steps(self, steps, tasks, done, poll_s, rnd):
         blocked = {}
@@ -3690,7 +3708,7 @@ class Runner:
             try:
                 self._run_sync(sync)
             except DriveFailed as e:
-                self._hold(f"驅動 builder 失敗：{e}", "coordinator_decision")
+                self._hold(f"驅動 builder 失敗：{e}", e.reason)
 
     def _run_sync(self, sync):
         task = sync["task"]
@@ -3751,7 +3769,7 @@ class Runner:
                     else:
                         self._redo_handoff(t)
             except DriveFailed as e:
-                self._hold(f"驅動補交接留言的 agent 失敗：{e}", "coordinator_decision")
+                self._hold(f"驅動補交接留言的 agent 失敗：{e}", e.reason)
             return
         if vr:
             cycle = self.ctx.get("writer_cycle", 1) if self.writes_red() and not rec.get("fix") else None
@@ -3762,7 +3780,7 @@ class Runner:
         try:
             self._fix_builder(vr, feedback)
         except DriveFailed as e:
-            self._hold(f"驅動 builder 失敗：{e}", "coordinator_decision")
+            self._hold(f"驅動 builder 失敗：{e}", e.reason)
 
     def begin_close(self, outcome, pr):
         self.closed_unmerged = outcome in ("closed", "abandoned")
