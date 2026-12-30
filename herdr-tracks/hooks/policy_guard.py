@@ -264,7 +264,9 @@ def _pr_check(words, cwd, command):
             if len(values) != 1:
                 return single_issue.RULE
             return single_issue.validate({"body": values[0]}, issue, repo)
-        if "graphql" in args and re.search(r"(create|update|merge)PullRequest\b", " ".join(args)):
+        if "graphql" in args and re.search(
+            r"\b(?:(?:create|update|merge|enqueue)PullRequest|enablePullRequestAutoMerge)\b", " ".join(args)
+        ):
             return single_issue.RULE
     if words[1:2] == ["pr"]:
         args = _pr_args(words[2:])
