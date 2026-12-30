@@ -929,12 +929,24 @@ def _pytest_parser():
         "-q", "-v", "-x", "-s", "-l", "--quiet", "--verbose", "--collect-only", "--co",
         "--disable-warnings", "--lf", "--last-failed", "--ff", "--failed-first", "--exitfirst",
         "--showlocals", "--strict-markers", "--no-header", "--no-summary", "--cache-clear",
+        "--strict", "--strict-config", "--nf", "--new-first", "--sw", "--stepwise",
+        "--sw-skip", "--stepwise-skip", "--sw-reset", "--stepwise-reset", "--full-trace",
+        "--pdb", "--trace", "--setup-show", "--setup-only", "--setup-plan", "--noconftest",
+        "--keep-duplicates", "--runxfail", "--collect-in-virtualenv", "--continue-on-collection-errors",
+        "--doctest-modules", "--doctest-ignore-import-errors", "--doctest-continue-on-failure",
+        "--trace-config", "--no-showlocals", "--xfail-tb", "--no-fold-skipped", "--force-short-summary",
+        "--disable-plugin-autoload",
     ):
         parser.add_argument(flag, action="store_true")
     for option in (
         "-k", "-m", "-c", "-p", "-n", "-r", "-W", "--ignore", "--ignore-glob", "--deselect",
         "--maxfail", "--rootdir", "--confcutdir", "--basetemp", "--junitxml", "--junit-xml",
         "--durations", "--tb", "--capture", "--log-file", "--color", "--import-mode",
+        "--log-level", "--log-cli-level", "--log-file-level", "--log-file-mode", "--log-auto-indent",
+        "--log-disable", "--durations-min", "--verbosity", "--show-capture", "--code-highlight",
+        "--max-warnings", "--report-chars", "--lfnf", "--last-failed-no-failures", "--junit-prefix",
+        "--junitprefix", "--pdbcls", "--doctest-report", "--doctest-glob", "--assert", "--config-file",
+        *(f"--log{channel}-{field}" for channel in ("", "-cli", "-file") for field in ("format", "date-format")),
     ):
         parser.add_argument(option)
     parser.add_argument("-o", "--override-ini", action="append", default=[])
@@ -948,13 +960,19 @@ def _pytest_suite(args):
     if any(arg.startswith("@") for arg in args):
         return True
     try:
-        opts, targets = _PYTEST_PARSER.parse_known_args(args)
+        opts, remaining = _PYTEST_PARSER.parse_known_args(args)
     except argparse.ArgumentError:
         return True
     if any(value.partition("=")[0].strip() == "addopts" for value in opts.override_ini):
         return True
-    if "--" in targets:
-        targets.remove("--")
+    targets = []
+    tokens = iter(remaining)
+    for token in tokens:
+        if token == "--":
+            targets.extend(tokens)
+            break
+        if not re.match(r"^--[^=\s]+=", token):
+            targets.append(token)
     return not targets or any(not re.fullmatch(r"(?!-)[^*?\[]+\.py(?:::.+)?", t) for t in targets)
 
 
