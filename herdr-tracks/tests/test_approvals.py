@@ -392,11 +392,9 @@ class HandleTest(unittest.TestCase):
             with self.subTest(layout=layout):
                 before = len(self.entries()) if os.path.exists(self.audit) else 0
                 res, h = self.run_handle(screen, kind="claude")
-                self.assertIn(h.keys(), ([], [("p9", "esc")]))
-                self.assertIn(res["action"], ("rejected", "escalate"))
-                added = self.entries()[before:]
-                self.assertEqual([e["action"] for e in added], [res["action"]])
-                self.assertIn(added[0]["verdict"], ("deny", "uncovered"))
+                self.assertEqual((res["action"], h.keys()), ("escalate", []))
+                self.assertEqual([(e["action"], e["verdict"]) for e in self.entries()[before:]],
+                                 [("escalate", "uncovered")])
 
     def test_claude_command_with_unmarked_second_line_escalates(self):
         rule, dash = "─" * 80, "╌" * 80
