@@ -869,6 +869,7 @@ class Runner:
                      if key.startswith("lead-") and key not in previous]
             if not fresh:
                 return False
+            approved = set()
             for body in fresh:
                 fields = re.findall(r"(?m)^needs_decision[:：][ \t]*(.*)$", body)
                 basis = re.findall(r"(?m)^依據[:：][ \t]*(.*)$", body)
@@ -876,9 +877,14 @@ class Runner:
                     return False
                 if not basis or evidence.check_decision(body, "\n".join(basis)):
                     return False
+                approved.add(fields[0].strip())
             current = self._contract()
             if current != baseline:
-                if category != "seam_change" or baseline[2] or not current[2] or current[:2] != baseline[:2]:
+                if classification != "seam" or "seam" not in approved or current[:2] != baseline[:2]:
+                    return False
+                original = set((baseline[2] or "").splitlines()) - {""}
+                updated = set((current[2] or "").splitlines()) - {""}
+                if not original < updated or seams.parse_seams("## Test seams\n" + (current[2] or ""))[1]:
                     return False
                 round_restart.update_state(self.box, self.n, issue_contract=current)
             return True
