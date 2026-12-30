@@ -449,6 +449,25 @@ class ReplayMessageLayoutTest(unittest.TestCase):
         r.green(r.commit(body_message(command, summary), r.wt))
         return r.replay()
 
+    def test_only_result_lines_identify_failed_tests(self):
+        for named, quoted, expected in (("test_add", "test_inner", 0), ("test_subtract", "test_add", 1)):
+            with self.subTest(named=named):
+                summary = (f"失敗輸出摘要：\n  FAIL: {named} (test_calc.T.{named})\n"
+                           f"  AssertionError: 'x' not found in 'FAIL: test_inner.T.{quoted}'")
+                status, out = self.replay_with(f"指令：{DISCOVER}", summary)
+                self.assertEqual(status, expected, out)
+                if expected:
+                    self.assertRegex(out, r"紅燈原因：不符.*test_subtract")
+                else:
+                    self.assertIn("紅燈原因：符合（test_add）", out)
+                    self.assertNotRegex(out, r"紅燈原因：.*test_inner")
+
+    def test_legacy_assertion_mismatch_is_not_skipped(self):
+        summary = "失敗輸出摘要：\n  AssertionError: 'x' not found in 'FAIL: test_inner.T.test_inner'"
+        status, out = self.replay_with(f"指令：{DISCOVER}", summary)
+        self.assertEqual(status, 1, out)
+        self.assertIn("紅燈原因：不符", out)
+
     def test_command_on_the_header_line_and_unindented_summary_are_replayed(self):
         for colon in ("：", ":"):
             with self.subTest(colon=colon):
