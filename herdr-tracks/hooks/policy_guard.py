@@ -11,7 +11,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
 import policy  # noqa: E402
 import single_issue  # noqa: E402
-from policy import HERDR_MANUAL, manual_herdr
+from policy import HERDR_MANUAL, manual_herdr, mentions_manual_machine
 from policy import SPACE_CONSENT, _canon_tokens, _mask_data, _split, creates_space, mentions_space_creation, shell_command
 
 GIT_VALUE_OPTIONS = {
@@ -409,6 +409,8 @@ def pr_denial(command, cwd=None, depth=0):
 
 
 def _decide(command, depth, *, space_only=False):
+    if mentions_manual_machine(command):
+        return "deny", HERDR_MANUAL
     if mentions_space_creation(command):
         return "deny", SPACE_CONSENT
     if depth > MAX_SHELL_DEPTH:

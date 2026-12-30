@@ -454,6 +454,12 @@ def mentions_space_creation(command):
 HERDR_MANUAL = "herdr 需指定子命令，machine add 與 machine reconnect 由使用者執行"
 
 
+def mentions_manual_machine(command):
+    text = re.sub(r"\\\r?\n", "", command).lower()
+    text = re.sub(r"""['"\\]""", "", text)
+    return "herdr" in text and bool(re.search(r"\bmachine\s+(?:add|reconnect)\b", text))
+
+
 def manual_herdr(words, depth=0):
     inner = shell_command(words)
     if inner and depth < 12:
@@ -1076,6 +1082,8 @@ def _compound_deny(pol, role, segs):
 def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_error=None):
     if role not in ROLES:
         raise ValueError(f"未知角色：{role!r}（可用：{', '.join(ROLES)}）")
+    if mentions_manual_machine(cmd):
+        return "deny", HERDR_MANUAL
     cmd = strip_pipefail(cmd)
     worst = ("allow", "")
     rank = {"allow": 0, "uncovered": 1, "deny": 2}
