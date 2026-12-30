@@ -185,6 +185,13 @@ class SwapDispatchTest(Env):
         self.assertNotEqual(rc, 0, output)
         self.assertIn("swap_free_low_mb", output)
 
+    def test_blocked_dispatch_suggests_pause_for_finished_team(self):
+        for statuses, listed in ((("done", "done"), True), (("idle", "done"), True), (("done", "working"), False)):
+            with self.subTest(statuses=statuses):
+                rc, output = self.dispatch_sample(available=1024, run=self.team_run(*statuses))
+                self.assertNotEqual(rc, 0, output)
+                self.assertEqual("--issue 81" in output, listed, output)
+
     def test_dispatch_still_blocks_when_only_pressure_is_unreadable(self):
         rc, output = self.dispatch_sample(psi=None)
         self.assertNotEqual(rc, 0, output)
