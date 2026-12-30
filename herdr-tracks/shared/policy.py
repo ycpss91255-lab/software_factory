@@ -1073,6 +1073,20 @@ def _git_diff_pathspec(arg, cwd):
     return not os.path.lexists(os.path.join(cwd or "", arg))
 
 
+def _git_short_file(verb, arg, tokens):
+    file_flag, required, optional = {
+        "blame": ("S", "LS", "MC"),
+        "grep": ("f", "ABCefm", "O"),
+    }[verb]
+    for index, flag in enumerate(arg[1:], 2):
+        if flag in optional:
+            break
+        if flag in required:
+            value = arg[index:] or next(tokens, "")
+            return value if flag == file_flag else None
+    return None
+
+
 def _git_read_targets(args, cwd):
     tokens = iter(args)
     verb = next(tokens, "")
@@ -1099,16 +1113,14 @@ def _git_read_targets(args, cwd):
                 continue
             else:
                 paths.append(arg)
+        elif options and arg.startswith("-") and not arg.startswith("--"):
+            target = _git_short_file(verb, arg, tokens)
+            if target is not None:
+                paths.append(target)
         elif options and verb == "blame":
             name, equal, value = arg.partition("=")
             if name.startswith("--") and any(opt.startswith(name) for opt in ("--contents", "--ignore-revs-file")):
                 paths.append(value if equal else next(tokens, ""))
-            elif arg.startswith("-S"):
-                paths.append(arg[2:] or next(tokens, ""))
-        elif options and verb == "grep":
-            match = re.fullmatch(r"-[^-]*?f(.*)", arg)
-            if match:
-                paths.append(match[1] or next(tokens, ""))
     return paths, verb == "diff", cwd
 
 
