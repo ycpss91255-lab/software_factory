@@ -76,3 +76,24 @@ class ResumeBuilderTest(Env):
         for marker in ("Ran 17 tests", "OK (skipped=2)", tracked.name, "pending.txt"):
             with self.subTest(marker=marker):
                 self.assertTrue(marker in task, f"缺少 {marker}")
+
+    def test_resume_snapshot_stays_fixed_until_next_resume(self):
+        draft = self.root / "draft.csv"
+        draft.write_text("price\n")
+        self.resume()
+        first = self.task()
+        self.git("add", draft.name)
+        self.git("commit", "-m", "feat(csv): 加入價格欄（#7）")
+        head = self.git("rev-parse", "HEAD")
+        pending = self.root / "export.csv"
+        pending.touch()
+        repeated = self.task()
+        self.assertEqual(first, repeated)
+        self.assertNotIn(pending.name, repeated)
+        self.resume()
+        refreshed = self.task()
+        with self.subTest(snapshot="重跑"):
+            self.assertTrue(draft.name in repeated, "重跑未保留 draft.csv")
+        with self.subTest(snapshot="重新接續"):
+            self.assertTrue(pending.name in refreshed, "重新接續缺少 export.csv")
+            self.assertTrue(head[:7] in refreshed or "加入價格欄" in refreshed, "缺少新提交")
