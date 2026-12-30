@@ -2,6 +2,12 @@
 
 給 `/tdd-workflow-init` 的設定階段使用（#117）。目標：每個角色的 model 與 effort 都由使用者決定；使用者沒有任何輸入時，主動詢問並提供建議。
 
+## Claude 工作區狀態列
+
+閒置的 Claude session 也會定時執行狀態列指令。多個 session 同時更新會增加 CPU 負載。init 的 `status-line` 項目會列出目前的更新間隔和工作區設定檔路徑。工作區省略秒數時仍沿用個人設定，因此同意後會在 `<ws>/.claude/settings.json` 保留生效的指令，將 `statusLine.refreshInterval` 設為 86400 秒（一天一次）。個人設定不變。這適用於從工作區啟動的 coordinator 和 lead，透過 `--add-dir` 加入工作區的 worker 不受影響。
+
+套用前請記下工作區原有的 `statusLine`。要還原時只恢復該欄位，原先沒有就移除整個 `statusLine`，保留 hooks 和其他設定。下次 init 可選 `e` 逐項確認，在 `status-line` 選 `n` 並確認儲存，之後就不再詢問。若要重新選擇，移除 `<ws>/.herdr-tracks/settings/status_line.json` 後重跑 init。
+
 ## 派工用的 herdr space
 
 建立 space 需使用者同意（#690）。請使用者在 init tab 的互動終端機親自回答。agent 不得代答、送入預填答案或執行 `herdr workspace create`。偵測到 agent 環境（如 `HERDR_TRACKS_AGENT`、`CLAUDECODE`、`CODEX_THREAD_ID`）、非終端機輸入或 Linux 的 `script` 包裝時，init 不建立 space，並提示使用者回到 init tab。
