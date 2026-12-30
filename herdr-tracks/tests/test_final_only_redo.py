@@ -21,7 +21,10 @@ class FinalOnlyRedoTest(unittest.TestCase):
         if defect:
             fixes.append(dict(issue="缺少空值檢查", needs_decision="none"))
         final = dict(verdict="fixes", summary=reason, fixes=fixes)
-        first.on("review-final", ok(final))
+        if reason == "分頁沒有空位":
+            first.on("review-final", (1, {"status": "error", "error": reason}))
+        else:
+            first.on("review-final", ok(final))
 
         def dispatch(argv):
             if val(argv, "--name") == BUILDER and BUILDER in first.tasks:
@@ -35,6 +38,8 @@ class FinalOnlyRedoTest(unittest.TestCase):
         if changed:
             io.head = "e" * 40
         decision = "允許最後審查者執行完整測試，確認通過後再合併。"
+        if reason == "分頁沒有空位":
+            decision = "已釋出分頁空位，請接續尚未完成的最後審查。"
         io.comment(7, decisions.coordinator_comment("return", "#1091", decision, "2026-12-31"))
         self.assertIsNone(lead_run.apply_decision(io, 7, decision))
         drive = chain_drive()
@@ -57,3 +62,8 @@ class FinalOnlyRedoTest(unittest.TestCase):
             with self.subTest(flag=flag):
                 roles = self.resume("完整測試未執行", **{flag: True})
                 self.assertIn("test-writer", roles[0])
+
+    def test_resume_unstarted_final_after_slot_available(self):
+        roles = self.resume("分頁沒有空位")
+        self.assertEqual(len(roles), 1, roles)
+        self.assertIn("review-final", roles[0])
