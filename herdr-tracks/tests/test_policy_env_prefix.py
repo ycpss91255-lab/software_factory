@@ -56,6 +56,24 @@ class EnvPrefixTest(unittest.TestCase):
                                   result.stdout + result.stderr)
                     self.assertIn(name, result.stderr)
 
+    def test_unlisted_prefix_is_blocked_in_every_position(self):
+        suite = "python3 -I -m unittest discover -s herdr-tracks/tests -p test_policy.py"
+        commands = (
+            f"git status && UNLISTED_1111=1 {DIFF}",
+            f"UNLISTED_1111=1 {DIFF} | head -n 3",
+            f"set -o pipefail; UNLISTED_1111=1 {suite} 2>&1 | tail -n 5",
+            f"bash -c 'UNLISTED_1111=1 {DIFF}'",
+            f"UNLISTED_1111=1 bash -c '{DIFF}'",
+            f"UNLISTED_1111=1 cd {self.wt}",
+        )
+        for check in (self.cli, self.hook):
+            for command in commands:
+                with self.subTest(interface=check.__name__, command=command.replace(str(self.ws), "<ws>")):
+                    result = check(command)
+                    self.assertIn(result.returncode, (2, 3) if check == self.cli else (2,),
+                                  result.stdout + result.stderr)
+                    self.assertIn("UNLISTED_1111", result.stderr)
+
     def test_existing_decisions(self):
         cases = {
             DIFF: 0,
