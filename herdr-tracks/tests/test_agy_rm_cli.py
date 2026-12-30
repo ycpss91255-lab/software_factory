@@ -181,6 +181,29 @@ class AgyRelativeRmTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(self.invoke(command, cwd=str(self.repo)), "")
 
+    def test_complex_commands_without_rm_are_ignored(self):
+        for command in (
+            "if true; then echo ok; fi",
+            "(echo ok) || exit 1",
+            "cat <<EOF\nok\nEOF",
+            "sudo ls | cat",
+            "echo 'ok",
+            "docker run --rm image | cat",
+            "cat rm.txt | cat",
+            "git rm file | cat",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.invoke(command, cwd=str(self.repo)), "")
+
+    def test_newline_separated_rm_uses_cwd(self):
+        command = "echo ok\nrm file"
+        with self.subTest(target="outside"):
+            self.assertEqual(self.invoke(command, cwd=str(self.root)), "")
+        with self.subTest(target="inside"):
+            reason = self.assertDenied(self.invoke(command, cwd=str(self.repo)))
+            self.assertIn(str(self.repo), reason)
+            self.assertIn("git rm", reason)
+
     def test_redirection_is_not_an_rm_target(self):
         for redirection in ("2>/dev/null", ">/dev/null 2>&1", "> log"):
             with self.subTest(target="outside", redirection=redirection):
