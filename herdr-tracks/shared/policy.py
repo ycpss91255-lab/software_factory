@@ -923,30 +923,39 @@ def _unittest_suite(args):
     return not opts.pattern or any(c in opts.pattern for c in "*?[")
 
 
+def _pytest_parser():
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
+    for flag in (
+        "-q", "-v", "-x", "-s", "-l", "--quiet", "--verbose", "--collect-only", "--co",
+        "--disable-warnings", "--lf", "--last-failed", "--ff", "--failed-first", "--exitfirst",
+        "--showlocals", "--strict-markers", "--no-header", "--no-summary", "--cache-clear",
+    ):
+        parser.add_argument(flag, action="store_true")
+    for option in (
+        "-k", "-m", "-c", "-p", "-n", "-r", "-W", "--ignore", "--ignore-glob", "--deselect",
+        "--maxfail", "--rootdir", "--confcutdir", "--basetemp", "--junitxml", "--junit-xml",
+        "--durations", "--tb", "--capture", "--log-file", "--color", "--import-mode",
+    ):
+        parser.add_argument(option)
+    parser.add_argument("-o", "--override-ini", action="append", default=[])
+    return parser
+
+
+_PYTEST_PARSER = _pytest_parser()
+
+
 def _pytest_suite(args):
-    targets = []
-    tokens = iter(args)
-    for arg in tokens:
-        if arg == "--":
-            targets.extend(tokens)
-            break
-        if arg in {"-o", "--override-ini"}:
-            if next(tokens, "").partition("=")[0].strip() == "addopts":
-                return True
-        elif re.match(r"^(?:-[qvxsl]*o=?|--override-ini=)\s*addopts\s*=", arg):
-            return True
-        elif arg in {"-k", "-m", "-c", "-p", "-n", "-r", "-W", "--ignore", "--ignore-glob",
-                   "--deselect", "--maxfail", "--rootdir", "--confcutdir", "--basetemp", "--junitxml",
-                   "--junit-xml", "--durations", "--tb", "--capture", "--log-file"}:
-            next(tokens, None)
-        elif not arg.startswith("-"):
-            targets.append(arg)
-        elif "=" not in arg and not re.fullmatch(r"-[qvxsl]+", arg) and arg not in {
-            "--quiet", "--verbose", "--collect-only", "--co", "--disable-warnings", "--lf",
-            "--last-failed", "--ff", "--failed-first", "--exitfirst", "--showlocals", "--strict-markers",
-        }:
-            return True
-    return not targets or any(not re.fullmatch(r"[^*?\[]+\.py(?:::.+)?", t) for t in targets)
+    if any(arg.startswith("@") for arg in args):
+        return True
+    try:
+        opts, targets = _PYTEST_PARSER.parse_known_args(args)
+    except argparse.ArgumentError:
+        return True
+    if any(value.partition("=")[0].strip() == "addopts" for value in opts.override_ini):
+        return True
+    if "--" in targets:
+        targets.remove("--")
+    return not targets or any(not re.fullmatch(r"(?!-)[^*?\[]+\.py(?:::.+)?", t) for t in targets)
 
 
 def _local_suite(words, body, pytest_addopts):
