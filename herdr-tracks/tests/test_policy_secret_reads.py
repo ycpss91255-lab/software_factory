@@ -211,6 +211,19 @@ class SecretReads(unittest.TestCase):
                 result = self.check_command(f"{command} notes")
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
+    def test_grep_option_kinds(self):
+        for options in ("--null --no-messages --byte-offset --line-buffered --initial-tab --no-ignore-case --binary",
+                        "--null-data", "-T", "-3", "--color", "--colour=always", "--binary-files text",
+                        "--binary-files=text", "--devices=skip", "--group-separator='$'"):
+            with self.subTest(options=options):
+                self.assertDenied(f"grep {options} x ~/.ssh/config")
+                result = self.check_command(f"grep {options} x notes")
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        for command in ("grep --version", "grep --help"):
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+
     def test_policy_list_is_the_only_source(self):
         custom = self.wt / "custom.toml"
         defaults = (ROOT / "policy.default.toml").read_text()
