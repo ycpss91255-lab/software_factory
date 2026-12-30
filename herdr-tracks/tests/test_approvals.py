@@ -138,8 +138,10 @@ class HandleTest(unittest.TestCase):
         rule = "─" * width
         divider = border * width
         marker = "Hook PreToolUse:Bash requires confirmation for this command:"
+        footer = "tab to amend · ctrl+x r to report unwanted prompt · esc to cancel"
         if width == 60:
             marker = marker.replace(" command:", "\n │ command:")
+            footer = footer.replace(" cancel", "\n cancel")
         return f"""{rule}
  Bash command
  Run command
@@ -154,7 +156,7 @@ class HandleTest(unittest.TestCase):
  ❯ 1. Yes
    2. No
 
- tab to amend · ctrl+x r to report unwanted prompt · esc to cancel
+ {footer}
 {"─" * (width - 17)} i7-test-writer ─
 """
 
