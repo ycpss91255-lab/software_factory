@@ -178,6 +178,14 @@ class LocalPrecheckTest(Base):
                 self.assertIn("coordinator-", reason)
                 self.assertIn("lead-", reason)
 
+    def test_lists_bare_decision_id_without_branch_sha(self):
+        for decision, length in (("789c8d501f", 10), ("789c8d501f4b725d", 16)):
+            with self.subTest(decision=decision):
+                sha = self.red[:length]
+                reason = self.rejected(self.description + f"\n依決定 {sha} 與決定 {decision} 修正\n")
+                self.assertIn(decision, reason)
+                self.assertNotIn(sha, reason)
+
     def test_rejects_sha_from_base_history(self):
         reason = self.rejected(self.description + f"\n參照 {self.base}\n")
         self.assertIn(self.base, reason)
