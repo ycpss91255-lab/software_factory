@@ -45,6 +45,15 @@ class LocalSuiteBypassTest(unittest.TestCase):
             f"{DISCOVER} -p test#a.py",
         )
 
+    def test_shell_comment_ends_at_line_end_in_every_suite_form(self):
+        self.check_rejected(
+            f"{DISCOVER}\t# full",
+            f"{DISCOVER} 2>&1 # -p test_a.py",
+            f"X=1 {DISCOVER} # full",
+            f"{DISCOVER} # note\ntrue",
+            f"true # note\n{DISCOVER}",
+        )
+
     def test_discover_case(self):
         self.check_rejected("python3 -I -m unittest DISCOVER", "python3 -I -m unittest DiScOvEr")
 
