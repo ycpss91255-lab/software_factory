@@ -68,6 +68,8 @@ class LaunchPathsTest(unittest.TestCase):
                 return {"result": {"tabs": []}}
             if "tab create" in j:
                 return {"result": {"tab": {"tab_id": "t1"}, "root_pane": {"pane_id": "p1"}}}
+            if "agent read" in j:
+                return {"raw": box_screen()}
             return {}
         with tempfile.TemporaryDirectory() as box:
             lead.launch(7, "cfg.toml", "ws1", "/w_ws", "acct", coordinator="coord-main", herdr=h, sleep=lambda s: None, box=box)
