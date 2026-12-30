@@ -495,6 +495,8 @@ def manual_herdr(words, depth=0):
         if token in ("--machine", "--session", "--remote", "--remote-keybindings"):
             next(tokens, None)
         elif not token.startswith("-"):
+            if re.search(r"[$`{}*?\[\]]", token) or "__substitution__" in token:
+                return True
             command.append(token)
             if len(command) == 2:
                 break

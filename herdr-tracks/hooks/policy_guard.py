@@ -411,6 +411,8 @@ def pr_denial(command, cwd=None, depth=0):
 def _decide(command, depth, *, space_only=False):
     if mentions_manual_machine(command):
         return "deny", HERDR_MANUAL
+    if "herdr" in command.lower() and any(manual_herdr(_canon_tokens(part)) for part in _split(command)):
+        return "deny", HERDR_MANUAL
     if mentions_space_creation(command):
         return "deny", SPACE_CONSENT
     if depth > MAX_SHELL_DEPTH:
