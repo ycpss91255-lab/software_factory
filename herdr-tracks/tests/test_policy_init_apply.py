@@ -163,6 +163,14 @@ class UpgradePolicyTest(unittest.TestCase):
         for role in policy.ROLES:
             self.assert_decision(role, f"{self.entry} {self.workspace} '--grant-\\\nupgrade'", "deny")
 
+    def test_redirects_preserve_read_only_init_and_help_permissions(self):
+        for role in policy.ROLES:
+            for redirect in ("2>&1", "2>/dev/null", "2>&1 | tail -n 10"):
+                for args in (self.workspace, "--help"):
+                    self.assert_decision(role, f"{self.entry} {args} {redirect}", "allow")
+                for option in ("--delegated-upgrade", "--grant-upgrade", "--revoke-upgrade", "--restore-upgrade backup"):
+                    self.assert_decision(role, f"{self.entry} {self.workspace} {option} {redirect}", "deny")
+
     def test_read_only_init_with_home_relative_workspace_stays_allowed(self):
         for role in policy.ROLES:
             for option in ("", " --json"):
