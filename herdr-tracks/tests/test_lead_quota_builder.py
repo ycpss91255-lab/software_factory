@@ -51,6 +51,25 @@ class RepeatedQuotaScreens(ScriptedScreens):
         return super().drive(argv)
 
 
+class NextDayQuotaScreens(BuilderQuotaScreens):
+    def __init__(self):
+        super().__init__(600)
+        self.reviews = []
+
+    def drive(self, argv):
+        name = argv[argv.index("--name") + 1]
+        if name.endswith("-review-spec"):
+            task = Path(argv[argv.index("--task-file") + 1]).read_text()
+            self.reviews.append((self.waited, name, task))
+            if len(self.reviews) == 1:
+                return 3, json.dumps(dict(status="blocked", reason="quota", kind="codex",
+                                          reset_at=NOW + 86400 + self.delay, screen="You've hit your usage limit."))
+        reply = super().drive(argv)
+        if name.endswith("-builder") and len(self.attempts) == 2:
+            self.waited = 86400
+        return reply
+
+
 class LateQuotaScreens(RepeatedQuotaScreens):
     def drive(self, argv):
         if argv[argv.index("--name") + 1].endswith("-builder"):
@@ -179,6 +198,18 @@ class LeadQuotaBuilderTest(ScriptedCase):
         self.assertEqual(first[1:], second[1:])
         self.assertGreaterEqual(second[0], 600)
         self.assertEqual(self.screen.events, [])
+        self.assertEqual(self.screen.labels, [])
+        self.assertEqual(self.screen.keys, [])
+
+    def test_same_quota_screen_next_day_waits_and_resumes_after_earlier_recovery(self):
+        self.screen = NextDayQuotaScreens()
+        rc, result = self.run_lead(_paths.tmpdir())
+        self.assertEqual(rc, 0, result)
+        self.assertEqual(len(self.screen.attempts), 2)
+        self.assertEqual(len(self.screen.reviews), 2)
+        first, second = self.screen.reviews
+        self.assertEqual(first[1:], second[1:])
+        self.assertGreaterEqual(second[0], 86400 + 600)
         self.assertEqual(self.screen.labels, [])
         self.assertEqual(self.screen.keys, [])
 
