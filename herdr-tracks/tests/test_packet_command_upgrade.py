@@ -165,6 +165,32 @@ class PacketUpgradeTest(unittest.TestCase):
         for name, sent in finished.items():
             self.assertEqual(set(drive.tasks[name]), sent, f"{name} 收到不同的任務，會重新審查")
 
+    def interrupt_after(self, *roles):
+        drive = self.review.s.drive
+
+        def interrupt(argv):
+            response = drive(argv)
+            if any(role in argv[argv.index("--name") + 1] for role in roles):
+                raise shared.lead_run.Waiting("blocked", "角色完成後中斷")
+            return response
+
+        self.cli("角色完成後中斷", drive=interrupt)
+
+    def test_upgrade_keeps_reviewers_finished_before_result_was_recorded(self):
+        review = self.configure()
+        self.interrupt_after("review-spec", "review-standards", "tester")
+        self.save_legacy_packet()
+        self.assertNotIn("--config", self.replay()["command"])
+        self.assertNotIn("code_review", self.round_data()["stages"])
+        tasks = review.s.drive.tasks
+        finished = {name: set(sent) for name, sent in tasks.items()
+                    if "review-" in name or "tester" in name}
+        self.assertCountEqual(finished, ["i7-codex-review-spec", "i7-codex-review-standards", "i7-claude-tester"])
+        result = self.cli()
+        self.assertEqual(self.round_data().get("verdict", {}).get("review"), "pass", result)
+        renewed = [name for name, sent in finished.items() if set(tasks[name]) != sent]
+        self.assertEqual(renewed, [], "已完成的審查者收到不同的任務，會重新審查")
+
     def assert_reviewed_again(self):
         tasks = self.review.s.drive.tasks
         before = {name: set(sent) for name, sent in tasks.items()}
