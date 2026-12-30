@@ -137,12 +137,12 @@ class BatchDispatchTest(Env):
         d = {x["issue"]: x for x in self.summary(out)["deferred"]}
         self.assertEqual(d[2]["reason"], "relations_unavailable")
 
-    def test_single_issue_dispatch_unchanged(self):
+    def test_single_issue_without_dependency_dispatches(self):
+        self.gh = FakeGh({7: issue(7)})
         rc, out, err = self.call("dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo", "--ws", self.ws,
                                  "--cwd", self.tmp, "--state", self.state)
         self.assertEqual(rc, 0, out + err)
         self.assertEqual(self.launched, [7])
-        self.assertEqual(self.gh.calls, [], "單一 issue 的 dispatch 不查相依（沿用現行行為）")
 
     def test_issue_and_issues_are_exclusive_and_slug_required_for_single(self):
         with self.assertRaises(SystemExit):
@@ -383,7 +383,7 @@ class OverlapAndCapacityTest(Env):
 
 def host(name, rp, local=False, reachable=True, **kw):
     return {"name": name, "local": local, "reachable": reachable, "reason": None if reachable else "timeout",
-            "recommended_parallel": rp, **kw}
+            "swap_total_mb": 0, "swap_free_mb": 0, "recommended_parallel": rp, **kw}
 
 
 class CapacityAdapterTest(unittest.TestCase):

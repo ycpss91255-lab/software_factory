@@ -6,6 +6,8 @@ description: 以 herdr 平行開發 issue 的日常流程（研究→實作→re
 
 # tdd-workflow
 
+coordinator 與 lead 不得向使用者提出違反 references/rules.md 的選項。每個 issue 各開一個 PR，僅由該 issue 的 lead 流程合併。禁止合集 PR，任何角色、決定、環境變數或目標 repo 的豁免標記都不能例外。
+
 （原名 herdr-tracks；`/herdr-tracks` 已改名為 `/tdd-workflow`，一次性設定另在 `tdd-workflow-init`。）
 
 在 herdr pane 內驅動多個 agent（claude、codex、agy）平行處理 issue，所有進度記錄在 forge（GitHub）的 issue／PR。可在本機或 herdr 已存的 SSH 遠端機器上執行。
@@ -55,7 +57,7 @@ issue、PR、留言建立後一律不編輯。明文禁止：`gh issue edit`／`
 - `references/hooks.md`：hook 範本——缺明確帳號的 gh 一律擋下；`no_edit_guard.py` 擋下編輯與刪除 issue、PR、留言（init 自動安裝到 Claude Code 與 Codex）
 - `references/boundaries.md`：操作邊界——agent 可做與禁止做的路徑與指令（政策檔 `policy.default.toml`）、worktree 刪除為何會卡住與處理
 - `references/team-layout.md`：issue team 版面（#271）——一個 issue 的所有 agent 在同一個 `i<n>` tab，左欄依序放 lead、reviewer-spec、reviewer-standards，右欄放 researcher（研究類）、builder、tester、reviewer-final 與額外 tester，由 `use/team_layout.py` 建立、重啟補回原位，agent 不得自己 split；含 herdr 實測與限制
-- `references/lead.md`：issue lead——herdr 長駐 agent，全權負責單一 issue、完成主動回報、只在三種情況上報
+- `references/lead.md`：issue lead——herdr 長駐 agent，全權負責單一 issue、依上報清單處理例外並在 forge 交接
 - 每輪重啟（#247）：reviewer（Spec、Standards）與 tester 每一輪 review 都是全新 agent（lead 先關舊的、再於同一位置啟動，新 session），builder 沿用；由 `lead_run` 的 `round_restart` 程式強制（沒有續用路徑；關不掉就上報 `needs-coordinator`，#367），輪次與 agent 識別寫入狀態檔與交接留言；見 `references/lead.md`、`references/team-layout.md`
 - 完成即關閉、整組一次關閉（#188、#233、#243）：審查與測試完成後釋放位置，等待與退回時沿用 builder，暫停時等工作結束再關閉全隊（#939），PR 合併或關閉未合併後由 lead 自動整組關閉 issue team——先關 builder、tester、reviewer、researcher 的 agent 與 pane，再（docker 掛鉤，#248）清 worktree、信任與位置表，`done` 後 coordinator 關閉 lead 與 `i<n>` tab、驗證無殘留；只有 blocked、needs-decision、needs-info、ready-for-human、needs-coordinator 保留 builder；放棄 issue 用 `lead_run.py --abandon "<原因>"`（只限 PR 已關閉未合併或尚無 PR），agent 不得自行 `gh pr close` 或 `herdr tab／pane close`；見 `references/cleanup.md`、`references/lead.md`、`references/coordinator.md`
 - `references/handoff.md`：階段交接留言的格式與時機

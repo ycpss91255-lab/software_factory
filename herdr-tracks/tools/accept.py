@@ -22,7 +22,9 @@ from file_runner import check_execution, configured_command, file_command  # noq
 from go_runner import configured_go_command, go_red_markers, validate_go_test_args  # noqa: E402
 from path_rules import configured_paths, is_test_path  # noqa: E402
 from pr_gates import CODE_RX, PRIVACY  # noqa: E402
-from red_message import bats_failure_names, replay_commands, summary_failure_details  # noqa: E402
+from red_message import (  # noqa: E402
+    bats_failure_names, has_legacy_python_name, python_failure_names, replay_commands, summary_failure_details,
+)
 import tool_paths  # noqa: E402
 
 ROOT = Path(tool_paths.clone_dir() or os.getcwd())
@@ -508,9 +510,11 @@ def run_at(clone, tmp, sha, commands, runner, go_runner=None, *, patch=None, tes
     return code, "\n".join(outputs)
 
 
-def red_reason(message, output):
+def red_reason(message, output, repo, red, runs):
     kind, names = summary_failure_details(message)
     if not names:
+        if kind == "python" and has_legacy_python_name(message):
+            return False, "不符（失敗輸出摘要有測試名稱但缺少失敗結果行）"
         if kind == "go":
             return False, "不符（失敗輸出摘要沒有列出 Go 測試失敗或編譯缺符號）"
         return True, "未比對（失敗輸出摘要沒有列出測試名稱）"
@@ -521,8 +525,16 @@ def red_reason(message, output):
         failed = set(go_red_markers(output))
         seen = [name for name in names if name in failed]
     else:
-        seen = [name for name in names if re.search(
-            rf"^(?:(?:FAIL|ERROR): {name}\b|(?:FAILED|ERROR) \S*::{name}\b)", output, re.M)]
+        paths = None
+
+        def valid_path(path):
+            nonlocal paths
+            if paths is None:
+                paths = set(git_in(repo, "ls-tree", "-r", "--name-only", "-z", red).split("\0"))
+            return path in paths or any((Path(where) / path).as_posix() in paths for _, (where, _, _) in runs)
+
+        failed = set(python_failure_names(output, valid_path=valid_path))
+        seen = [name for name in names if name in failed]
     missing = [name for name in names if name not in seen]
     if kind == "go":
         if missing:
@@ -625,7 +637,7 @@ def replay(args):
                     failed += 1
                     print(f"{head}：不通過\n  無法重跑：{exc}")
                     continue
-            matched, reason = red_reason(message, red_out)
+            matched, reason = red_reason(message, red_out, repo, red, runs)
             passed = not empty and red_code != 0 and green_code == 0 and matched
             failed += not passed
             print(f"{head}：{'通過' if passed else '不通過'}")

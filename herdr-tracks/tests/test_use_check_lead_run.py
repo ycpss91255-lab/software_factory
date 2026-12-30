@@ -81,7 +81,7 @@ class ConflictReportTest(Workspace):
             return 0, json.dumps({"result": data[tuple(argv[:2])]})
 
         self.enterContext(mock.patch.object(team_layout, "subprocess_run", herdr))
-        forge = lead_io.LeadIO("o/r", "lead-acct", run=lambda argv, env: (1, "unexpected gh"))
+        forge = lead_io.LeadIO("o/r", "lead-acct", box=os.path.join(self.ws, ".box"))
         self.enterContext(mock.patch.object(lead_io, "LeadIO", return_value=forge))
         forge.issue_body = mock.Mock(return_value=GOOD_ISSUE)
         forge.issue_comments = mock.Mock(return_value=[])

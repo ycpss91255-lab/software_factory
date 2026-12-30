@@ -12,6 +12,7 @@ import test_lead_run as tlr
 from _snapshot_gh import snapshot_reply
 from test_approvals import CLAUDE_READ_SCREEN
 from test_approve_policy import write_custom_policy
+from test_resources import probe_out
 from test_session_message import BASE_CFG
 from test_tester_approvals import RUN_SCREEN
 
@@ -101,6 +102,8 @@ class Screens(tlr.FakeHerdr):
             out = self.gh(argv[1:], kw.get("env"))
         elif argv[0] == "herdr":
             rc, out = self(argv[1:])
+        elif argv == ["sh", "-s"]:
+            out = probe_out()
         elif argv[:2] == ["claude", "-p"]:
             out = ""
         elif "--task-file" in argv:
