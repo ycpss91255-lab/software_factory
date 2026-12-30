@@ -56,6 +56,15 @@ class NoEditGuardTest(unittest.TestCase):
         cmd = "python3 -I use/coordinator.py decide --config sf.toml --issue 5 --kind approve --basis '#5' 同意"
         self.assertEqual(run_hook(cmd)[0], 0)
 
+    def test_other_label_changes_not_mistaken_for_escalation_removal(self):
+        add = 'mutation { addLabelsToLabelable(input: {labelableId: "x", labelIds: ["y"]}) { clientMutationId } }'
+        for cmd in ("gh issue edit 5 --remove-label needs-decision-later",
+                    "gh issue edit 5 --remove-label bug --add-label Needs-Decision",
+                    "gh api repos/o/r/issues/5/labels -f 'labels[]=needs-decision'",
+                    f"gh api graphql -f query='{add}'"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(run_hook(cmd)[0], 0)
+
     def test_wrapped_and_chained_forms_blocked(self):
         for cmd in ("bash -c 'gh issue edit 5 --body x'",
                     "sh -lc \"echo hi && gh pr edit 3 --title t\"",
