@@ -314,6 +314,12 @@ class RepoMapTest(unittest.TestCase):
             "沒有相關 issue 就新開",
         )
 
+    def test_classified_escalation_order(self):
+        self.assert_classified(
+            "escalation.md", "留言.*(?:加|套用).*標籤",
+            "^1[.] .*加標籤",
+        )
+
     def test_requires_receiver_docs(self):
         docs = doc_paths(ROOT)
         for name in ("coordinator.md", "lead.md"):
