@@ -72,7 +72,10 @@ def command():
     if key == "agent prompt":
         rc, out = 1, '{"error":{"code":"agent_blocked"}}'
     if key == "agent read":
-        rc, out = 0, "Please sign in to continue"
+        rc, out = 0, (" Select login method:\n\n"
+                      " ❯ 1. Claude account with subscription · Individual, Team, or Enterprise\n"
+                      "   2. Anthropic Console account · API usage billing\n"
+                      "   3. 3rd-party platform · Bedrock, Microsoft Foundry, Google Vertex AI")
     path.write_bytes(pickle.dumps(h))
     print(out)
     sys.exit(rc)

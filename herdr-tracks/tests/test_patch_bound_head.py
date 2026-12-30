@@ -31,7 +31,7 @@ class BoundHeadPatchIdTest(unittest.TestCase):
         self.assertEqual(s.r.verify(7)["review"], "pass")
         state["head"] = head_b
         s.r.verify(7)
-        self.assertIn("i7-claude-review-spec-r2", s.live())
+        self.assertIn("i7-claude-review-spec-r2", s.drive.started)
         rec = rr.read_state(s.box, 7)["rounds"]["2"]
         self.assertNotIn("reused_from", rec)
         self.assertEqual(rec["head"], head_b)
@@ -49,7 +49,7 @@ class BoundHeadPatchIdTest(unittest.TestCase):
         self.assertIn("取得 PR head", result["blocker"])
         self.assertNotIn("review", result)
         self.assertEqual(s.drive.calls, calls)
-        self.assertNotIn("i7-claude-review-spec-r2", s.live())
+        self.assertNotIn("i7-claude-review-spec-r2", s.drive.started)
         self.assertNotIn("2", rr.read_state(s.box, 7)["rounds"])
 
 
