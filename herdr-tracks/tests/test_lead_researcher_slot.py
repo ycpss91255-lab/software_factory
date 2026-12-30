@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import _paths  # noqa: F401
 import team_layout as layout
+from lead_io import TemporaryGhError
 from test_lead_run import GOOD_ISSUE, FakeDrive, make, ok
 from test_lead_run_retire_writers import Base, SlotDrive, val
 from test_team_fills_sections import EXAMPLE, ROOT, TEAM, Issue
@@ -163,5 +164,25 @@ class ResearcherSlotTest(Base):
         self.assertNotIn("researcher", self.table().get("finished", []))
         io.comment = save
         result = self.research_runner(io, ROOT).verify(7)
+        self.assertNotIn("blocker", result, result)
+        self.assertNotIn("researcher", self.table()["slots"])
+
+    def test_saved_research_yields_its_slot_when_resumed_after_a_read_failure(self):
+        self.seed(["builder"])
+        io = Issue(GOOD_ISSUE + EXAMPLE, [])
+        read = io.issue_comment_records
+
+        def fail_once_after_save(issue):
+            if io.records:
+                io.issue_comment_records = read
+                raise TemporaryGhError("read failed")
+            return read(issue)
+
+        io.issue_comment_records = fail_once_after_save
+        with self.assertRaises(TemporaryGhError):
+            self.research_runner(io, ROOT).verify(7)
+        self.assertIn("researcher", self.table()["slots"])
+        result = self.research_runner(io, ROOT).verify(7)
+        self.assertEqual(sum(ROOT.strip() in record["body"] for record in io.records), 1)
         self.assertNotIn("blocker", result, result)
         self.assertNotIn("researcher", self.table()["slots"])
