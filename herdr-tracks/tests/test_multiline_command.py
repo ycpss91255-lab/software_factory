@@ -85,3 +85,18 @@ class MultilineCommandTest(unittest.TestCase):
             with patch.dict(os.environ, env), patch.object(sys, "stdin", io.StringIO(json.dumps(event))):
                 with patch.object(sys, "stdout", io.StringIO()) as out, patch.object(sys, "stderr", io.StringIO()):
                     self.assertEqual(policy_guard.main(), 2, out.getvalue())
+
+
+class RereadScreenTest(unittest.TestCase):
+    def handle(self, narrow, wide, *, expected=False):
+        screens = [CODEX.format(text.replace("\n", "\n  ")) for text in (narrow, wide)]
+        herdr = WidthHerdr(*screens)
+        with tempfile.TemporaryDirectory() as cwd, patch.object(approvals, "_sleep", lambda seconds: None):
+            result = approvals.handle(policy.load(), "builder", "codex", AGENT, dict(CTX, worktree=cwd), cwd, herdr,
+                                      os.path.join(cwd, "audit"), expected_screen=screens[0] if expected else None)
+        return result, [call[-1] for call in herdr.keys()]
+
+    def test_line_break_kept_while_a_later_fold_moves(self):
+        result, keys = self.handle("git status\ngit log --oneline -5 --\nherdr-tracks/use\nsudo ls",
+                                   "git status\ngit log --oneline -5 -- herdr-tracks/use\nsudo ls")
+        self.assertIn((result["action"], keys), [("rejected", ["esc"]), ("escalate", [])])
