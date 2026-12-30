@@ -1,0 +1,44 @@
+import json
+import os
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+WT = "/ws/worktree/1/x"
+
+
+class SegmentTest(unittest.TestCase):
+    def check(self, command, *expected):
+        codes = {"allow": 0, "deny": 2, "uncovered": 3}
+        with self.subTest(command=command, interface="cli"):
+            result = subprocess.run(
+                [sys.executable, "-I", ROOT / "shared/policy.py", "check-command", command,
+                 "--role", "builder", "--worktree", WT, "--cwd", WT],
+                capture_output=True, text=True,
+            )
+            self.assertIn((result.stdout.strip(), result.returncode),
+                          [(v, codes[v]) for v in expected], result.stderr)
+        with self.subTest(command=command, interface="hook"):
+            env = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_TRACKS_")}
+            env.update(HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ROLE="builder",
+                       HERDR_TRACKS_WORKTREE=WT, HERDR_TRACKS_WS="/ws")
+            data = {"hook_event_name": "PreToolUse", "cwd": WT, "tool_name": "Bash",
+                    "tool_input": {"command": command}}
+            result = subprocess.run(
+                [sys.executable, "-I", ROOT / "hooks/policy_guard.py"],
+                input=json.dumps(data), env=env, capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0 if "allow" in expected else 2, result.stderr)
+
+    def test_comment_ending_in_backslash(self):
+        self.check("echo x #\\\nunknown_demo_tool x", "uncovered")
+        self.check("echo x # text\\\ngit push --force", "uncovered", "deny")
+        self.check("echo x # text\\\necho ok", "uncovered")
+        self.check("echo x #\nunknown_demo_tool x", "uncovered")
+        self.check("echo x #\necho ok", "allow")
+        self.check("echo x \\\necho ok", "allow")
+        for quote in ("'", '"'):
+            self.check(f"echo {quote}#\\\ntext{quote}", "allow")
