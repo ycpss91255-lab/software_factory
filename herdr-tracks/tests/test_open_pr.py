@@ -257,6 +257,16 @@ class CreateTest(Base):
         [(argv, _)] = gh.creates()
         self.assertEqual(argv[argv.index("--base") + 1], "milestone/v2.0.0")
 
+    def test_existing_pr_returns_url_after_another_red_green_pair(self):
+        gh = FakeGh(existing=[OLD_URL])
+        red = self.commit("test_status.py", RED_MESSAGE.format(behavior="驗證狀態"))
+        self.commit("status.py", GREEN_MESSAGE.format(red=red))
+        rc, result, _ = self.run_main(self.argv(), gh)
+        self.assertEqual(rc, 0, result)
+        self.assertEqual(result["status"], "exists")
+        self.assertEqual(result["url"], OLD_URL)
+        self.assertEqual(gh.creates(), [])
+
     def test_existing_open_pr_is_reported_without_creating_another(self):
         gh = FakeGh(existing=[OLD_URL])
         rc, res, lines = self.run_main(self.argv(), gh)
