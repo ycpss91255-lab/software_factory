@@ -188,6 +188,7 @@ def execute(a, row, forge, io, run, decide):
         with open(row["config"], "rb") as f:
             cfg = tomllib.load(f)
         io = lead_io.LeadIO(cfg["forge"]["repo"], roles.resolve_accounts(cfg)["lead"])
+        io.privacy_config = row["config"]
     source = forge(n) if forge else remote(io, n)
     summary, cause, items, url, body = digest(n, source)
     key = re.fullmatch(r"https://[\w.-]+/[\w.-]+/[\w.-]+/issues/(\d+)#issuecomment-(\d+)", url)
