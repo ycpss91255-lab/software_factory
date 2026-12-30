@@ -136,6 +136,17 @@ class SecretReads(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(self.check_command(command).stdout.strip(), "allow")
 
+    def test_attached_option_values(self):
+        (self.wt / "tree").mkdir()
+        for command in ('grep --file="$HOME/.ssh/config" notes', 'grep --exclude-from="$HOME/.ssh/config" x notes',
+                        'rg -f"$HOME/.ssh/config" tree', 'rg --ignore-file="$HOME/.ssh/config" x tree',
+                        "grep -iex ~/.ssh/config", "grep --regexp=x ~/.ssh/config", "rg -tpy x ~/.ssh"):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+        for command in ("rg -g'*.py' x tree", "rg -tpy 'a$' tree", "grep -nA2 'a$' notes", "grep -rne 'a$' tree"):
+            with self.subTest(command=command):
+                self.assertEqual(self.check_command(command).stdout.strip(), "allow")
+
     def test_policy_list_is_the_only_source(self):
         custom = self.wt / "custom.toml"
         defaults = (ROOT / "policy.default.toml").read_text()
