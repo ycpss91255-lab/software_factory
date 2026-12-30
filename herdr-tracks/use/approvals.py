@@ -274,7 +274,8 @@ def _notify_hook_rejection(herdr, pane, agent, reason):
     for _ in range(10):
         time.sleep(0.1)
         screen = _read_screen(herdr, pane)
-        if screen.strip() and not parse_prompt(screen) and "Do you want to proceed?" not in screen:
+        if screen.strip() and not parse_prompt(screen) and not any(
+                line.rstrip() == " Do you want to proceed?" for line in screen.splitlines()):
             herdr_drive.prompt_agent(lambda argv: herdr(*argv), lambda: _read_screen(herdr, pane),
                                      agent, f"指令已拒絕。{reason}。請改用政策允許的做法繼續。")
             return
