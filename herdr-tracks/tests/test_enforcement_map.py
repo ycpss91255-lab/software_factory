@@ -302,6 +302,12 @@ class RepoMapTest(unittest.TestCase):
             "模板.*在.*目標 repo.*建立|模板經 PR 進 repo|init_templates.py.*--target <ws>/src",
         )
 
+    def test_classified_launch(self):
+        self.assert_classified(
+            "install.md", "(?:ws|工作區).*啟動",
+            "在 .*<ws>/src.*啟動 Claude",
+        )
+
     def test_requires_receiver_docs(self):
         docs = doc_paths(ROOT)
         for name in ("coordinator.md", "lead.md"):
