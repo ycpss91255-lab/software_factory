@@ -25,6 +25,8 @@ class FakeHerdr:
             return 0, '{"result":{"tabs":[]}}'
         if "tab create" in joined:
             return 0, '{"result":{"tab":{"tab_id":"t1"},"root_pane":{"pane_id":"p1"}}}'
+        if "agent read" in joined:
+            return 0, f"{'─' * 60}\n❯\n{'─' * 60}\n"
         return 0, "{}"
 
 
