@@ -82,6 +82,7 @@ def output_allowed(prog, args, cwd, writable):
 
 
 def shell_allowed(command, cwd, writable):
+    command = policy.strip_pipefail(command)
     command = command.replace("\\\n", "")
     segments, separators, balanced = policy._scan_seps(policy._TOKEN_SUBST.sub("<tok>", command))
     if not balanced or not command.strip():
