@@ -26,6 +26,7 @@ from test_stale_verdict import SPEC_FAIL
 CAUSE = "交派後 agent 沒有開始動作"
 FAILED = (4, {"status": "failed", "error": CAUSE, "screen": ""})
 GONE = (4, {"status": "failed", "error": "agent 已不存在"})
+REPORTED = r"\n選項\n|決策請求"
 
 
 class LeadStartFailureTest(unittest.TestCase):
@@ -525,7 +526,7 @@ class LeadCommandStartFailureTest(ApprovalCase):
         self.assertNotIn(("review-spec", "claude"), calls[before:])
         self.assertLessEqual({kind for role, kind in calls[before:] if role == "builder"}, {"codex"})
         self.assertEqual(record.read_text(), original)
-        self.assertNotIn("\n選項\n", "".join(self.screen.comments))
+        self.assertNotRegex("".join(self.screen.comments), REPORTED)
         self.assertNotIn("needs-coordinator", self.screen.issue_labels)
 
     def test_cli_switches_failed_acceptance_with_init_record(self):
@@ -559,7 +560,7 @@ class LeadCommandStartFailureTest(ApprovalCase):
         self.assertEqual(rc, 0, out.getvalue())
         self.assertEqual(vendors, ["claude", "agy"])
         self.assertEqual(record.read_text(), original)
-        self.assertNotIn("\n選項\n", "".join(self.screen.comments))
+        self.assertNotRegex("".join(self.screen.comments), REPORTED)
 
     def test_login_report_includes_attempts_and_reason(self):
         self.screen = LoginScreens([])
@@ -593,5 +594,5 @@ class LeadCommandStartFailureTest(ApprovalCase):
         with self.subTest("command"):
             self.assertNotEqual(rc, 0)
             self.assertEqual(self.screen.issue_labels, set())
-            self.assertNotIn("\n選項\n", "".join(self.screen.comments))
+            self.assertNotRegex("".join(self.screen.comments), REPORTED)
             self.assertIn(GONE[1]["error"], json.dumps(result, ensure_ascii=False))
