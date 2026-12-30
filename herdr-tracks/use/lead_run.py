@@ -926,7 +926,7 @@ class Runner:
                     pending_screen, consecutive = None, 0
                     save_wait(previous, previous_action, waited, pending_screen, consecutive)
             scr = data.get("screen", "")
-            prompt = approvals.parse_prompt(scr)
+            prompt = approvals.parse_prompt(scr, kind)
             prompt_id = hashlib.sha256(json.dumps(prompt, sort_keys=True).encode()).hexdigest() if prompt else None
             if self.autonomous and (data.get("reason") in ("login_required", "trust_folder")
                                     or (prompt and prompt["type"] == "trust")):
@@ -1013,7 +1013,7 @@ class Runner:
             return result
         if rc == 3:
             scr = data.get("screen", "")
-            if approvals.parse_prompt(scr) is not None:
+            if approvals.parse_prompt(scr, kind) is not None:
                 if kind not in approvals.APPROVE_KEY:
                     raise WorkerNeedsHuman(f"{name} 停在核准提示，但 approvals.py 不支援 {kind} 的核准按鍵"
                                            f"（只支援 {', '.join(sorted(approvals.APPROVE_KEY))}），不產生 approve_cmd；"

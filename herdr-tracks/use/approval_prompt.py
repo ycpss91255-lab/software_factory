@@ -5,7 +5,7 @@ import unicodedata
 _CODEX_Q = re.compile(r"^\s*Would you like to run the following command\?\s*$")
 _CODEX_INPUT_Q = re.compile(r"^\s*Would you like to send input to terminal \d+\?\s*$")
 _CODEX_EDIT_Q = re.compile(r"^\s*Would you like to make the following edits\?\s*$")
-_CLAUDE_READ_Q = re.compile(r"^\s*Allow this read outside the working directories\?\s*$")
+_CLAUDE_READ_Q = re.compile(r"^Allow this read outside the working directories\?\s*$")
 _TRUST_Q = re.compile(r"^\s*(?:Quick safety check|Is this a project you created or one you trust|"
                       r"(?:[›❯>]\s*)?(?:\d+[.)]\s+)?Yes, I trust this folder\s*$)")
 _OPTION = re.compile(r"^\s*(?:[›❯>]\s*)?\d+[.)]\s")
@@ -97,23 +97,6 @@ def _question(lines, i, rx):
     return 0
 
 
-def _command_block(lines):
-    block = []
-    for nxt in lines:
-        if _COLLAPSED.match(nxt):
-            break
-        if not block:
-            if _DOLLAR.match(nxt):
-                block.append(nxt)
-            elif _OPTION.match(nxt):
-                break
-            continue
-        if _OPTION.match(nxt):
-            break
-        block.append(nxt)
-    return block
-
-
 def _join_command(block):
     width = max((len(b.rstrip()) for b in block), default=0)
     cmd, ambiguous, prev_raw, prev = "", False, "", ""
@@ -151,30 +134,32 @@ def _agy_command(lines, width):
 
 
 def _agy_options_ready(options):
-    if not options or options[0] != "> 1. Yes, run command":
-        return False
-    rows = [s for s in options if re.match(r"^(?:> )?[1-4]\. ", s)]
-    return (len(rows) == 4 and rows[1].startswith("2. Yes, and always allow")
-            and rows[2].startswith("3. Yes, and always allow") and rows[3] == "4. No, cancel")
+    if options[-1:] == ["  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command"]:
+        options = options[:-1]
+    return (len(options) == 4 and options[0] == "> 1. Yes, run command"
+            and options[1].startswith("  2. Yes, and always allow ")
+            and options[2].startswith("  3. Yes, and always allow ")
+            and options[3] == "  4. No, cancel")
 
 
 def _agy_prompt(lines):
-    clean = [line.strip() for line in lines]
     marker = "Requesting permission for:"
-    for i in reversed(range(len(clean))):
-        if clean[i] != "Run this command?":
+    for i in reversed(range(len(lines))):
+        if lines[i].strip() != "Run this command?":
             continue
-        options = clean[i + 1:]
-        if marker not in clean[:i] and options[:1] != ["> 1. Yes, run command"]:
+        options = [s for s in lines[i + 1:] if s]
+        if marker not in lines[:i] and options[:1] != ["> 1. Yes, run command"]:
             continue
         prompt = {"type": "command", "agy": True, "command": "", "reason": ""}
-        if clean[:i].count(marker) != 1:
+        if lines[i] != "Run this command?" or lines.count("Run this command?") != 1:
+            return dict(prompt, type="conflict", pending_options=True)
+        if lines[:i].count(marker) != 1:
+            return dict(prompt, type="conflict", pending_options=True)
+        start = lines.index(marker)
+        header = next((j for j in reversed(range(start)) if lines[j] == "Command"), None)
+        if header is None:
             return prompt
-        start = clean.index(marker)
-        header = next((j for j in reversed(range(start)) if clean[j] == "Command"), None)
-        if header is None or any(lines[j].rstrip() != clean[j] for j in (header, start, i)):
-            return prompt
-        details = [line.rstrip() for line in lines[header + 1:start]]
+        details = lines[header + 1:start]
         width = None
         if details and re.fullmatch("─+", details[0]):
             if len(details) < 2 or details[1]:
@@ -186,91 +171,118 @@ def _agy_prompt(lines):
         if details and not details[0].startswith("Reason: "):
             return prompt
         prompt["reason"] = " ".join(details).removeprefix("Reason:").strip()
+        if any(_OPTION.match(line) for line in lines[start + 1:i]):
+            return prompt
         prompt["command"] = _agy_command(lines[start + 1:i], width)
         if not _agy_options_ready(options):
             prompt["pending_options"] = True
         return prompt
 
 
+_CODEX_QUESTIONS = (_CODEX_Q, _CODEX_EDIT_Q, _CODEX_INPUT_Q)
+
+
+def _codex_menu(lines):
+    end = len(lines)
+    if end and lines[-1] == "  Press enter to confirm or esc to cancel":
+        end -= 1
+    if end and lines[end - 1] == "↓":
+        end -= 1
+    for i in reversed(range(end)):
+        if lines[i] not in ("› 1. Yes, proceed (y)", "› 1. Yes", "› 1. Yes (y)"):
+            continue
+        tail = [line for line in lines[i + 1:end] if line]
+        if tail and tail[0].startswith("  2. Yes, and don't ask again"):
+            tail.pop(0)
+            while tail and tail[0].startswith("     ") and not _OPTION.match(tail[0]):
+                tail.pop(0)
+            number = 3
+        else:
+            number = 2
+        if not tail or tail == ["  2. No (esc)"] or tail == [f"  {number}. No, and tell Codex what to do differently (esc)"]:
+            return i
+        break
+    return None
+
+
+def _codex_prompt(lines):
+    questions = []
+    for i, line in enumerate(lines):
+        if not re.match(r"^  \S", line):
+            continue
+        for rx in _CODEX_QUESTIONS:
+            size = _question(lines, i, rx)
+            if size and (size == 1 or re.match(r"^  \S", lines[i + 1])):
+                questions.append((i, size, rx))
+    if not questions:
+        return None
+    end = _codex_menu(lines)
+    if len(questions) != 1 or end is None:
+        return {"type": "conflict"}
+    i, size, rx = questions[0]
+    rest = lines[i + size:end]
+    if end < i + size or any(_OPTION.match(line) or any(_question(rest, j, q) for q in _CODEX_QUESTIONS)
+                             for j, line in enumerate(rest)):
+        return {"type": "conflict"}
+    if rx is _CODEX_INPUT_Q:
+        return {"type": "terminal_input"}
+    if rx is _CODEX_EDIT_Q:
+        if _collapsed(rest):
+            return {"type": "edit", "paths": [], "collapsed": True}
+        return {"type": "edit", "paths": _edit_paths(rest, _header_paths(lines[:i]))}
+    starts = [j for j, line in enumerate(rest) if _DOLLAR.match(line)]
+    if not starts and _collapsed(rest):
+        return {"type": "command", "command": "", "collapsed": True, "visible": ""}
+    if not starts:
+        return {"type": "command", "command": ""}
+    if len(starts) != 1 or not rest[starts[0]].startswith("  $ "):
+        return {"type": "conflict"}
+    block = rest[starts[0]:]
+    if _collapsed(rest):
+        stop = next(j for j, line in enumerate(rest) if _COLLAPSED.match(line))
+        cmd, _ = _join_command(rest[starts[0]:stop])
+        return {"type": "command", "command": "", "collapsed": True, "visible": cmd.strip()}
+    cmd, ambiguous = _join_command(block)
+    if ambiguous:
+        return {"type": "command", "command": "", "ambiguous": True,
+                "visible": "\n".join(_DOLLAR.sub("", b).strip() for b in block).strip()}
+    return {"type": "command", "command": cmd.strip()}
+
+
+def _claude_prompt(lines):
+    if lines and re.fullmatch("─+", lines[-1]):
+        lines = [line.removeprefix(" ") for line in lines[:-1]]
+    questions = [i for i, line in enumerate(lines) if _CLAUDE_READ_Q.fullmatch(line)]
+    if not questions:
+        return None
+    i = questions[-1]
+    if len(questions) != 1 or lines[i + 1:] != [
+            "❯ 1. Yes, allow reading from this directory (always)",
+            "  2. No, and don't ask again", "  3. No, ask again next time", "  4. Yes, but ask again next time"]:
+        return {"type": "conflict"}
+    for line in reversed(lines[max(0, i - 6):i]):
+        match = _PATH.search(line)
+        if match:
+            return {"type": "read_outside", "path": match.group(1)}
+    return {"type": "read_outside", "path": ""}
+
+
 def parse_prompt(screen, kind=None):
-    lines = (screen or "").splitlines()
+    lines = [line.rstrip() for line in (screen or "").rstrip().splitlines()]
     if lines:
         lines[0] = re.sub(r"^[\w-]+：", "", lines[0])
-    start = boundary = 0
-    command_start = None
-    current = agy_header = 0
-    questions = []
-    for i, ln in enumerate(lines):
-        if ln.rstrip() == "Command":
-            agy_header = i
-        if _TRUST_Q.match(ln):
-            question = "trust"
-        elif ln.strip() == "Run this command?":
-            question = "agy"
-        elif _question(lines, i, _CLAUDE_READ_Q):
-            question = "claude"
-        elif any(_question(lines, i, rx) for rx in (_CODEX_INPUT_Q, _CODEX_EDIT_Q, _CODEX_Q)):
-            question = "codex"
-        else:
-            question = None
-        if question:
-            if boundary > start:
-                start = boundary
-                questions.clear()
-                command_start = None
-            if (question == "agy" and kind in (None, "agy") and agy_header > current
-                    and "Requesting permission for:" in lines[agy_header:i]):
-                questions.clear()
-            if (question in ("codex", "claude") and question not in questions
-                    and (kind == question or kind is None and all(q in ("agy", "trust") for q in questions))):
-                command_start = None
-                questions.clear()
-            if not questions:
-                current = i
-            questions.append(question)
-            if command_start is None and _question(lines, i, _CODEX_Q):
-                command_start = i
-        if command_start is not None:
-            if (ln.strip() == "3. No, and tell Codex what to do differently (esc)"
-                    and i >= command_start + 3
-                    and lines[i - 2].strip() == "› 1. Yes, proceed (y)"
-                    and lines[i - 1].strip().startswith("2. Yes, and don't ask again")):
-                boundary = i + 1
-                command_start = None
-        elif re.match(r"^\s*[›❯>]\s*\d+[.)]\s+(?:Yes|No)\b", ln):
-            boundary = i + 1
-    lines = lines[start:]
-    if "trust" in questions:
+    if (lines and _TRUST_Q.match(lines[-1])) or lines[-2:] == ["❯ 1. Yes, I trust this folder", "  2. No, exit"]:
         return {"type": "trust"}
-    if "agy" in questions and not any(q in ("codex", "claude") for q in questions):
-        return _agy_prompt(lines)
-    if len(questions) > 1:
+    parsers = {"codex": _codex_prompt, "claude": _claude_prompt, "agy": _agy_prompt}
+    if kind is not None:
+        prompt = parsers[kind](lines) if kind in parsers else None
+        if prompt:
+            return prompt
+        for other, parse in parsers.items():
+            if other != kind and (foreign := parse(lines)):
+                return {"type": "conflict", "visible": foreign.get("command", "")}
+        return None
+    prompts = [p for parse in parsers.values() if (p := parse(lines))]
+    if len(prompts) > 1:
         return {"type": "conflict"}
-    for i in range(current - start, len(lines)):
-        ln = lines[i]
-        if _question(lines, i, _CODEX_INPUT_Q):
-            return {"type": "terminal_input"}
-        k = _question(lines, i, _CODEX_EDIT_Q)
-        if k:
-            rest = lines[i + k:]
-            if _collapsed(rest):
-                return {"type": "edit", "paths": [], "collapsed": True}
-            return {"type": "edit", "paths": _edit_paths(rest, _header_paths(lines[:i]))}
-        k = _question(lines, i, _CODEX_Q)
-        if k:
-            block = _command_block(lines[i + k:])
-            cmd, ambiguous = _join_command(block)
-            if _collapsed(lines[i + 1:]):
-                return {"type": "command", "command": "", "collapsed": True, "visible": cmd.strip()}
-            if ambiguous:
-                return {"type": "command", "command": "", "ambiguous": True,
-                        "visible": "\n".join(_DOLLAR.sub("", b).strip() for b in block).strip()}
-            return {"type": "command", "command": cmd.strip()}
-        if _CLAUDE_READ_Q.search(ln):
-            window = lines[max(0, i - 6):i] + lines[i + 1:i + 4]
-            for w in reversed(window):
-                m = _PATH.search(w)
-                if m:
-                    return {"type": "read_outside", "path": m.group(1)}
-            return {"type": "read_outside", "path": ""}
-    return None
+    return prompts[0] if prompts else None
