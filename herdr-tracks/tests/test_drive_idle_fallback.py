@@ -120,6 +120,13 @@ class IdleFallbackTest(unittest.TestCase):
         self.assertEqual((len(prompts), fixes), (1, 0))
         self.assertEqual((code, output["status"]), (5, "running"))
 
+    def test_fallback_without_progress_stops_across_poll_slices(self):
+        code, output, prompts, fixes = self.drive(FALLBACK, poll_s=4, calls=10)
+        self.assertNotIn(code, (0, 5))
+        self.assertIn("無法判斷狀態", json.dumps(output, ensure_ascii=False))
+        self.assertGreaterEqual(self.elapsed, 10)
+        self.assertEqual((len(prompts), fixes), (1, 0))
+
     def test_fallback_without_progress_stops_at_timeout(self):
         code, output, prompts, fixes = self.drive(FALLBACK)
         self.assertNotIn(code, (0, 5))
