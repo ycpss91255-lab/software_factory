@@ -15,7 +15,7 @@ WIN_TARGET = "winuser@win-box.example.invalid"
 def probe_out(cores=8, load=1.0, total_kb=16 * 1024 * 1024, avail_kb=12 * 1024 * 1024, disk_kb=100 * 1024 * 1024,
               gpus=(), docker=True):
     lines = [f"cpu_cores={cores}", f"load_1m={load}", f"mem_total_kb={total_kb}", f"mem_available_kb={avail_kb}",
-             f"disk_free_kb={disk_kb}"]
+             f"disk_free_kb={disk_kb}", "swap_total_kb=0", "swap_free_kb=0"]
     lines += [f"gpu={g}" for g in gpus]
     lines += [f"docker={1 if docker else 0}", "probe_ok=1"]
     return "\n".join(lines) + "\n"
@@ -222,6 +222,7 @@ def host_rec(name, reachable=True, busy=20.0, avail_pct=50.0, psi_cpu=None, psi_
     return {"name": name, "reachable": reachable, "reason": reason,
             "cpu_busy_pct": busy if reachable else None, "mem_available_pct": avail_pct if reachable else None,
             "psi_cpu_some_avg10": psi_cpu if reachable else None, "psi_mem_some_avg10": psi_mem if reachable else None,
+            "swap_total_mb": 0 if reachable else None, "swap_free_mb": 0 if reachable else None,
             "recommended_parallel": rp if reachable else 0}
 
 

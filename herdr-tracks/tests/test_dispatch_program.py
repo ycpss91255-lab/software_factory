@@ -9,6 +9,7 @@ import _paths
 from init_helpers import fake_gh_login
 from test_coordinator_cli import Env, cli
 from test_lead import FakeHerdr
+from test_swap_admission import sample
 
 
 def setUpModule():
@@ -25,7 +26,7 @@ class DispatchProgramTest(Env):
                 return subprocess.CompletedProcess(argv, 0, json.dumps(herdr(*argv[1:])), "")
             return run(argv, **kw)
 
-        with mock.patch("subprocess.run", fake):
+        with mock.patch("subprocess.run", fake), mock.patch("resources.local_sample", return_value=sample(0, 0)):
             rc, out = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo",
                            "--ws", self.tmp + "/p_ws", "--cwd", self.tmp,
                            "--state", self.state, "--workspace", "w2"], **kwargs)
