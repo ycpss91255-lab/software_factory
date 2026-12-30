@@ -274,6 +274,22 @@ def _grow_and_read(herdr, pane, grow="up", back="down", unreadable=_collapsed_pr
                 pass
 
 
+_pending_notices = {}
+
+
+def _notify_hook(herdr, pane, agent, notice_key, result):
+    for attempt in range(READ_TRIES + 1):
+        if attempt:
+            _sleep(READ_WAIT_S)
+        sent = herdr_drive.prompt_agent(lambda args: herdr(*args), lambda: _read_screen(herdr, pane),
+                                        agent, result["basis"], kind="claude")
+        if not sent.get("waiting"):
+            _pending_notices.pop(notice_key, None)
+            return result
+    _pending_notices[notice_key] = result
+    return dict(result, notification_pending=True, reason=sent["waiting"])
+
+
 def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None, *, expected_screen=None, resolve=False,
            before_send=None):
     pane = _pane_of(herdr, agent, ctx.get("box"), ctx.get("issue"), ctx.get("ws"))
@@ -281,6 +297,14 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None, *, exp
         return {"action": "none", "reason": f"找不到 agent {agent}"}
     screen = _read_screen(herdr, pane)
     prompt = parse_prompt(screen)
+    rctx = dict(ctx, agent=agent)
+    if "result_hash" not in rctx:
+        rctx["result_hash"] = uncovered.round_hash(ctx.get("box"), agent)
+    notice_key = (audit_file, agent, pane, role, rctx["result_hash"])
+    pending = _pending_notices.get(notice_key)
+    if pending and kind == "claude" and expected_screen is None:
+        if prompt is None or (prompt.get("hook_reason") and _mask(prompt["command"]) == pending["target"]):
+            return _notify_hook(herdr, pane, agent, notice_key, pending)
     if expected_screen is not None:
         if expected_screen.strip() not in (screen.strip(), herdr_drive.redact(screen).strip()) or _unreadable_prompt(prompt):
             return {"action": "none", "reason": "提示已改變或無法辨識"}
@@ -291,9 +315,6 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None, *, exp
         prompt = _grow_and_read(herdr, pane, "left", "right", _ambiguous_prompt) or prompt
     if prompt is None:
         return {"action": "none", "reason": "畫面上沒有核准提示"}
-    rctx = dict(ctx, agent=agent)
-    if "result_hash" not in rctx:
-        rctx["result_hash"] = uncovered.round_hash(ctx.get("box"), agent)
     verdict, why, cls, rule = classify_prompt(pol, role, prompt, rctx, cwd)
     if bool(prompt.get("agy")) != (kind == "agy") or (prompt.get("claude") and kind != "claude"):
         verdict, why, cls, rule = "escalate", "提示與 agent 種類不符", "major", "unverifiable"
@@ -322,15 +343,12 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None, *, exp
     entry = {"ts": now or _now(), "role": role, "type": prompt["type"], "action": action, "verdict": verdict_name,
              "class": cls, "rule": rule, "target": _mask(target), "basis": _mask(why, truncate=rule != "hook")}
     _log(audit_file, entry)
-    if action == "rejected" and rule == "hook":
-        for attempt in range(READ_TRIES):
-            if attempt:
-                _sleep(READ_WAIT_S)
-            sent = herdr_drive.prompt_agent(lambda args: herdr(*args), lambda: _read_screen(herdr, pane),
-                                            agent, entry["basis"], kind=kind)
-            if sent.get("waiting") != "approval_prompt":
-                break
     result = {"action": action, "type": prompt["type"], "target": entry["target"], "basis": entry["basis"]}
+    if action == "rejected" and rule == "hook":
+        result = _notify_hook(herdr, pane, agent, notice_key, result)
+        if result.get("notification_pending") and expected_screen is not None:
+            result.update(action="escalate", basis=f"已拒絕，但通知尚未送出。{result['basis']}")
+        return result
     if prompt.get("agy") and action == "escalate":
         result.update(pane=pane, reason=_mask(prompt["reason"], truncate=False), target=_mask(target, truncate=False))
         result["basis"] = f"{result['basis']}（pane {pane}，{result['reason']}）"
