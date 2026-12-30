@@ -98,7 +98,10 @@ def _reuse(repo, head, account, key):
         source = ref.stdout.strip()
         if source == head or not re.fullmatch(r"[0-9a-f]{40}", source):
             return None
-        current = latest(statuses(_gh, repo, source), source, account)
+        try:
+            current = latest(statuses(_gh, repo, source), source, account)
+        except (ValueError, OSError, subprocess.TimeoutExpired, TypeError):
+            return None
     if passed(current) and current.get("target_url") == _source_url(repo, source, key):
         return source, int(current["description"].split("=")[-1])
     return None
