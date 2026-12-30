@@ -16,7 +16,7 @@ import lead  # noqa: E402
 import lead_run  # noqa: E402
 import team_layout as tl  # noqa: E402
 from fake_herdr import FakeHerdr  # noqa: E402
-from test_no_prompt_suggestion import box_screen  # noqa: E402
+from idle_screens import COMPOSER  # noqa: E402
 
 TOOLS = os.path.join(HERE, "..", "use")
 
@@ -103,7 +103,7 @@ class LaunchTest(unittest.TestCase):
             if args[:2] == ("tab", "create"):
                 return {"result": {"tab": {"tab_id": "t1"}, "root_pane": {"pane_id": "p1"}}}
             if args[:2] == ("agent", "read"):
-                return {"raw": box_screen()}
+                return {"raw": COMPOSER["claude"]}
             return {}
         with tempfile.TemporaryDirectory() as box:
             lead.launch(7, "cfg.toml", "w1", "/work/proj_ws", "lead-acct", coordinator="coord-main", herdr=herdr, sleep=lambda s: None, box=box)
@@ -127,7 +127,7 @@ class CoordinatorDispatchTest(unittest.TestCase):
                 started.append(argv)
                 return 0, "{}"
             if argv[:2] == ["agent", "read"]:
-                return 0, box_screen()
+                return 0, COMPOSER["claude"]
             return fh(argv)
         with tempfile.TemporaryDirectory() as box:
             coordinator.dispatch(7, run, cwd="/w_ws", box=box)
@@ -142,7 +142,7 @@ class CoordinatorDispatchTest(unittest.TestCase):
 
         def run(argv):
             if argv[2:4] == ["agent", "read"]:
-                return 0, box_screen()
+                return 0, COMPOSER["claude"]
             return fh(argv) if argv[2:4] not in (["agent", "start"], ["agent", "prompt"]) else (0, "{}")
         with tempfile.TemporaryDirectory() as box:
             coordinator.dispatch(7, run, cwd="/w_ws", machine="Win", box=box)
