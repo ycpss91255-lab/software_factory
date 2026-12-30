@@ -79,3 +79,13 @@ class IdleTeam(Base):
         self.fh.agents[1]["agent_status"] = "idle"
         self.cli("sweep", "--close", "--box", self.box)
         self.released()
+
+    def test_resume_recreates_lead_with_saved_command(self):
+        self.pause()
+        self.cli("resume", "--issue", "7")
+        self.preserved()
+        self.assertIn("i7", [tab["label"] for tab in self.fh.tabs.values()])
+        lead = self.table()["slots"]["lead"]
+        self.assertIn(lead, self.fh.rects(self.tid())[0])
+        self.assertEqual(sum(lead in call and self.command in " ".join(call)
+                             for call in self.fh.calls), 1)
