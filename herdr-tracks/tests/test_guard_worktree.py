@@ -35,3 +35,48 @@ class WorktreePolicyTest(unittest.TestCase):
                     self.assertEqual(result.stdout.strip(), "deny", result.stderr)
                     self.assertEqual(result.returncode, 2)
                     self.assertIn("cleanup.py", result.stderr)
+
+    def test_delete_variants_denied_and_queries_allowed(self):
+        ws = Path.cwd()
+        wt = ws / "worktree/1045/guard"
+        use = ws / ".herdr-tracks/app/use"
+        cases = {
+            "deny": (
+                "git branch -df topic",
+                "git branch -fd topic",
+                "git branch -q -D topic",
+                "git branch topic -D",
+                "git branch --del topic",
+                "LANG=C git branch -D topic",
+                "LANG=C git worktree remove -f ../x",
+                "git status; git branch -D topic",
+                "git status || git worktree prune",
+                "bash -c 'git worktree remove ../x'",
+                "git -C . worktree prune",
+                "git -C .. branch -D topic",
+            ),
+            "allow": (
+                "git branch",
+                "git branch -a",
+                "git branch -vv",
+                "git branch --show-current",
+                "git branch --list 'fix/*'",
+                "git worktree list",
+                "grep -rn 'git worktree remove' herdr-tracks",
+                f"python3 -I {use}/cleanup.py --issue 1045 --pr 10 --repo o/r --gh-user u --ws {ws}"
+                f" --branch fix/1045-guard --prune {ws}/prune.sh --execute",
+                f"python3 -I {use}/lead_run.py --config {ws}/sf.toml --issue 1045",
+            ),
+        }
+        for expected, commands in cases.items():
+            for command in commands:
+                for role in ("builder", "lead", "coordinator"):
+                    with self.subTest(command=command, role=role):
+                        result = subprocess.run(
+                            [sys.executable, "-I", POLICY, "check-command", command,
+                             "--role", role, "--cwd", wt, "--ws", ws, "--worktree", wt],
+                            capture_output=True, text=True,
+                        )
+                        self.assertEqual(result.stdout.strip(), expected, result.stderr)
+                        if expected == "deny":
+                            self.assertIn("cleanup.py", result.stderr)
