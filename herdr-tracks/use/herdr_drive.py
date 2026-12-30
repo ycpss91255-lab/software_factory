@@ -431,8 +431,25 @@ def ws_hooks(ws):
     return hooks
 
 
-def guard_settings(edit_guard=None, shell_guard=None, base_hooks=None):
+def worker_status_line():
+    try:
+        directory = os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"
+        settings = json.loads((Path(directory) / "settings.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"警告：無法讀取 Claude 個人設定（{type(exc).__name__}），略過狀態列調整", file=sys.stderr)
+        return None
+    line = settings.get("statusLine") if isinstance(settings, dict) else None
+    if isinstance(line, dict) and "refreshInterval" in line:
+        return dict(line, refreshInterval=86400)
+    return None
+
+
+def guard_settings(edit_guard=None, shell_guard=None, base_hooks=None, status_line=None):
     st = json.loads(NO_SUGGEST_ARGS[1])
+    if status_line is not None:
+        st["statusLine"] = status_line
     hooks = {k: list(v) for k, v in (base_hooks or {}).items()}
     entries = [{"matcher": m, "hooks": [{"type": "command", "command": c}]}
                for m, c in ((EDIT_TOOLS_MATCHER, edit_guard), ("Bash", shell_guard)) if c]
@@ -443,12 +460,11 @@ def guard_settings(edit_guard=None, shell_guard=None, base_hooks=None):
     return json.dumps(st, ensure_ascii=False, separators=(",", ":"))
 
 
-def claude_settings(edit_guard=None, shell_guard=None, ws=None):
-    if ws:
-        return ["--add-dir", ws, "--settings", guard_settings(edit_guard, shell_guard, ws_hooks(ws))]
-    if not (edit_guard or shell_guard):
-        return NO_SUGGEST_ARGS
-    return ["--settings", guard_settings(edit_guard, shell_guard)]
+def claude_settings(edit_guard=None, shell_guard=None, ws=None, worker=False):
+    hooks = ws_hooks(ws) if ws else None
+    line = worker_status_line() if worker else None
+    args = ["--add-dir", ws] if ws else []
+    return [*args, "--settings", guard_settings(edit_guard, shell_guard, hooks, line)]
 
 
 def remote_claude_settings(edit_guard=None, shell_guard=None, settings_file=None):
@@ -556,7 +572,7 @@ def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False,
     if kind == "claude":
         deny = ["--disallowedTools", ",".join(WORKER_DISALLOWED)] if worker else []
         hooks = (remote_claude_settings(edit_guard, shell_guard, settings_file) if MACHINE
-                 else claude_settings(edit_guard, shell_guard, ws))
+                 else claude_settings(edit_guard, shell_guard, ws, worker))
         if ws and add_dirs:
             add_dirs = [d for d in add_dirs if d and not inside(d, ws)]
         base = ["--permission-mode", "auto", *deny, "-n", name, *hooks]
