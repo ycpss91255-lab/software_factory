@@ -10,6 +10,7 @@ from unittest import mock
 
 import _paths  # noqa: F401
 import herdr_drive as drive
+from idle_screens import COMPOSER, RULE
 from test_claude_add_dir_prompt import DIALOG, NARROW_DIALOG
 
 LOGIN = {
@@ -52,7 +53,6 @@ LOGIN = {
 
    ↑/↓ Navigate · enter Select""",
 }
-RULE = "─" * 110
 TRUST = f"""{RULE}
  Trust this folder?
 
@@ -75,10 +75,6 @@ Allow this read outside the working directories?
   4. Yes, but ask again next time"""
 PROMPTS = [*((kind, frame, "login_required") for kind, frame in LOGIN.items()),
            ("claude", TRUST, "trust_folder"), ("claude", OUTSIDE, "outside_cwd")]
-COMPOSER = {"claude": f"{RULE}\n❯ \n{RULE}\n  ⏵⏵ auto mode on",
-            "codex": f"{RULE}\n› Ask Codex to do anything\n{RULE}\n  GPT-6.3-Astra default · ~/proj"}
-
-
 AGY_IDLE = """      ▄▀▀▄        Antigravity CLI 1.6.6
      ▀▀▀▀▀▀       <帳號> (Google AI Ultra)
     ▀▀▀▀▀▀▀▀      Gemini Neon (High)

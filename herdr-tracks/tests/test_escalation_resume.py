@@ -13,6 +13,7 @@ import lead  # noqa: E402
 import lead_io  # noqa: E402
 import lead_run  # noqa: E402
 from fake_herdr import FakeHerdr  # noqa: E402
+from idle_screens import COMPOSER  # noqa: E402
 from test_lead_run import GOOD_BUILD, GOOD_ISSUE, RESOLVED, SNAP, finding  # noqa: E402
 
 BLOCKED = dict(GOOD_BUILD, status="blocked_real", pr="", blockers=["政策未涵蓋 docker compose"],
@@ -44,6 +45,8 @@ class DriveHarness:
                 return {}
             if a[:2] == ("agent", "wait"):
                 return {"result": {"agent": {"agent_status": "idle"}}}
+            if a[:2] == ("agent", "read"):
+                return {"raw": COMPOSER[argv[argv.index("--kind") + 1]]}
             return {}
 
         out = io.StringIO()
