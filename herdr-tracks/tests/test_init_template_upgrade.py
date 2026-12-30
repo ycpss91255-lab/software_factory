@@ -56,6 +56,22 @@ class TemplateUpgradeTest(WsCase):
         self.assertEqual(self.apply_templates()["state"], "done")
         self.assertEqual((self.target / PR).read_bytes(), changed)
 
+    def test_marker_without_fingerprint_requires_version_bump(self):
+        original = (self.source / PR).read_bytes()
+        self.apply_templates()
+        path = Path(self.ws) / ".herdr-tracks/init.json"
+        marker = json.loads(path.read_text(encoding="utf-8"))
+        marker["items"][ITEM].pop("fingerprint", None)
+        path.write_text(json.dumps(marker), encoding="utf-8")
+        changed = original + b"\nNew release\n"
+        (self.source / PR).write_bytes(changed)
+        with self.subTest("version"):
+            self.apply_templates(expected=1)
+        self.assertEqual((self.target / PR).read_bytes(), original)
+        self.bump_version()
+        self.assertEqual(self.apply_templates()["state"], "done")
+        self.assertEqual((self.target / PR).read_bytes(), changed)
+
     def test_crlf_checkout_matches_current_template(self):
         target = self.install_crlf_checkout()
         self.assertEqual(self.apply_templates()["state"], "done")
