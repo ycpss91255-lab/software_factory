@@ -2,6 +2,7 @@ import argparse
 import ast
 from collections import Counter
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -329,6 +330,7 @@ def verified_change(args):
     sys.path.insert(0, str(tools))
     import accept
     from red_message import summary_names
+    from replay_config import dispatched_config
 
     def git(*cmd):
         return accept.git_in(args.worktree, *cmd)
@@ -400,6 +402,13 @@ def verified_change(args):
     if set(paths) != {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}:
         return rejected("scope", head, "檔案內容與變更範圍不符")
     try:
+        config = dispatched_config(args.box, args.worktree)
+        if config:
+            accept.configured_command(config)
+            os.environ["HERDR_TRACKS_CONFIG"] = config
+    except (OSError, ValueError):
+        return rejected("replay", head, "無法讀取派工紀錄或重播設定檔")
+    try:
         pairs, _, _ = accept.replay_pairs(args.worktree, base, head)
     except ValueError:
         return rejected("replay", head, "無法建立重播配對")
@@ -416,6 +425,8 @@ def verified_change(args):
             names.extend(failures)
     cmd = [sys.executable, "-I", str(tools / "accept.py"), "--replay", "--worktree", args.worktree,
            "--branch", args.branch, "--base", base, "--box", args.box, "--head", head]
+    if config:
+        cmd.extend(["--config", config])
     try:
         output = subprocess.check_output(cmd, text=True, stderr=subprocess.STDOUT)
     except subprocess.CalledProcessError:
