@@ -70,6 +70,22 @@ class FetchTransientTest(ApprovalCase):
         self.assertEqual(self.screen.fetches, 2)
         self.assertEqual(rc, 0, result)
 
+    def test_disconnect_recovers_unless_access_is_forbidden(self):
+        for error in ("fatal: the remote end hung up unexpectedly",
+                      "fatal: unable to access 'https://example.invalid/r/': end of response with 966 bytes missing"):
+            with self.subTest(error=error):
+                rc, result = self.fetch(error)
+                self.assertEqual(self.screen.waits.count(60), 1, result)
+                self.assertEqual(self.screen.fetches, 2)
+                self.assertEqual(rc, 0, result)
+        with self.subTest("403 後斷線"):
+            rc, result = self.fetch("error: RPC failed; HTTP 403 curl 22 The requested URL returned error: 403\n"
+                                    "fatal: the remote end hung up unexpectedly")
+            self.assertEqual(self.screen.fetches, 1)
+            self.assertEqual(self.screen.waits, [])
+            self.assertNotEqual(rc, 0)
+            self.assertIn("ready-for-human", result["report"])
+
     def test_server_error_exhausts_budget(self):
         rc, result = self.fetch("fatal: The requested URL returned error: 502", 62)
         self.assertEqual(self.screen.waits, [60] * 61)
