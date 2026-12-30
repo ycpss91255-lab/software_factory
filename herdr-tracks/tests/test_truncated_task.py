@@ -48,3 +48,10 @@ class TruncatedTaskTest(unittest.TestCase):
         self.assertEqual(drive.executed, [drive.prompts[0]])
         self.assertEqual((code, data["status"]), (5, "running"))
         self.assertEqual(drive.phase(), "submitted")
+
+    def test_unsent_task_never_marked_submitted(self):
+        drive = TruncatedDrive(stuck=True)
+        drive.run("agy")
+        self.assertTrue(drive.prompts)
+        self.assertFalse(drive.executed)
+        self.assertNotIn("submitted", [*drive.phases, drive.phase()])
