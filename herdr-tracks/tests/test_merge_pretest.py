@@ -252,13 +252,13 @@ final_reviewer = "final"
         path.write_text(json.dumps(rows))
         self.assertRegex(self.verify_suite(), r'損毀|損壞|無效|格式錯誤|無法解析|invalid|corrupt|malformed')
 
-    def test_suite_corrupt_local_record(self):
+    def test_suite_corrupt_source_url(self):
         self.predict_for_suite()
-        records = [p for p in (self.src / '.git' / 'merge-pretest').iterdir()
-                   if p.read_text().strip() == self.heads[2]]
-        self.assertEqual(len(records), 1)
-        records[0].write_text('broken')
-        self.assertRegex(self.verify_suite(), r'損毀|損壞|無效|格式錯誤|無法解析|invalid|corrupt|malformed')
+        path = self.root / ('statuses-' + self.heads[2])
+        rows = json.loads(path.read_text())
+        rows[0]['target_url'] = 'broken'
+        path.write_text(json.dumps(rows))
+        self.assertRegex(self.verify_suite(), r'來源網址.*不符|無效.*網址|invalid.*URL')
 
     def test_ignore_expired_ticket(self):
         self.prepare()
