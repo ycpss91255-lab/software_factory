@@ -89,6 +89,17 @@ class PacketUpgradeTest(unittest.TestCase):
         self.assertEqual(self.round_data().get("verdict", {}).get("review"), "pass", outcome)
         self.assertEqual(self.review.events, ["replay", "i7-claude-review-final"])
 
+    def test_upgrade_reruns_changed_related_command(self):
+        calls = self.review.related_files(["tests/test_a.py"])
+        result = self.review.s.r.verify(7)
+        self.assertEqual(self.round_data().get("verdict", {}).get("review"), "pass", result)
+        command = ["remote-test", "--single", "tests/test_a.py"]
+        self.assertEqual(calls, [command])
+        checks = json.loads(self.packet.read_text())["checks"]
+        related, = [check for check in checks if check["kind"] == "related"]
+        self.assertEqual((related["command"], related["exit_code"], related["output"]),
+                         (command, 0, "remote OK tests=1"))
+
     def test_upgrade_returns_failed_replay_for_correction(self):
         self.review.failed = "replay"
         result = self.review.s.r.verify(7)
