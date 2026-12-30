@@ -437,6 +437,19 @@ class HandleTest(unittest.TestCase):
         self.assertEqual(h.keys(), [])
         self.assertIn(res["action"], ("none", "escalate"))
 
+    def test_claude_two_questions_in_same_region_escalates(self):
+        prompt = """ Bash command
+ Run tests
+ │ python3 -m unittest discover -s tests
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+"""
+        res, h = self.run_handle("引用畫面：\n" + prompt + "以上是引用。\n" + prompt, kind="claude")
+        self.assertEqual(h.keys(), [])
+        self.assertEqual(res["action"], "escalate")
+        self.assertEqual([e["action"] for e in self.entries()], ["escalate"])
+
     def test_claude_command_rejects_policy_violation(self):
         screen = """ Bash command
  Push changes
