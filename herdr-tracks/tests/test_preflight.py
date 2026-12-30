@@ -2,6 +2,7 @@ import json
 import io
 import os
 import shlex
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -384,30 +385,47 @@ class PermissionTest(unittest.TestCase):
                 self.assertIn(login, row[2] + row[3])
                 self.assertNotRegex(row[2], "未確認|無法判定")
 
-    def _bypass_report(self, rows):
-        row = next(r for r in rows if r[1] == "ruleset bypass 名單")
-        with mock.patch.object(preflight, "collect", return_value=[row]), \
-                mock.patch.object(sys, "argv", ["preflight.py"]), \
-                mock.patch("sys.stdout", new_callable=io.StringIO) as output, \
-                self.assertRaises(SystemExit):
-            preflight.main()
-        return output.getvalue()
+    def _bypass_report(self, passed, **kwargs):
+        run = fake_run(**kwargs)
+
+        def command(cmd, **options):
+            return subprocess.CompletedProcess(cmd, *run(cmd, env=options.get("env")))
+
+        with tempfile.TemporaryDirectory() as root:
+            config = os.path.join(root, "config.toml")
+            with open(config, "w", encoding="utf-8") as stream:
+                stream.write('forge.repo = "o/r"\nforge.accounts = {admin="a1", builder="a2"}\n')
+            for name in ("gh", "gh.exe"):
+                path = os.path.join(root, name)
+                with open(path, "wb"):
+                    pass
+                os.chmod(path, 0o700)
+            with mock.patch.dict(os.environ, PATH=root), mock.patch("subprocess.run", command), \
+                    mock.patch.object(sys, "argv", ["preflight.py", config]), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as output, \
+                    self.assertRaises(SystemExit):
+                preflight.main()
+        lines = output.getvalue().splitlines()
+        rows = [line for line in lines if line.startswith(("✓ ", "✗ "))]
+        self.assertIn("✓ gh 帳號 builder=a2", [line.rstrip() for line in rows])
+        bypass = [line for line in rows if "ruleset bypass 名單" in line]
+        self.assertEqual(len(bypass), 1)
+        self.assertTrue(bypass[0].startswith("✓ " if passed else "✗ "), bypass)
+        count = sum(line.startswith("✓ ") for line in rows)
+        self.assertEqual(lines[-1], f"{count}/{len(rows)} 通過")
+        index = lines.index(bypass[0])
+        return "\n".join(lines[index:index + (1 if passed else 2)])
 
     def test_ruleset_bypass_agent_through_role_is_not_passed(self):
         for actor in ({"actor_type": "RepositoryRole", "actor_id": 4}, {"actor_type": "OrganizationAdmin", "actor_id": 1}):
             with self.subTest(actor=actor["actor_type"]):
-                rows = self._local(rulesets=[{"id": 1, "bypass_actors": [actor]}], org_admins=("a1", "a2"))
-                report = self._bypass_report(rows)
-                self.assertNotIn("✓ ruleset bypass 名單", report)
-                self.assertNotIn("1/1 通過", report)
+                self._bypass_report(False, rulesets=[{"id": 1, "bypass_actors": [actor]}], org_admins=("a1", "a2"))
 
     def test_ruleset_bypass_without_agents_passes(self):
         actors = [{"actor_type": "Team", "actor_id": 9}, {"actor_type": "User", "actor_id": 101},
                   {"actor_type": "User", "actor_id": 200}]
-        rows = self._local(rulesets=[{"id": 1, "bypass_actors": actors}], teams={9: ("ops", ["a1", "outsider"])})
-        report = self._bypass_report(rows)
-        self.assertIn("✓ ruleset bypass 名單", report)
-        self.assertIn("1/1 通過", report)
+        report = self._bypass_report(True, rulesets=[{"id": 1, "bypass_actors": actors}],
+                                     teams={9: ("ops", ["a1", "outsider"])})
         self.assertNotRegex(report, "未確認|無法判定")
 
     def test_ruleset_bypass_unknown(self):
@@ -419,16 +437,7 @@ class PermissionTest(unittest.TestCase):
             ([{"id": 1, "bypass_actors": [team]}], ("teams/",)),
         ):
             with self.subTest(rulesets=rulesets, fail=fail):
-                rows = self._local(rulesets=rulesets, fail=fail)
-                row = next(r for r in rows if r[1] == "ruleset bypass 名單")
-                with mock.patch.object(preflight, "collect", return_value=[row]), \
-                        mock.patch.object(sys, "argv", ["preflight.py"]), \
-                        mock.patch("sys.stdout", new_callable=io.StringIO) as output, \
-                        self.assertRaises(SystemExit):
-                    preflight.main()
-                report = output.getvalue()
-                self.assertNotIn("✓ ruleset bypass 名單", report)
-                self.assertNotIn("1/1 通過", report)
+                report = self._bypass_report(False, rulesets=rulesets, fail=fail)
                 self.assertIn("未確認", report)
                 self.assertRegex(report, r"gh api|Settings|/rulesets|設定頁")
 
