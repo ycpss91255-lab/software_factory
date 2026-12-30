@@ -11,7 +11,9 @@ import _paths  # noqa: F401
 import coordinator as co  # noqa: E402
 import herdr_drive as hd  # noqa: E402
 
-OUTSIDE = "Allow Claude to read files outside the working directory?\n  1. Yes\n  2. No\n"
+OUTSIDE = ("Read file\n\n  Read(/etc/hostname)\n\nAllow this read outside the working directories?\n"
+           "❯ 1. Yes, allow reading from this directory (always)\n  2. No, and don't ask again\n"
+           "  3. No, ask again next time\n  4. Yes, but ask again next time\n")
 BLANK = "\n   \n\n"
 
 
@@ -34,14 +36,14 @@ class DriveScreenTest(unittest.TestCase):
         run, calls = self.fake_run(OUTSIDE, BLANK)
         with mock.patch.object(hd.subprocess, "run", side_effect=run):
             text = hd.screen("n")
-        self.assertIn("outside the working directory", text)
+        self.assertIn("outside the working directories", text)
         self.assertEqual(_source(calls[0]), "visible")
 
     def test_screen_falls_back_when_visible_blank(self):
         run, calls = self.fake_run(BLANK, OUTSIDE)
         with mock.patch.object(hd.subprocess, "run", side_effect=run):
             text = hd.screen("n")
-        self.assertIn("outside the working directory", text)
+        self.assertIn("outside the working directories", text)
         self.assertEqual([_source(c) for c in calls], ["visible", "recent-unwrapped"])
 
     def test_screen_classifies_outside_cwd_on_windows_like_output(self):
@@ -107,13 +109,13 @@ class CoordinatorScreensTest(unittest.TestCase):
 
     def test_prefers_visible(self):
         text, calls = self.run_screens(OUTSIDE, BLANK)
-        self.assertIn("outside the working directory", text)
+        self.assertIn("outside the working directories", text)
         reads = [c for c in calls if c[:2] == ["pane", "read"]]
         self.assertEqual(_source(reads[0]), "visible")
 
     def test_falls_back_when_visible_blank(self):
         text, calls = self.run_screens(BLANK, OUTSIDE)
-        self.assertIn("outside the working directory", text)
+        self.assertIn("outside the working directories", text)
         reads = [_source(c) for c in calls if c[:2] == ["pane", "read"]]
         self.assertEqual(reads, ["visible", "recent-unwrapped"])
 

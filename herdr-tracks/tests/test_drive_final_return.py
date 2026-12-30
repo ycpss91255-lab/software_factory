@@ -12,7 +12,7 @@ import _paths
 import herdr_drive
 import lead_run
 import test_lead_needs_decision as decisions
-from test_no_prompt_suggestion import box_screen
+from idle_screens import COMPOSER
 
 
 def fix(issue, value="none"):
@@ -58,10 +58,10 @@ class FinalReturnTest(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 1, "", "agent not found")
             if args[:2] == ("agent", "start"):
                 active = True
+            if args[:2] == ("agent", "read"):
+                return subprocess.CompletedProcess(command, 0, COMPOSER["claude"], "")
             if args[0] == "pane":
                 return subprocess.CompletedProcess(command, 0, '{"result": {}}', "")
-            if args[:2] == ("agent", "read"):
-                return subprocess.CompletedProcess(command, 0, box_screen(), "")
             if args[:2] == ("agent", "wait") and not active:
                 return subprocess.CompletedProcess(command, 1, "", "timeout")
             if args[:2] == ("agent", "prompt"):
