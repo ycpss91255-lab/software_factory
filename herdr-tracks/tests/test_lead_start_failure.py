@@ -5,13 +5,15 @@ import _paths  # noqa: F401
 import lead
 import lead_run
 from test_lead import FakeIO as LeadFakeIO
-from test_lead_run import finding, make, ok
+from test_lead_run import GOOD_BUILD, finding, make, ok
 from test_lead_run_sync_limit import BehindIO
 from test_round_restart_runner import Setup
 from test_red_by_tester_chain import CHAIN, chain_drive, names, val
+from test_stale_verdict import SPEC_FAIL
 
 CAUSE = "交派後 agent 沒有開始動作"
 FAILED = (4, {"status": "failed", "error": CAUSE, "screen": ""})
+GONE = (4, {"status": "failed", "error": "agent 已不存在"})
 
 
 class LeadStartFailureTest(unittest.TestCase):
@@ -108,3 +110,41 @@ class LeadStartFailureTest(unittest.TestCase):
         self.assertRegex(detail, "重跑|重試|重新啟動|retry")
         team.fh.fail.clear()
         self.assertEqual(lead.run_issue(7, io)["status"], "done")
+
+    def test_builder_failure_during_fix_or_sync_stops_for_lead(self):
+        for stage in ("fix", "sync"):
+            with self.subTest(stage=stage):
+                self.setUp()
+                self.drive = chain_drive([ok(GOOD_BUILD), GONE])
+                if stage == "fix":
+                    self.drive.on("review-spec", ok(SPEC_FAIL), ok(finding("spec")))
+                else:
+                    self.io.conflicts = 1
+                heads = iter("bcdef")
+
+                def dispatch(argv):
+                    response = self.drive(argv)
+                    if "builder" in val(argv, "--name") and response[0] == 0:
+                        self.io.head = next(heads) * 40
+                    return response
+
+                def run():
+                    runner, _, _ = make(self.tmp, drive=dispatch, io=self.io, resolved=CHAIN,
+                                        patch_id_fn=lambda: self.io.head)
+                    runner.bind(self.io)
+                    return lead.run_issue(7, self.io, max_failures=3)
+
+                stopped = run()
+                self.assert_local(stopped)
+                detail = json.dumps(stopped, ensure_ascii=False)
+                self.assertIn("builder", detail)
+                self.assertIn("agent 已不存在", detail)
+                before = names(self.drive)
+                builder = before[-1]
+                self.assertIn("builder", builder)
+                task = self.drive.tasks[builder][-1]
+                self.drive.on("builder", ok(GOOD_BUILD))
+                result = run()
+                self.assertEqual(lead_run.exit_code(result["status"]), 0, result)
+                self.assertEqual(names(self.drive)[len(before)], builder)
+                self.assertEqual(self.drive.tasks[builder][before.count(builder)], task)
