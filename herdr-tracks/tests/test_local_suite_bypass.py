@@ -49,6 +49,14 @@ class LocalSuiteBypassTest(unittest.TestCase):
             f"{DISCOVER} -p test_a.py --pat 'test*.py'",
         )
 
+    def test_discover_last_pattern_decides_in_every_form(self):
+        self.check_rejected(
+            "python3 -I -m unittest discover -p test_a.py herdr-tracks/tests 'test*.py'",
+            f"{DISCOVER} -p test_a.py --patt='test*.py'",
+            f"{DISCOVER} -p test_a.py -fqp'test*.py'",
+        )
+        self.check_approved(f"{DISCOVER} -p 'test*.py' -p test_a.py")
+
     def test_pytest_directory_with_file_argument_is_rejected(self):
         self.check_rejected(
             "python3 -I -m pytest --ignore=herdr-tracks/tests/test_a.py herdr-tracks/tests",
