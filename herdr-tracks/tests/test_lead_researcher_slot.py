@@ -14,7 +14,7 @@ from test_team_fills_sections import EXAMPLE, ROOT, TEAM, Issue
 
 
 class ResearcherSlotTest(Base):
-    def test_only_accepted_research_yields_space_to_second_writer(self):
+    def test_only_accepted_research_yields_space_before_first_writer(self):
         self.seed(["builder"])
         io = Issue(GOOD_ISSUE + EXAMPLE, [])
         drive = SlotDrive(self.fh, self.box)
@@ -42,13 +42,13 @@ class ResearcherSlotTest(Base):
         self.assertEqual(first["slots"]["researcher"], retry["slots"]["researcher"])
         self.assertNotIn("researcher", retry.get("finished", []))
         self.assertIn(ROOT.strip(), io.records[0]["body"])
-        full, after = writers
-        self.assertCountEqual(full["slots"], ["lead", "researcher", "builder", "tester#2"])
+        before, after = writers
+        self.assertCountEqual(before["slots"], ["lead", "builder", "tester#2"])
         self.assertNotIn("blocker", result, result)
-        self.assertEqual(full["finished"], ["researcher"])
+        self.assertEqual(before["finished"], [])
         self.assertCountEqual(after["slots"], ["lead", "builder", "tester#2", "tester#3"])
         for key in ("lead", "builder", "tester#2"):
-            self.assertEqual(full["slots"][key], after["slots"][key])
+            self.assertEqual(before["slots"][key], after["slots"][key])
 
     def test_failed_research_mark_warns_and_continues_to_second_writer(self):
         io = Issue(GOOD_ISSUE + EXAMPLE, [])
@@ -88,7 +88,8 @@ class ResearcherSlotTest(Base):
         def replace_once(src, dst, **kwargs):
             nonlocal failed
             if not failed and dst == layout.table_path(self.box, 7):
-                if "researcher" in json.loads(Path(src).read_text(encoding="utf-8")).get("finished", []):
+                slots = json.loads(Path(src).read_text(encoding="utf-8"))["slots"]
+                if "researcher" in self.table()["slots"] and "researcher" not in slots:
                     failed = True
                     raise OSError("research table write failed")
             return replace(src, dst, **kwargs)
