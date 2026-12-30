@@ -323,6 +323,14 @@ class Digest(unittest.TestCase):
         self.assertEqual(len(self.models), 2)
         self.assertFalse(self.decisions() or self.leads)
 
+    def test_resolve_blocks_newly_private_finding(self):
+        self.serve_review(ROOT)
+        with (self.root / "sample.toml").open("a", encoding="utf-8") as config:
+            config.write(f'\n[privacy]\nblocked_words = ["unused", "{ROOT}"]\n')
+        _, out, err = self.call("resolve")
+        self.assertEqual(self.decisions(), [])
+        self.assertIn("blocked_words[1]", out + err)
+
     def test_return_quotes_finding(self):
         self.serve_review(ROOT)
         rc, out, err = self.call("resolve")
