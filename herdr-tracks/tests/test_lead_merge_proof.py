@@ -517,6 +517,16 @@ class LeadMergeProofTest(unittest.TestCase):
         self.assertEqual(names(self.drive)[1], "i7-codex-builder")
         self.assertEqual(names(self.drive).count("i7-codex-builder"), 1)
 
+    def test_resume_returns_missing_builder_evidence_before_review(self):
+        self.interrupt_push()
+        evidence = dict(GOOD_BUILD["evidence"], green=False)
+        self.drive.on("builder", ok(dict(GOOD_BUILD, evidence=evidence)))
+        result = self.push_runner().verify(7)
+        self.assertEqual(self.remote, self.pending)
+        self.assertEqual(result.get("review"), "return", result)
+        self.assertIn("綠燈", result["feedback"])
+        self.assertEqual(names(self.drive)[1:], ["i7-codex-builder"])
+
     def test_resume_hands_restored_red_to_builder(self):
         self.interrupt_push(restore=True)
 
