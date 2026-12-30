@@ -146,6 +146,35 @@ class PretestQueueTest(unittest.TestCase):
         self.suite()
         self.assertEqual(self.calls.read_text(), "xx")
 
+    def test_unsuccessful_run_is_not_reused_by_matching_commit(self):
+        self.suite(code=1)
+        self.commit("same content after failure")
+        self.suite()
+        self.assertEqual(self.calls.read_text(), "xx")
+        self.data.write_text("other")
+        interrupted = self.commit("interrupted")
+        script = self.root / "suite.py"
+        complete = script.read_text()
+        script.write_text(complete.replace(
+            "print('tests=1')", "import os\nos.kill(os.getppid(), 9)\nprint('tests=1')"))
+        (self.root / "refs").write_text(interrupted + " " + self.base)
+        env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"],
+                   GH_TOKEN="fixture")
+        result = subprocess.run([sys.executable, "-I", str(SCRIPT), "--pr", "12",
+                                 "--head", interrupted, "--worktree", str(self.repo),
+                                 "--config", str(self.config)],
+                                env=env, text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.calls.read_text(), "xxx")
+        script.write_text(complete)
+        tested = self.commit("same content after interruption")
+        self.suite()
+        self.assertEqual(self.calls.read_text(), "xxxx")
+        self.commit("same content after success")
+        report = self.suite()
+        self.assertEqual(self.calls.read_text(), "xxxx")
+        self.assertIn(tested, report)
+
     def test_only_successful_retry_can_supply_prediction(self):
         self.suite(code=1)
         status = self.root / (self.source + ".json")
