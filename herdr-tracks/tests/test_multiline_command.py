@@ -93,6 +93,14 @@ class MultilineCommandTest(unittest.TestCase):
         result, keys = self.claude_command(first + "\nherdr-tracks/use", raw, "approve")
         self.assertEqual((result["action"], result["target"], keys), ("escalate", raw, []))
 
+    def test_claude_explicit_denial_sends_only_escape(self):
+        denied = "git push origin agent"
+        multi = "git status\n" + denied
+        for narrow, raw in ((denied, denied), ("git push origin\nagent", denied), (multi, multi)):
+            with self.subTest(narrow=narrow):
+                result, keys = self.claude_command(narrow, raw, "reject")
+                self.assertEqual((result["action"], keys), ("rejected", ["esc"]))
+
     def test_two_read_only_commands_with_confirmed_break(self):
         raw = "git status\ngit status"
         with self.subTest(source="prompt"), tempfile.TemporaryDirectory() as cwd:
