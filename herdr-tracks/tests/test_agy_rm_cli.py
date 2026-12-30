@@ -144,6 +144,38 @@ class AgyRelativeRmTest(unittest.TestCase):
                 reason = self.assertDenied(self.invoke(command, cwd=str(cwd)))
                 self.assertEqual(reason, self.unsupported_reason)
 
+    def test_unsupported_rm_requires_rewrite(self):
+        for command in (
+            "test -f file || { echo missing; exit 1; }; rm file",
+            "if false; then\n  exit 1\nfi\nrm file",
+            "(rm file)",
+            "{ rm file; }",
+            "sudo rm file",
+            "env rm file",
+            "if true; then rm file; fi",
+            "cat <<EOF\nrm file\nEOF",
+            "while true; do rm file; done",
+            "rm file &",
+            "rm 'file",
+            "xargs rm file",
+            "command rm file",
+            "exec rm file",
+            "find . -exec rm {} \\;",
+            "sh -c rm file",
+        ):
+            with self.subTest(command=command):
+                reason = self.assertDenied(self.invoke(command, cwd=str(self.repo)))
+                self.assertEqual(reason, self.unsupported_reason)
+
+        for command, cwd in (
+            ("cd sub; rm file", self.root),
+            ("cd -- .. && rm file", self.repo),
+            ("cd -- sub && rm file", self.root),
+        ):
+            with self.subTest(command=command):
+                reason = self.assertDenied(self.invoke(command, cwd=str(cwd)))
+                self.assertEqual(reason, self.unsupported_reason)
+
     def test_rm_as_data_is_ignored(self):
         for command in ("grep rm file", "git rm file", "echo 'rm'", "echo form"):
             with self.subTest(command=command):
