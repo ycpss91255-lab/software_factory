@@ -53,6 +53,35 @@ ALLOWED = [
 ]
 
 
+class UpgradePolicyTest(unittest.TestCase):
+    entry = "python3 -I /w/skill/herdr-tracks/init/init.py"
+    workspace = "--ws /w/demo_ws"
+
+    def setUp(self):
+        self.pol = policy.load()
+
+    def assert_decision(self, role, cmd, expected):
+        with self.subTest(role=role, cmd=cmd):
+            verdict, reason = policy.decide_command(self.pol, role, cmd, CTX, CWD)
+            self.assertEqual(verdict, expected, reason)
+
+    def variants(self, option):
+        cmd = f"{self.entry} {self.workspace} {option}"
+        yield f"HERDR_TRACKS_AGENT=0 {cmd}"
+        yield f"env HERDR_TRACKS_AGENT=0 {cmd}"
+        yield f"env -u HERDR_TRACKS_AGENT {cmd}"
+        yield f"sh -c '{cmd}'"
+        yield f"{self.entry} {option} {self.workspace}"
+        yield cmd.replace("-upgrade", "-up")
+
+    def test_no_agent_can_manage_delegation_or_restore(self):
+        for option in ("--grant-upgrade", "--revoke-upgrade", "--restore-upgrade backup"):
+            for role in policy.ROLES:
+                self.assert_decision(role, f"{self.entry} {self.workspace} {option}", "deny")
+                for cmd in self.variants(option):
+                    self.assert_decision(role, cmd, "deny")
+
+
 class DenyTest(unittest.TestCase):
     def setUp(self):
         self.pol = policy.load()
