@@ -64,6 +64,19 @@ class DispatchFailureWithCode(DispatchCase):
         self.assertIn(tab, self.herdr.tabs)
         self.assertCountEqual(self.herdr.rects(tab)[0], [slots["builder"], slots["reviewer-spec"]])
 
+    def test_only_restored_lead_is_closed_in_existing_team_tab(self):
+        tab, slots = self.existing_team_without_lead()
+        restored = []
+
+        def launcher(*args, **kwargs):
+            restored.append(self.split(slots["reviewer-spec"], "down"))
+            self.register(tab, {**slots, "lead": restored[0]})
+            raise RuntimeError("cannot start lead")
+
+        result = self.fail_dispatch(launcher)
+        self.assertEqual(result["closed"], [f"pane {restored[0]}"])
+        self.assertCountEqual(self.herdr.rects(tab)[0], [slots["builder"], slots["reviewer-spec"]])
+
     def test_new_tab_is_closed(self):
         created = []
 
