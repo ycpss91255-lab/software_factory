@@ -172,6 +172,22 @@ class SecretReads(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertIn(self.check_command(command).stdout.strip(), ("deny", "uncovered"))
 
+    def test_numeric_options_keep_link_checks(self):
+        secret = self.home / ".ssh"
+        secret.mkdir()
+        (secret / "config").touch()
+        for name, target in (("clean", self.wt / "notes"), ("directory", secret), ("file", secret / "config")):
+            (self.wt / name / "nested").mkdir(parents=True)
+            (self.wt / name / "nested/link").symlink_to(target)
+        for prefix in ("grep -Rn3 x", "grep -n3 --dereference-recursive x", "diff -ru3 clean",
+                       "diff -u3 --recursive clean"):
+            with self.subTest(prefix=prefix):
+                result = self.check_command(f"{prefix} clean")
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+            for name in ("directory", "file"):
+                with self.subTest(prefix=prefix, name=name):
+                    self.assertDenied(f"{prefix} {name}")
+
     def test_less_common_reader_flags(self):
         for prefix in (
             "rg --no-pre --no-crlf --no-auto-hybrid-regex --pcre2-unicode --unicode TDD",
