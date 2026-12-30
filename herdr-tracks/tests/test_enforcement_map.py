@@ -282,6 +282,12 @@ class RepoMapTest(unittest.TestCase):
             "init-settings.md", "hook.*信任|trusted_hash",
         )
 
+    def test_classified_trust_check(self):
+        self.assert_classified(
+            "preflight.md", "hook.*(?:擋|阻|失敗|6|不放行)",
+            "hook.*(?:仍放行|只警告)",
+        )
+
     def test_requires_receiver_docs(self):
         docs = doc_paths(ROOT)
         for name in ("coordinator.md", "lead.md"):
