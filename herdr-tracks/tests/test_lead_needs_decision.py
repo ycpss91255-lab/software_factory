@@ -17,7 +17,7 @@ from test_review_writer_rounds import SHA, problem
 from test_two_stage_review import FINAL_PASS, TWO
 
 MEANINGS = {"scope": "範圍", "acceptance": "驗收標準", "permission": "權限", "irreversible": "不可還原", "rule": "規則"}
-VALUES = {"none", *MEANINGS}
+VALUES = {"none", "seam", *MEANINGS}
 PLAIN = "輸出少一欄"
 FIRST = finding("spec", [problem("缺少空值檢查", needs_decision="none")])
 
@@ -301,7 +301,7 @@ class NeedsDecisionTest(unittest.TestCase):
             with self.subTest(role=key):
                 task = self.drive.tasks[name][0]
                 self.assertIn("needs_decision", task)
-                for value, meaning in MEANINGS.items():
+                for value, meaning in {**MEANINGS, "seam": "新增"}.items():
                     self.assertRegex(task, rf"(?a:\b{value}\b)[^\n]{{0,30}}{meaning}")
                 self.assertRegex(task, r"(?a:\bnone\b)")
                 self.assertIn("修改範圍判斷", task)

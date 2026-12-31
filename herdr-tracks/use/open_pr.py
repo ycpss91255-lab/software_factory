@@ -128,6 +128,10 @@ def open_pr(argv, run, environ):
     origin_head = _git(run, wt, git_env, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD")
     try:
         push_branch.check_branch(branch, cfg, origin_head)
+        for options in ((), ("--push",)):
+            urls = _git(run, wt, git_env, "remote", "get-url", *options, "--all", "origin")
+            for url in urls.splitlines() or [""]:
+                push_branch.check_url(url, cfg)
     except push_branch.Refused as e:
         raise Refused(str(e).replace("不推送", "不開 PR")) from e
     base = ((cfg.get("workspace") or {}).get("default_branch") or "").strip()
@@ -136,7 +140,10 @@ def open_pr(argv, run, environ):
     if not base:
         raise Refused("查不到 base：設定檔沒有 [workspace] default_branch，worktree 也沒有 origin/HEAD")
     env = dict(environ, GH_TOKEN=token, GH_PROMPT_DISABLED="1")
-    found = json.loads(_gh(run, env, "pr", "list", "-R", repo, "--head", branch, "--state", "open", "--json", "url") or "[]")
+    found = json.loads(_gh(run, env, "pr", "list", "-R", repo, "--head", branch, "--state", "open",
+                           "--json", "url,isCrossRepository") or "[]")
+    if any(pr.get("isCrossRepository") for pr in found):
+        raise Refused("同名分支有跨倉庫 PR，拒絕使用 fork")
     if found:
         return {"status": "exists", "repo": repo, "base": base, "head": branch, "url": found[0].get("url"),
                 "reason": "這個分支已有開啟中的 PR，不重開；描述檔沒有送出"}, 0
