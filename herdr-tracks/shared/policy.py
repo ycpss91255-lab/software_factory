@@ -1238,6 +1238,10 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
     if creates_space(htoks):
         return "deny", SPACE_CONSENT
     if manual_herdr(_canon_tokens(body, keep_env=True)):
+        if htoks and htoks[:3] == ["herdr", "pane", "run"]:
+            scoped = _herdr(pol, role, htoks, ctx)
+            if scoped:
+                return scoped
         return "deny", HERDR_MANUAL
     interactive = _interactive_git(htoks)
     if interactive:
