@@ -162,6 +162,20 @@ class RereadScreenTest(unittest.TestCase):
                 else:
                     self.assertIn((result["action"], keys), [("rejected", ["esc"]), ("escalate", [])])
 
+    def test_mixed_break_denial_escalates_without_keys(self):
+        lines = ["git status",
+                 "python3 -I herdr-tracks/use/open_pr.py --config sf.toml --worktree w --title-file t.txt --body-file",
+                 "test/long-directory-name/pull-request-body.md --draft"]
+        prompt = "\n".join(lines)
+        with tempfile.TemporaryDirectory() as cwd, patch.dict(os.environ, {
+                "HERDR_TRACKS_ROLE": "builder", "HERDR_TRACKS_WORKTREE": cwd}):
+            for raw, expected in ((prompt, "approve"), (" ".join(lines), "approve"),
+                                  (lines[0] + "\n" + " ".join(lines[1:]), "reject")):
+                verdict, reason = policy_guard.command_policy(raw, cwd, None)
+                self.assertEqual(verdict, expected, reason)
+        result, keys = self.handle(prompt, prompt)
+        self.assertEqual((result["action"], keys), ("escalate", []))
+
     def test_unchanged_break_escalates_when_joined_command_is_denied(self):
         first = "python3 -I herdr-tracks/use/open_pr.py --config sf.toml --worktree w --title-file t.txt --body-file"
         second = "test/long-directory-name/pull-request-body.md --draft"
