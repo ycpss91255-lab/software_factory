@@ -6,6 +6,7 @@ import lead_run
 from init_helpers import fake_gh_login
 from test_accept_replay import IDENT
 from test_expand import Env, issue
+from test_lead_new_attempt import BranchIO, ROOT, closed, final
 from test_lead_run import FakeHerdr, FakeIO, RESOLVED
 
 
@@ -38,7 +39,7 @@ class ResumeBuilderTest(Env):
         self.command("pause", "--reason", "等待確認")
         self.command("resume")
 
-    def task(self):
+    def task(self, retry=False):
         tasks = []
 
         def drive(argv):
@@ -51,13 +52,39 @@ class ResumeBuilderTest(Env):
             result = subprocess.run(argv, cwd=self.root, capture_output=True, text=True, timeout=timeout)
             return result.returncode, result.stdout
 
-        io = FakeIO()
+        io = BranchIO({ROOT: closed(409, ROOT)}, [final(409)]) if retry else FakeIO()
         runner = lead_run.Runner(io, drive, shell, io.pr_snapshot, RESOLVED, 7, "demo", "o/r",
                                  self.ws, self.tmp, str(Path(self.ws, ".box")), "herdr_drive.py",
                                  "w1", base="agent", config=self.cfg, herdr_run=FakeHerdr())
+        if retry:
+            runner.bind(io)
+            runner.resume_state(7)
         with self.assertRaises(KeyboardInterrupt):
             runner.verify(7)
         return tasks[0]
+
+    def retry_worktree(self):
+        retry = self.root.with_name("demo-r2")
+        self.git("worktree", "add", "-b", ROOT + "-r2", str(retry), "origin/agent")
+        return retry
+
+    def test_resume_only_lists_retry_progress(self):
+        self.git("commit", "--allow-empty", "-m", "初次試算")
+        old = self.git("rev-parse", "HEAD")
+        (self.root / "old.csv").touch()
+        retry = self.retry_worktree()
+        self.git("-C", str(retry), "commit", "--allow-empty", "-m", "重新計價")
+        new = self.git("-C", str(retry), "rev-parse", "HEAD")
+        (retry / "retry.csv").touch()
+        self.assertIn(ROOT + "-r2", self.task(retry=True))
+        self.resume()
+        task = self.task(retry=True)
+        commits = [title for sha, title in ((old, "初次試算"), (new, "重新計價"))
+                   if sha[:7] in task or title in task]
+        with self.subTest(progress="提交"):
+            self.assertEqual(commits, ["重新計價"])
+        with self.subTest(progress="檔案"):
+            self.assertEqual([p for p in ("old.csv", "retry.csv") if p in task], ["retry.csv"])
 
     def test_resume_attaches_branch_progress_only_after_pause(self):
         original = self.task()
