@@ -55,12 +55,20 @@ class CodexRateNudgeTest(unittest.TestCase):
                 self.assertEqual(events, ["close", "start", "prompt"], data)
                 self.assertEqual((code, data["status"]), (5, "running"))
 
+    def test_next_dispatch_restarts_whatever_status_the_menu_reports(self):
+        for status in ("idle", "done"):
+            for extra in ((), REMOTE):
+                with self.subTest(status=status, remote=bool(extra)):
+                    code, data, events = self.dispatch(MENU, extra, status=status)
+                    self.assertEqual(events, ["close", "start", "prompt"], data)
+                    self.assertEqual((code, data["status"]), (5, "running"))
+
     def test_exhausted_quota_still_blocks_without_restart(self):
         code, data, events = self.dispatch("You've hit your usage limit. Try again at 5:30 PM.", ())
         self.assertEqual(events, [])
         self.assertEqual((code, data["status"], data["reason"]), (3, "blocked", "quota"))
 
-    def dispatch(self, initial, extra):
+    def dispatch(self, initial, extra, status="blocked"):
         box = Path(_paths.tmpdir())
         task, schema = box / "task.md", box / "schema.json"
         task.write_text("下一個任務")
@@ -75,7 +83,7 @@ class CodexRateNudgeTest(unittest.TestCase):
 
         def herdr(group, action, *args, **kwargs):
             if action == "get":
-                return {"result": {"agent": {"pane_id": "old", "agent_status": "blocked"}}}
+                return {"result": {"agent": {"pane_id": "old", "agent_status": status}}}
             if action == "read":
                 return {"raw": visible()}
             if action == "close":
@@ -89,7 +97,7 @@ class CodexRateNudgeTest(unittest.TestCase):
                 mock.patch.dict(hd.SSH), mock.patch.object(hd, "ssh_run"), mock.patch.object(hd, "scp_put"), \
                 mock.patch.object(hd, "scp_get", return_value=False), mock.patch.object(hd.time, "sleep"), \
                 mock.patch.object(hd, "dispatched_worker", return_value=True), \
-                mock.patch.object(hd, "agent_status", side_effect=lambda _: "working" if "prompt" in events else "blocked"), \
+                mock.patch.object(hd, "agent_status", side_effect=lambda _: "working" if "prompt" in events else status), \
                 mock.patch.object(hd, "screen", side_effect=visible), mock.patch.object(hd, "herdr", side_effect=herdr), \
                 mock.patch.object(hd.team_layout, "rebalance"), mock.patch.object(hd, "wait_shell_ready"), \
                 mock.patch.object(hd.team_layout, "ensure_slot", return_value={"pane_id": "new", "created": True}), \
