@@ -878,8 +878,9 @@ class LeadIO:
             if (block and not handoff.validate(block) and block["issue"] == issue
                     and block["role"] == "supervisor" and block["phase"] == "report" and block["status"] == "ok"):
                 return True
-            if (re.match(rf"lead 放棄 issue(?: #{issue}（[^\n]+）)?\n", body) and re.search(r"\n原因：\s*\S", body)
-                    and re.search(r"<!-- herdr-tracks:abandon:[0-9a-f]{12} -->\s*$", body)):
+            notice = re.match(rf"結論：lead 放棄 issue #{issue}（[^\n]+）\n\n原因：(.+?)\n\n接著整組關閉 issue team：",
+                              body, re.DOTALL)
+            if notice and notice[1].strip() and abandon_marker(notice[1]) in body[notice.end():].splitlines():
                 return True
         return False
 
