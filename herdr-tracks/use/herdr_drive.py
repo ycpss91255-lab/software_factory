@@ -1079,7 +1079,10 @@ def dispatched_worker(a, pane):
 def ensure_agent(a):
     existing = agent_status(a.name) is not None
     existing_task = existing and _opt(a, "task_file")
-    restart = existing_task and a.kind == "codex" and is_model_nudge(screen(a.name))
+    restart = False
+    if existing_task and a.kind == "codex":
+        current = screen(a.name)
+        restart = is_model_nudge(current) and not quota_block(current)
     if existing_task and (not MACHINE or restart):
         pane = herdr("agent", "get", a.name)["result"]["agent"]["pane_id"]
         if restart or not dispatched_worker(a, pane):
