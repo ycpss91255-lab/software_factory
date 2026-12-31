@@ -3,12 +3,14 @@ import hashlib
 from io import StringIO
 import json
 from pathlib import Path
+import re
 import unittest
 from unittest.mock import patch
 
 import test_gate_fail_count as gates
 from test_lead import FakeIO
 import test_shared_review_data as shared
+import policy
 
 
 class CommandIO(FakeIO):
@@ -164,6 +166,38 @@ class PacketUpgradeTest(unittest.TestCase):
         self.assertIn("i7-codex-review-standards", drive.tasks)
         for name, sent in finished.items():
             self.assertEqual(set(drive.tasks[name]), sent, f"{name} 收到不同的任務，會重新審查")
+
+    def assert_first_replay_allowed(self, name):
+        s = self.review.s
+        self.assertNotIn(name, s.drive.tasks)
+        self.assertNotIn("--config", self.replay()["command"])
+        self.cli()
+        task = s.drive.tasks[name][0]
+        command, = re.findall(r"python3 -I \S*accept\.py --replay[^\n]*", task)
+        ctx = {"worktree": s.r.wt_path, "box": s.box, "ws": s.r.ws}
+        pol = policy.load()
+        refreshed = " ".join(self.replay()["command"])
+        self.assertEqual(policy.decide_command(pol, "reviewer", refreshed, ctx, s.tmp), ("allow", ""))
+        decision = policy.decide_command(pol, "reviewer", command, ctx, s.tmp)
+        self.assertEqual(decision, ("allow", ""))
+
+    def test_first_standards_replay_allowed_after_upgrade(self):
+        review = self.configure()
+
+        def hold(argv):
+            if "review-standards" in argv[argv.index("--name") + 1]:
+                raise shared.lead_run.Waiting("blocked", "等待規範審查")
+            return review.s.drive(argv)
+
+        self.cli("等待規範審查", drive=hold)
+        self.save_legacy_packet()
+        self.assert_first_replay_allowed("i7-codex-review-standards")
+
+    def test_first_final_replay_allowed_after_upgrade(self):
+        self.configure()
+        self.hold_final(legacy=True)
+        self.assertEqual(self.round_data()["stages"]["full_suite"], "success")
+        self.assert_first_replay_allowed("i7-claude-review-final")
 
     def interrupt_after(self, *roles):
         drive = self.review.s.drive
