@@ -151,6 +151,17 @@ class RereadScreenTest(unittest.TestCase):
                                       os.path.join(cwd, "audit"), expected_screen=screens[0] if expected else None)
         return result, [call[-1] for call in herdr.keys()]
 
+    def test_pipefail_line_only_approves_allowed_test_command(self):
+        test = "python3 -I -m unittest discover -s herdr-tracks/tests | rg x"
+        for second in ("rm -rf x", test.replace("-I", "-I -W ignore"), test + " > file", test):
+            with self.subTest(second=second):
+                prompt = "set -o pipefail\n" + second
+                result, keys = self.handle(prompt, prompt)
+                if second == test:
+                    self.assertEqual((result["action"], keys), ("approved", ["y"]))
+                else:
+                    self.assertIn((result["action"], keys), [("rejected", ["esc"]), ("escalate", [])])
+
     def test_unchanged_break_escalates_when_joined_command_is_denied(self):
         first = "python3 -I herdr-tracks/use/open_pr.py --config sf.toml --worktree w --title-file t.txt --body-file"
         second = "test/long-directory-name/pull-request-body.md --draft"
