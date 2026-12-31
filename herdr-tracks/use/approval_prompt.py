@@ -254,7 +254,8 @@ def _codex_prompt(lines, preserve_lines=False):
     if preserve_lines:
         visible = "\n".join(_DOLLAR.sub("", line).strip() for line in block).strip()
         if "\n" in visible:
-            if all(_PIPEFAIL_LINE.match(line) for line in visible.split("\n")[:-1]):
+            first, _, rest = visible.partition("\n")
+            if _PIPEFAIL_LINE.match(first) and "\n" not in rest:
                 return {"type": "command", "command": visible, "confirmed_breaks": True}
             return {"type": "command", "command": "", "ambiguous": True, "visible": visible}
     cmd, ambiguous = _join_command(block)

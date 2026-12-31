@@ -107,7 +107,9 @@ def _quote_head(text):
 
 def _classify_wraps(pol, role, cmd, ctx, cwd):
     lines = cmd.split("\n")
-    gaps = [("\n",) if _PIPEFAIL_LINE.match(line) else ("\n", " ") for line in lines[:-1]]
+    gaps = [("\n", " ")] * (len(lines) - 1)
+    if gaps and _PIPEFAIL_LINE.match(lines[0]):
+        gaps[0] = ("\n",)
     if sum(len(gap) == 2 for gap in gaps) > 4:
         return "escalate", "無法確認的換行超過四處", "major", "ambiguous"
     result = None
