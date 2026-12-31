@@ -191,6 +191,15 @@ def removed(r, included, reason, failures=0):
 
 
 class QueueRemovalTest(unittest.TestCase):
+    def test_open_pr_with_confirmed_merge_finishes_team_cleanup(self):
+        io, r, fixes, _ = team(OPEN_VIEWS, [status(), status(entry="QUEUED"), status()])
+        removed(r, True, "already_merged")
+        cleaned = []
+        io._cleaner = cleaned.append
+        self.assertEqual(lead.run_issue(7, io)["status"], "done")
+        self.assertEqual(cleaned, [7])
+        self.assertEqual(fixes, [])
+
     def test_target_query_retries_after_503_before_accepting_head(self):
         io, r, _ = with_graphql(io_for(OPEN_VIEWS), [status(), status(entry="QUEUED"), status()])
         removed(r, True, "already_merged", failures=1)
