@@ -24,7 +24,7 @@
 | `pr` | 整數或 null | PR 編號 |
 | `head_sha` | 字串 | 本階段結束時的 commit SHA（7 到 40 位十六進位，或空字串） |
 | `status` | 字串 | `ok`、`blocked`、`failed` |
-| `decisions` | 陣列 | 本階段的決定摘要（格式見 #124） |
+| `decisions` | 字串陣列 | 本階段的決定摘要（見[決策記錄](decisions.md)） |
 | `blockers` | 陣列 | 卡住的原因 |
 | `next` | 字串 | 下一步與交給哪個角色 |
 | `task_hash` | 字串 | 任務內容的 hash；同一階段同一 hash 已成功交接就不重貼 |
