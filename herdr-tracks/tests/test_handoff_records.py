@@ -40,6 +40,15 @@ class HandoffRecordsTest(unittest.TestCase):
                 check(snapshot, 1, extra_config=active + "merging = true")
                 check(snapshot, 0, extra_config=active)
 
+    def test_active_review_accepts_abbreviated_handoff_head(self):
+        url = "https://example.org/issues/7"
+        block = dict(phase="review", role="reviewer", issue=7, pr=8, head_sha=G[:7], status="blocked",
+                     next="", task_hash="", blockers=[f"blocker 輸入錯誤 {url}"], decisions=[])
+        handoff = dict(author="lead", body=f"結論：交接見 {url}\n\n```json\n{json.dumps(block)}\n```")
+        snapshot = dict(pr(comments=[handoff]), createdAt=NEW, number=8, head_sha=G)
+        check(dict(snapshot, comments=[handoff, decision("b1", "blocker 輸入錯誤")]), 0)
+        check(snapshot, 0, extra_config=f'review_in_progress_head = "{G}"')
+
     def test_new_head_does_not_waive_other_records(self):
         url = "https://example.org/issues/7"
         snapshot = dict(pr(), createdAt=NEW, number=8, head_sha=F)
