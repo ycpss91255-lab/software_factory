@@ -600,7 +600,17 @@ def fetch_snapshot(io, repo, pr, worktree=None):
     entries = _pull_rows(io, repo, pr, head, "commits", "commit { oid }")
     if not entries or entries[-1]["commit"]["oid"] != head:
         raise IncompleteSnapshot("commits", head, len(entries), len(entries), "末筆提交與 PR headRefOid 不符")
-    info["files"] = _pull_rows(io, repo, pr, head, "files", "path additions deletions")
+    files = _pull_rows(io, repo, pr, head, "files", "path additions deletions changeType")
+    renamed = [f for f in files if f.get("changeType") == "RENAMED"]
+    if renamed:
+        pages = json.loads(io.gh("api", f"repos/{repo}/pulls/{pr}/files?per_page=100",
+                                 "--paginate", "--slurp"))
+        previous = {f["filename"]: f["previous_filename"] for page in pages for f in page
+                    if f.get("status") == "renamed" and f.get("previous_filename")}
+        for f in renamed:
+            if f["path"] not in previous:
+                raise IncompleteSnapshot("files", head, len(previous), len(renamed), "缺少改名前的路徑")
+            f["previous_filename"] = previous[f["path"]]
     info["comments"] = _pull_rows(io, repo, pr, head, "comments", "createdAt body author { login }")
     info["reviews"] = _pull_rows(io, repo, pr, head, "reviews", "submittedAt body author { login }")
     commits = []
@@ -638,8 +648,9 @@ def fetch_snapshot(io, repo, pr, worktree=None):
     return {"number": pr, "head_sha": head, "statuses": [], "repo": repo,
             **{k: info[k] for k in ("baseRefName", "headRefName", "closingIssuesReferences", "defaultBranchRef") if k in info},
             "title": info.get("title", ""), "body": info.get("body", ""), "commits": commits, "diff": diff, "sources": sources,
-            "files": [{"path": f["path"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0)}
-                      for f in info.get("files", [])],
+            "files": [{"path": f["path"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0),
+                       **({"previous_filename": f["previous_filename"]} if "previous_filename" in f else {})}
+                      for f in files],
             "comments": _comments_and_reviews(info)}
 
 
@@ -3709,6 +3720,32 @@ class Runner:
             suite = pr_gates.gate_full_suite(snap, cfg)
             if suite["status"] == "fail":
                 return suite["detail"]
+        return self._publish_problem(pr, snap)
+
+    def _publish_problem(self, pr, snap):
+        if not self.config:
+            return None
+        try:
+            with open(self.config, "rb") as stream:
+                paths = tomllib.load(stream).get("merge", {}).get("publish_paths", [])
+        except (OSError, ValueError, AttributeError):
+            return "無法讀取發布路徑設定，不合併"
+        if not isinstance(paths, list) or not all(isinstance(p, str) and p.strip() for p in paths):
+            return "merge.publish_paths 須為非空白路徑的陣列，不合併"
+        if not paths:
+            return None
+        if not snap.get("head_sha") or "files" not in snap:
+            return "無法核對發布路徑與 PR head，不合併"
+        matched = sorted(set(paths).intersection(
+            path for f in snap["files"] for path in (f["path"], f.get("previous_filename"))))
+        if not matched:
+            return None
+        admin = (self.acct.get("admin") or "").lower()
+        command = f"/approve-publish {pr} {snap['head_sha']}"
+        if not admin or not any((c.get("author") or "").lower() == admin and
+                                (c.get("body") or "").strip() == command for c in snap["comments"]):
+            return (f"合併後會自動發布，命中路徑：{'、'.join(matched)}。"
+                    f"請 admin 在 PR #{pr} 留言 `{command}` 同意發布後，重跑原指令接續合併。")
         return None
 
     def _final_handoff(self, snap):
