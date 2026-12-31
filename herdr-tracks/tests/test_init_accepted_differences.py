@@ -81,3 +81,20 @@ class AcceptedDifferences(unittest.TestCase):
         output = self.cli("--grant-upgrade", agent=False, terminal=True, success=False)
         self.assertIn(self.relative, output)
         self.assertEqual(self.case.state(), before)
+
+    def test_new_standard_reports_replaced_hook_without_rewriting_settings(self):
+        original = self.remove_event("Stop")
+        self.cli("--grant-upgrade", agent=False, terminal=True)
+        module = self.case.app / "shared/ws_harness.py"
+        old = "coordinator_stop.py"
+        new = "replacement_stop.py"
+        hooks = self.case.app / "hooks"
+        (hooks / old).rename(hooks / new)
+        module.write_text(module.read_text().replace(old, new))
+        self.case.release("1.2.0")
+        output = self.cli("--delegated-upgrade")
+        self.assertIn(self.relative, output)
+        self.assertIn(old, output)
+        self.assertIn(new, output)
+        self.assertEqual(self.settings.read_bytes(), original)
+        self.assertEqual(self.version.read_text().strip(), "1.2.0")
