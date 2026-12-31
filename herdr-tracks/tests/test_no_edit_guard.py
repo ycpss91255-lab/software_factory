@@ -47,6 +47,17 @@ class NoEditGuardTest(unittest.TestCase):
                     if label == "needs-decision":
                         self.assertIn("coordinator.py decide", err)
 
+    def test_quotes_backslashes_and_case_cannot_hide_label_removal(self):
+        for cmd in ("g''h issue edit 5 --remove-label needs-decision",
+                    "g\\h issue edit 5 --remove-label needs-decision",
+                    "gh issue edit 5 --remove-la\\bel bug",
+                    "gh issue edit 5 --REMOVE-LABEL bug",
+                    "gh api graphql -f query='mutation { CLEARLABELSFROMLABELABLE }'"):
+            with self.subTest(cmd=cmd):
+                rc, err = run_hook(cmd)
+                self.assertEqual(rc, 2)
+                self.assertIn("--remove-label", err)
+
     def test_graphql_endpoint_with_leading_slash_blocks_label_removal(self):
         query = 'mutation { removeLabelsFromLabelable(input: {labelableId: "x", labelIds: ["y"]}) { clientMutationId } }'
         rc, err = run_hook(f"gh api /graphql -f query='{query}'")
