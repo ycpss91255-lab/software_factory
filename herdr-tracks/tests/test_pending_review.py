@@ -154,6 +154,52 @@ class SyncReviewTest(unittest.TestCase):
         final = next(tasks[-1] for name, tasks in drives[-1].tasks.items() if "review-final" in name)
         self.assertIn("邊界輸入崩潰", final)
 
+    def test_same_head_restart_reviews_again_when_target_or_record_differs(self):
+        for changed in ("decision", "patch", "pr", "record"):
+            with self.subTest(changed=changed):
+                self.ws = _paths.tmpdir()
+                self.forge = forge = RecordingForge()
+                self.interrupt_at("final")
+                head = forge.head
+                forge.decision = changed == "decision"
+                forge.pr += changed == "pr"
+                if changed == "record":
+                    box = str(Path(self.ws, ".box"))
+                    rounds = round_restart.read_state(box, 7)["rounds"]
+                    del rounds["1"]["stages"]["first_stage"]
+                    round_restart.update_state(box, 7, rounds=rounds)
+                pid = "different" if changed == "patch" else "same"
+                code, result = queue.execute(self.ws, forge, patch_id_fn=lambda: pid)
+                self.assertEqual(code, 0, result)
+                self.assertEqual(forge.head, head)
+                suffix = "" if changed == "record" else "-r2"
+                self.assertCountEqual(self.first_stage_roles(),
+                                      [role + suffix for role in ("review-spec", "review-standards", "tester")])
+
+    def test_restart_before_first_stage_completes_continues_same_round(self):
+        factory = queue.chain_drive
+
+        def stopping_drive(*args):
+            drive = factory(*args)
+
+            def dispatch(argv):
+                if "claude-tester" in queue.val(argv, "--name"):
+                    raise KeyboardInterrupt
+                return drive(argv)
+
+            dispatch.tasks, dispatch.on = drive.tasks, drive.on
+            return dispatch
+
+        self.forge.behind = 0
+        with patch.object(queue, "chain_drive", stopping_drive), self.assertRaises(KeyboardInterrupt):
+            queue.execute(self.ws, self.forge, patch_id_fn=lambda: "same")
+        self.assertEqual(self.first_stage_roles(), ["review-spec", "review-standards"])
+        self.sent.clear()
+        code, result = queue.execute(self.ws, self.forge, patch_id_fn=lambda: "same")
+        self.assertEqual(code, 0, result)
+        self.assertIn("tester", self.first_stage_roles())
+        self.assertFalse([role for role in self.first_stage_roles() if role.endswith("-r2")])
+
     def test_sync_reuses_first_stage_once_across_restart(self):
         forge = self.forge
         forge.stop_before_merge = True
