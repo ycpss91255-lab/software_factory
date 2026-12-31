@@ -38,7 +38,8 @@ class SettingsArgsTest(unittest.TestCase):
 
     def test_start_args_unchanged_when_unset(self):
         self.assertEqual(hd.start_args("claude", "n"), ["--permission-mode", "auto", "-n", "n", *hd.NO_SUGGEST_ARGS])
-        self.assertEqual(hd.start_args("codex", "n"), ["-s", "workspace-write", "-a", "on-request", "--no-daemon", "-c", "check_for_update_on_startup=false"])
+        self.assertEqual(hd.start_args("codex", "n"), ["-s", "workspace-write", "-a", "on-request", "--no-daemon", "-c", "check_for_update_on_startup=false",
+                         "-c", "notice.hide_rate_limit_model_nudge=true"])
 
     def test_start_args_appends_settings(self):
         self.assertEqual(hd.start_args("claude", "n", model="opus", effort="high"),
