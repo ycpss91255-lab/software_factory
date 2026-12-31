@@ -703,7 +703,7 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
         row = excluded[0]
         raise InitError(tr("upgrade.preview_failed" if row["name"] == "trust" else "upgrade.install_failed",
                            error=row["detail"]))
-    if registry is None and only is None:
+    if registry is None and only is None and grant_prompt is None:
         _ask_model(config, inp, out)
     approved, answers, skipped = list(bulk), [], []
     if values or risky:
