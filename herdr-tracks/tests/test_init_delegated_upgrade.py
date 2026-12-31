@@ -216,6 +216,21 @@ class DelegatedUpgrade(WsCase):
         self.assertTrue((self.root / ".herdr-tracks/upgrade-delegation.json").is_file())
 
 
+    def test_upgrade_uses_granted_config(self):
+        self.config = self.config.rename(self.root / "base.toml")
+        self.cli("--grant-upgrade", agent=False, terminal=True)
+        self.cli("--delegated-upgrade")
+        self.assertEqual((self.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
+
+    def test_upgrade_without_config_uses_granted_branch(self):
+        self.config = self.config.rename(self.root / "base.toml")
+        self.cli("--grant-upgrade", agent=False, terminal=True)
+        (self.root / "sf.toml").write_text('[workspace]\ndefault_branch = "main"\n')
+        command = [sys.executable, "-I", self.app / "init/init.py", "--ws", self.ws,
+                   "--home", self.home, "--delegated-upgrade"]
+        self.cli("--delegated-upgrade", command=command)
+        self.assertEqual((self.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
+
     def test_missing_delegation_refuses_without_writes(self):
         before = self.state()
         output = self.cli("--delegated-upgrade", success=False)
