@@ -69,6 +69,15 @@ class CodexRateNudgeTest(unittest.TestCase):
         self.assertEqual((code, data["status"]), (3, "blocked"))
         self.assertRegex(data["reason"], r"(?i)model|nudge|換模型")
 
+    def test_menu_text_above_a_ready_composer_does_not_restart(self):
+        quoted = MENU + "\n" + COMPOSER["codex"]
+        for status in ("idle", "working"):
+            for extra in ((), REMOTE):
+                with self.subTest(status=status, remote=bool(extra)):
+                    code, data, events = self.dispatch(quoted, extra, status=status)
+                    self.assertEqual(events, ["prompt"], data)
+                    self.assertEqual((code, data["status"]), (5, "running"))
+
     def test_exhausted_quota_still_blocks_without_restart(self):
         code, data, events = self.dispatch("You've hit your usage limit. Try again at 5:30 PM.", ())
         self.assertEqual(events, [])
