@@ -228,7 +228,8 @@ class GitOutputFormsTest(unittest.TestCase):
             ):
                 self.check(command, DENY, role=role)
             self.check(f"git {verb} HEAD@{{1}}", ALLOW, role=role)
-            self.check(f'git {verb} --format="$fmt"', ALLOW, role=role)
+            expected = DENY if verb == "blame" else ALLOW
+            self.check(f'git {verb} --format="$fmt"', expected, role=role)
         for command in ("git stash list", 'git stash push -m "$msg"'):
             self.check(command, ALLOW, role="builder")
 
