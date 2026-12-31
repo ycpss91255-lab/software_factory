@@ -72,6 +72,12 @@ class DispatchLintTest(Env):
         self.launch.assert_called_once()
         self.launch.reset_mock()
 
+    def test_resume_after_lead_comment(self):
+        body = self.NO_SEAMS + self.SEAMS
+        self.topic_record(body)
+        Path(self.tmp, ".box", "lead-7.state.json").write_text('{"issue": 7}')
+        self.assert_dispatched(body, comments=[("lead-acct", "已完成測試")], record_current=False)
+
     def test_missing_topic_record(self):
         body = self.NO_SEAMS + self.SEAMS
         self.assert_blocked(body, "單一", "判斷", "記錄", record_current=False)
