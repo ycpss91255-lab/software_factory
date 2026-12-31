@@ -1212,21 +1212,32 @@ def _join_read_lines(body):
     return "".join(result)
 
 
-def _read_guard(pol, body, ctx, cwd):
+def _read_guard(pol, body, ctx, cwd, outer_error):
     prefix = re.match(r"^(\w+)\b", body)
     if "<" not in body and (not prefix or prefix[1] not in _READERS and prefix[1] != "git"):
         return None
     if prefix and prefix[1] == "git":
         body = _mark_git_home(body)
     syntax = r"""'(?:[^']*)'|"(?:\\.|[^"\\])*"|\\.|<"""
-    marked = re.sub(syntax, lambda m: "\0" if m[0] == "<" else m[0], body)
+    literals = str.maketrans("$\x60{", "\x02\x03\x04")
+    restore = {value: key for key, value in literals.items()}
+
+    def mark(match):
+        token = match[0]
+        if token == "<":
+            return "\0"
+        if token.startswith("'") and prefix and prefix[1] != "git" and not outer_error:
+            return token.translate(literals)
+        return token
+
+    marked = re.sub(syntax, mark, body)
     lexer = shlex.shlex(marked, posix=True, punctuation_chars="\0>")
     lexer.whitespace_split = True
     lexer.commenters = ""
     try:
         words = list(lexer)
     except ValueError:
-        return "deny", "無法解析讀取目標"
+        return None
     if prefix and prefix[1] == "git":
         home = os.path.expanduser("~")
         words = [word.replace("\x01", home) for word in words]
@@ -1235,8 +1246,10 @@ def _read_guard(pol, body, ctx, cwd):
     for word in tokens:
         if word in ("\0", "\0>"):
             inputs.append(next(tokens, ""))
+        elif word in ("\0\0", "\0\0\0"):
+            next(tokens, None)
         elif "\0" in word:
-            return "deny", "無法判定輸入重新導向"
+            return None
         else:
             args.append(word)
     cmd = args.pop(0) if args else ""
@@ -1258,9 +1271,10 @@ def _read_guard(pol, body, ctx, cwd):
     roots = _roots(pol["paths"]["deny"], ctx)
     for target in inputs + paths:
         path = re.sub(r"^\$(?:HOME\b|\{HOME\})", lambda _: os.path.expanduser("~"), target)
-        if not path or re.search(r"[$\{]|^~(?!/|$)", path):
-            return "deny", "讀取目標含無法判定的展開"
-        path = os.path.expanduser(path)
+        if not path or re.search(r"[$\x60{]|^~(?!/|$)", path):
+            ctx["pending_reads"].append("讀取目標含無法判定的展開")
+            continue
+        path = os.path.expanduser(path.translate(restore))
         if not os.path.isabs(path):
             if not cwd:
                 return "deny", "無法判定讀取目標的工作目錄"
@@ -1383,7 +1397,7 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
         return output
     read_body = _join_read_lines(body)
     for directory in ctx.get("read_dirs", (cwd,)):
-        denied = _read_guard(pol, read_body, ctx, directory)
+        denied = _read_guard(pol, read_body, ctx, directory, outer_error)
         if denied:
             return denied
     if re.match(r"^(?:node\b|git\s+(?:fetch|ls-remote)\b)", body):
@@ -1431,6 +1445,7 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
         raise ValueError(f"未知角色：{role!r}（可用：{', '.join(ROLES)}）")
     cmd = strip_pipefail(cmd)
     worst = ("allow", "")
+    ctx = dict(ctx, pending_reads=[])
     rank = {"allow": 0, "uncovered": 1, "deny": 2}
     masked = _mask_data(cmd)
     parts, seps, balanced = _scan_seps(masked)
@@ -1472,6 +1487,8 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
             worst = (v, why)
         if v == "deny":
             break
+    if worst[0] == "allow" and ctx["pending_reads"]:
+        return "deny", ctx["pending_reads"][0]
     return worst
 
 
