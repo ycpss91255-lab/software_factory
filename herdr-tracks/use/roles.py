@@ -623,7 +623,13 @@ def weekly(ws, box=None):
     return {k: data[k] if isinstance(data.get(k), dict) else {} for k in AGENTS}
 
 
-def select_role(ws, issue, key, current, *, box=None):
+def quota_recovered(previous, sample):
+    return any(status != previous[name] and role_chain.percent(status.get("remaining"))
+               and status.get("logged_in") is True and status.get("approval") is True
+               for name, status in sample.items())
+
+
+def select_role(ws, issue, key, current, *, box=None, waiting=False):
     rules = policy(ws)
     if not rules or key not in rules["priority"]:
         return {}
@@ -640,7 +646,7 @@ def select_role(ws, issue, key, current, *, box=None):
         order = rules["priority"].get(role)
         if not order:
             return prior
-        retained = [name for name in prior if quota[name] is None
+        retained = [name for name in prior if not waiting and quota[name] is None
                     and stats[name].get("logged_in") is not False and stats[name].get("approval") is not False]
         if retained:
             unknown.add(role)
@@ -652,7 +658,7 @@ def select_role(ws, issue, key, current, *, box=None):
             if name in retained or status.get("logged_in") is not True or status.get("approval") is not True:
                 continue
             if quota[name] is None:
-                if name in rules.get("allow_unknown", []):
+                if not waiting and name in rules.get("allow_unknown", []):
                     available.append(name)
             elif quota[name] > rules["reserve"][name]:
                 available.append(name)

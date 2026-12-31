@@ -753,15 +753,17 @@ class Runner:
                 self.roles[key] = value
 
     def _select(self, key):
+        waiting = round_restart.read_state(self.box, self.n).get("quota_block") == key
         try:
-            chosen = roles.select_role(self.ws, self.n, key, {**self.roles, **self.R.get("chain", {})}, box=self.box)
+            chosen = roles.select_role(self.ws, self.n, key, {**self.roles, **self.R.get("chain", {})},
+                                       box=self.box, waiting=waiting)
         except roles.NoCandidate as exc:
             self.quota_block = key
             self.quota_sample = exc.stats
             raise Waiting("blocked", str(exc)) from exc
         except (ValueError, OSError) as exc:
             raise Waiting("blocked", f"自動選派停止，請確認額度與使用者設定。{exc}") from exc
-        if round_restart.read_state(self.box, self.n).get("quota_block") == key:
+        if waiting:
             self.clear_escalation("needs-coordinator")
             round_restart.update_state(self.box, self.n, remove=("quota_block",))
         if not chosen:
@@ -4777,7 +4779,7 @@ def main(argv=None, run=None, home=None, *, wait_for_quota=False):
             if not wait_for_quota or not runner.quota_block:
                 return rc
             try:
-                while runner.quota_sample == roles.weekly(a.ws, box):
+                while not roles.quota_recovered(runner.quota_sample, roles.weekly(a.ws, box)):
                     runner.set_quota_until(time.time() + 60)
                     time.sleep(30)
             finally:
