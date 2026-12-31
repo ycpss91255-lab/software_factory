@@ -191,6 +191,15 @@ def removed(r, included, reason, failures=0):
 
 
 class QueueRemovalTest(unittest.TestCase):
+    def test_missing_head_reports_removal_reason_even_if_already_merged(self):
+        for reason in ("checks_failed", "already_merged"):
+            with self.subTest(reason=reason):
+                io, r, _ = with_graphql(io_for(OPEN_VIEWS), [status(), status(entry="QUEUED"), status()])
+                removed(r, False, reason)
+                with self.assertRaisesRegex(lead_io.MergeError, reason):
+                    io.merge(7, BIND)
+                self.assertFalse(any(c[:3] == ["gh", "issue", "close"] for c in r.cmds()))
+
     def test_open_pr_with_included_head_records_merge_and_closes_issue(self):
         io, r, _ = with_graphql(io_for(OPEN_VIEWS), [status(), status(entry="QUEUED"), status()])
         removed(r, True, "already_merged")
