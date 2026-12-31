@@ -48,12 +48,22 @@ def category(rel):
     raise init.InitError(tr("upgrade.scope", rel=rel))
 
 
-def source_check(ws, config, granted):
+def config_path(config):
+    path = Path(config).absolute()
+    return path.parent.resolve() / path.name
+
+
+def source_check(ws, config, grant):
     root = Path(harness.APP_SRC)
     if tool_paths.source_root(str(ws / harness.APP_REL)) != str(root):
         raise init.InitError(tr("upgrade.source"))
+    granted = grant.get("config", "sf.toml")
     cfg = checked(ws, granted)
-    if config is not None and Path(config).absolute() != cfg:
+    if "config" not in grant:
+        mismatch = config and Path(config).resolve() != cfg
+    else:
+        mismatch = config is not None and config_path(config) != cfg
+    if mismatch:
         raise init.InitError(tr("upgrade.config", name=granted))
     with cfg.open("rb") as stream:
         branch = tomllib.load(stream).get("workspace", {}).get("default_branch", "")
@@ -184,7 +194,7 @@ def upgrade(ws, args, record):
     allowed = grant["allowed"]
     if not isinstance(allowed, list) or not set(allowed) <= set(ALLOWED):
         raise init.InitError(tr("upgrade.invalid"))
-    revision = source_check(ws, args.config, grant.get("config", "sf.toml"))
+    revision = source_check(ws, args.config, grant)
     before, todo = plan(ws, args.home, allowed)
     paths = [rel for rel, kind, _ in todo if kind != "record"] + [harness.MANIFEST, MARKER]
     data = snapshot(ws, paths)
@@ -226,7 +236,7 @@ def run(args):
             tr("upgrade.revoke") if args.revoke_upgrade else tr("upgrade.restore"))
         prompt = tr("upgrade.confirm", ws=ws, action=action)
         if args.grant_upgrade:
-            path = Path(args.config).absolute() if args.config is not None else ws / "sf.toml"
+            path = config_path(args.config) if args.config is not None else ws / "sf.toml"
             config = str(checked(ws, path).relative_to(ws))
         if args.apply:
             prompt = tr("upgrade.combined", record=record, allowed=", ".join(ALLOWED)) + "\n" + prompt
