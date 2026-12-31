@@ -56,6 +56,8 @@ PILOT_D_WIDE = """
 FULL_CMD = ("GH_TOKEN=$(gh auth token --user reviewer-acct-01) gh api "
             "repos/owner-lab-01/software_factory_x/issues/comments/7460038093 --jq '{issue_url,body}'")
 
+PILOT_D_UNWRAPPED = PILOT_D_WIDE.replace("api\n  repos/", "api repos/").replace("--jq\n  '", "--jq '")
+
 PILOT_B_NARROW = """
   Would you like to run the following command?
 
@@ -190,17 +192,49 @@ class WidenAndRereadTest(unittest.TestCase):
                                 os.path.join(self.tmp, "approvals-403.jsonl"))
 
     def expected(self, role="reviewer"):
-        return approvals.classify_prompt(self.pol, role, parse_prompt(PILOT_D_WIDE), dict(CTX, agent=AGENT),
+        return approvals.classify_prompt(self.pol, role, approvals.parse_prompt(PILOT_D_UNWRAPPED), dict(CTX, agent=AGENT),
                                          CTX["worktree"])
 
     def test_ambiguous_prompt_is_widened_and_judged_by_policy(self):
-        h = WidthHerdr()
+        h = WidthHerdr(wide=PILOT_D_UNWRAPPED)
         res = self.run_handle(h)
         self.assertEqual(self.expected()[0], "approve")
         self.assertEqual(res["action"], "approved", res)
         self.assertEqual(h.keys(), [(PANE, "y")])
         self.assertIn("issues/comments/746003809", res["target"])
         self.assertTrue([c for c in h.resized() if c[2:4] == ("--pane", PANE) and "left" in c])
+        h.unchanged(self)
+
+    def test_api_break_disappears_after_further_widening(self):
+        class ThreeWidths(WidthHerdr):
+            unwrapped = False
+
+            def __call__(self, *args):
+                result = super().__call__(*args)
+                if args[:2] == ("pane", "read") and self.cols() >= 150:
+                    self.unwrapped = True
+                    return {"raw": PILOT_D_UNWRAPPED}
+                return result
+
+        h = ThreeWidths(left=None, right="w1:p8", need_cols=110)
+        res = self.run_handle(h)
+        self.assertEqual(res["action"], "approved", res)
+        self.assertTrue(h.unwrapped)
+        self.assertEqual(h.keys(), [(PANE, "y")])
+        self.assertIn("gh api repos/", res["target"])
+        self.assertIn("issues/comments/746003809", res["target"])
+        self.assertAlmostEqual(h.ratio, 0.5, places=6)
+        self.assertFalse(h.other_moved)
+
+    def test_unchanged_api_break_escalates_without_keys(self):
+        h = WidthHerdr(narrow=PILOT_D_WIDE, wide=PILOT_D_WIDE)
+        res = self.run_handle(h)
+        self.assertEqual((res["action"], h.keys()), ("escalate", []))
+
+    def test_api_break_persists_after_hard_split_is_resolved(self):
+        h = WidthHerdr(narrow=PILOT_D_NARROW, wide=PILOT_D_WIDE)
+        res = self.run_handle(h)
+        self.assertEqual((res["action"], h.keys()), ("escalate", []))
         h.unchanged(self)
 
     def test_pilot_b_long_sha_is_widened_and_judged_by_policy(self):
@@ -240,7 +274,7 @@ class WidenAndRereadTest(unittest.TestCase):
     def test_left_column_widens_right_and_restores_after_reread(self):
         for need_cols, code, keys in ((118, 0, [(PANE, "y")]), (SPLIT_W + 1, 3, [])):
             with self.subTest(exit_code=code):
-                h = WidthHerdr(left=None, right="w1:p8", need_cols=need_cols)
+                h = WidthHerdr(wide=PILOT_D_UNWRAPPED, left=None, right="w1:p8", need_cols=need_cols)
                 rc = approvals.main(["handle", "--agent", AGENT, "--kind", "codex", "--role", "reviewer",
                                      "--cwd", CTX["worktree"], "--worktree", CTX["worktree"],
                                      "--audit-file", os.path.join(self.tmp, "approvals.jsonl")], herdr=h)
