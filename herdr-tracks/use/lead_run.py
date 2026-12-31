@@ -251,6 +251,13 @@ class PolicyEscalation(Exception):
     pass
 
 
+QUOTA_ROLES = {"tester": "acceptance", "review": "code_review", "test_writer": "test_writers"}
+
+
+class QuotaStopped(WorkerNeedsHuman):
+    pass
+
+
 class MajorDeliveryFailed(Exception):
     def __init__(self, records, offset, reason):
         super().__init__(reason)
@@ -764,11 +771,12 @@ class Runner:
             else:
                 self.roles[key] = value
 
-    def _select(self, key, *, completed_writers=()):
+    def _select(self, key, *, completed_writers=(), exhausted=()):
         waiting = round_restart.read_state(self.box, self.n).get("quota_block") == key
         try:
             chosen = roles.select_role(self.ws, self.n, key, {**self.roles, **self.R.get("chain", {})},
-                                       box=self.box, waiting=waiting, completed_writers=completed_writers)
+                                       box=self.box, waiting=waiting, completed_writers=completed_writers,
+                                       exhausted=exhausted)
         except roles.NoCandidate as exc:
             self.quota_block = key
             self.quota_sample = exc.stats
@@ -968,13 +976,15 @@ class Runner:
             raise MajorDeliveryFailed(records, offset, f"結束碼 {proc.returncode}")
         ack_escalations(self.audit_file, offset)
 
-    def _step(self, name, kind, gh_user, role, task, schema, poll_s=480, instance=None):
+    def _step(self, name, kind, gh_user, role, task, schema, poll_s=480, instance=None, *,
+              rebuild=None, completed_writers=()):
         task_key = hashlib.sha256(f"{name}\n{task}".encode()).hexdigest()
-        key = {"tester": "acceptance", "review": "code_review"}.get(role, role)
+        key = QUOTA_ROLES.get(role, role)
+        exhausted = set()
         pinned = round_restart.read_state(self.box, self.n).get("role_tasks", {})
         if task_key in pinned:
             kind = pinned[task_key]
-        elif key not in ("test_writer", "coding"):
+        elif key not in ("test_writers", "coding"):
             self._select(key)
             kind = self.selected.get(key, kind)
         while True:
@@ -982,6 +992,21 @@ class Runner:
             retry = f"\n停止後第 {attempt} 次接續，請重新確認現況。" if attempt else ""
             try:
                 result = self._drive_step(name, kind, gh_user, role, task + retry, schema, poll_s, instance)
+            except QuotaStopped:
+                if kind in exhausted or (key == "test_writers" and not rebuild):
+                    raise
+                exhausted.add(kind)
+                pinned.pop(task_key, None)
+                round_restart.update_state(self.box, self.n, role_tasks=pinned)
+                self._select(key, completed_writers=completed_writers, exhausted=exhausted)
+                if rebuild:
+                    name, kind, task = rebuild()
+                    task_key = hashlib.sha256(f"{name}\n{task}".encode()).hexdigest()
+                else:
+                    kind = self.selected[key]
+                if kind in exhausted:
+                    raise
+                continue
             except Waiting as wait:
                 if wait.reason == "running" and self.selected:
                     pinned[task_key] = kind
@@ -1072,6 +1097,9 @@ class Runner:
                 with tempfile.NamedTemporaryFile("w", dir=self.box, delete=False) as stream:
                     json.dump(dict(kind=kind, reset_at=reset, screen_hash=digest), stream)
                 os.replace(stream.name, path)
+            key = QUOTA_ROLES.get(role, role)
+            if key in (roles.policy(self.ws) or {}).get("priority", {}):
+                raise QuotaStopped(f"{kind} 額度用完，恢復時間 {reset}")
             if reset is None:
                 raise WorkerNeedsHuman(f"{kind} 額度用完，恢復時間 未知，請確認後再接續")
             if reset <= time.time():
@@ -2158,10 +2186,16 @@ class Runner:
             if not st:
                 self._select("test_writers", completed_writers=completed)
                 st = self.writer_steps(cycle)[index]
+            def rebuild_writer():
+                nonlocal st
+                st = self.writer_steps(cycle)[index]
+                return st["name"], st["kind"], self.writer_task(st, prev, feedback if prev is None else None)
+
             request = self.writer_task(st, prev, feedback if prev is None else None)
             try:
                 r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
-                               request, TESTW_SCHEMA, instance=st["instance"])
+                               request, TESTW_SCHEMA, instance=st["instance"], rebuild=rebuild_writer,
+                               completed_writers=completed)
             except Waiting as wait:
                 if wait.reason == "running" and "test_writers" in self.selected:
                     progress = dict(cycle=cycle, kinds=completed, last=prev, active=st)
@@ -2421,8 +2455,15 @@ class Runner:
                                 decision=round_restart.decision_key(self.dispatch_decisions(found)),
                                 writer_cycle=self.ctx.get("writer_cycle", 1), blocked=False)
                     round_restart.update_state(self.box, self.n, pending_sync=sync)
+            def rebuild_builder():
+                updated = self.build_task(request)
+                if sync is not None:
+                    sync["task"] = updated
+                    round_restart.update_state(self.box, self.n, pending_sync=sync)
+                return self.builder_name(), self.roles["coding"], updated
+
             return self._step(self.builder_name(), self.roles["coding"], self.acct["builder"], "coding",
-                              saved_task, BUILD_SCHEMA)
+                              saved_task, BUILD_SCHEMA, rebuild=rebuild_builder)
 
         files = pending["files"] if pending else None
         if files is None:

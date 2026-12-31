@@ -469,9 +469,13 @@ def switch(argv):
         changes = json.loads(args.changes) if argv[0] == "switch" else last.get("previous")
         if not isinstance(changes, dict) or not changes or changes.keys() - before.keys():
             raise ValueError("缺少有效的切換內容或還原紀錄")
+        base = dict(load_chain(cfg, ws), coding=load_roles(cfg)["coding"])
         for key, value in changes.items():
             names = _chain_writers(value) if key == "test_writers" else [value]
             if key == "test_writers":
+                configured = key in cfg.get("roles", {}) or role_chain.read_chain_record(ws, key)[0] == "ok"
+                if configured and len(names) != len(base[key]):
+                    raise ValueError("test_writers 人數必須符合使用者設定")
                 changes[key] = names
             for name in names:
                 if name not in rules["priority"].get(key, []) or quota.get(name, -1) <= rules["reserve"][name]:
@@ -480,7 +484,6 @@ def switch(argv):
         hits = violations(after["coding"], after)
         if hits:
             raise ValueError(f"違反角色分工 {hits}")
-        base = dict(load_chain(cfg, ws), coding=load_roles(cfg)['coding'])
         metadata = {}
         if issue is None:
             current = {k: v for k, v in after.items() if base[k] != v}
@@ -609,11 +612,35 @@ def _local_quota(kind, box, now):
     return dict(remaining=None)
 
 
+def _logged_in(kind, box, now):
+    executable = shutil.which(kind)
+    if not executable:
+        return False
+    marker = box / f"login-required-{kind}"
+    try:
+        age = now - marker.stat().st_mtime
+    except FileNotFoundError:
+        return True
+    query = {"codex": ["login", "status"], "claude": ["auth", "status"]}.get(kind)
+    if query and os.path.getsize(executable):
+        try:
+            result = subprocess.run([executable, *query], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        if result.returncode:
+            return False
+    elif age < 3600:
+        return False
+    marker.unlink(missing_ok=True)
+    return True
+
+
 def _local_weekly(box):
     import approvals
     now = time.time()
     return {kind: dict(_local_quota(kind, box, now),
-                       logged_in=shutil.which(kind) is not None and not (box / f"login-required-{kind}").exists(),
+                       logged_in=_logged_in(kind, box, now),
                        approval=kind in approvals.APPROVE_KEY) for kind in AGENTS}
 
 
@@ -662,7 +689,7 @@ def manual_choices(ws, rules, quota):
         return pins
 
 
-def select_role(ws, issue, key, current, *, box=None, waiting=False, completed_writers=()):
+def select_role(ws, issue, key, current, *, box=None, waiting=False, completed_writers=(), exhausted=()):
     rules = policy(ws)
     if not rules or key not in rules["priority"]:
         return {}
@@ -670,6 +697,8 @@ def select_role(ws, issue, key, current, *, box=None, waiting=False, completed_w
     if key in selected:
         current[key] = selected[key]
     stats = weekly(ws, box)
+    for kind in exhausted:
+        stats[kind] = dict(stats[kind], remaining=0)
     quota = {k: s.get("remaining") if role_chain.percent(s.get("remaining")) else None for k, s in stats.items()}
     pins = manual_choices(ws, rules, quota)
     unknown = set()
