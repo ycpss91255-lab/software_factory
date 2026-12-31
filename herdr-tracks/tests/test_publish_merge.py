@@ -4,6 +4,8 @@ import unittest
 
 import _paths
 import lead
+import lead_run
+from _snapshot_gh import snapshot_reply
 from test_lead import FakeIO as LeadIO
 from test_lead_run import FakeIO, SNAP, make
 from test_review_handoff_gate import GOOD, cmt
@@ -58,6 +60,35 @@ class PublishMergeTest(unittest.TestCase):
                 self.assertIsNotNone(reason)
                 self.assertIn(PUBLISH, reason)
                 self.assertRegex(reason, "同意|核准|確認")
+
+    def test_renaming_publish_workflow_requires_consent_for_old_path(self):
+        new = ".github/workflows/build.yml"
+        renamed = dict(filename=new, previous_filename=PUBLISH, status="renamed",
+                       additions=0, deletions=0)
+
+        class GitHub:
+            def gh(self, *args):
+                if args[:2] in (("pr", "view"), ("api", "graphql")):
+                    file = dict(path=new, additions=0, deletions=0)
+                    if "changeType" in " ".join(args):
+                        file["changeType"] = "RENAMED"
+                    return snapshot_reply(args, dict(commits=[dict(oid=HEAD)], files=[file]))
+                if args[:2] == ("pr", "diff"):
+                    return (f"diff --git a/{PUBLISH} b/{new}\nsimilarity index 100%\n"
+                            f"rename from {PUBLISH}\nrename to {new}\n")
+                if f"repos/o/r/commits/{HEAD}" in args:
+                    return json.dumps(dict(commit=dict(message="改名"), files=[renamed]))
+                if any("pulls/12/files" in arg for arg in args):
+                    return json.dumps([[renamed]] if "--slurp" in args else [renamed])
+                raise AssertionError(args)
+
+        self.io.snap = lead_run.fetch_snapshot(GitHub(), "o/r", 12)
+        reason = self.guard()
+        self.assertIsNotNone(reason)
+        self.assertIn(PUBLISH, reason)
+        self.assertRegex(reason, "同意|核准|確認")
+        self.io.snap["comments"].append(dict(author="adm", body=f"/approve-publish 12 {HEAD}"))
+        self.assertIsNone(self.guard())
 
     def test_lead_cannot_consent_to_publish(self):
         self.io.snap["comments"].append(dict(author="lead-acct", body=f"/approve-publish 12 {HEAD}"))
