@@ -284,6 +284,18 @@ class RereadScreenTest(unittest.TestCase):
         result, keys = self.handle(narrow, wide)
         self.assertEqual((result["action"], keys), ("escalate", []))
 
+    def test_partial_unwrap_leaving_a_split_option_escalates_without_keys(self):
+        head = "git status\nherdr-tracks/use && python3 -"
+        tail = "I herdr-tracks/gates/no_comment_lint.py --range origin/agent..HEAD --repo ."
+        wide = head.replace("\n", " ", 1)
+        with tempfile.TemporaryDirectory() as cwd, patch.dict(os.environ, {
+                "HERDR_TRACKS_ROLE": "builder", "HERDR_TRACKS_WORKTREE": cwd}):
+            for separator, expected in (("\n", "reject"), (" ", "reject"), ("", "approve")):
+                verdict, reason = policy_guard.command_policy(wide + separator + tail, cwd, None)
+                self.assertEqual(verdict, expected, reason)
+        result, keys = self.handle(head + "\n" + tail, wide + "\n" + tail)
+        self.assertEqual((result["action"], keys), ("escalate", []))
+
     def test_word_split_by_fold_is_restored_without_space(self):
         result, keys = self.handle("git log --oneline -5 --grep=cont\nains", "git log --oneline -5 --grep=contains")
         self.assertEqual((result["action"], result["target"], keys),
