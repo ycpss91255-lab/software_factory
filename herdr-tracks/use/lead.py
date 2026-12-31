@@ -321,6 +321,7 @@ def _run_issue(issue, io, max_failures):
             break
         _hook(io, "release_final", None)
         return close_team(issue, io, "merged", m.get("pr"), m.get("head_sha"), False,
+                          merge_sha=m.get("merge_sha"),
                           decisions=[d.get("summary", "") for d in act["decisions"]],
                           pre_existing=act.get("pre_existing", ()))
     review_items = res.get("review_items")
@@ -331,7 +332,8 @@ def _run_issue(issue, io, max_failures):
 TEAM_SCOPE = "issue team（非 lead 的 agent 與 pane、worktree、信任記錄、位置表）"
 
 
-def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=(), pre_existing=(), resumed=False):
+def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=(), pre_existing=(), resumed=False,
+               merge_sha=None):
     comments = lead_io.recorded_comments(io, issue, bodies=True) if hasattr(io, "issue_comments") else []
     audit = decision_log.audit(decision_log.blocks_from(comments), comments)
     if not audit["complete"]:
@@ -377,6 +379,8 @@ def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=
     if not reported:
         if outcome == "merged":
             prose = f"issue #{issue} 已通過閘門與審查並以 merge commit 合併（PR #{pr}）。"
+            if merge_sha:
+                prose += f"目標分支的合併提交為 {merge_sha}。"
         elif outcome == "closed":
             prose = f"issue #{issue} 的 PR #{pr} 已關閉未合併，lead 依規則整組關閉 {TEAM_SCOPE}，不再保留。"
         else:
