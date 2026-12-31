@@ -1062,6 +1062,63 @@ def _compound_deny(pol, role, segs):
     return None
 
 
+_PREFIX_WORD = re.compile(
+    r"""(?P<redirect>(?:\d+|\{\w+\})?(?:&>>?|<<<|<<-?|<>|>>|[<>]&|>\||[<>]))"""
+    r"""|(?P<group>[()])|(?P<word>(?:[^ \t'"\\<>()]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+)"""
+    r"""|(?P<invalid>[^ \t])""", re.S
+)
+
+
+def _unlisted_prefix(cmd, allowed):
+    cmd = re.sub(r"\\\r?\n", "", cmd)
+    if "=" not in cmd:
+        return None
+    text = _TOKEN_SUBST.sub("TOKEN", _mask_heredoc(cmd) if "<<" in cmd else cmd)
+    parts, _, balanced = _scan_seps(text)
+    commands = []
+    for part in parts:
+        words = []
+        target = False
+        for token in _PREFIX_WORD.finditer(part):
+            raw = token[0]
+            if token.lastgroup == "invalid":
+                balanced = False
+                break
+            if token.lastgroup == "redirect":
+                target = True
+            elif target:
+                target = False
+            elif token.lastgroup == "group":
+                if words:
+                    commands.append(words)
+                    words = []
+            elif not words and raw in {"if", "then", "elif", "else", "while", "until", "do",
+                                        "{", "}", "!", "time", "-p", "--", "coproc"}:
+                continue
+            elif not words and (match := _ASSIGN_PREFIX.match(raw)):
+                if match[1] not in allowed:
+                    return match[1]
+            else:
+                words.append(raw)
+        if target:
+            balanced = False
+        if words:
+            commands.append(words)
+    for words in commands:
+        try:
+            inner = shell_command(shlex.split(" ".join(words)))
+        except ValueError:
+            balanced = False
+            continue
+        if inner and (name := _unlisted_prefix(inner, allowed)):
+            return name
+    if not balanced:
+        for match in _ASSIGN_PREFIX.finditer(text):
+            if match[1] not in allowed:
+                return match[1]
+    return None
+
+
 def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_error=None):
     if role not in ROLES:
         raise ValueError(f"未知角色：{role!r}（可用：{', '.join(ROLES)}）")
@@ -1105,6 +1162,12 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
             worst = (v, why)
         if v == "deny":
             break
+    name = _unlisted_prefix(cmd, pol["allowed_env_prefixes"])
+    if name:
+        reason = f"前置環境變數 {name} 未列入允許清單"
+        if worst[0] == "deny":
+            return "deny", worst[1] if reason in worst[1] else f"{worst[1]}；{reason}"
+        return "deny", reason
     return worst
 
 
