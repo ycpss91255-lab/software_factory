@@ -181,6 +181,13 @@ class DelegatedUpgrade(WsCase):
         self.block_install()
         self.refuse_combined(r"(?i)install|安裝", "失敗|fail")
 
+    def test_combined_upgrade_stops_before_trust_when_install_fails(self):
+        self.complete_settings()
+        self.block_install()
+        before = snapshot(self.home)
+        self.refuse_combined(r"(?i)install|安裝", "失敗|fail")
+        self.assertEqual(snapshot(self.home), before)
+
     def test_combined_upgrade_reports_unreadable_trust_without_grant(self):
         self.complete_settings()
         (Path(self.home) / ".codex/config.toml").write_text("[invalid\n")
