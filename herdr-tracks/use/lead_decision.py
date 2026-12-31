@@ -344,13 +344,60 @@ def class_hierarchy(source, path, read, seen=()):
         bases = [resolve(ast.unparse(base)) for base in cls.bases]
         if None in bases:
             continue
-        names = {name for stmt in cls.body for name in class_names(stmt)}
+        names = class_members(cls)
         parents = [order for _, order in bases]
         members = {owner: attrs for order in parents for owner, attrs in order.items()}
         order = {(path, cls.name): names}
         order.update((owner, members[owner]) for owner in member_order(parents))
         result[cls.name] = known[cls.name] = (any(is_test for is_test, _ in bases), order)
     return result
+
+
+def class_members(cls):
+    return {name for stmt in cls.body for name in class_names(stmt)}
+
+
+def shadows_other_base(before, after, sources):
+    old = {cls.name: class_members(cls) for cls in ast.parse(before).body if isinstance(cls, ast.ClassDef)}
+    additions = {cls.name: class_members(cls) - old[cls.name] for cls in ast.parse(after).body
+                 if isinstance(cls, ast.ClassDef) and cls.name in old}
+    if not any(additions.values()):
+        return False
+
+    parents, children, members = {}, {}, {}
+    for data in sources:
+        for cls in ast.walk(ast.parse(data)):
+            if not isinstance(cls, ast.ClassDef):
+                continue
+            members.setdefault(cls.name, set()).update(class_members(cls))
+            for base in cls.bases:
+                if not isinstance(base, (ast.Name, ast.Attribute)):
+                    return True
+                name = base.id if isinstance(base, ast.Name) else base.attr
+                parents.setdefault(cls.name, set()).add(name)
+                children.setdefault(name, set()).add(cls.name)
+
+    def reachable(names, edges):
+        seen = set()
+        pending = list(names)
+        while pending:
+            name = pending.pop()
+            if name not in seen:
+                seen.add(name)
+                pending.extend(edges.get(name, ()))
+        return seen
+
+    for name, added in additions.items():
+        if not added:
+            continue
+        descendants = reachable(children.get(name, ()), children)
+        bases = {base for child in descendants for base in parents[child] if base != name}
+        for base in reachable(bases, parents):
+            if base in ("object", "TestCase", "IsolatedAsyncioTestCase") and base not in members:
+                continue
+            if base not in members or added & members[base]:
+                return True
+    return False
 
 
 def only_new_reds(root, branch, prior, head, kind):
@@ -364,6 +411,14 @@ def only_new_reds(root, branch, prior, head, kind):
         if not entry.startswith(b"100644 blob "):
             raise ValueError
         return {path: git("cat-file", "blob", entry.split()[2])}
+
+    def test_sources(revision, path):
+        parts = Path(path).parts
+        directory = Path(*parts[:parts.index("tests") + 1])
+        files = git("ls-tree", "-r", "--name-only", "-z", revision, "--", ":(literal)" + str(directory))
+        for file in files.decode().split("\0")[:-1]:
+            if file.endswith(".py"):
+                yield source(revision, file)[file]
 
     def test_bases(files, path, revision):
         if not files:
@@ -393,6 +448,8 @@ def only_new_reds(root, branch, prior, head, kind):
             old, _, _ = inventory(before, before, inherited)
             new, _, _ = inventory(after, after, updated)
             if not old < new or (before and not allowed_edits(before, after, before, old, inherited)):
+                return False
+            if before and shadows_other_base(before[path], after[path], test_sources(parent, path)):
                 return False
         parent = sha
     return (parent == head and git("branch", "--show-current").decode().strip() == branch
