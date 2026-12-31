@@ -76,7 +76,7 @@ lead 完成、受阻或需要決定時，在自己的輸出（stdout 結果 JSON
 
 上報三步：
 1. 留一則決策請求留言：問題、選項、各選項影響、lead 的建議（`needs_decision` 必填選項與建議）。格式依 #16 與 #122。
-2. 決策請求留言成功後，在 issue 依上表加標籤。
+2. 依上表為 issue 補上缺少的標籤。即使留言失敗，lead 也會將留言步驟記入 `incomplete` 後繼續加標籤。
 3. `lead_run.py` 在結果 JSON 之後多印一行 `<標籤> #7 <決策請求留言連結>`（例如 `needs-info #7 https://…/issues/7#issuecomment-…`），lead 以 SendMessage 原樣送給 coordinator session，不加其他內容（session message 固定格式（#380，程式強制））；留言失敗沒有連結就不印。done 不送。狀態仍以 forge 的標籤為準（#371），session message 只是提醒。
 
 ## 補建標籤

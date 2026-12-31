@@ -153,7 +153,7 @@
 | R124 | 模板位置 | `install.md`「<ws>/.github」 | 非規則 | — | — | — |
 | R125 | 模板位置 | `templates.md`「<ws>/.github」 | 非規則 | — | — | — |
 | R126 | 工作區啟動位置 | `install.md`「啟動 Claude Code」 | 非規則 | — | — | — |
-| R127 | 留言成功後加標籤 | `escalation.md`「決策請求留言成功後」 | 非規則 | — | — | — |
+| R127 | 先留言，失敗仍嘗試加標籤 | `escalation.md`「即使留言失敗」 | 非規則 | — | — | — |
 | R128 | 合併後自動清理 | `cleanup.md`「自動清理 worktree」、`worktree.md`「lead.close_team」 | 非規則 | — | — | — |
 
 ## 尚未有程式強制的硬性規則
