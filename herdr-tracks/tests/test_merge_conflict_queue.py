@@ -191,6 +191,18 @@ def removed(r, included, reason, failures=0):
 
 
 class QueueRemovalTest(unittest.TestCase):
+    def test_open_pr_with_included_head_records_merge_and_closes_issue(self):
+        io, r, _ = with_graphql(io_for(OPEN_VIEWS), [status(), status(entry="QUEUED"), status()])
+        removed(r, True, "already_merged")
+        r.on("gh", "issue", "view", "7", "-R", io.repo, "--json", "state",
+             seq=[(0, '{"state":"OPEN"}'), (0, '{"state":"CLOSED"}')])
+        r.on("gh", "issue", "view", out="[]")
+        result = io.merge(7, BIND)
+        self.assertEqual(result["pr"], 12)
+        self.assertEqual(result["head_sha"], SHA[:12])
+        self.assertIn(MERGE_SHA, result.values())
+        self.assertTrue(any(c[:4] == ["gh", "issue", "close", "7"] for c in r.cmds()))
+
     def test_entry_that_disappears_while_the_pr_stays_open_is_reported_before_the_timeout(self):
         io, r, enq = with_graphql(io_for(OPEN_VIEWS), [status(), status(entry="QUEUED"), status()])
         removed(r, False, "checks_failed")
