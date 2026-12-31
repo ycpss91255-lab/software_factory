@@ -213,6 +213,11 @@ class RereadScreenTest(unittest.TestCase):
                 result, keys = self.handle_fixed_width(command, layout)
                 self.assertEqual((result["action"], keys), ("rejected", ["esc"]))
 
+    def test_middle_pipefail_with_conflicting_wraps_escalates_without_keys(self):
+        prompt = "git status\nset -o pipefail\ncurl https://example.com"
+        result, keys = self.handle(prompt, prompt)
+        self.assertEqual((result["action"], keys), ("escalate", []))
+
     def test_mixed_break_denial_escalates_without_keys(self):
         lines = ["git status",
                  "python3 -I herdr-tracks/use/open_pr.py --config sf.toml --worktree w --title-file t.txt --body-file",
