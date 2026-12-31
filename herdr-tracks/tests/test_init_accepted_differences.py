@@ -135,6 +135,23 @@ class AcceptedDifferences(unittest.TestCase):
         self.assertEqual(self.settings.read_bytes(), original)
         self.assertEqual(self.version.read_text().strip(), "1.2.0")
 
+    def test_combined_consent_refuses_missing_pre_tool_use(self):
+        self.case.complete_settings()
+        self.remove_event("PreToolUse")
+        before = self.case.state()
+        output = self.cli("--apply", "--grant-upgrade", agent=False, terminal=True, success=False)
+        self.assertIn(self.relative, output)
+        self.assertEqual(self.case.state(), before)
+
+    def test_regular_install_stops_when_accepted_file_changes_again(self):
+        changed = self.remove_event("Stop") + b"\n"
+        self.cli("--grant-upgrade", agent=False, terminal=True)
+        self.settings.write_bytes(changed)
+        output = self.cli("--only", "ws-harness", "--apply", "--yes", agent=False, success=False)
+        self.assertIn(self.relative, output)
+        self.assertEqual(self.settings.read_bytes(), changed)
+        self.assertEqual(self.version.read_text().strip(), "1.0.0")
+
     def test_regular_install_preserves_accepted_file(self):
         original = self.remove_event("Stop")
         self.cli("--grant-upgrade", agent=False, terminal=True)
