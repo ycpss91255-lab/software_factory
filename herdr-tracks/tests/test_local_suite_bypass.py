@@ -109,6 +109,21 @@ class LocalSuiteBypassTest(unittest.TestCase):
         for separator in ("; ", " && ", "\n"):
             self.check_rejected(f"{prefix}{separator}./test-all", f"{prefix}{separator}{DISCOVER}")
 
+    def test_quoting_decides_where_expansion_and_comment_start_and_end(self):
+        self.check_rejected(
+            'echo "${X:-"a #"}"; ./test-all',
+            "echo ${X:-'}' #}; ./test-all",
+            'echo ${X:-"}" #}; ./test-all',
+            r"echo ${X:-\} #}; ./test-all",
+            "bash -c 'echo ${X:- #}; ./test-all'",
+            r"echo $'a\\'; ./test-all #'",
+            r"echo $$'\'; ./test-all #'",
+            r"echo \$'\'; ./test-all #'",
+            "echo \"$'\"; ./test-all #'",
+            "echo ok # ${X:-\n./test-all",
+            "echo ok # $'\n./test-all",
+        )
+
     def test_shell_comments_do_not_supply_unittest_targets(self):
         self.check_rejected(
             f"{DISCOVER} # full",
