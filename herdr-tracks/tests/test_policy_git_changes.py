@@ -162,6 +162,24 @@ class GitChangesTest(unittest.TestCase):
             "rm tests/test_demo.py && mv docs tests/test_demo.py && git add tests/test_demo.py",
         ), ("deny", 2))
 
+    def test_add_file_after_unlisted_command_denied(self):
+        self.check_directory_commands((
+            "ls tests && git add tests/test_demo.py",
+            "echo ok && git add tests/test_demo.py",
+            "touch tests/test_new.py && git add tests/test_new.py",
+            "git show HEAD && git add tests/test_demo.py",
+            "python3 -I -m unittest discover -s tests && git add tests/test_demo.py",
+            "cp -r tests copied && git add tests/test_demo.py",
+            "mkdir created; git add tests/test_demo.py",
+        ), ("deny", 2))
+        self.check_directory_commands((
+            "git status && git add tests/test_demo.py",
+            "git diff && git add tests/test_demo.py",
+            "git log -1 && git add tests/test_demo.py",
+            "git add tests/test_demo.py && git add tests/nested_cases/test_case.py",
+            "git add tests/test_demo.py && ls tests",
+        ), ("allow", 0))
+
     def test_add_all_denied(self):
         self.check_commands((
             "git add -A",
