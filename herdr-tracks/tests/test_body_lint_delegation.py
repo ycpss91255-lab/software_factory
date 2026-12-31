@@ -30,15 +30,18 @@ class DelegatedApprovalTest(unittest.TestCase):
         self.approval = f"委託核准：coordinator\n委託記錄：{RECORD}\n" + "\n".join(
             f"{key}：{value}" for key, value in PROOFS.items())
 
-    def lint(self, approval, grant, role="coordinator"):
+    def lint(self, approval, grant, role="coordinator", inline=False):
         if grant is None:
             self.record.unlink(missing_ok=True)
         else:
             self.record.write_text(json.dumps(grant))
         before = self.record.read_bytes() if self.record.exists() else None
         body = self.ws / "issue.md"
-        body.write_text(issue(seams_text=PRODUCT_SEAM, extra="\n\n" + approval).replace(
-            "新增解析函式。", "新增 tests/test_demo.py 的空輸入案例。"))
+        change = "新增 tests/test_demo.py 的空輸入案例。"
+        extra = "\n\n" + approval
+        if inline:
+            change, extra = change + extra, ""
+        body.write_text(issue(seams_text=PRODUCT_SEAM, extra=extra).replace("新增解析函式。", change))
         result = subprocess.run(
             [sys.executable, "-I", os.path.join(GATES, "body_lint.py"), "issue",
              str(body), "--ws", str(self.ws)], text=True, capture_output=True,
@@ -87,3 +90,8 @@ class DelegatedApprovalTest(unittest.TestCase):
         self.assertEqual(code, 0, message)
         self.reject(self.approval.replace("委託核准：coordinator", personal),
                     self.grant, "委託核准")
+
+    def test_record_in_content_is_not_a_product_change(self):
+        code, message = self.lint(self.approval, None, inline=True)
+        self.assertEqual(code, 1, message)
+        self.assertRegex(message, "委託記錄|委託紀錄")
