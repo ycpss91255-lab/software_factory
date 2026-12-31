@@ -983,6 +983,22 @@ class SecretReads(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertIn(self.check_command(command).stdout.strip(), ("deny", "uncovered"))
 
+    def test_reader_trailing_comments(self):
+        for role, forbidden, safe in (
+            ("builder", "cat ~/.ssh/config", "cat notes"),
+            ("tester", "cat ~/.ssh/config", "cat notes"),
+            ("lead", "grep -r x ~", "grep -r x ."),
+            ("builder", "wc --files0-from notes", "wc notes"),
+            ("builder", "sort --files0-from notes", "sort notes"),
+            ("builder", "file --files-from notes", "file notes"),
+        ):
+            for suffix in (" # <><", " # ><"):
+                with self.subTest(role=role, command=forbidden + suffix):
+                    self.assertDenied(forbidden + suffix, role)
+                with self.subTest(role=role, command=safe + suffix):
+                    result = self.check_command(safe + suffix, role)
+                    self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+
     def test_indirect_filename_list_option_forms(self):
         for command in ("sort -f notes", "file -b notes", "grep -f notes notes"):
             with self.subTest(command=command):
