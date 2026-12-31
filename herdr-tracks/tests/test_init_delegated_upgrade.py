@@ -149,6 +149,32 @@ class DelegatedUpgrade(WsCase):
                 self.assertRegex(output, pattern)
 
 
+    def test_combined_upgrade_collects_target_before_one_consent(self):
+        subprocess.run(["git", "init", "-q", "project"], cwd=self.ws, check=True)
+        marker = self.root / ".herdr-tracks/init.json"
+        data = json.loads(marker.read_text())
+        data["items"]["target-repo"].update(state="missing", completed_at=None)
+        marker.write_text(json.dumps(data))
+        target = self.root / ".herdr-tracks/settings/target_dir.json"
+        target.unlink(missing_ok=True)
+        master, slave = pty.openpty()
+        try:
+            os.write(master, b"project\nyes\n")
+            result = subprocess.run(
+                [sys.executable, "-I", self.app / "init/init.py", "--ws", self.ws,
+                 "--config", self.config, "--home", self.home, "--apply", "--grant-upgrade"],
+                cwd=self.source, stdin=slave, stdout=slave, stderr=slave, timeout=15,
+                env=dict(os.environ, HERDR_TRACKS_AGENT="0", CODEX_HOME=str(Path(self.home) / ".codex")))
+            self.assertEqual(result.returncode, 0, os.read(master, 8192).decode())
+        finally:
+            os.close(master)
+            os.close(slave)
+        self.assertEqual(json.loads(target.read_text())["value"], "project")
+        claude = json.loads((Path(self.home) / ".claude.json").read_text())
+        self.assertTrue(claude["projects"][str(self.root / "project")]["hasTrustDialogAccepted"])
+        self.assertTrue((self.root / ".herdr-tracks/upgrade-delegation.json").is_file())
+
+
     def test_missing_delegation_refuses_without_writes(self):
         before = self.state()
         output = self.cli("--delegated-upgrade", success=False)
