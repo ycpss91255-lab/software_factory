@@ -90,6 +90,15 @@ class EnvPrefixTest(unittest.TestCase):
                               result.stdout + result.stderr)
                 self.assertIn("UNLISTED_1111", result.stderr)
 
+    def test_escaped_backslash_preserves_newline_before_redirected_prefix(self):
+        command = r"echo x\\" + "\n<./cat LD_PRELOAD=/tmp/x.so cat AGENTS.md"
+        for check in (self.cli, self.hook):
+            with self.subTest(interface=check.__name__):
+                result = check(command, "reviewer")
+                self.assertIn("前置環境變數 LD_PRELOAD", result.stderr,
+                              f"exit={result.returncode}: {result.stderr}")
+                self.assertEqual(result.returncode, 2)
+
     def test_hook_names_unlisted_prefix_after_redirection(self):
         (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
         (self.wt / "cat").touch()
