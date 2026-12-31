@@ -146,6 +146,15 @@ class SecretReads(unittest.TestCase):
                 result = self.check_command(safe)
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
+    def test_quoted_reader_name(self):
+        for command in ("c'a't ~/.ssh/config", "'cat' ../../../../.ssh/config", '"grep" -r x ~', "gr'e'p -r x ~"):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+        for command in ("c'a't notes", '"grep" -r x .'):
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "uncovered", result.stderr)
+
     def test_search_ansi_quote_positions(self):
         for command in (r"rg $'\'' ~/.ssh/config \'", r"grep -e $'\'' ~/.ssh/config \'",
                         r"grep x$'\'' ../../../../.ssh/config \'"):
