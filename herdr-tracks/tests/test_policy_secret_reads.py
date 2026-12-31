@@ -928,6 +928,17 @@ class SecretReads(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertDenied(command)
 
+    def test_indirect_filename_lists(self):
+        for reader, option in (("sort", "--files0-from="), ("wc", "--files0-from="), ("file", "-f ")):
+            with self.subTest(reader=reader, source="direct"):
+                result = self.check_command(f"{reader} notes")
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+            for role in ("builder", "tester", "lead"):
+                for command in (f"echo -n ../../../../.ssh/config | {reader} {option}-",
+                                f"{reader} {option}notes"):
+                    with self.subTest(role=role, command=command):
+                        self.assertDenied(command, role)
+
     def test_reader_file_option_forms(self):
         secret = self.home / ".ssh/config"
         secret.parent.mkdir()
