@@ -21,6 +21,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
@@ -191,10 +192,16 @@ def merge_problems(ws, branch, pr, run, fast_forward=True):
     if not base or not oid:
         return ["查不到 PR 的目標分支或合併 commit，無法確認已併入"]
     remote_ref = f"refs/remotes/origin/{base}"
-    rc, out = run(["git", "-C", src, "-c", "credential.helper=", "-c", f"credential.helper={_CRED}",
-                   "fetch", "-q", "origin", f"+refs/heads/{base}:{remote_ref}"])
-    if rc != 0:
-        return [f"git fetch origin {base} 失敗（{out.strip()[:120]}），本機的遠端 ref 可能過期，無法確認已併入"]
+    for attempt in range(3):
+        rc, out = run(["git", "-C", src, "-c", "credential.helper=", "-c", f"credential.helper={_CRED}",
+                       "fetch", "-q", "origin", f"+refs/heads/{base}:{remote_ref}"])
+        if not rc:
+            break
+        if f"fetching ref {remote_ref} failed: incorrect old value provided" not in out:
+            return [f"git fetch origin {base} 失敗（{out.strip()[:120]}），本機的遠端 ref 可能過期，無法確認已併入"]
+        if attempt == 2:
+            return [f"git fetch origin {base} 失敗（{out.strip()}），無法確認已併入"]
+        time.sleep(1)
     rc, _ = run(["git", "-C", src, "merge-base", "--is-ancestor", oid, remote_ref])
     if rc != 0:
         return [f"PR 的合併 commit {oid[:12]} 不在 fetch 後的 origin/{base} 上"]
