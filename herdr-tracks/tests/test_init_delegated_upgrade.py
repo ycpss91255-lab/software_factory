@@ -289,6 +289,28 @@ class DelegatedUpgrade(WsCase):
         }))
         return record
 
+    def without_config(self, action):
+        return [sys.executable, "-I", self.app / "init/init.py", "--ws", self.ws, "--home", self.home, action]
+
+    def test_grant_without_config_upgrades_with_sf_toml(self):
+        self.cli(command=self.without_config("--grant-upgrade"), agent=False, terminal=True)
+        self.cli("--delegated-upgrade")
+        self.assertEqual((self.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
+
+    def test_record_without_config_field_upgrades_without_config_option(self):
+        self.grant()
+        self.cli("--delegated-upgrade", command=self.without_config("--delegated-upgrade"))
+        self.assertEqual((self.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
+
+    def test_record_without_config_field_rejects_other_config(self):
+        self.grant()
+        self.config = self.root / "base.toml"
+        self.config.write_text('[workspace]\ndefault_branch = "agent"\n')
+        before = self.state()
+        output = self.cli("--delegated-upgrade", success=False)
+        self.assertIn("sf.toml", output)
+        self.assertEqual(self.state(), before)
+
     def test_agent_cannot_upgrade_with_valid_delegation(self):
         self.grant()
         before = self.state()
