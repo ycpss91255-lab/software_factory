@@ -982,9 +982,14 @@ class Runner:
         task_key = hashlib.sha256(f"{name}\n{task}".encode()).hexdigest()
         key = QUOTA_ROLES.get(role, role)
         exhausted = set()
+        merge_writer = key == "test_writers" and rebuild is None
+        original_kind = kind
         pinned = round_restart.read_state(self.box, self.n).get("role_tasks", {})
         if task_key in pinned:
             kind = pinned[task_key]
+        elif merge_writer:
+            self._select(key)
+            kind = self.selected.get(key, [kind])[0]
         elif key not in ("test_writers", "coding"):
             self._select(key)
             kind = self.selected.get(key, kind)
@@ -992,9 +997,12 @@ class Runner:
             attempt = round_restart.read_state(self.box, self.n).get("lead_attempts", {}).get(task_key, 0)
             retry = f"\n停止後第 {attempt} 次接續，請重新確認現況。" if attempt else ""
             try:
-                result = self._drive_step(name, kind, gh_user, role, task + retry, schema, poll_s, instance)
+                request = task
+                if merge_writer and kind != original_kind:
+                    request = task.replace(self.commit_approval(role, original_kind), self.commit_approval(role, kind), 1)
+                result = self._drive_step(name, kind, gh_user, role, request + retry, schema, poll_s, instance)
             except QuotaStopped:
-                if kind in exhausted or (key == "test_writers" and not rebuild):
+                if kind in exhausted:
                     raise
                 exhausted.add(kind)
                 pinned.pop(task_key, None)
@@ -1004,7 +1012,7 @@ class Runner:
                     name, kind, task = rebuild()
                     task_key = hashlib.sha256(f"{name}\n{task}".encode()).hexdigest()
                 else:
-                    kind = self.selected[key]
+                    kind = self.selected[key][0] if merge_writer else self.selected[key]
                 if kind in exhausted:
                     raise
                 continue
