@@ -286,3 +286,15 @@ class Prelaunch(unittest.TestCase):
             self.assertEqual(rc, 0, out)
             rc, status = self.call("status", "--ws", str(self.team.ws))
             self.assertIn("| #7 | 完成 |", status)
+
+    def test_following_ignore_pr_hint_unblocks_dispatch(self):
+        self.keep_comments()
+        self.team.prs = [fixtures.pr(2824, "CLOSED", self.team.branch)]
+        rc, out = self.call("dispatch", *self.team.args)
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("--ignore-pr", out)
+        rc, hinted, effects = self.lead_effects("--ignore-pr", "2824")
+        self.assertNotIn("agent", effects, hinted)
+        self.team.effects.clear()
+        rc, out = self.call("dispatch", *self.team.args)
+        self.assertEqual((rc, self.team.effects), (0, ["launch"]), hinted + out)
