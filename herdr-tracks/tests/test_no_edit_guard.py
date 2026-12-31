@@ -58,6 +58,23 @@ class NoEditGuardTest(unittest.TestCase):
                 self.assertEqual(rc, 2)
                 self.assertIn("--remove-label", err)
 
+    def test_label_removal_outside_single_literal_edit_is_rejected(self):
+        for cmd in ("L=needs-decision; gh issue edit 5 --remove-label $L",
+                    'gh issue edit 5 --remove-label "$L"',
+                    "echo needs-decision | xargs gh issue edit 5 --remove-label",
+                    "echo 'gh issue edit 5 --remove-label needs-decision' | bash",
+                    "gh issue edit 5 --remove-label bug | cat",
+                    "gh issue edit 5 --remove-label bug && echo ok",
+                    "gh issue edit 5 --remove-label bug; gh issue edit 6 --remove-label docs",
+                    "gh issue edit https://github.com/o/r/issues/5 --remove-label bug",
+                    "gh issue edit 5 --remove-label needs_triage",
+                    "GH_TOKEN=$(cat token) gh issue edit 5 --remove-label bug",
+                    "GH_HOST=example gh issue edit 5 --remove-label bug"):
+            with self.subTest(cmd=cmd):
+                rc, err = run_hook(cmd)
+                self.assertEqual(rc, 2)
+                self.assertIn("--remove-label", err)
+
     def test_graphql_endpoint_with_leading_slash_blocks_label_removal(self):
         query = 'mutation { removeLabelsFromLabelable(input: {labelableId: "x", labelIds: ["y"]}) { clientMutationId } }'
         rc, err = run_hook(f"gh api /graphql -f query='{query}'")
