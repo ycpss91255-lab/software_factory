@@ -1158,20 +1158,7 @@ def _git_checked_operands(verb, args):
     return targets
 
 
-def _mark_git_home(body):
-    home = r"\$(?:HOME(?!\w)|\{HOME\})"
-    syntax = r"""'[^']*'|"(?:\\.|[^"\\])*"|\\.|(?<!\S)~(?=/|\s|$)|""" + home
-
-    def mark(match):
-        token = match[0]
-        if token.startswith('"'):
-            return re.sub(r"\\.|" + home, lambda m: m[0] if m[0].startswith("\\") else "\x01", token)
-        return "\x01" if token.startswith(("~", "$")) else token
-
-    return re.sub(syntax, mark, body)
-
-
-def _git_read_guard(pol, args, ctx, cwd, body):
+def _git_read_guard(pol, args, ctx, cwd, words):
     while args[:1] == ["-C"] and len(args) >= 2:
         cwd = os.path.join(cwd or "", args[1])
         args = args[2:]
@@ -1181,7 +1168,7 @@ def _git_read_guard(pol, args, ctx, cwd, body):
     roots = _roots(pol["paths"]["deny"], ctx)
     paths_only = False
     expanded = []
-    for word, raw in _git_words(body):
+    for word, raw in words:
         if paths_only and re.fullmatch(r"[\w./-]+/[\w.*?-]+", raw) and glob.has_magic(raw):
             directory = _real(os.path.join(cwd or "", os.path.dirname(word)))
             if any(_under(directory, root) or _under(root, directory) for root in roots):
@@ -1227,52 +1214,92 @@ def _join_read_lines(body):
     return "".join(result)
 
 
-def _read_guard(pol, body, ctx, cwd, outer_error):
-    prefix = re.match(r"^(\w+)\b", body)
-    if "<" not in body and (not prefix or prefix[1] not in _READERS and prefix[1] != "git"):
-        return None
-    if prefix and prefix[1] == "git":
-        body = _mark_git_home(body)
-    syntax = r"""'(?:[^']*)'|"(?:\\.|[^"\\])*"|\\.|<"""
-    literals = str.maketrans("$\x60{", "\x02\x03\x04")
-    restore = {value: key for key, value in literals.items()}
+_READ_LITERAL = str.maketrans("$\x60{}*?[]~", "\x02\x03\x04\x05\x06\x07\x08\x0b\x0e")
+_READ_RESTORE = {value: chr(key) for key, value in _READ_LITERAL.items()}
+_READ_GLOB = {key: glob.escape(value) for key, value in _READ_RESTORE.items()}
 
-    def mark(match):
-        token = match[0]
-        if token == "<":
-            return "\0"
-        if token.startswith("'") and prefix and prefix[1] != "git" and not outer_error:
-            return token.translate(literals)
-        return token
 
-    marked = re.sub(syntax, mark, body)
-    lexer = shlex.shlex(marked, posix=True, punctuation_chars="\0>")
-    lexer.whitespace_split = True
-    lexer.commenters = ""
-    try:
-        words = list(lexer)
-    except ValueError:
+def _read_words(body, outer_error):
+    words = []
+    word = []
+    raw = []
+    quote = None
+    i = 0
+    while i < len(body):
+        char = body[i]
+        if not quote and char == "#" and not raw:
+            i = body.find("\n", i)
+            if i < 0:
+                break
+            continue
+        if not quote and char in " \t\n<>":
+            if raw:
+                words.append(("".join(word), "".join(raw)))
+                word.clear()
+                raw.clear()
+            if char in "<>":
+                end = i + 1
+                while end < len(body) and body[end] in "<>":
+                    end += 1
+                words.append((body[i:end], None))
+                i = end
+            else:
+                i += 1
+            continue
+        i += 1
+        if char in "'\"" and (not quote or quote == char):
+            quote = None if quote else char
+            raw.append(char)
+            continue
+        escaped = char == "\\" and quote != "'"
+        if escaped:
+            if i == len(body):
+                return None
+            if not quote or body[i] in '"\\$\x60':
+                raw.append(char)
+                char = body[i]
+                i += 1
+            else:
+                escaped = False
+        literal = escaped or (quote and not outer_error and (quote == "'" or char not in "$\x60"))
+        if not literal and char == "$":
+            home = re.match(r"HOME(?!\w)|\{HOME\}", body[i:])
+            if home:
+                i += len(home[0])
+                raw.append("x")
+                word.append(os.path.expanduser("~").translate(_READ_LITERAL))
+                continue
+        if not literal and char == "~" and not raw and (i == len(body) or body[i] in "/ \t\n<>"):
+            raw.append("x")
+            word.append(os.path.expanduser("~").translate(_READ_LITERAL))
+            continue
+        raw.append(char)
+        word.append(char.translate(_READ_LITERAL) if literal else char)
+    if quote:
         return None
-    if prefix and prefix[1] == "git":
-        home = os.path.expanduser("~")
-        words = [word.replace("\x01", home) for word in words]
-    args, inputs = [], []
+    if raw:
+        words.append(("".join(word), "".join(raw)))
+    return words
+
+
+def _read_guard(pol, words, ctx, cwd):
+    args, inputs, git_words = [], [], []
     tokens = iter(words)
-    for word in tokens:
-        if word in ("\0", "\0>"):
-            inputs.append(next(tokens, ""))
-        elif word in ("\0\0", "\0\0\0"):
-            next(tokens, None)
-        elif "\0" in word:
-            return None
-        else:
-            args.append(word)
+    for word, raw in tokens:
+        if raw is None:
+            if word in ("<", "<>"):
+                inputs.append(next(tokens, ("", None))[0])
+            elif word in ("<<", "<<<"):
+                next(tokens, None)
+            continue
+        args.append(word)
+        git_words.append((word.translate(_READ_RESTORE), raw))
     cmd = args.pop(0) if args else ""
     recursive = False
     follow = False
     paths = []
     if cmd == "git":
-        denied = _git_read_guard(pol, args, ctx, cwd, body)
+        denied = _git_read_guard(pol, [word for word, _ in git_words[1:]], ctx, cwd, git_words)
         if denied:
             return denied
     elif cmd in _READERS:
@@ -1285,24 +1312,24 @@ def _read_guard(pol, body, ctx, cwd, outer_error):
         return None
     roots = _roots(pol["paths"]["deny"], ctx)
     for target in inputs + paths:
-        path = re.sub(r"^\$(?:HOME\b|\{HOME\})", lambda _: os.path.expanduser("~"), target)
+        path = target
         if not path or re.search(r"[$\x60{]|^~(?!/|$)", path):
             ctx["pending_reads"].append("讀取目標含無法判定的展開")
             continue
-        path = os.path.expanduser(path.translate(restore))
+        path = os.path.expanduser(path)
         if not os.path.isabs(path):
             if not cwd:
                 return "deny", "無法判定讀取目標的工作目錄"
             path = os.path.join(cwd, path)
         if glob.has_magic(path):
-            prefix = os.path.dirname(re.split(r"[*?\[]", path, maxsplit=1)[0])
+            prefix = os.path.dirname(re.split(r"[*?\[]", path, maxsplit=1)[0]).translate(_READ_RESTORE)
             if decide_path(pol, prefix, "read", ctx)[0] != "allow":
                 return "deny", "萬用字元的搜尋目錄不在可讀範圍"
-            matches = glob.glob(path.replace("[^", "[!"))
+            matches = glob.glob(path.replace("[^", "[!").translate(_READ_GLOB))
             if not matches:
                 return "deny", "萬用字元未匹配可確認的讀取目標"
         else:
-            matches = [path]
+            matches = [path.translate(_READ_RESTORE)]
         for match in matches:
             real = _real(match)
             if any(_under(real, root) or recursive and _under(root, real) for root in roots):
@@ -1421,10 +1448,14 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
     if output:
         return output
     read_body = _join_read_lines(body)
-    for directory in ctx.get("read_dirs", (cwd,)):
-        denied = _read_guard(pol, read_body, ctx, directory, outer_error)
-        if denied:
-            return denied
+    prefix = re.match(r"^(\w+)\b", read_body)
+    if "<" in read_body or prefix and (prefix[1] in _READERS or prefix[1] == "git"):
+        words = _read_words(read_body, outer_error)
+        if words:
+            for directory in ctx.get("read_dirs", (cwd,)):
+                denied = _read_guard(pol, words, ctx, directory)
+                if denied:
+                    return denied
     if re.match(r"^(?:node\b|git\s+(?:fetch|ls-remote)\b)", body):
         command = re.sub(r"[ \t]+2>&1\Z", "", seg)
         if ctx.get("repo_commands_blocked") or not _repo_command(command, ctx, cwd):
