@@ -191,6 +191,16 @@ def removed(r, included, reason, failures=0):
 
 
 class QueueRemovalTest(unittest.TestCase):
+    def test_target_query_retries_after_503_before_accepting_head(self):
+        io, r, _ = with_graphql(io_for(OPEN_VIEWS), [status(), status(entry="QUEUED"), status()])
+        removed(r, True, "already_merged", failures=1)
+        self.assertEqual(io.merge(7, BIND)["pr"], 12)
+        calls = r.cmds()
+        queries = [i for i, c in enumerate(calls) if c[:3] == ["gh", "api", COMPARE]]
+        self.assertGreaterEqual(len(queries), 2)
+        self.assertFalse(any(c[:3] == ["gh", "issue", "close"] for c in calls[:queries[1]]))
+        self.assertEqual(len(merges(r)), 1)
+
     def test_missing_head_reports_removal_reason_even_if_already_merged(self):
         for reason in ("checks_failed", "already_merged"):
             with self.subTest(reason=reason):
