@@ -237,7 +237,7 @@ def _snapshot_path(ctx):
     return os.path.join(ctx.ws, ".herdr-tracks", "settings", "commit_lint_since.json")
 
 
-def _snapshot_check(ctx):
+def _commit_snapshot_check(ctx):
     path = _snapshot_path(ctx)
     try:
         with open(path, encoding="utf-8") as f:
@@ -258,7 +258,35 @@ def _snapshot_check(ctx):
     return init.Status("done", path)
 
 
+def _decision_path(ctx):
+    return os.path.join(ctx.ws, ".herdr-tracks", "settings", "decision_records_since.json")
+
+
+def _snapshot_check(ctx):
+    status = _commit_snapshot_check(ctx)
+    if status.state != "done":
+        return status
+    path = _decision_path(ctx)
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        datetime.strptime(data["since"], "%Y-%m-%dT%H:%M:%SZ")
+    except FileNotFoundError:
+        return init.Status("missing", path)
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return init.Status("conflict", path)
+    return status
+
+
 def _snapshot_apply(ctx):
+    if _commit_snapshot_check(ctx).state != "done":
+        _commit_snapshot_apply(ctx)
+    if not os.path.exists(_decision_path(ctx)):
+        data = {"since": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        ctx.write_text(_decision_path(ctx), json.dumps(data) + "\n")
+
+
+def _commit_snapshot_apply(ctx):
     repo = target.path(ctx.ws)
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     result = subprocess.run(["git", "ls-remote", "--heads", "origin"], cwd=repo,
