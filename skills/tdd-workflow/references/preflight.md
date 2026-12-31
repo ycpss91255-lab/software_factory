@@ -37,7 +37,7 @@ python3 -I .herdr-tracks/app/use/preflight.py herdr-tracks.toml
 | 佈局：worktree 都在 worktree/<issue>/<slug> 底下 | 有 worktree 不在 `<name>_ws/worktree/<issue>/<slug>`（恰好兩層）：用 `worktree-add.sh` 建立，或 `git worktree remove` 移除外面的（#238） |
 | 佈局：worktree 第一層與分支的 issue 編號一致 | 第一層是分支描述裡的編號；用 `worktree-add.sh` 重建 |
 | 佈局：仍有舊結構 .worktree/<分支> 的 worktree（過渡期） | 資訊列，不算失敗：舊結構的 worktree 合併後以 `worktree-prune.sh` 清理，新建一律用新位置 |
-| 佈局：worktree 目錄名與分支名一致 | 目錄名必須是分支名且 `/` 轉 `-`：用 `worktree-add.sh` 重建 |
+| worktree 目錄佈局 | `worktree/<issue>/<slug>/`，例如分支 `docs/701-worktree-docs` 對應 `worktree/701/worktree-docs/`（見 `worktree.md`） |
 | forge：gitlab | 尚未實作（#91） |
 | herdr machine：`<label>` | 使用者自己執行 `herdr machine add <user@host> --label <label>`（Windows 為密碼登入，須由使用者輸入密碼） |
 | SSH 私鑰存在 | `ssh-keygen -t ed25519 -N '' -f ~/.ssh/id_ed25519_herdr`（見 remote-windows.md）。`ssh_key` 可省略；設了但檔案不存在時，若免密碼登入成功只顯示警告「SSH 私鑰檔不存在（警告）」（走的是 ssh config 的其他金鑰），請更新或移除設定；登入也失敗才是 ✗（#199） |
@@ -91,13 +91,13 @@ Windows 的 gh 把 token 存在系統 keyring（Credential Manager），只有�
 - **不降級**：任何失敗（含預檢本身出錯）結果都是 `ok = false`，**結束碼 7**（固定，use 預檢是 6、派工失敗是 5）。stdout 印 JSON：`status: sandbox-preflight-failed`、`error`、`problems`、`checks`（只列失敗項，含 `detail` 與 `fix`）、`hint`、`blocked`（issue 編號）。blocked 回報行只在 stdout 的 `report` 欄位（連結指向 issue 本身，不碰 GitHub；不寫檔，#371）；coordinator 把該 issue 記為被擋並通知，不啟動 lead。`preflight`／`gate` 沒有略過或降級的參數，環境變數也無效。
 - 警告（例如非 rootless）印在標準錯誤，通過時也會印。
 - 設定錯誤（未知鍵、型別、`enabled = true` 缺 `base_image`）是結束碼 1，與其他設定檔錯誤一致。
-- docker 呼叫一律經 `shared/dockerenv.py` 的 `call()`（內有 docker socket 守門）；測試只用假 docker，不呼叫真實 docker。
+- docker 呼叫一律經 `shared/dockerenv.py` 的 `call()`（內有 docker socket 守門）；測試用假 docker。tester 執行前核對替身路徑，確認不會呼叫真實 docker，在測試交接留言記錄替身與結果。
 
 ## use 預檢（#251）
 
 issue team（一個 issue 開啟的所有 herdr agent）啟動前的輕量預檢，由 `use/use_check.py` 實作。`lead_run.py` 與 `coordinator.py dispatch` 在設定檔驗證後、任何啟動動作前，**呼叫同一個 `use_check.gate()`**，判定只有這一處；`--dry-run` 也受管。
 
-與上面的完整環境檢查（`preflight.py`）分開、不重複：use 預檢只讀 `<ws>/.herdr-tracks/init.json`（`init.py` 寫入的標記）、`<ws>/src/AGENTS.md` 的雜湊（#333，只警告）、全域 skill 資料夾裡有沒有同名 skill（#388）、設定檔的工作區路徑（#656）與新鏈路帳號（#432）、`<ws>` 層 harness 與目標 repo 內殘留的 harness（#626），不跑任何項目的 check，不查模板、遠端；信任只讀紀錄並警告。標記內容與實際環境是否一致，由 `init.py` dry-run 與 `preflight.py` 負責。
+與上面的完整環境檢查（`preflight.py`）分開、不重複：use 預檢只讀 `<ws>/.herdr-tracks/init.json`（`init.py` 寫入的標記）、`<ws>/src/AGENTS.md` 的雜湊（#333，只警告）、全域 skill 資料夾裡有沒有同名 skill（#388）、設定檔的工作區路徑（#656）與新鏈路帳號（#432）、`<ws>` 層 harness 與目標 repo 內殘留的 harness（#626），不跑任何項目的 check，不查模板、遠端。資料夾信任缺漏時顯示警告。codex hook 未受信任時，若角色或新鏈路使用 codex，預檢會擋下啟動（結束碼 6），否則顯示警告。標記內容與實際環境是否一致，由 `init.py` dry-run 與 `preflight.py` 負責。
 
 | 情況 | 結果 |
 |---|---|
@@ -113,7 +113,8 @@ issue team（一個 issue 開啟的所有 herdr agent）啟動前的輕量預檢
 | 新鏈路帳號由 use 預檢強制（#432）：`[forge.accounts]` 缺 `test_writer`、`acceptance`、`final_reviewer` 任一個，相對角色共用帳號（#314、#414），或帳號沒有在 gh 登入（`gh auth token --user <帳號> --hostname <[forge] host>`，不看環境變數裡的 token） | 擋下，一次列出缺少的帳號鍵、共用的角色組與未登入的帳號；`hint` 指出要在設定檔 `[forge.accounts]` 補上的鍵（init 不處理帳號，只有帳號問題時不指向 init，`error` 開頭為 `account settings are incomplete`，#440）；`lead_run --dry-run` 不探測 gh 登入，其餘照查 |
 | `<ws>` 層 harness 不齊或失效（#626）：缺 `AGENTS.md`、`CLAUDE.md`、`.claude/skills`、`.claude/settings.json`、`.codex/hooks.json`、`.agents/hooks.json`、兩個 skill 的 `SKILL.md` 或 `.herdr-tracks/app`；三份 hook 設定無法解析，或指令含 `$CLAUDE_PROJECT_DIR`、相對路徑、不存在的程式 | 擋下，逐項列出，提示重跑 init（項目 `ws-harness`） |
 | 目標 repo 內仍有 harness（#626）：`.agents/skills/tdd-workflow*`、`.claude/skills` 連到它、`.claude/settings.json` 註冊 herdr-tracks hook；software_factory 本身也一樣檢查，不豁免（#648，SF 的 skill 原始碼在 `skills/`，不算 harness） | 擋下：harness 改在 `<ws>` 層（#620），請使用者從 repo 移除 |
-| 資料夾信任缺漏（claude 缺 `<ws>` 或目標、codex 缺 `<ws>`、agy 缺 `<ws>` 或目標），或 codex 尚未信任 `<ws>` 的 hook（#626） | 警告（標準錯誤，仍放行）；codex hook 信任由使用者在終端機選 Trust all |
+| 資料夾信任缺漏 | 標準錯誤顯示警告 |
+| codex hook 未信任或雜湊變更 | 角色或新鏈路（含測試作者）使用 codex 時擋下（結束碼 6），請使用者重跑 init 確認信任。沒有使用 codex 時列為警告 |
 | 其他（ws 不存在、註冊表載入失敗、版本字串無法比較、讀檔失敗、預檢本身例外） | 擋下（fail-closed：讀不到或解析不了一律視為未完成） |
 
 - **結束碼 6** 固定代表 use 預檢未過（`lead_run.py` 與 `coordinator.py dispatch` 相同；派工失敗是 5，blocked 是 2）；`[init]` 設定值非法是設定錯誤，結束碼 1。放行時結束碼不變（版本落後的警告只印標準錯誤，stdout 仍是單純的 JSON）。
