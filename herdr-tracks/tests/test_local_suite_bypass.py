@@ -30,6 +30,17 @@ class LocalSuiteBypassTest(unittest.TestCase):
                 with self.subTest(role=role, command=command):
                     self.assertEqual(self.decide(role, command)[0], "approve")
 
+    def test_split_unittest_name_still_requires_comment_removal(self):
+        runner = "python3 -I -m unit\\\ntest"
+        discover = f"{runner} discover -s herdr-tracks/tests"
+        for role in ("builder", "test_writer"):
+            for command in (f"{discover} # -p test_a.py", f"{runner} # test_a"):
+                with self.subTest(role=role, command=command):
+                    verdict, why = self.decide(role, command)
+                    self.assertEqual(verdict, "reject")
+                    self.assertRegex(why, r"(移除|拿掉|去掉|刪除).*註解")
+        self.check_approved(f"{discover} -p test_a.py", f"{runner} test_a")
+
     def test_line_continuations_do_not_supply_unittest_targets(self):
         self.check_rejected(
             "python3 -I -m unittest discover \\\n-s herdr-tracks/tests",
