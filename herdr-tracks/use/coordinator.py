@@ -734,14 +734,14 @@ def _dispatch_problems(a, cfg, accounts, gh):
     import lead_run
     from lead_run import body_lint
 
-    if body_lint.is_exempt(a.issue, body_lint.issue_lint_since(a.ws)):
-        return []
     read = gh or _default_gh(cfg)
     data = json.loads(read("issue", "view", str(a.issue), "-R", cfg["forge"]["repo"],
                            "--json", "body,labels,comments"))
     problems = _topic_problems(a, data)
     if problems or a.no_behavior:
         return problems
+    if body_lint.is_exempt(a.issue, body_lint.issue_lint_since(a.ws)):
+        return []
     labels = {label["name"] for label in data["labels"]}
     trusted = {accounts[key] for key in ("lead", "admin") if accounts.get(key)}
     records = ({"author": (c.get("author") or {}).get("login"), "body": c["body"]} for c in data["comments"])
