@@ -128,3 +128,9 @@ class DelegatedApprovalTest(unittest.TestCase):
         self.assertEqual(code, 1, message)
         self.assertIn("現有行為", message)
         self.assertIn("測試範圍", message)
+
+    def test_unusable_record_is_reported_without_a_crash(self):
+        for grant in ("{", "[]", dict(self.upgrade, test_approval="org/demo")):
+            with self.subTest(grant=grant):
+                self.reject(self.approval, grant, "委託記錄|委託紀錄|測試委託|測試核准|核准純測試")
+                self.assertNotIn("Traceback", self.lint(self.approval, grant)[1])
