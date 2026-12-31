@@ -148,6 +148,18 @@ class EnvPrefixTest(unittest.TestCase):
                                       f"exit={result.returncode}: {result.stderr}")
                         self.assertEqual(result.returncode, 2)
 
+    def test_ansi_c_quote_in_other_forms_preserves_newline_before_unlisted_prefix(self):
+        (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
+        words = (r"a$'\''b", r"""$'"\''""", "$\\\n" + r"'\''")
+        for check in (self.cli, self.hook):
+            for word in words:
+                command = f"echo {word}\nUNLISTED_1111=x cat AGENTS.md # '"
+                with self.subTest(interface=check.__name__, command=command):
+                    result = check(command, "reviewer")
+                    self.assertIn("前置環境變數 UNLISTED_1111", result.stderr,
+                                  f"exit={result.returncode}: {result.stderr}")
+                    self.assertEqual(result.returncode, 2)
+
     def test_hook_names_unlisted_prefix_after_redirection(self):
         (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
         (self.wt / "cat").touch()
