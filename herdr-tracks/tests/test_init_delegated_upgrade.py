@@ -73,6 +73,37 @@ class DelegatedUpgrade(WsCase):
         return {path: digest for path, digest in snapshot(self.tmp).items()
                 if not {".git", "__pycache__"} & set(Path(path).parts)}
 
+    def test_single_consent_installs_trusts_and_enables_next_upgrade(self):
+        import tomllib
+        from init_helpers import codex_hook_records
+
+        hooks = self.root / ".codex/hooks.json"
+        old = hooks.read_bytes()
+        module = self.app / "shared/ws_harness.py"
+        module.write_text(module.read_text().replace("HOOK_TIMEOUT_S = 30", "HOOK_TIMEOUT_S = 31"))
+        self.release("1.2.0")
+        self.cli("--apply", "--grant-upgrade", agent=False, terminal=True)
+        version = self.root / ".herdr-tracks/app/VERSION"
+        self.assertEqual(version.read_text(), "1.2.0\n")
+        self.assertNotEqual(old, hooks.read_bytes())
+        home = Path(self.home)
+        cfg = tomllib.loads((home / ".codex/config.toml").read_text())
+        self.assertEqual(cfg["projects"][self.ws]["trust_level"], "trusted")
+        for key, digest in codex_hook_records(self.ws).items():
+            self.assertEqual(cfg["hooks"]["state"][key]["trusted_hash"], digest)
+        claude = json.loads((home / ".claude.json").read_text())
+        agy = json.loads((home / ".gemini/antigravity-cli/settings.json").read_text())
+        for folder in (self.ws, str(self.root / "src")):
+            self.assertTrue(claude["projects"][folder]["hasTrustDialogAccepted"])
+            self.assertIn(folder, agy["trustedWorkspaces"])
+        grant = json.loads((self.root / ".herdr-tracks/upgrade-delegation.json").read_text())
+        self.assertEqual(grant["workspace"], self.ws)
+        self.assertCountEqual(grant["allowed"], ["app", "skills", "hooks", "docs"])
+        self.release("1.3.0")
+        self.cli("--delegated-upgrade")
+        self.assertEqual(version.read_text(), "1.3.0\n")
+
+
     def test_missing_delegation_refuses_without_writes(self):
         before = self.state()
         output = self.cli("--delegated-upgrade", success=False)
