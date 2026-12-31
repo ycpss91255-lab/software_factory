@@ -82,6 +82,12 @@ class DelegatedApprovalTest(unittest.TestCase):
                 with self.subTest(missing=missing):
                     self.reject(self.approval.replace(missing, ""), self.grant, key)
 
+    def test_placeholder_is_reported_as_missing_evidence(self):
+        for key, value in PROOFS.items():
+            for placeholder in ("無", "TBD", "N/A"):
+                with self.subTest(key=key, placeholder=placeholder):
+                    self.reject(self.approval.replace(value, placeholder), self.grant, key)
+
     def test_writers_cannot_claim_coordinator_approval(self):
         for role in ("builder", "test_writer"):
             with self.subTest(role=role):
