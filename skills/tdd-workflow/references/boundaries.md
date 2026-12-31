@@ -203,7 +203,9 @@ builder 等 agent 在 herdr pane 內遇到核准提示時，**不得手動送按
 | 讀取工作目錄外（claude 的 `Allow this read outside the working directories?`） | `policy.decide_path(read)` | allow → 送 `4`（Yes, but ask again next time）；deny、可讀範圍外（`outside_read`）或解析不出路徑 → `esc`（#305） |
 | 信任資料夾 | 不判定 | 永遠不代按，上報給使用者（見 tdd-workflow-init skill 的 `references/init-settings.md`、#180） |
 
-- codex 與一般 claude Bash 提示保留指令換行（#960）。暫時向左加寬 pane，左側沒有相鄰 pane 時改向右。每步調整比例 0.1，最多 6 步，每步重讀。比對兩個寬度下的非空白字元與間隔，從另一畫面還原折行處的空白，字詞被切開時不插入空格。若只有部分折行消失，共同換行仍在，就繼續加寬。到上限仍有歧義且接成一行會獲准時，不按鍵並上報。一般 claude Bash 的明確拒絕依上表處理。已確認的換行在引號內保留為參數內容，在引號外分段判定，全部允許才可批准。
+- codex 與一般 claude Bash 提示保留指令換行（#960）。暫時向左加寬 pane，左側沒有相鄰 pane 時改向右。每步調整比例 0.1，最多 6 步，每步重讀。比對兩個寬度下的非空白字元與間隔，從另一畫面還原折行處的空白，字詞被切開時不插入空格。若只有部分折行消失，共同換行仍在，就繼續加寬。一般 claude Bash 的明確拒絕依上表處理。已確認的換行在引號內保留為參數內容，在引號外分段判定，全部允許才可批准。
+- codex 指令只有第一行是獨立的 `set -o pipefail` 時，才直接保留該行後的換行。中間行即使文字相同，也要核對折行。若所有換行都已確認，直接依政策判定。仍有未確認的換行且無法加寬或比例未變時，不按鍵並上報。
+- codex 成功加寬後，剩餘未確認的換行超過 4 處就直接上報，不按鍵。最多 4 處時，每處分別保留換行或以空格接回，逐一判定所有組合。全部允許才送 `y`，全部拒絕才送 `esc`，其餘情況不按鍵並上報（#960）。
 - codex 問句折成兩行時接起來比對。指令被收合時先調高，若仍需辨識折行就保持高度再加寬。上方沒有相鄰 pane 時直接試加寬。tab 已 zoom 時不調整。結束後依實際比例變化還原，不切換焦點或 zoom（#547、#557）。
 - 單次批准鍵依提示種類選用。只有 agy 與上表的 hook 指令確認可送 `1`。不送永遠允許鍵或 Enter。`_send` 會拒絕其他按鍵，其他 tools 的原始碼不得出現 `send-keys`（有測試掃描）。任務內容改變而 agent 停在舊任務的核准提示時，herdr_drive 經 `approvals.reject_superseded` 送 `esc`（同一個 `_send`，規則 `superseded`，#535），不另開送鍵路徑。
 - 每次判定**追加**一行稽核紀錄到 `<box>/approvals-<issue>.jsonl`（`<box>` 預設 `<ws>/.box`）：時間、角色、類型、動作、判定（`allow`／`auto`／`deny`／`uncovered`）、分類（`policy`／`auto`／`contract`／`major`）與規則 id、指令摘要（經 redact、去除家目錄、截斷 120 字元）、依據。完成時 `lead` 把它整理成最終交接留言的「## 核准紀錄」段落，含一行「自動判定：自動放行 a、拒絕 b、上報 c（各規則次數）」（只寫角色，不寫 agent 名稱）。這個檔是 `<box>` 的控制檔，agent 寫入、覆寫、移除一律拒絕（`control_file`）。
