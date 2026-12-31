@@ -90,6 +90,47 @@ class PublishMergeTest(unittest.TestCase):
         self.io.snap["comments"].append(dict(author="adm", body=f"/approve-publish 12 {HEAD}"))
         self.assertIsNone(self.guard())
 
+    def test_rename_holds_only_for_listed_paths_changed_by_pr(self):
+        self.config.write_text(f'[merge]\npublish_paths = ["{PUBLISH}", "{SITE}"]\n')
+
+        def rename(old, new):
+            return dict(filename=new, previous_filename=old, status="renamed", additions=0, deletions=0)
+
+        class GitHub:
+            def __init__(self, changed, from_base):
+                self.changed, self.from_base = changed, from_base
+
+            def gh(self, *args):
+                old, new = self.changed["previous_filename"], self.changed["filename"]
+                if args[:2] in (("pr", "view"), ("api", "graphql")):
+                    file = dict(path=new, additions=0, deletions=0)
+                    if "changeType" in " ".join(args):
+                        file["changeType"] = "RENAMED"
+                    return snapshot_reply(args, dict(commits=[dict(oid="c" * 40), dict(oid=HEAD)], files=[file]))
+                if args[:2] == ("pr", "diff"):
+                    return (f"diff --git a/{old} b/{new}\nsimilarity index 100%\n"
+                            f"rename from {old}\nrename to {new}\n")
+                if f"repos/o/r/commits/{'c' * 40}" in args:
+                    return json.dumps(dict(commit=dict(message="改名"), files=[self.changed]))
+                if f"repos/o/r/commits/{HEAD}" in args:
+                    return json.dumps(dict(commit=dict(message="合併 agent"), files=[self.from_base],
+                                           parents=[dict(sha="c" * 40), dict(sha="d" * 40)]))
+                if any("/compare/" in arg for arg in args):
+                    return json.dumps(dict(files=[self.from_base]))
+                if any("pulls/12/files" in arg for arg in args):
+                    return json.dumps([[self.changed]] if "--slurp" in args else [self.changed])
+                raise AssertionError(args)
+
+        from_base = rename(PUBLISH, ".github/workflows/build.yml")
+        self.io.snap = lead_run.fetch_snapshot(GitHub(rename("docs/a.md", "docs/b.md"), from_base), "o/r", 12)
+        self.assertIsNone(self.guard())
+        from_base = rename("docs/a.md", "docs/b.md")
+        self.io.snap = lead_run.fetch_snapshot(GitHub(rename(PUBLISH, SITE), from_base), "o/r", 12)
+        reason = self.guard()
+        self.assertIsNotNone(reason)
+        self.assertIn(SITE, reason)
+        self.assertIn(PUBLISH, reason)
+
     def test_lead_cannot_consent_to_publish(self):
         self.io.snap["comments"].append(dict(author="lead-acct", body=f"/approve-publish 12 {HEAD}"))
         reason = self.guard()
