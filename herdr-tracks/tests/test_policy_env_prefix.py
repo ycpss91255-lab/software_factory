@@ -74,6 +74,22 @@ class EnvPrefixTest(unittest.TestCase):
                                   result.stdout + result.stderr)
                     self.assertIn(name, result.stderr)
 
+    def test_unlisted_prefix_is_named_in_every_position_independently_of_value_syntax(self):
+        (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
+        commands = (
+            "TMPDIR=~/x UNLISTED_1111=1 cat AGENTS.md",
+            "TMPDIR=/tmp/x UNLISTED_1111=~/x cat AGENTS.md",
+            "git status && UNLISTED_1111=~/x cat AGENTS.md",
+            "UNLISTED_1111=~/x cat AGENTS.md | head -n 3",
+        )
+        for check in (self.cli, self.hook):
+            for command in commands:
+                with self.subTest(interface=check.__name__, command=command):
+                    result = check(command, "reviewer")
+                    self.assertIn(result.returncode, (2, 3) if check == self.cli else (2,),
+                                  result.stdout + result.stderr)
+                    self.assertIn("UNLISTED_1111", result.stderr)
+
     def test_unlisted_prefix_is_blocked_in_every_position(self):
         suite = "python3 -I -m unittest discover -s herdr-tracks/tests -p test_policy.py"
         commands = (
