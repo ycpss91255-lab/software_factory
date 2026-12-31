@@ -180,6 +180,19 @@ class GitChangesTest(unittest.TestCase):
             "git add tests/test_demo.py && ls tests",
         ), ("allow", 0))
 
+    def test_add_file_after_joined_or_wrapped_command_denied(self):
+        self.check_directory_commands((
+            "ls tests | git add tests/test_demo.py",
+            "ls tests || git add tests/test_demo.py",
+            "ls tests & git add tests/test_demo.py",
+            "sh -c 'ls tests' && git add tests/test_demo.py",
+            "ls tests && sh -c 'git add tests/test_demo.py'",
+            "sh -c 'ls tests && git add tests/test_demo.py'",
+        ), ("deny", 2))
+        self.check_directory_commands((
+            "sh -c 'git add tests/test_demo.py'",
+        ), ("allow", 0))
+
     def test_add_all_denied(self):
         self.check_commands((
             "git add -A",
