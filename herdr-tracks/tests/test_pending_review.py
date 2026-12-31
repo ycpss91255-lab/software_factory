@@ -122,6 +122,38 @@ class SyncReviewTest(unittest.TestCase):
                 self.assertEqual(resumed["first_stage"], stages["first_stage"])
                 self.assertEqual([name for _, name in self.sent if any(role in name for role in roles)], [])
 
+    def first_stage_roles(self):
+        return [name.split("-", 2)[2] for _, name in self.sent
+                if any(role in name for role in ("review-spec", "review-standards", "tester"))]
+
+    def interrupt_at(self, stop):
+        def interrupt(event):
+            if event == stop:
+                raise KeyboardInterrupt
+
+        self.forge.behind = 0
+        with self.assertRaises(KeyboardInterrupt):
+            queue.execute(self.ws, self.forge, interrupt, patch_id_fn=lambda: "same")
+        self.sent.clear()
+
+    def test_restart_during_final_finishes_same_round_with_first_stage_suggestion(self):
+        found = dict(file="a.py", issue="邊界輸入崩潰", fix="補判斷", severity="major")
+        factory, drives = queue.chain_drive, []
+
+        def drive_with_finding(*args):
+            drives.append(factory(*args))
+            drives[-1].on("review-spec", queue.ok(finding("spec", [found])))
+            return drives[-1]
+
+        with patch.object(queue, "chain_drive", drive_with_finding):
+            self.interrupt_at("final")
+            code, result = queue.execute(self.ws, self.forge, patch_id_fn=lambda: "same")
+        self.assertEqual(code, 0, result)
+        self.assertTrue(self.forge.merged)
+        self.assertEqual(self.first_stage_roles(), [])
+        final = next(tasks[-1] for name, tasks in drives[-1].tasks.items() if "review-final" in name)
+        self.assertIn("邊界輸入崩潰", final)
+
     def test_sync_reuses_first_stage_once_across_restart(self):
         forge = self.forge
         forge.stop_before_merge = True
