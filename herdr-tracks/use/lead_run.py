@@ -2466,8 +2466,8 @@ class Runner:
                 cycle=cycle, writer_feedback=why,
             )
             return
-        self.ctx["writer_cycle"] = cycle + 1
-        round_restart.update_state(self.box, self.n, writer_cycle=cycle + 1, writer_feedback=why)
+        self.ctx.update(writer_cycle=cycle + 1, tests_written=False)
+        round_restart.update_state(self.box, self.n, writer_cycle=cycle + 1, writers_done=cycle, writer_feedback=why)
         self._writers(cycle + 1, why)
         if not self.ctx["blocker"]:
             self._builder(feedback, sync=sync)
@@ -3940,9 +3940,10 @@ class Runner:
         if rnd and self.writes_red():
             state = round_restart.read_state(self.box, self.n)
             cycle = state.get("writer_cycle", 1)
-            if cycle > self.ctx.get("writer_cycle", 1):
+            done = state.get("writers_done")
+            if cycle > self.ctx.get("writer_cycle", 1) or (isinstance(done, int) and done < cycle):
                 self.ctx.update(writer_cycle=cycle, tests_written=False)
-                self._writers(cycle, state["writer_feedback"])
+                self._writers(cycle, state.get("writer_feedback"))
                 if self.ctx["blocker"]:
                     return
         self._builder(feedback)
