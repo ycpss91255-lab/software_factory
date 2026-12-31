@@ -161,6 +161,9 @@
 | R132 | 工作區啟動位置 | `install.md`「啟動 Claude Code」 | 非規則 | — | — | — |
 | R133 | 先留言，失敗仍嘗試加標籤 | `escalation.md`「即使留言失敗」 | 非規則 | — | — | — |
 | R134 | 合併後自動清理 | `cleanup.md`「自動清理 worktree」、`worktree.md`「lead.close_team」 | 非規則 | — | — | — |
+| R135 | 政策檔變更須有決策留言 | `boundaries.md`「改動政策屬於決策，要記錄」 | 硬性 | `gates/pr_gates.py#def gate_decision_records` | `tests/test_policy_record.py::PolicyRecordTest::test_policy_record_cannot_be_bypassed` | — |
+| R136 | 核對最新交接的決策與阻擋 | `gates.md`「每個 blocker、例外、批准都有對應留言」 | 硬性 | `gates/pr_gates.py#def _matches_item` | `tests/test_handoff_records.py::HandoffRecordsTest::test_record_requirement_cannot_be_bypassed` | — |
+| R137 | 既有問題列出缺少後續 issue 的項目 | `gates.md`「只引用規則編號仍列為缺項」 | 硬性 | `use/lead.py#def _needs_followup` | `tests/test_missing_followup.py::FollowupTest::test_citing_a_rule_issue_is_not_a_followup` | — |
 
 ## 尚未有程式強制的硬性規則
 
