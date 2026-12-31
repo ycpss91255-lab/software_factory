@@ -1,6 +1,6 @@
 # issue 與 PR 模板（#228）
 
-模板是 herdr-tracks skill 的交付物：來源放在 `.agents/skills/tdd-workflow/templates/`，由 init 在**目標 repo** 建立；不直接放在 software_factory 或 org 的 `.github`。
+init 經使用者同意後將 `skills/tdd-workflow-init/templates/github/` 的模板安裝到 `<ws>/.github`。
 
 ## 來源檔
 
@@ -46,6 +46,6 @@ issue forms 只作用於網頁介面；`gh issue create --body-file` 與 `gh pr 
 
 ## 與 org 標準的關係
 
-- 這組模板屬於 herdr-tracks，不屬於 software_factory 或 org；init 只寫到**目標 repo**，且要使用者同意（見 tdd-workflow-init skill 的 `references/init-settings.md` 的「init 建立 issue 與 PR 模板」）。
+- 工作區模板不會自動發布至目標 repo 或組織。安裝流程見 tdd-workflow-init 的 `references/init-settings.md`。
 - GitHub 支援在 org 的 `.github` repo 放預設模板，沒有自己模板的 repo 會繼承。是否把同一組模板提供給 software_factory、或放進 org 的 `.github` repo 當預設，由使用者決定；本 skill **不自行套用**，也不修改 org repo。建議（只是建議）記在 PR 說明與一個建議 issue：org 預設放同一組，各 repo 自己的模板優先；之後只維護一份來源。
-- 已存在的模板一律不覆蓋，init 只列差異。
+- init 比對上次安裝的雜湊，只更新未經修改的舊版模板。本機修改會列為衝突。
