@@ -84,7 +84,8 @@ class GitChangesTest(unittest.TestCase):
                     ('cd "$DIR" && git add nested_cases', ("deny", 2)),
                     ("git status; cd tests && git add nested_cases", ("deny", 2)),
                     ("cd tests; sh -c 'git add nested_cases'", ("deny", 2)),
-                    (f"cd tests; git add {cases}/test_demo.py", ("allow", 0)),
+                    (f"cd tests; git add {cases}/test_demo.py", ("deny", 2)),
+                    (f"cd tests && git add {cases}/test_demo.py", ("allow", 0)),
                     ("git status; git add tests/nested_cases/test_demo.py", ("allow", 0)),
                 ):
                     with self.subTest(role=role, command=command):
