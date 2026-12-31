@@ -41,6 +41,17 @@ class LocalSuiteBypassTest(unittest.TestCase):
             f"bash -c '{discover} -p test_a.py'",
         )
 
+    def test_runner_main_modules_reject_listed_bypasses(self):
+        runner = "python3 -I -m unittest.__main__"
+        discover = f"{runner} discover -s herdr-tracks/tests"
+        self.check_rejected(
+            f"{discover} -p 'test*.py'",
+            f"X=1 {discover}",
+            "python3 -I -m pytest.__main__",
+            "python3 -I -m unit\\\ntest.__main__ discover -s herdr-tracks/tests",
+        )
+        self.check_approved(f"{runner} test_a", f"X=1 {discover} -p test_a.py")
+
     def test_any_runner_submodule_requires_a_test_target(self):
         self.check_rejected(
             "python3 -I -m unittest.other",
