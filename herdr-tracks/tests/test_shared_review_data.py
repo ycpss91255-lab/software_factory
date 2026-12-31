@@ -6,8 +6,10 @@ import unittest
 from unittest.mock import patch
 
 import _paths
+import lead
 import lead_run
-from test_lead_run import GOOD_BODY, make
+from test_lead import FakeIO as LeadIO
+from test_lead_run import GOOD_BODY, finding, make, ok
 from test_red_by_tester_chain import CHAIN
 from test_red_by_tester_gates import G, R, green, red, snap
 from test_suite_integration import GH
@@ -851,6 +853,34 @@ class SharedReviewTest(unittest.TestCase):
         for kind in ("replay", "related", "suite"):
             self.assertEqual(self.events.count(kind), 1, self.events)
         self.assertEqual(self.packet(), packet)
+
+    def test_resumed_round_summary_keeps_findings_after_early_blocker(self):
+        url = "https://example.org/issues/7"
+
+        def problem(axis, issue):
+            repro = dict(command="python3 -I x.py", output="AssertionError", sha=G)
+            return ok(finding(axis, [dict(file="src/a.py", issue=issue, fix="修正", severity="blocker", repro=repro)]))
+
+        for reported in ([], [f"缺輸入檢查 {url}"]):
+            with self.subTest(reported=bool(reported)):
+                self.setUp()
+                drive = self.s.drive
+                drive.on("review-spec", problem("spec", "缺輸入檢查"))
+                drive.on("review-standards", (5, dict(status="running", agent_status="working")))
+                with self.assertRaises(lead_run.Waiting):
+                    self.s.r.verify(7)
+                block = dict(phase="review", role="reviewer", issue=7, pr=12, head_sha=G, next="", task_hash="",
+                             status="blocked" if reported else "ok", decisions=[], blockers=reported)
+                self.s.io.snap["comments"] = [dict(author="rev", body=(
+                    f"結論：審查結果見 {url}\n\n```json\n{json.dumps(block, ensure_ascii=False)}\n```"))]
+                drive.on("review-standards", problem("standards", "重複開檔"))
+                self.restart()
+                io = LeadIO([])
+                io.verify = self.s.r.verify
+                lead.run_issue(7, io, max_failures=1)
+                self.assertEqual(len(io.comments), 1)
+                for text in ("缺輸入檢查", "重複開檔"):
+                    self.assertIn(text, io.comments[0])
 
     def test_final_starts_after_interrupted_suite_succeeds(self):
         self.status = "pending"
