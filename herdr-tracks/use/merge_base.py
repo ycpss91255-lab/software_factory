@@ -140,9 +140,13 @@ class Merge:
                 raise Refused("暫存區有尚未提交的內容，不開始合併；先以 commit_tdd 提交或 git restore --staged 還原")
         tree = self.base_red(target)
         if not heads:
+            local = self.names("diff", "--name-only", "--no-renames", "HEAD")
+            local += self.names("ls-files", "--others", "--exclude-standard")
             rc, out, err = self.git("merge", "--no-ff", "--no-commit", target)
             if rc != 0 and not (self.rev("MERGE_HEAD") and self.unmerged()):
                 raise Failed(f"git merge 失敗：{(err or out).strip()[:300]}")
+            record, key = self.local_record()
+            record.write_text(json.dumps({"merge": key, "paths": local}), encoding="utf-8")
         left = self.unmerged()
         if tree and self.role == "builder":
             changed = self.names("diff", "--cached", "--name-only", "--no-renames", tree)
@@ -264,7 +268,20 @@ class Merge:
             self.abort_test_edit("紅燈測試檔與 tester 交接版本不符", sorted(self.red_conflicts), tree)
         return None
 
+    def local_record(self):
+        directory = Path(self.out("rev-parse", "--absolute-git-dir").strip())
+        key = [self.rev("HEAD"), self.rev("MERGE_HEAD"), (directory / "MERGE_HEAD").stat().st_ctime_ns]
+        return directory / "merge-local.json", key
+
     def abort_test_edit(self, reason, files, tree):
+        record, key = self.local_record()
+        state = json.loads(record.read_text(encoding="utf-8")) if record.exists() else {}
+        if state.get("merge") == key:
+            local = set(state["paths"])
+            staged = self.names("diff", "--cached", "--name-only", "--no-renames", "HEAD")
+            saved = local.intersection(staged)
+            if saved:
+                self.out("--literal-pathspecs", "restore", "--staged", "--", *sorted(saved))
         for source in ("HEAD", tree):
             deleted = self.names("diff", "--cached", "--name-only", "--no-renames", "--diff-filter=D", source)
             if deleted:
