@@ -210,6 +210,15 @@ class QueueRemovalTest(unittest.TestCase):
         self.assertFalse(any(c[:3] == ["gh", "issue", "close"] for c in calls[:queries[1]]))
         self.assertEqual(len(merges(r)), 1)
 
+    def test_target_query_that_keeps_failing_is_neither_merged_nor_reported_as_unmerged(self):
+        io, r, _ = with_graphql(io_for(OPEN_VIEWS), [status(), status(entry="QUEUED"), status(reason="already_merged")])
+        r.on("gh", "api", COMPARE, rc=1, out="HTTP 503")
+        with self.assertRaises(lead_io.GhError) as cm:
+            io.merge(7, BIND)
+        self.assertNotIn("未合併", str(cm.exception))
+        self.assertGreaterEqual(len([c for c in r.cmds() if c[:3] == ["gh", "api", COMPARE]]), 2)
+        self.assertFalse(any(c[:3] == ["gh", "issue", "close"] for c in r.cmds()))
+
     def test_missing_head_reports_removal_reason_even_if_already_merged(self):
         for reason in ("checks_failed", "already_merged"):
             with self.subTest(reason=reason):
