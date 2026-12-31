@@ -399,13 +399,18 @@ def _finished(t):
     return [k for k in f if isinstance(k, str) and k in t["slots"] and k not in KEEP] if isinstance(f, list) else []
 
 
-def _retire_finished(h, t, box, n, tab_id, names=(), only=None, *, target=None, cap=None):
+def _retire_finished(h, t, box, n, tab_id, names=(), only=None, *, target=None, cap=None, idle_only=False):
     keys = [k for k in _finished(t) if only is None or k in only]
     wanted = set() if herdr_space.box_code(box) else set(names)
     if not keys and not wanted:
         return []
     agents = h.agents(tab_id)
     busy = {a.get("pane_id"): a["agent_status"] for a in agents if a.get("agent_status") in (BLOCKED, "working")}
+    if idle_only:
+        eligible = {a.get("pane_id") for a in agents if a.get("name") in names} - busy.keys()
+        excluded = {k for k in keys if t["slots"][k] not in eligible}
+        t["finished"] = [k for k in t["finished"] if k not in excluded]
+        keys = [k for k in keys if k not in excluded]
     available = []
     for k in keys:
         pane = t["slots"][k]
@@ -481,12 +486,12 @@ def mark_finished(tab, box, keys, *, workspace=None, machine=None, run=None):
     return marked
 
 
-def retire_finished(tab, box, keys, *, names=(), workspace=None, machine=None, run=None):
+def retire_finished(tab, box, keys, *, names=(), workspace=None, machine=None, run=None, idle_only=False):
     got = _mark(tab, box, keys, workspace, machine, run)
     if not got:
         return []
     h, t, n, tab_id = got
-    out = _retire_finished(h, t, box, n, tab_id, names, only=set(keys))
+    out = _retire_finished(h, t, box, n, tab_id, names, only=set(keys), idle_only=idle_only)
     save_table(box, n, t)
     return out
 
