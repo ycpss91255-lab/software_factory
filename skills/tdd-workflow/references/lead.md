@@ -79,7 +79,7 @@ python3 -I .herdr-tracks/app/use/lead_run.py --config <設定檔> --issue <n> --
 | 4 | 短暫重試後仍無法取得同一 issue 的執行鎖 | 保留原程序，由它繼續工作。狀態刷新時的短暫鎖定解除後，重試即可取得鎖 |
 | 1 | 參數或設定錯誤 | 回報使用者 |
 | 6 | use 預檢未過：`<ws>/.herdr-tracks/init.json` 不存在、損毀、缺項或未完成（#251；`--dry-run` 也受管，沒有略過旗標） | 不啟動；stdout 的 JSON 列出缺項與修正指令，回報使用者，由使用者執行 init（見 `preflight.md`「use 預檢」） |
-| 7 | 沙箱預檢擋下（`[sandbox]` 已啟用但預檢未過，#280；`--dry-run` 也受管，沒有略過旗標） | 不啟動；把 stdout JSON 的 `report` 欄位（`blocked #<n> <issue 連結>`）以 SendMessage 原樣送給 coordinator session（見「上報」）；結束。要暫時不用沙箱由使用者自己改設定 |
+| 7 | 沙箱預檢擋下（`[sandbox]` 已啟用但預檢未過，#280；`--dry-run` 也受管，沒有略過旗標） | 不啟動。`report` 是本機診斷（`blocked #<n> <issue 連結>`），不符合 coordinator 接收的 session message 的標籤與留言連結格式。lead 在 issue 記錄遮蔽後的失敗原因，不轉送該欄位 |
 
 起始留言遇到 GitHub 暫時錯誤時，程式保留待送項目，核對留言標記後補送，送達才派工。額度用盡時依重置時間等待。進入共用重試流程後，程式持有執行鎖，每隔 60 秒從已保存的進度接續，不啟動 lead。連續等待上限為 `RATE_LIMIT_TIMEOUT`（3660 秒）。
 
@@ -281,7 +281,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 lead 負責把 issue 做到結案。只有以下四種情況需要回報，前三種先在 issue 留言並加上對應標籤，再傳送留言連結給 coordinator。
 
 1. 需要使用者決定或核准，例如對外發布或不可還原的動作。列出待決事項與影響。
-2. issue 包含多件事，需要 coordinator 拆分。列出各自的範圍與驗收條件。
+2. 開工後發現 issue 包含多件事，停止實作並以固定類型 `split_issue` 上報（#982）。沿用 `kind=coordinator_decision` 與 `needs-coordinator` 標籤，問題欄以 `[split_issue]` 開頭，列出各自的根因、修法、範圍與驗收條件。lead 沒有開 issue 的權限，由 coordinator 拆分後重新派工。
 3. lead 自己處理後仍無法解決。附上試過的方法、結果與剩餘阻礙。
 4. 已完成或確定不做。在 forge 留最終交接，寫明結果或不做的理由，不另傳訊。
 

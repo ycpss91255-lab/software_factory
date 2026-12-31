@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import _paths  # noqa: F401
 import coordinator  # noqa: E402
 import lead_run  # noqa: E402
-from init_helpers import complete_marker, fake_gh_login  # noqa: E402
+from init_helpers import complete_marker, fake_gh_login, topic_record  # noqa: E402
 
 EXAMPLE = os.path.join(os.path.dirname(__file__), "..", "config.example.toml")
 PLACEHOLDER = re.compile(r"^example-[a-z0-9-]+$")
@@ -35,6 +35,7 @@ class ExampleUsableTest(unittest.TestCase):
         self.ws = os.path.join(self.tmp, "p_ws")
         os.makedirs(os.path.join(self.ws, "src"))
         complete_marker(self.ws)
+        topic_record(self.ws)
 
     def test_lead_run_dry_run_accepts_the_example_verbatim(self):
         out = io.StringIO()

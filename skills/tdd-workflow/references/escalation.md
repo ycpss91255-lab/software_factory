@@ -178,8 +178,8 @@ lead 完成、受阻或需要決定時，在自己的輸出（stdout 結果 JSON
 - 已移除 `needs-owner`（常數 `report.LEGACY_LABELS`）：程式與文件不再使用，也不得再套用。舊 issue 上殘留的 `needs-owner` 讀取時視為 `needs-decision`（去重、coordinator 轉述都如此），套用新的狀態標籤時會一併移除。全 repo 不得出現這個舊標籤，只有本檔的這段說明與 `report.py` 的相容常數例外，由 `test_label_vocab_docs` 強制。repo 上舊標籤定義本身的移除是獨立步驟，由使用者決定時機。
 
 上報三步：
-1. 在 issue 依上表加標籤。
-2. 留一則決策請求留言：問題、選項、各選項影響、lead 的建議（`needs_decision` 必填選項與建議）。格式依 #16 與 #122。
+1. 留一則決策請求留言：問題、選項、各選項影響、lead 的建議（`needs_decision` 必填選項與建議）。格式依 #16 與 #122。
+2. 依上表為 issue 補上缺少的標籤。即使留言失敗，lead 也會將留言步驟記入 `incomplete` 後繼續加標籤。
 3. `lead_run.py` 在結果 JSON 之後多印一行 `<標籤> #7 <決策請求留言連結>`（例如 `needs-info #7 https://…/issues/7#issuecomment-…`），lead 以 SendMessage 原樣送給 coordinator session，不加其他內容（session message 固定格式（#380，程式強制））；留言失敗沒有連結就不印。done 不送。狀態仍以 forge 的標籤為準（#371），session message 只是提醒。
 
 ## 補建標籤
