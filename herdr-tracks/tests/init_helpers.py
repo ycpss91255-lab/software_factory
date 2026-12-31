@@ -194,7 +194,7 @@ def fake_gh_cli():
 
 _SLEEP = time.sleep
 DISPATCH_FLAGS = {"--config": 1, "--issue": 1, "--slug": 1, "--ws": 1, "--cwd": 1, "--base": 1, "--branch-type": 1,
-                  "--no-behavior": 0}
+                  "--box": 1, "--no-behavior": 0}
 
 
 def dispatched(test, argv, home=None, docker=None):
