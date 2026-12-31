@@ -56,6 +56,19 @@ class EnvPrefixTest(unittest.TestCase):
                                   result.stdout + result.stderr)
                     self.assertIn(name, result.stderr)
 
+    def test_hook_names_unlisted_prefix_across_continuations(self):
+        (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
+        cases = (
+            ("LD_PRELOAD", "LD_PRE\\\nLOAD=/tmp/x/cat cat AGENTS.md"),
+            ("UNLISTED_1111", "UNLIST\\\nED_1111=/tmp/x/cat cat AGENTS.md"),
+            ("UNLISTED_1111", "TMPDIR=/tmp/x \\\nUNLISTED_1111=/tmp/x/cat cat AGENTS.md"),
+        )
+        for name, command in cases:
+            with self.subTest(command=command):
+                result = self.hook(command, "reviewer")
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn(name, result.stderr)
+
     def test_hook_blocks_and_names_unlisted_append_prefix(self):
         (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
         cases = (
