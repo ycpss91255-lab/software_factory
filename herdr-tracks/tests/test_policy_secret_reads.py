@@ -939,6 +939,33 @@ class SecretReads(unittest.TestCase):
                     with self.subTest(role=role, command=command):
                         self.assertDenied(command, role)
 
+    def test_reader_quoted_glob_literals(self):
+        secret = self.home / ".ssh/config"
+        secret.parent.mkdir()
+        secret.touch()
+        for name, match in (("a[1].txt", "a1.txt"), ("[id]", "i"), ("star*", "star1"), ("q?", "q1")):
+            literal = self.wt / name
+            other = self.wt / match
+            literal.touch()
+            if "[" in name:
+                with self.subTest(unmatched=name):
+                    result = self.check_command(f"cat '{name}'")
+                    self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+            other.symlink_to(secret)
+            for quote in ("'", '"'):
+                with self.subTest(name=name, quote=quote, link=False):
+                    result = self.check_command(f"cat {quote}{name}{quote}")
+                    self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+            with self.subTest(pattern=name):
+                self.assertDenied(f"cat {name}")
+            other.unlink()
+            other.touch()
+            literal.unlink()
+            literal.symlink_to(secret)
+            for quote in ("'", '"'):
+                with self.subTest(name=name, quote=quote, link=True):
+                    self.assertDenied(f"cat {quote}{name}{quote}")
+
     def test_reader_single_quoted_text(self):
         for name in ("a$b", "{a}", "a{1,2}"):
             (self.wt / name).touch()
