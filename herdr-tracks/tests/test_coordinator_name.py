@@ -32,7 +32,9 @@ class Env(unittest.TestCase):
         complete_marker(self.ws)
         self.cfg = os.path.join(self.tmp, "c.toml")
         with open(self.cfg, "w", encoding="utf-8") as f:
-            f.write(CFG)
+            import launch_env
+            self.config_text = launch_env.prepare(self, CFG, self.ws)
+            f.write(self.config_text)
         self.state = state_file(self.ws)
         self.calls = []
         self.launcher = mock.Mock(return_value="i7-claude-lead")
@@ -61,7 +63,7 @@ class WorkspaceNameTest(Env):
             json.dump({"key": "workspace_code", "value": "sf"}, f)
         section = '[coordinator]\nname="coord-main"\n'
         with open(self.cfg, "w", encoding="utf-8") as f:
-            f.write(CFG.replace(section, section.replace("coord-main", name) if name else ""))
+            f.write(self.config_text.replace(section, section.replace("coord-main", name) if name else ""))
 
     def precheck(self):
         out, err = io.StringIO(), io.StringIO()

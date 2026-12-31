@@ -90,9 +90,10 @@ class Digest(unittest.TestCase):
 
     def dispatch(self):
         config = self.root / "sample.toml"
-        config.write_text(CFG, encoding="utf-8")
         ws = self.root / "p_ws"
         complete_marker(str(ws))
+        import launch_env
+        config.write_text(launch_env.prepare(self, CFG, ws), encoding="utf-8")
         self.herdr = FakeHerdr()
         self.herdr.add_tab("i8")
         real_run = subprocess.run

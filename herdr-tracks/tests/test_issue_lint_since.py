@@ -342,7 +342,6 @@ class CoordinatorPassThroughTest(Env):
         def launcher(issue, config_path, workspace, cwd, gh_user, **kw):
             seen["cmd"] = kw.get("cmd")
             return f"i{issue}-claude-lead"
-        complete_marker(self.tmp + "/p_ws")
         rc, _ = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo", "--ws", self.tmp + "/p_ws",
                      "--cwd", self.tmp, "--state", self.state, *extra], launcher=launcher, now=1)
         self.assertEqual(rc, 0)

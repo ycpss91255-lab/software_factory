@@ -96,6 +96,10 @@ class Screens(tlr.FakeHerdr):
         raise AssertionError(args)
 
     def run(self, argv, **kw):
+        import launch_env
+        return launch_env.commands(self.external, "agent", self.repo)(argv, **kw)
+
+    def external(self, argv, **kw):
         rc = 0
         if argv[0] == "gh":
             if argv[1:3] == ["issue", "comment"]:
@@ -109,6 +113,8 @@ class Screens(tlr.FakeHerdr):
             out = ""
         elif "--task-file" in argv:
             rc, out = self.drive(argv)
+        elif argv[0] == "git" and argv[-2:] == ["rev-parse", "HEAD"]:
+            out = "a" * 40
         elif argv[0] == "git" or any(str(arg).endswith(("/worktree-add.sh", "/cleanup.py", "/accept.py",
                                                         "/full_suite.py")) for arg in argv):
             out = ""
@@ -149,10 +155,14 @@ class ApprovalCase(unittest.TestCase):
         out = io.StringIO()
         args = ["--config", str(cfg), "--issue", "7", "--slug", "demo",
                 "--ws", ws, "--cwd", tmp, "--box", str(Path(tmp, "box")), "--no-behavior"]
-        dispatched(args, home=home)
+        dispatched(self, args, home=home)
+        self.before_lead()
         with mock.patch("subprocess.run", self.screen.run), mock.patch("time.sleep", side_effect=self.wait), redirect_stdout(out):
             rc = lead_run.main(args, home=home)
         return rc, json.loads(out.getvalue().splitlines()[0])
+
+    def before_lead(self):
+        pass
 
     def wait(self, seconds):
         self.screen.waited = getattr(self.screen, "waited", 0) + seconds

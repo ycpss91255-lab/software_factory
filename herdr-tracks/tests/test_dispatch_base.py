@@ -24,6 +24,8 @@ class LeadCommandBaseTest(unittest.TestCase):
 
 
 class DispatchBaseTest(Env):
+    workspace_suffix = ""
+
     def _dispatch(self, *extra):
         seen = {}
 

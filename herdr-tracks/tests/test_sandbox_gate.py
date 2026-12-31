@@ -63,7 +63,7 @@ class Env(NoRealProcess, unittest.TestCase):
 
     def write_cfg(self, extra):
         with open(self.cfg, "w", encoding="utf-8") as f:
-            f.write(CFG + extra)
+            f.write(getattr(self, "base_config", CFG) + extra)
 
     def use(self, fake):
         dockerfile = os.path.join(self.ws, "src", "Dockerfile")
@@ -188,6 +188,9 @@ class LeadRunTest(Env):
 class CoordinatorTest(Env):
     def setUp(self):
         super().setUp()
+        import launch_env
+        self.base_config = launch_env.prepare(self, CFG, self.ws)
+        self.write_cfg(self.EXTRA_CFG)
         self.state = state_file(self.ws)
         self.herdr_calls = []
         self.launcher = mock.Mock(return_value="i7-claude-lead")

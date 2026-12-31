@@ -28,14 +28,19 @@ def setUpModule():
 
 
 class Env(unittest.TestCase):
+    workspace_suffix = "/p_ws"
+
     def setUp(self):
         self.tmp = _paths.tmpdir()
         self.cfg = os.path.join(self.tmp, "c.toml")
-        with open(self.cfg, "w", encoding="utf-8") as f:
-            f.write(CFG)
-        self.state = state_file(self.tmp + "/p_ws")
         complete_marker(self.tmp)
-        complete_marker(self.tmp + "/p_ws")
+        self.configure_workspace(self.tmp + self.workspace_suffix)
+        self.state = state_file(self.tmp + "/p_ws")
+
+    def configure_workspace(self, ws, home=None):
+        with open(self.cfg, "w", encoding="utf-8") as f:
+            import launch_env
+            f.write(launch_env.prepare(self, CFG, ws, home))
 
 
 class DispatchTest(Env):
@@ -70,6 +75,7 @@ class DispatchTest(Env):
         home = _paths.tmpdir()
         ws = os.path.join(home, "p_ws")
         complete_marker(ws, home=home)
+        self.configure_workspace(ws, home)
         with patch.dict(os.environ, HOME=home):
             rc, out = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo",
                            "--ws", "~/p_ws", "--cwd", self.tmp, "--state", state_file(ws)], launcher=launcher, now=1)
@@ -92,8 +98,8 @@ class DispatchTest(Env):
             if "graphql" in args:
                 return FakeGh({7: issue(7)})(*args)
             raise RuntimeError("gh 失敗")
-        rc, out = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo", "--ws", self.tmp,
-                       "--cwd", self.tmp, "--state", state_file(self.tmp)], launcher=launcher, now=1, gh=gh)
+        rc, out = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo", "--ws", self.tmp + "/p_ws",
+                       "--cwd", self.tmp, "--state", self.state], launcher=launcher, now=1, gh=gh)
         self.assertEqual(rc, 0, out)
         self.assertEqual(calls, ["launch"])
 

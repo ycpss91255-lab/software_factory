@@ -118,6 +118,9 @@ class PassTest(Env):
         home = os.path.join(self.tmp, "home")
         os.makedirs(home)
         complete_marker(self.ws, home=home)
+        import launch_env
+        with open(self.cfg, "w", encoding="utf-8") as f:
+            f.write(launch_env.prepare(self, CFG, self.ws, home))
         rc, out, err = self.dispatch(env={"HOME": home})
         self.assertEqual(rc, 0)
         self.assertEqual(json.loads(out)["agent"], "i7-claude-lead")
@@ -126,6 +129,9 @@ class PassTest(Env):
 
     def test_outdated_marker_warns_on_stderr_but_dispatches_by_default(self):
         complete_marker(self.ws, skill_version="0.0.1")
+        import launch_env
+        with open(self.cfg, "w", encoding="utf-8") as f:
+            f.write(launch_env.prepare(self, CFG, self.ws))
         rc, out, err = self.dispatch()
         self.assertEqual(rc, 0)
         json.loads(out)

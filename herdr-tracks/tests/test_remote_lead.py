@@ -92,6 +92,8 @@ class RemoteLead(unittest.TestCase):
             return suites[min(len(attempts), len(suites)) - 1]
 
         def shell(argv, **kwargs):
+            if argv[0] == "git" and argv[-2:] == ["rev-parse", "HEAD"]:
+                return 0, head
             if any(str(arg).endswith("full_suite.py") for arg in argv):
                 attempts.append(now[0])
                 result = current()[0]
@@ -101,7 +103,8 @@ class RemoteLead(unittest.TestCase):
         args = ["--config", str(config), "--issue", "7", "--slug", "demo", "--ws", s.r.ws,
                 "--cwd", s.tmp, "--box", s.box, "--base", "agent", "--max-failures", "1"]
         outputs = []
-        dispatched(args, home=s.tmp)
+        dispatched(self, args, home=s.tmp, docker=docker)
+        run = subprocess.run
         with (patch.dict(os.environ, HOME=s.tmp),
               patch("resources.local_sample", return_value=sample(0, 0)),
               patch.object(subprocess, "run", probe),

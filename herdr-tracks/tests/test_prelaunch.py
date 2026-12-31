@@ -10,11 +10,11 @@ import coordinator
 import lead_run
 import test_first_dispatch as fixtures
 from test_expand import abandon_notice
-from init_helpers import fake_gh_login
+from init_helpers import fake_gh_cli
 
 
 def setUpModule():
-    fake_gh_login()
+    fake_gh_cli()
 
 
 class Prelaunch(unittest.TestCase):
@@ -24,12 +24,10 @@ class Prelaunch(unittest.TestCase):
         self.addCleanup(self.team.doCleanups)
         self.state = self.team.ws / ".box/coord/state.json"
         self.state.parent.mkdir(parents=True, exist_ok=True)
-        self.rows = [(True, "herdr", "ok", "")]
 
     def call(self, command, *args):
         buf = io.StringIO()
-        with redirect_stdout(buf), redirect_stderr(buf), patch("subprocess.run", self.team.command), \
-                patch("preflight.collect", return_value=self.rows):
+        with redirect_stdout(buf), redirect_stderr(buf), patch("subprocess.run", self.team.command):
             if command == "lead":
                 try:
                     rc = lead_run.main(list(args), home=self.team.home)
@@ -41,7 +39,7 @@ class Prelaunch(unittest.TestCase):
         return rc, buf.getvalue()
 
     def test_failed_preflight_blocks_dispatch(self):
-        self.rows.append((False, "herdr", "offline", "restart herdr"))
+        self.team.offline = True
         rc, out = self.call("dispatch", *self.team.args)
         self.assertNotEqual(rc, 0, out)
         self.assertFalse(self.team.effects)
@@ -115,7 +113,7 @@ class Prelaunch(unittest.TestCase):
         self.team.in_src("worktree", "add", "-q", "-b", self.team.branch,
                          str(self.team.ws / "worktree/7/demo"))
         self.team.handoff("tester", "test", None)
-        self.rows.append((False, "herdr", "offline", "restart herdr"))
+        self.team.offline = True
         rc, out = self.call("lead", *self.team.args)
         self.assertNotEqual(rc, 0, out)
         self.assertFalse(self.team.effects)
@@ -187,8 +185,7 @@ class Prelaunch(unittest.TestCase):
         args = [*self.team.args]
         at = args.index("--issue")
         args[at:at + 4] = ["--issues", "7:demo"]
-        with redirect_stdout(io.StringIO()) as out, redirect_stderr(out), patch("subprocess.run", self.team.command), \
-                patch("preflight.collect", return_value=self.rows):
+        with redirect_stdout(io.StringIO()) as out, redirect_stderr(out), patch("subprocess.run", self.team.command):
             rc = coordinator.main(["dispatch", *args, "--state", str(self.state)], launcher=self.team.launch,
                                   run=lambda argv: (0, '{"result":{"agents":[],"tabs":[],"panes":[]}}'),
                                   resources=lambda *a, **kw: {"slots": 8, "source": "test"})
@@ -240,7 +237,7 @@ class Prelaunch(unittest.TestCase):
                 self.assertIn("| #7 | 完成 |" if closed else "| #7 | 進行中 |", status)
 
     def test_failed_preflight_blocks_batch_dispatch(self):
-        self.rows.append((False, "herdr", "offline", "restart herdr"))
+        self.team.offline = True
         rc, out = self.batch()
         self.assertNotEqual(rc, 0, out)
         self.assertEqual(self.team.effects, [], out)

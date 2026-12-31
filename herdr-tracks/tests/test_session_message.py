@@ -128,8 +128,8 @@ class DispatchTest(unittest.TestCase):
         tmp = _paths.tmpdir()
         p = os.path.join(tmp, "c.toml")
         with open(p, "w", encoding="utf-8") as f:
-            f.write(BASE_CFG % coord_table)
-        complete_marker(tmp + "/p_ws")
+            import launch_env
+            f.write(launch_env.prepare(self, BASE_CFG % coord_table, tmp + "/p_ws"))
         seen = {}
 
         def launcher(issue, config_path, workspace, cwd, gh_user, **kw):
@@ -282,7 +282,7 @@ class MainEndToEndTest(unittest.TestCase):
                 redirect_stdout(out), redirect_stderr(io.StringIO()):
             complete_marker(tmp + "/p_ws", lint_since=None)
             args = ["--config", p, "--issue", "7", "--slug", "demo", "--ws", tmp + "/p_ws", "--cwd", tmp, "--no-behavior"]
-            dispatched(args)
+            dispatched(self, args)
             rc = lead_run.main(args, run=lambda *a, **k: (0, "main", ""))
         return rc, out.getvalue().splitlines(), fio
 

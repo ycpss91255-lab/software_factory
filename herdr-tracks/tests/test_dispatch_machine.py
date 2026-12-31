@@ -30,7 +30,8 @@ class Env(unittest.TestCase):
         complete_marker(self.ws)
         self.cfg = os.path.join(self.tmp, "c.toml")
         with open(self.cfg, "w", encoding="utf-8") as f:
-            f.write(CFG)
+            import launch_env
+            f.write(launch_env.prepare(self, CFG, self.ws))
         self.state = state_file(self.ws)
         self.launched, self.herdr_calls, self.gh_calls = [], [], []
 

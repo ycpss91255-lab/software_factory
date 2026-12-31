@@ -50,6 +50,8 @@ class LeadPromptSkillNameTest(unittest.TestCase):
 
 
 class DispatchLeadCwdTest(Env):
+    workspace_suffix = ""
+
     def _dispatch(self, cwd):
         seen = {}
 

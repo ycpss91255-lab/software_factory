@@ -186,13 +186,18 @@ def fake_gh_login():
         unittest.addModuleCleanup(p.stop)
 
 
-_RUN = subprocess.run
+def fake_gh_cli():
+    from unittest import mock
+    root = unittest.enterModuleContext(tempfile.TemporaryDirectory())
+    unittest.enterModuleContext(mock.patch.dict(os.environ, PATH=fake_gh_env(root, INDEPENDENT_ISSUE_GH)["PATH"]))
+
+
 _SLEEP = time.sleep
 DISPATCH_FLAGS = {"--config": 1, "--issue": 1, "--slug": 1, "--ws": 1, "--cwd": 1, "--base": 1, "--branch-type": 1,
                   "--no-behavior": 0}
 
 
-def dispatched(argv, home=None):
+def dispatched(test, argv, home=None, docker=None):
     import contextlib
     import io
     import json
@@ -203,7 +208,18 @@ def dispatched(argv, home=None):
     import lead_run
     from test_lead_run import GOOD_ISSUE
 
-    state = state_file(argv[argv.index("--ws") + 1])
+    import launch_env
+    from pathlib import Path
+    import tomllib
+    ws = argv[argv.index("--ws") + 1]
+    config = Path(argv[argv.index("--config") + 1])
+    text = config.read_text()
+    if "coordinator" not in tomllib.loads(text):
+        text += '\n[coordinator]\nname="coord-main"\n'
+    config.write_text(launch_env.prepare(test, text, ws))
+    if home:
+        launch_env.configured(config.read_text(), ws, home)
+    state = state_file(ws)
     if os.path.exists(state):
         return
     args = []
@@ -213,20 +229,20 @@ def dispatched(argv, home=None):
     gh = fake_gh_env(isolation.tmpdir(), INDEPENDENT_ISSUE_GH)["PATH"]
     out = io.StringIO()
 
+    external = subprocess.run
+
     def run(command, **kw):
+        if command[0] == "docker" and docker:
+            return subprocess.CompletedProcess(command, *docker(command[1:]))
         missing = {"show-ref": 1, "ls-remote": 2}.get(command[1]) if command[0] == "git" else None
         if missing:
             return subprocess.CompletedProcess(command, missing, b"", b"")
         if list(command[:3]) == ["gh", "issue", "view"]:
             body = json.dumps({"body": GOOD_ISSUE, "labels": [], "comments": []})
             return subprocess.CompletedProcess(command, 0, body, "")
-        return _RUN(command, **kw)
+        return external(command, **kw)
 
     with (mock.patch.dict(os.environ, PATH=gh), mock.patch("subprocess.run", run), mock.patch("time.sleep", _SLEEP),
-          mock.patch("resources.local_sample", lambda cfg: dict(reachable=True, swap_total_mb=0, swap_free_mb=0)),
-          mock.patch("use_check.gh_logged_in", lambda acct, host: True),
-          mock.patch("sandbox.gate", lambda *a, **kw: (0, None)),
-          mock.patch("roles.require_coordinator", lambda name: name or "coord-main"),
           contextlib.redirect_stdout(out), contextlib.redirect_stderr(out)):
         rc = lead_run.main([*args, "--dry-run"], home=home)
         rc = rc or coordinator.main(["dispatch", *args, "--state", state], launcher=lambda *a, **kw: "lead",

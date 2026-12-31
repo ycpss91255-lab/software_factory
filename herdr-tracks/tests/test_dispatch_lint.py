@@ -14,6 +14,7 @@ def setUpModule():
 
 
 class DispatchLintTest(Env):
+    workspace_suffix = ""
     SEAMS = "## Test seams\n- 介面：app.py query｜抓得到：查詢失敗｜抓不到：畫面排版\n"
     NO_SEAMS = ("## 任務目標\n新增查詢\n## 內容\n修改 app.py\n"
                 "## 驗收標準\n- [ ] 可查詢\n## 相關\n上層：#1\n")

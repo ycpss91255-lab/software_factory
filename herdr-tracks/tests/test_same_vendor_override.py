@@ -296,10 +296,10 @@ class OverrideDispatchTest(WsCase):
 
     def dispatch(self, extra=""):
         import coordinator
+        import launch_env
         p = os.path.join(self.ws, "c.toml")
         with open(p, "w", encoding="utf-8") as f:
-            f.write(self.ROLES + extra + self.REST)
-        complete_marker(self.ws)
+            f.write(launch_env.prepare(self, self.ROLES + extra + self.REST, self.ws))
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             rc = coordinator.main(["dispatch", "--config", p, "--issue", "7", "--slug", "demo", "--ws", self.ws,

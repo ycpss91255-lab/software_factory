@@ -376,7 +376,7 @@ class LeadCommandStartFailureTest(ApprovalCase):
         before, out = len(self.calls), io.StringIO()
         args = ["--config", str(cfg), "--issue", "7", "--slug", "demo", "--ws", str(Path(self.tmp, "p_ws")),
                 "--cwd", self.tmp, "--box", str(Path(self.tmp, "box")), *self.flags]
-        dispatched(args, home=str(Path(self.tmp, "home")))
+        dispatched(self, args, home=str(Path(self.tmp, "home")))
         with mock.patch("subprocess.run", self.screen.run), mock.patch("time.sleep", self.wait), redirect_stdout(out):
             rc = lead_run.main(args, home=str(Path(self.tmp, "home")))
         return rc, out.getvalue(), self.calls[before:]

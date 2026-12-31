@@ -64,7 +64,8 @@ class DispatchCase(SpaceCase):
         self.enterContext(patch("resources.local_sample", return_value=sample(0, 0)))
         complete_marker(self.ws, home=self.home)
         cfg = Path(self.tmp, "config.toml")
-        cfg.write_text(CFG, encoding="utf-8")
+        import launch_env
+        cfg.write_text(launch_env.prepare(self, CFG, self.ws, self.home), encoding="utf-8")
         self.args = ["--config", str(cfg), "--issue", "7", "--slug", "demo", "--ws", self.ws, "--cwd", self.tmp]
         self.err = self.enterContext(redirect_stderr(io.StringIO()))
         self.out = self.enterContext(redirect_stdout(io.StringIO()))

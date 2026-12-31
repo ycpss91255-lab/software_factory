@@ -28,6 +28,8 @@ class SwapRolesTest(ApprovalCase):
         self.slow = None
         self.answer = self.screen.drive
         self.screen.drive = self.drive
+
+    def before_lead(self):
         self.enterContext(patch("resources.local_sample", self.probe))
         timed = partial(resources.wait_until_admit, sleep=self.sleep, clock=lambda: self.elapsed)
         self.enterContext(patch("resources.wait_until_admit", timed))
@@ -100,7 +102,8 @@ class SwapRolesTest(ApprovalCase):
         out = io.StringIO()
         args = ["--config", str(config), "--issue", "7", "--slug", "demo",
                 "--ws", str(ws), "--cwd", str(tmp), "--box", str(tmp / "box")]
-        dispatched(args, home=str(home))
+        dispatched(self, args, home=str(home))
+        self.before_lead()
         with patch("subprocess.run", self.screen.run), patch("time.sleep", self.wait), redirect_stdout(out):
             rc = lead_run.main(args, home=str(home))
         return rc, out.getvalue() + "\n".join(self.screen.comments)
