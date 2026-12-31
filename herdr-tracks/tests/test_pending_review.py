@@ -80,6 +80,52 @@ class SyncReviewTest(unittest.TestCase):
     def new_head_roles(self):
         return [name.split("-", 2)[2].removesuffix("-r2") for head, name in self.sent if head == "b"]
 
+    def test_queued_pass_survives_restarts_and_review_task_upgrade(self):
+        forge = self.forge
+        forge.pause_sync = True
+
+        def stop(event):
+            if event == "sync":
+                raise KeyboardInterrupt
+
+        forge.observe = stop
+        state = Path(self.ws, ".box/lead-7.state.json")
+
+        def reach_queue():
+            try:
+                result = queue.execute(self.ws, forge, patch_id_fn=lambda: "same")
+            except KeyboardInterrupt:
+                return json.loads(state.read_text())["rounds"]["1"]["stages"]
+            self.fail(f"未接續排隊：{result}，{forge.messages[-2:]}")
+
+        stages = reach_queue()
+        self.assertEqual(stages["code_review"], "pass")
+        self.assertTrue(stages["first_stage"]["clean"])
+        roles = ("review-spec", "review-standards", "tester")
+        first = {name for _, name in self.sent if any(role in name for role in roles)}
+        self.assertEqual(len(first), 3)
+        factory = queue.chain_drive
+        task = queue.lead_run.Runner.review_task
+
+        def upgraded_drive(*args):
+            drive = factory(*args)
+            suggestion = dict(file="a.py", issue="補充範例", fix="新增說明", severity="major")
+            drive.on("review-spec", queue.ok(finding("spec", [suggestion])))
+            return drive
+
+        def upgraded_task(runner, axis, pr):
+            return task(runner, axis, pr) + "\n請使用新版回報格式。"
+
+        for attempt in range(1, 4):
+            with self.subTest(attempt=attempt):
+                self.sent.clear()
+                with patch.object(queue, "chain_drive", upgraded_drive if attempt > 1 else factory), \
+                        patch.object(queue.lead_run.Runner, "review_task", upgraded_task if attempt > 1 else task):
+                    resumed = reach_queue()
+                self.assertEqual(forge.events.count("sync"), attempt + 1)
+                self.assertEqual(resumed["first_stage"], stages["first_stage"])
+                self.assertEqual([name for _, name in self.sent if any(role in name for role in roles)], [])
+
     def test_sync_reuses_first_stage_once_across_restart(self):
         forge = self.forge
         forge.stop_before_merge = True
