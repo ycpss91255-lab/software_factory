@@ -8,7 +8,7 @@ class QuotaFailoverTest(LocalCase):
         self.policy(allow_unknown=["agy"])
         settings = self.root / "settings/role_switch.json"
         policy = json.loads(settings.read_text())
-        policy["value"]["priority"] = dict(coding=["codex", "agy"])
+        policy["value"]["priority"]["coding"] = ["codex", "agy"]
         settings.write_text(json.dumps(policy))
         self.codex(50)
         self.claude(20)
