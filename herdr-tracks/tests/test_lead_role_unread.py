@@ -9,11 +9,12 @@ class UnreadTest(LogCase):
         policy = json.loads(settings.read_text())
         policy["value"]["priority"]["acceptance"] = ["codex", "agy", "claude"]
         settings.write_text(json.dumps(policy))
-        self.update(None)
+        self.update(None, claude=None)
         self.completed(self.tmp)
         self.assertEqual({kind for role, kind in self.calls if role == "tester"}, {"claude"})
         rows = self.rows("acceptance")
         self.assertTrue(rows)
         for row in rows:
             self.assertEqual((row["old"], row["new"], row["quota"]["codex"]), ("claude", "claude", None))
+            self.assertIsNone(row["quota"]["claude"])
             self.assertTrue(row["reason"])
