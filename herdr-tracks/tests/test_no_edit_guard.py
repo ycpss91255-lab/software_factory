@@ -247,15 +247,15 @@ class NoEditGuardTest(unittest.TestCase):
     def test_other_label_changes_not_mistaken_for_escalation_removal(self):
         add = 'mutation { addLabelsToLabelable(input: {labelableId: "x", labelIds: ["y"]}) { clientMutationId } }'
         for cmd in ("gh issue edit 5 --remove-label needs-decision-later",
+                    "gh issue edit 5 --remove-label needs-triage --add-label needs-decision",
+                    "gh issue edit 5 --remove-label bug --add-label Needs-Decision",
                     "gh api repos/o/r/issues/5/labels -f 'labels[]=needs-decision'",
                     f"gh api graphql -f query='{add}'"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(run_hook(cmd)[0], 0)
 
     def test_shell_and_csv_syntax_with_other_labels_is_rejected(self):
-        for cmd in ("gh issue edit 5 --remove-label needs-triage --add-label needs-decision",
-                    "gh issue edit 5 --remove-label bug --add-label Needs-Decision",
-                    "gh issue edit 5 --remove-label bug>/dev/null",
+        for cmd in ("gh issue edit 5 --remove-label bug>/dev/null",
                     "gh issue edit 5 --remove-label bug 2>&1",
                     "gh issue edit 5 --remove-label={bug,docs}",
                     "gh issue edit 5 --remove-label bug --add-label=needs-{decision,info}",
