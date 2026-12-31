@@ -331,9 +331,11 @@ def _grow_and_read(herdr, pane, kind, grow="up", back="down", unreadable=_collap
                 if p is None or not unreadable(p):
                     return then(p) if then and _ambiguous_prompt(p) else p
         if original and _moved(before, after):
+            if not original.get("claude_bash") and _ambiguous_prompt(parse_prompt(screen, kind)):
+                return None
             if p.get("command"):
                 return dict(p, ambiguous=False, unverified=True)
-            if unchanged and (original.get("claude_bash") or not _ambiguous_prompt(parse_prompt(screen, kind))):
+            if unchanged:
                 return dict(original, command=original["visible"], ambiguous=False, unchanged_wrap=kind == "codex")
         return None
     except Exception:  # noqa: BLE001
