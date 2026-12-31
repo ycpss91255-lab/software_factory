@@ -2950,7 +2950,8 @@ class Runner:
                     raise DriveFailed("PR 快照缺少 head_sha，無法確認審查對象")
                 if head and snap["head_sha"] != head:
                     raise Waiting("running", "PR head 已變動，等待重新對齊工作樹")
-                saved = round_restart.read_state(self.box, self.n).get("pending_merge_push")
+                state = round_restart.read_state(self.box, self.n)
+                saved = state.get("pending_merge_push")
                 if saved:
                     remote = head or snap.get("head_sha")
                     if (saved["pr"] != self.ctx["pr"] or not remote or
@@ -2959,7 +2960,15 @@ class Runner:
                     round_restart.update_state(self.box, self.n, remove=("pending_merge_push",))
                     push = None
                 snap = dict(snap, issue_decisions=self._comment_records())
-                gates = pr_gates.evaluate(snap, self.gate_config())
+                cfg = self.gate_config()
+                last, rec = round_restart.last_round(state)
+                pid = self.patch_id(head)
+                found = self.owner_decisions()
+                decision = round_restart.decision_key(found)
+                if (last and rec.get("restarted") and "verdict" not in rec
+                        and round_restart.same_target(rec, self.ctx["pr"], head, pid, decision)):
+                    cfg["review_in_progress_head"] = head
+                gates = pr_gates.evaluate(snap, cfg)
                 self.ctx["review_gates"] = gates
                 pending = next((g for g in gates if g.get("merge_proofs") or g.get("missing_merge_files")), None)
                 if not pending:
@@ -2998,11 +3007,10 @@ class Runner:
             self.ctx["round"] += 1
             self.ctx["verdict_round"] = None
             head = self.ctx["head"] = (binding or {}).get("head_sha") or None
-            pid = self.ctx["patch_id"] = self.patch_id()
-            found = self.owner_decisions()
+            self.ctx["patch_id"] = pid
             self.ctx["review_decisions"] = [body for _, _, body in found]
             self.ctx["dispatch_decision"] = round_restart.decision_key(self.dispatch_decisions(found))
-            self.ctx["decision"] = round_restart.decision_key(found)
+            self.ctx["decision"] = decision
             self.ctx["review_context"] = self._review_context(found, snap) if self.ctx["decision"] else ""
             repeat = self._pick_round(head, pid, binding)
             if repeat:
