@@ -1011,6 +1011,22 @@ class SecretReads(unittest.TestCase):
                 result = self.check_command(safe + " # <><")
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
+    def test_comment_text_is_not_a_read_target(self):
+        secret = self.home / ".ssh/config"
+        secret.parent.mkdir()
+        secret.touch()
+        (self.wt / "n#k").symlink_to(secret)
+        for command in ("cat notes # ~/.ssh/config", "cat notes # $UNKNOWN", "cat notes # < ~/.ssh/config",
+                        "grep -r x . # ~", "git grep x -- notes # ~/.ssh"):
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        for command in ("cat '#' ~/.ssh/config", 'cat "x # y" ~/.ssh/config', "cat \\# ~/.ssh/config",
+                        "cat a#b ~/.ssh/config", "cat notes# ~/.ssh/config", "cat n#k",
+                        "cat notes # x\ncat ~/.ssh/config"):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+
     def test_indirect_filename_list_option_forms(self):
         for command in ("sort -f notes", "file -b notes", "grep -f notes notes"):
             with self.subTest(command=command):
