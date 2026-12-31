@@ -108,6 +108,10 @@ class SegmentTest(unittest.TestCase):
         self.check("echo ${x:- #}; unknown_demo_tool x", "uncovered")
         self.check("echo ${x:- #}; gh pr merge 1", "deny")
 
+    def test_hash_in_ansi_c_quote_preserves_following_command(self):
+        self.check("echo $'\\' #'; unknown_demo_tool x", "uncovered")
+        self.check("echo $'\\' #'; gh pr merge 1", "uncovered", "deny")
+
     def test_non_bash_redirect_after_hash_in_parameter_expansion(self):
         for shell in ("sh", "dash"):
             self.check(f"{shell} -c 'echo ${{x:- #}}; echo a &>/dev/null unknown_demo_tool x'", "uncovered")
