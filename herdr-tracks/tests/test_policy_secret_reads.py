@@ -45,6 +45,18 @@ class SecretReads(unittest.TestCase):
                     result = self.check_command(f"git grep {value} -- AGENTS.md")
                     self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
+    def test_expanded_reader_name(self):
+        for role, command, safe in (
+            ("builder", "cat$UNSET ~/.ssh/config", "cat notes"),
+            ("tester", "cat{,} ~/.ssh/config", "cat notes"),
+            ("lead", "grep$UNSET -r x ~", "grep -r x ."),
+        ):
+            with self.subTest(command=command):
+                self.assertDenied(command, role)
+            with self.subTest(role=role, safe=safe):
+                result = self.check_command(safe, role)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+
     def test_reader_line_continuations(self):
         join = "\\\n"
         for role in ("builder", "lead", "tester"):
