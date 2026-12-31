@@ -104,6 +104,10 @@ class SegmentTest(unittest.TestCase):
     def test_unmatched_quote_in_ordinary_comment(self):
         self.check("echo ok # don't", "uncovered")
 
+    def test_hash_in_parameter_expansion_preserves_following_command(self):
+        self.check("echo ${x:- #}; unknown_demo_tool x", "uncovered")
+        self.check("echo ${x:- #}; gh pr merge 1", "deny")
+
     def test_forbidden_command_after_ambiguous_segment(self):
         self.check("echo x\ngh pr merge 1", "deny")
         self.check("echo x # text\\\ngh pr merge 1", "uncovered", "deny")
