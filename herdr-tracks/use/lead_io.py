@@ -137,7 +137,8 @@ BINDING_KEYS = ("repo", "pr", "base", "head_sha")
 _FULL_SHA = re.compile(r"[0-9a-f]{40}")
 _STATUS_QUERY = ("query($owner:String!,$name:String!,$number:Int!,$base:String!){repository(owner:$owner,name:$name){"
                  "mergeQueue(branch:$base){id} pullRequest(number:$number){id state headRefOid mergeable mergeStateStatus "
-                 "mergeQueueEntry{state}}}}")
+                 "timelineItems(last:1,itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT]){nodes{"
+                 "... on RemovedFromMergeQueueEvent{reason}}} mergeQueueEntry{state}}}}")
 _ENQUEUE_MUTATION = ("mutation($id:ID!,$sha:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$sha})"
                      "{mergeQueueEntry{state}}}")
 _QUEUE_MSG = re.compile(r"merge strategy for .* is set by the merge queue", re.I)
@@ -178,6 +179,23 @@ def same_vendor_marker(reason):
 
 def ignored_prs(comments):
     return {int(m.group(1)) for c in comments for m in _IGNORE_RE.finditer(str(c))}
+
+
+def target_merge(repo, base, sha, query):
+    rc, out = query(f"repos/{repo}/compare/{sha}...{quote(base, safe='')}")
+    if rc:
+        raise TemporaryGhError(f"無法查詢 {base} 是否包含 {sha[:12]}（結束碼 {rc}）")
+    data = _parse_json(out, "gh api compare")
+    if isinstance(data, dict) and type(data.get("behind_by")) is int:
+        if data.get("status") in ("behind", "diverged") and data["behind_by"] > 0:
+            return None
+        if data.get("status") == "ahead" and data["behind_by"] == 0 and isinstance(data.get("commits"), list):
+            for commit in data["commits"]:
+                parents = commit.get("parents") if isinstance(commit, dict) else None
+                if (isinstance(parents, list) and len(parents) >= 2 and isinstance(parents[1], dict)
+                        and parents[1].get("sha") == sha and _FULL_SHA.fullmatch(str(commit.get("sha")))):
+                    return commit["sha"]
+    raise TemporaryGhError(f"無法從 {base} 的比較結果確認 {sha[:12]} 的合併提交")
 
 
 def _parse_json(text, what):
@@ -1094,7 +1112,9 @@ class LeadIO:
         if not isinstance(pr, dict) or not pr.get("state"):
             return None
         entry = pr.get("mergeQueueEntry")
+        events = (pr.get("timelineItems") or {}).get("nodes") or []
         return {"id": pr.get("id"), "state": pr.get("state"), "head": pr.get("headRefOid"),
+                "reason": (events[-1] or {}).get("reason") if events else None,
                 "mergeable": pr.get("mergeable"), "merge_state": pr.get("mergeStateStatus"),
                 "entry": (entry.get("state") or "QUEUED") if isinstance(entry, dict) else None,
                 "queue": isinstance(repo.get("mergeQueue"), dict)}
@@ -1181,21 +1201,26 @@ class LeadIO:
             return True, 1
         return False, 0
 
-    def _watch_queue(self, n, base, st, queued, grace):
+    def _watch_queue(self, n, base, st, queued, grace, sha):
         if not st or st["state"] != "OPEN":
-            return queued, grace
+            return queued, grace, None
         entry = st["entry"]
         if entry and entry != "UNMERGEABLE":
-            return True, 0
+            return True, 0, None
         if not entry and grace:
-            return queued, grace - 1
+            return queued, grace - 1, None
         conflict = self._conflict(n, base, st)
         if conflict:
             raise conflict
+        if queued and not entry:
+            merged = target_merge(self.repo, base, sha, lambda path: self._gh("api", path, check=False))
+            if merged:
+                return queued, grace, merged
         if queued or entry == "UNMERGEABLE":
-            raise MergeError(f"PR #{n} 已被移出 merge queue（PR 仍為 OPEN，queue 項目 {entry or '已消失'}），未合併；"
+            reason = f"，移出原因 {st['reason']}" if st.get("reason") else ""
+            raise MergeError(f"PR #{n} 已被移出 merge queue（PR 仍為 OPEN，queue 項目 {entry or '已消失'}{reason}），未合併；"
                              "請查看 merge queue 的檢查結果後決定重新排入或修正")
-        return queued, grace
+        return queued, grace, None
 
     def _require_checks(self, n):
         deadline = self._clock() + self.merge_timeout
@@ -1284,7 +1309,19 @@ class LeadIO:
             if drift:
                 raise StaleVerificationError(f"PR #{n} 排入 merge queue 後變動（{'；'.join(drift)}）")
             if state == "OPEN":
-                queued, grace = self._watch_queue(n, binding["base"], self._merge_status(n, binding["base"]), queued, grace)
+                st = self._merge_status(n, binding["base"])
+                try:
+                    queued, grace, merged = self._watch_queue(n, binding["base"], st, queued, grace, sha)
+                except (MergeError, AccountError):
+                    raise
+                except GhError:
+                    if self._clock() >= deadline:
+                        raise
+                    self._sleep(self.poll_s)
+                    continue
+                if merged:
+                    self._ensure_issue_closed(issue, n)
+                    return {"pr": n, "head_sha": sha[:12], "merge_sha": merged}
             if self._clock() >= deadline:
                 raise MergeError(f"PR #{n} 等待合併逾時（{self.merge_timeout} 秒仍為 {state or '未知'}）")
             self._sleep(self.poll_s)
