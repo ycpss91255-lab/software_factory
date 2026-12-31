@@ -86,6 +86,27 @@ class InstallGuards(WsCase):
                 self.assertEqual(real.read_bytes(), b"mine")
                 self.assertTrue(plan["failed"])
 
+    def assert_linked_skill_survives(self, name, change, folder=".claude"):
+        real = Path(self.tmp, "external", name)
+        real.mkdir(parents=True)
+        (real / "SKILL.md").write_bytes(b"mine")
+        link = Path(self.home, folder, "skills", name)
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(real, target_is_directory=True)
+        item = FakeItem(name).item()
+        item.apply = lambda ctx: change(link / "SKILL.md")
+        plan = self.apply(item)
+        self.assertEqual({p.name: p.read_bytes() for p in real.iterdir()}, {"SKILL.md": b"mine"})
+        self.assertTrue(plan["failed"])
+
+    def test_linked_skill_file_cannot_be_deleted_or_replaced(self):
+        source = Path(self.tmp, "staged.md")
+        source.write_bytes(b"changed")
+        changes = {"delete": os.unlink, "replace": lambda path: os.replace(source, path)}
+        for name, change in changes.items():
+            with self.subTest(change=name):
+                self.assert_linked_skill_survives(name, change)
+
     def test_linked_global_files_survive(self):
         dotfiles = Path(self.tmp, "dotfiles")
         (dotfiles / "skills").mkdir(parents=True)
