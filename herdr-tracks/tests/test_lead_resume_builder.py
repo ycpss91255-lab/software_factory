@@ -68,6 +68,17 @@ class ResumeBuilderTest(Env):
         self.git("worktree", "add", "-b", ROOT + "-r2", str(retry), "origin/agent")
         return retry
 
+    def test_unpaused_retry_excludes_previous_snapshot(self):
+        self.git("commit", "--allow-empty", "-m", "初次報價")
+        old = self.git("rev-parse", "HEAD")
+        (self.root / "quote.csv").touch()
+        self.resume()
+        self.assertIn("quote.csv", self.task())
+        self.retry_worktree()
+        task = self.task(retry=True)
+        self.assertIn(ROOT + "-r2", task)
+        self.assertEqual([p for p in ("初次報價", old[:7], "quote.csv") if p in task], [])
+
     def test_resume_only_lists_retry_progress(self):
         self.git("commit", "--allow-empty", "-m", "初次試算")
         old = self.git("rev-parse", "HEAD")
