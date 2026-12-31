@@ -134,6 +134,15 @@ class SegmentTest(unittest.TestCase):
             self.check(f"echo {marker}\necho '#\\\ntext'", "uncovered")
         self.check("echo '#\\\ntext'\necho ok", "allow")
 
+    def test_split_expansion_before_comment_text_and_inside_shell(self):
+        for comment in ("#", "# text"):
+            for template in ("{}", "bash -c '{}'", "sh -c '{}'", "dash -c '{}'"):
+                hidden = f"echo $\\\n${{ {comment}\\\n"
+                self.check(template.format(hidden + "unknown_demo_tool x"), "uncovered")
+                self.check(template.format(hidden + "gh pr merge 1"), "deny")
+        for shell in ("sh", "dash"):
+            self.check(f"{shell} -c 'echo \"&\\\n>/dev/null\"'", "allow")
+
     def test_comment_after_pid_expansion_and_literal_brace(self):
         for word in ("$${", "$$$${", "$${x}"):
             self.check(f"echo {word} #\\\ngh pr merge 1", "uncovered", "deny")
