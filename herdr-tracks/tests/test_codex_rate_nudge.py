@@ -108,7 +108,22 @@ class CodexRateNudgeTest(unittest.TestCase):
                 return after_prompt
             return COMPOSER["codex"] if "start" in events else initial
 
+        process = {"pid": 12345, "name": "codex"}
+        root = Path("/proc") / str(process["pid"])
+        flags = hd.start_args("codex", "sf-i7-builder", worker=True, cwd=str(box))
+        files = {
+            root / "cmdline": "\0".join(["codex", *flags, ""]).encode(),
+            root / "environ": b"HERDR_TRACKS_AGENT=1\0GH_TOKEN=fake\0",
+        }
+        read_bytes = Path.read_bytes
+
+        def read(path):
+            return files[path] if path in files else read_bytes(path)
+
         def herdr(group, action, *args, **kwargs):
+            if (group, action) == ("pane", "process-info"):
+                self.assertEqual(args, ("--pane", "old"))
+                return {"result": {"process_info": {"foreground_processes": [process]}}}
             if action == "get":
                 return {"result": {"agent": {"pane_id": "old", "agent_status": status}}}
             if action == "read":
@@ -128,7 +143,7 @@ class CodexRateNudgeTest(unittest.TestCase):
         with mock.patch.object(sys, "argv", argv), mock.patch.object(hd, "MACHINE", None), \
                 mock.patch.dict(hd.SSH), mock.patch.object(hd, "ssh_run"), mock.patch.object(hd, "scp_put"), \
                 mock.patch.object(hd, "scp_get", return_value=False), mock.patch.object(hd.time, "sleep"), \
-                mock.patch.object(hd, "dispatched_worker", return_value=True), \
+                mock.patch.object(Path, "read_bytes", read), \
                 mock.patch.object(hd, "agent_status", side_effect=agent_status), \
                 mock.patch.object(hd, "screen", side_effect=visible), mock.patch.object(hd, "herdr", side_effect=herdr), \
                 mock.patch.object(hd.team_layout, "rebalance"), mock.patch.object(hd, "wait_shell_ready"), \
