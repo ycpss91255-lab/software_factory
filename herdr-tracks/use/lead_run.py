@@ -2449,7 +2449,7 @@ class Runner:
             )
             return
         self.ctx.update(writer_cycle=cycle + 1, tests_written=False)
-        round_restart.update_state(self.box, self.n, writer_cycle=cycle + 1, writer_feedback=why)
+        round_restart.update_state(self.box, self.n, writer_cycle=cycle + 1, writers_done=cycle, writer_feedback=why)
         self._writers(cycle + 1, why)
         if not self.ctx["blocker"]:
             self._builder(feedback, sync=sync)
