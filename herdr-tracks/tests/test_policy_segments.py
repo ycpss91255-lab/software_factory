@@ -65,6 +65,13 @@ class SegmentTest(unittest.TestCase):
         self.check("sh -c 'echo ok' && echo a &>/dev/null", "allow")
         self.check("sh -c 'echo a >/dev/null 2>&1'", "allow")
 
+    def test_quoted_heredoc_data_ignored_by_hash_check(self):
+        for line in ("echo ok", "gh pr merge 1"):
+            self.check(f"cat <<'EOF'\n$ #\\\n{line}\nEOF", "allow")
+
+    def test_command_after_quoted_heredoc_still_checked(self):
+        self.check("cat <<'EOF'\ndata\nEOF\necho $ #\\\ngh pr merge 1", "deny")
+
     def test_comment_ending_in_backslash(self):
         self.check("echo x #\\\nunknown_demo_tool x", "uncovered")
         self.check("echo x # text\\\ngit push --force", "uncovered", "deny")
