@@ -597,13 +597,15 @@ def _matches_item(item, record):
     return bool(re.fullmatch(r"https?://\S+", source) or evidence.FILE_LINE.fullmatch(source))
 
 
-def _previous_review(block, pr, cfg):
+def _defer_review_blockers(block, pr, cfg):
     if cfg.get("merging") or block["role"] not in ("reviewer", "tester"):
         return False
     head = pr.get("head_sha") or ""
     reviewed = block["head_sha"]
-    if not head or not reviewed or head.startswith(reviewed) or reviewed.startswith(head):
+    if not head or not reviewed:
         return False
+    if head.startswith(reviewed) or reviewed.startswith(head):
+        return cfg.get("review_in_progress_head") == head
     return any(c["sha"].startswith(reviewed) for c in pr.get("commits", []))
 
 
@@ -642,7 +644,7 @@ def gate_decision_records(pr, cfg):
             continue
         block = json.loads(raw)
         for field in ("decisions", "blockers"):
-            if field == "blockers" and _previous_review(block, pr, cfg):
+            if field == "blockers" and _defer_review_blockers(block, pr, cfg):
                 continue
             for index, item in enumerate(block[field]):
                 if not any(_matches_item(item, r) for r in records):
