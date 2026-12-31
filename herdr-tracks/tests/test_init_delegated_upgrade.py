@@ -355,6 +355,24 @@ class DelegatedUpgrade(WsCase):
         self.assertIn("sf.toml", output)
         self.assertEqual(self.state(), before)
 
+    def test_record_without_config_field_rejects_same_name_elsewhere(self):
+        self.grant()
+        self.config = self.root / "nested/sf.toml"
+        self.config.parent.mkdir()
+        self.config.write_text('[workspace]\ndefault_branch = "agent"\n')
+        before = self.state()
+        self.cli("--delegated-upgrade", success=False)
+        self.assertEqual(self.state(), before)
+
+    def test_grant_rejects_symlink_via_equivalent_paths(self):
+        (self.root / "base.toml").symlink_to(self.config)
+        parent_link = self.config_via_parent_link().with_name("base.toml")
+        for config in (self.root / ".herdr-tracks" / ".." / "base.toml", parent_link):
+            with self.subTest(config=config):
+                self.config = config
+                self.cli("--grant-upgrade", agent=False, terminal=True, success=False)
+                self.assertFalse((self.root / ".herdr-tracks/upgrade-delegation.json").exists())
+
     def test_agent_cannot_upgrade_with_valid_delegation(self):
         self.grant()
         before = self.state()
