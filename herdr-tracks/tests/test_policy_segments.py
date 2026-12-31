@@ -128,6 +128,12 @@ class SegmentTest(unittest.TestCase):
         self.check("echo $\\\n${ \\\ntext", "allow")
         self.check("echo $$ # text\necho a \\\nb", "allow")
 
+    def test_hash_continuation_and_expansion_marker_on_separate_lines(self):
+        for marker in ('"$HOME"', "'`'"):
+            self.check(f"echo '#\\\ntext'\necho {marker}", "uncovered")
+            self.check(f"echo {marker}\necho '#\\\ntext'", "uncovered")
+        self.check("echo '#\\\ntext'\necho ok", "allow")
+
     def test_comment_after_pid_expansion_and_literal_brace(self):
         for word in ("$${", "$$$${", "$${x}"):
             self.check(f"echo {word} #\\\ngh pr merge 1", "uncovered", "deny")
