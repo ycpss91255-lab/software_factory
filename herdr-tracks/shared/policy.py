@@ -1284,8 +1284,12 @@ def _git_read_guard(pol, args, ctx, cwd, words):
             if not matches:
                 return "deny", "萬用字元未匹配可確認的讀取目標"
             expanded.extend(matches)
-        elif not _GIT_FIXED.fullmatch(re.sub(r"\x01|\$$", "x", raw)):
-            return "deny", "Git 讀取參數含無法確認的展開"
+        else:
+            fixed_refs = re.sub(r"[@^]\{(?![^}]*\.\.)[\w./:+-]*\}", "", word)
+            if raw.endswith("$"):
+                fixed_refs = fixed_refs.removesuffix("$")
+            if re.search(r"[$\x60{}*?\[]", fixed_refs):
+                return "deny", "Git 讀取參數含無法確認的展開"
         if word == "--":
             paths_only = True
     targets = _git_checked_operands(verb, operands)
@@ -1400,13 +1404,13 @@ def _read_guard(pol, words, ctx, cwd):
                 next(tokens, None)
             continue
         args.append(word)
-        git_words.append((word.translate(_READ_RESTORE), raw))
+        git_words.append((word, raw))
     cmd = args.pop(0) if args else ""
     recursive = False
     follow = False
     paths = []
     if cmd == "git":
-        denied = _git_read_guard(pol, [word for word, _ in git_words[1:]], ctx, cwd, git_words)
+        denied = _git_read_guard(pol, [arg.translate(_READ_RESTORE) for arg in args], ctx, cwd, git_words)
         if denied:
             return denied
     elif cmd in _READERS:
