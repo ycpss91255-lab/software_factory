@@ -252,16 +252,22 @@ def _scan(cmd):
     return [s.strip() for s in segs if s.strip()], balanced
 
 
-def _scan_seps(cmd):
+def _scan_seps(cmd, *, for_prefixes=False):
     segs, seps, buf, q, i, subst = [], [], [], None, 0, False
     while i < len(cmd):
         ch = cmd[i]
+        if for_prefixes and not q and ch == "#" and (not buf or buf[-1] in " \t()<>|&"):
+            i = cmd.find("\n", i)
+            if i == -1:
+                break
+            continue
         if q is None and cmd.startswith(("<(", ">("), i):
             subst = True
         elif q != "'" and (cmd.startswith("$(", i) or ch == "`"):
             subst = True
         if ch == "\\" and q != "'" and i + 1 < len(cmd):
-            buf.append(ch + cmd[i + 1])
+            if not for_prefixes or cmd[i + 1] != "\n":
+                buf.append(ch + cmd[i + 1])
             i += 2
             continue
         if q:
@@ -1070,11 +1076,10 @@ _PREFIX_WORD = re.compile(
 
 
 def _unlisted_prefix(cmd, allowed):
-    cmd = re.sub(r"\\\r?\n", "", cmd)
     if "=" not in cmd:
         return None
     text = _TOKEN_SUBST.sub("TOKEN", _mask_heredoc(cmd) if "<<" in cmd else cmd)
-    parts, _, balanced = _scan_seps(text)
+    parts, _, balanced = _scan_seps(text, for_prefixes=True)
     commands = []
     for part in parts:
         words = []
@@ -1113,7 +1118,7 @@ def _unlisted_prefix(cmd, allowed):
         if inner and (name := _unlisted_prefix(inner, allowed)):
             return name
     if not balanced:
-        for match in _ASSIGN_PREFIX.finditer(text):
+        for match in _ASSIGN_PREFIX.finditer("\n".join(parts)):
             if match[1] not in allowed:
                 return match[1]
     return None
