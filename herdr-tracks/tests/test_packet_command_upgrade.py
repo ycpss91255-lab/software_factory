@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import test_gate_fail_count as gates
 from test_lead import FakeIO
+from test_round_restart_runner import LayoutDrive
 import test_shared_review_data as shared
 import policy
 
@@ -26,6 +27,19 @@ class CommandIO(FakeIO):
         raise shared.lead_run.Waiting("blocked", "退回修正 " + feedback)
 
 
+class RecordedDrive(LayoutDrive):
+    def __call__(self, argv):
+        response = super().__call__(argv)
+        self.record(argv[argv.index("--name") + 1])
+        return response
+
+    def record(self, name):
+        schema = json.loads(Path(self.box, f"{name}.schema.json").read_text())
+        content = self.tasks[name][-1] + json.dumps(schema, sort_keys=True)
+        digest = hashlib.sha256(content.encode()).hexdigest()[:16]
+        Path(self.box, f"{name}.state.json").write_text(json.dumps(dict(hash=digest, phase="done", fixes=0)))
+
+
 class PacketUpgradeTest(unittest.TestCase):
     def setUp(self):
         review = self.configure()
@@ -40,6 +54,7 @@ class PacketUpgradeTest(unittest.TestCase):
     def configure(self):
         self.review = review = shared.SharedReviewTest()
         review.setUp()
+        review.s.drive.__class__ = RecordedDrive
         self.state = Path(review.s.box, "lead-7.state.json")
         self.config = Path(review.s.box, "sf.toml")
         accounts = "".join(f'{key} = "{value}"\n' for key, value in shared.TWO["accounts"].items())
@@ -62,6 +77,7 @@ class PacketUpgradeTest(unittest.TestCase):
                     if (name, task) in drive.saved:
                         drive.saved.remove((name, task))
                         drive.saved.add((name, sent[i]))
+                drive.record(name)
 
     def legacy_task(self, task):
         body, marker, footer = task.partition("\n\n【交接 JSON 區塊")
