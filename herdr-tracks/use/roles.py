@@ -2,6 +2,8 @@ import argparse
 import json
 import os
 import re
+import shlex
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -511,13 +513,21 @@ def resolve_all(cfg, ws=None):
 
 
 class NoCandidate(Exception):
-    pass
+    def __init__(self, key, stats):
+        super().__init__(f"{key} 沒有符合週額度、登入、核准與分工規則的人選")
+        self.stats = stats
 
 
 def weekly(ws):
+    command = os.environ.get("HERDR_TRACKS_WEEKLY_QUOTA_COMMAND", "").strip()
     try:
-        data = json.loads(Path(ws, ".herdr-tracks/weekly-quota.json").read_text(encoding="utf-8"))
-    except (ValueError, OSError):
+        if command:
+            result = subprocess.run(shlex.split(command), stdin=subprocess.DEVNULL, capture_output=True,
+                                    timeout=15, check=True, encoding="utf-8")
+            data = json.loads(result.stdout)
+        else:
+            data = json.loads(Path(ws, ".herdr-tracks/weekly-quota.json").read_text(encoding="utf-8"))
+    except (ValueError, OSError, subprocess.SubprocessError):
         data = {}
     if not isinstance(data, dict):
         data = {}
@@ -568,7 +578,7 @@ def select_role(ws, issue, key, current):
                 chosen[key] = name
                 break
     if not chosen:
-        raise NoCandidate(f"{key} 沒有符合週額度、登入、核准與分工規則的人選")
+        raise NoCandidate(key, stats)
     changes = {k: v for k, v in chosen.items() if current[k] != v or k in unknown}
     if changes:
         with locked_journal(ws):

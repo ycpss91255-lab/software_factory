@@ -757,6 +757,7 @@ class Runner:
             chosen = roles.select_role(self.ws, self.n, key, {**self.roles, **self.R.get("chain", {})})
         except roles.NoCandidate as exc:
             self.quota_block = key
+            self.quota_sample = exc.stats
             raise Waiting("blocked", str(exc)) from exc
         except (ValueError, OSError) as exc:
             raise Waiting("blocked", f"自動選派停止，請確認額度與使用者設定。{exc}") from exc
@@ -4765,14 +4766,14 @@ def main(argv=None, run=None, home=None, *, wait_for_quota=False):
                     print(json.dumps({"status": "waiting", "reason": "running"}))
                     return 4
                 time.sleep(0.05)
+        runner.wait_for_quota = wait_for_quota
         while True:
-            sample = roles.weekly(a.ws) if wait_for_quota else None
             runner.quota_block = None
             rc = run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reason, repo)
             if not wait_for_quota or not runner.quota_block:
                 return rc
             try:
-                while sample == roles.weekly(a.ws):
+                while runner.quota_sample == roles.weekly(a.ws):
                     runner.set_quota_until(time.time() + 60)
                     time.sleep(30)
             finally:
@@ -4901,7 +4902,8 @@ def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reas
             if name in pending:
                 pending[name]["waited"] = 0
         round_restart.update_state(box, a.issue, prompt_waits=pending)
-    emit_result(with_escalations(res, runner.audit_file))
+    if not (runner.quota_block and runner.wait_for_quota):
+        emit_result(with_escalations(res, runner.audit_file))
     return exit_code(res["status"])
 
 
