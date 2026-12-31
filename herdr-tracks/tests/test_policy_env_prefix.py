@@ -180,6 +180,17 @@ class EnvPrefixTest(unittest.TestCase):
                               f"exit={result.returncode}: {result.stderr}")
                 self.assertEqual(result.returncode, 2)
 
+    def test_dollar_before_ordinary_quote_keeps_unlisted_prefix_named(self):
+        (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
+        words = (r"\$'\'", r"$$'\'", '''"$'"''', r"'a$''\'", r"$'\\'")
+        for word in words:
+            command = f"echo {word}\nUNLISTED_1111=x cat AGENTS.md # '"
+            with self.subTest(command=command):
+                result = self.cli(command, "reviewer")
+                self.assertIn("前置環境變數 UNLISTED_1111", result.stderr,
+                              f"exit={result.returncode}: {result.stderr}")
+                self.assertEqual(result.returncode, 2)
+
     def test_hook_names_unlisted_prefix_after_redirection(self):
         (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
         (self.wt / "cat").touch()
