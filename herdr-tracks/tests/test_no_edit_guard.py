@@ -254,6 +254,20 @@ class NoEditGuardTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(run_hook(cmd)[0], 0)
 
+    def test_commands_unrelated_to_label_removal_keep_existing_result(self):
+        for cmd in ("git commit -m 'docs: 說明 --remove-label'",
+                    "gh api repos/o/r/labels",
+                    "gh issue edit 5 --add-label bug | cat",
+                    "gh pr edit 3 --base agent && gh pr view 3"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(run_hook(cmd)[0], 0)
+
+    def test_label_removal_cannot_carry_content_edit(self):
+        for cmd in ("gh issue edit 5 --remove-label bug --body x",
+                    "gh pr edit 3 --remove-label bug --title x"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(run_hook(cmd)[0], 2)
+
     def test_shell_and_csv_syntax_with_other_labels_is_rejected(self):
         for cmd in ("gh issue edit 5 --remove-label bug>/dev/null",
                     "gh issue edit 5 --remove-label bug 2>&1",
