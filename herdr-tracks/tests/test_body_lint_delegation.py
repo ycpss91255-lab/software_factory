@@ -75,3 +75,8 @@ class DelegatedApprovalTest(unittest.TestCase):
             for missing in (value, f"{key}：{value}"):
                 with self.subTest(missing=missing):
                     self.reject(self.approval.replace(missing, ""), self.grant, key)
+
+    def test_writers_cannot_claim_coordinator_approval(self):
+        for role in ("builder", "test_writer"):
+            with self.subTest(role=role):
+                self.reject(self.approval, self.grant, "coordinator|角色|" + role, role)
