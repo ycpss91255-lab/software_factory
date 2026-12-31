@@ -783,15 +783,18 @@ def _release_idle(n, row, run, paused, machine):
 
 def save_builder_resume(n, box, ws, command, cfg):
     import preflight
+    import round_restart
     import wtlayout
     args = shlex.split(command)
 
     def option(flag, default=None):
         return args[args.index(flag) + 1] if flag in args else default
 
-    branch = f"{option('--branch-type', 'feat')}/{n}-{option('--slug')}"
+    root = f"{option('--branch-type', 'feat')}/{n}-{option('--slug')}"
+    saved = round_restart.read_state(box, n).get("branch") or ""
+    branch = saved if re.fullmatch(re.escape(root) + r"-r[0-9]+", saved) else root
     worktree = wtlayout.locate(ws, branch, n)
-    path = Path(box) / f"builder-{n}.resume.txt"
+    path = Path(box) / round_restart.builder_resume_name(n, branch)
     if not (Path(worktree) / ".git").exists():
         path.unlink(missing_ok=True)
         return

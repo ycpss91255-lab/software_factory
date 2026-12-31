@@ -1551,7 +1551,7 @@ class Runner:
         return _COMMIT_APPROVAL.format(gh="、gh")
 
     def builder_resume(self):
-        path = Path(self.box) / f"builder-{self.n}.resume.txt"
+        path = Path(self.box) / round_restart.builder_resume_name(self.n, self.branch)
         try:
             return path.read_text(encoding="utf-8")
         except FileNotFoundError:
