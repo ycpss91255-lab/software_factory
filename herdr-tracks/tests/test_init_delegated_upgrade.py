@@ -113,6 +113,17 @@ class DelegatedUpgrade(WsCase):
         self.cli("--delegated-upgrade", agent=True, success=False)
         self.assertEqual(self.state(), before)
 
+    def test_init_done_after_delegated_upgrade(self):
+        path = self.root / ".herdr-tracks/init.json"
+        marker = json.loads(path.read_text())
+        marker["items"]["ws-harness"].setdefault("fingerprint", "a" * 64)
+        path.write_text(json.dumps(marker))
+        self.grant()
+        self.cli("--delegated-upgrade")
+        self.assertEqual((self.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
+        plan = json.loads(self.cli("--only", "ws-harness", "--json", agent=False))
+        self.assertEqual([(r["name"], r["state"]) for r in plan["items"]], [("ws-harness", "done")])
+
     def test_upgrade_records_delegated_actor_and_changes(self):
         record = self.grant()
         grant = record.read_bytes()
