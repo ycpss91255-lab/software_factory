@@ -128,6 +128,36 @@ remote_home = "C:/Users/<user>"
 - **init 記錄**：設定檔有 `[roles]` 時，init 的 `role-chain` 項目在一次確認中列出四個角色的建議值（由設定檔算出），使用者按 Enter 採用或輸入修改，答案寫到 `<ws>/.herdr-tracks/settings/role_<鍵>.json`。有工作區時（`roles.py --ws`、`lead_run`、預檢的 `[workspace] ws_dir`）以記錄為準；記錄與設定檔**明確寫的**鍵不同時是設定錯誤（不猜哪個對：移除設定檔的鍵，或刪除記錄後重跑 init），記錄不合法也拒絕。
 - **同廠牌例外（owner 決定，token 不足等）**：廠牌分離是預設，例外**只由 init 記錄**生效。使用者明確需要時，**在終端機**執行 `python3 -I <clone>/herdr-tracks/init/init.py --ws <ws> --config <設定檔>`：有角色組違反廠牌分離時，`same-vendor-override` 項目列出違規，使用者親手輸入原因（Enter、y、yes 不算），init 寫入 `<ws>/.herdr-tracks/settings/allow_same_vendor.json`（政策禁止 agent 寫入），內容為原因、被放行的違規清單（`waive`，例如 `final_review≠coding`）與 `[roles]` 表的指紋。`roles.same_vendor_override` 只在記錄格式正確、指紋等於目前的 `[roles]`、且 `waive` 涵蓋目前每一個違規時放行；記錄損壞、屬於不同設定或沒涵蓋目前違規都是設定錯誤（請刪除記錄後重跑 init）；沒有記錄就照常以同廠牌拒絕。設定檔的 `[roles] allow_same_vendor` 不論值為何都是設定錯誤：旗標永遠不能開啟例外，agent 加回旗標即被拒。生效時違規照列，另有 `vendor_warnings`：`roles.py --ws` 結束碼 0、預檢違規列改為 ✓ 並附「⚠ 使用者經 init 明確允許同廠牌（原因：…）」、`lead_run` 在 stderr 與 dry-run 輸出（`same_vendor`）警告，實際執行時在 issue 留一次警告留言。例外涵蓋本節的廠牌規則（舊記錄的 `waive` 含 `coding≠review` 仍視為格式正確）。讀得到記錄的入口：`lead_run.py`、`coordinator.py dispatch`（皆以 `--ws`）、`roles.py --ws`、預檢（`[workspace] ws_dir`）；預檢沒有設定 `ws_dir` 時讀不到記錄，同廠牌違規照常列為 ✗。
 
+## 依每週剩餘額度選派角色（#919）
+
+使用者在終端機執行 init 時加上 `--only role-switch`，輸入一行 JSON 並確認。再次指定同一項即可修改。若要調整原始人選和寫測試的人數，使用 `--only role-chain`。例如只允許程式調整第一關審查，可以輸入以下規則。
+
+```json
+{"priority":{"code_review":["codex","agy","claude"]},"reserve":{"codex":10,"agy":15,"claude":5},"allow_unknown":["agy"]}
+```
+
+`priority` 可列出 `coding`、`test_writers`、`acceptance`、`code_review`、`final_review`、`research`。每次啟動前，lead 依序找出可登入、有核准按鍵且剩餘百分比高於 `reserve` 的人選。最後審查和至少一位寫測試者須與寫程式者不同家，寫測試者維持設定人數。進行中的任務沿用原派工。
+
+現任額度未知時沿用並記錄。其他候選人額度未知時，只有使用者列入 `allow_unknown` 才能選用，省略此欄代表沒有例外。上例允許 agy 在額度未知時接替審查。若已因沒有合格人選停下，lead 只上報一次，等待期間讀取失敗會繼續等待。
+
+### 預設資料來源
+
+程式從本機讀取資料，不讀登入憑證，也不向廠商查詢。box 預設是 `<ws>/.box`，可由 lead 的 `--box` 指定。各家先檢查 box 的 `quota-<kind>.json`，若 `reset_at` 尚未到，一律視為剩餘 0%。否則依下表讀取。
+
+| 廠牌 | 本機來源 | 計算方式 |
+|---|---|---|
+| codex | 家目錄 `.codex/sessions` 下最近更新的 JSONL，最後一筆 `payload.rate_limits.primary` | 只採用 `window_minutes = 10080`，剩餘為 100 減 `used_percent`，重置時間為 `resets_at` |
+| claude | 家目錄 `.cache/ccstatusline` 最近更新的 `usage-*.json` | 超過 24 小時視為未知。剩餘為 100 減 `weeklyUsage`，重置時間為 `weeklyResetAt` |
+| agy | 只使用 box 的額度限制紀錄 | 限制已過或沒有紀錄時視為未知 |
+
+前兩家的有效資料若已過重置時間，視為剩餘 100%。讀不到資料的廠牌各自標為未知。執行檔須在 PATH，且 box 沒有 `login-required-<kind>`。啟動停在登入畫面時會留下該標記，成功啟動後清除。核准能力依 `use/approvals.py` 的 `APPROVE_KEY` 判定。
+
+### 覆寫來源與還原
+
+可用 `HERDR_TRACKS_WEEKLY_QUOTA_COMMAND` 指定輸出 JSON 的查詢指令。未設定時，優先讀取 `<ws>/.herdr-tracks/weekly-quota.json`，沒有快照才使用本機預設來源。兩種覆寫方式都以廠牌為鍵，每家提供 `remaining`（百分比或 null）、`logged_in` 與 `approval`（布林值）。
+
+coordinator 可用 `roles.py switch` 搭配 `--ws`、`--config`、`--reason`、`--quota`（各家剩餘百分比的 JSON 物件）和 `--changes`（角色與人選的 JSON 物件）手動指定。指定後優先使用該人選，還原、額度降至保留值以下或等於保留值、授權範圍不再涵蓋時解除固定。用 `roles.py restore` 搭配相同參數並省略 `--changes` 還原最近一次切換，可加 `--issue` 指定隊伍。切換紀錄位於 `<ws>/.herdr-tracks/role-switch.jsonl`。
+
 ## model 與 effort（#117）
 
 - 每個角色都可以在 `[agents.<角色>]` 指定 `model` 與 `effort`；角色名為 `coding`、`supervise`、`review`、`triage`、`research`，加上 `tester`（沿用 `review` 的 agent）。`driver`（原 JS 流程腳本的薄驅動）已移除（#316）；`[agents]` 底下沒有程式使用的鍵（含舊的 `driver`）不是設定錯誤，只在標準錯誤警告一行並忽略。
