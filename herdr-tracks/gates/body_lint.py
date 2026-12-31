@@ -205,13 +205,14 @@ def _grant_errors(ws):
     return []
 
 
-def _approval_errors(text, ws):
+def _approval_errors(text, ws, tests_only):
+    text = "".join(line for _, _, line, code in markdown_blocks(text) if not code)
     fields = {}
     for key, value in DELEGATION_FIELD.findall(text):
         fields.setdefault(key, []).append(value.strip())
     personal = re.search(APPROVAL_FIELD, text, re.M)
     if "委託核准" not in fields and "委託記錄" not in fields:
-        if APPROVAL.search(text):
+        if not tests_only or APPROVAL.search(text):
             return []
         return ["內容只修改測試檔或測試目錄，請另起一行填寫「使用者核准：」並附上使用者核准留言的 GitHub 連結（含 #issuecomment-編號）"]
     errs = []
@@ -228,7 +229,7 @@ def _approval_errors(text, ws):
         errs.extend(_grant_errors(ws))
     for key in PROOFS:
         values = fields.get(key, [])
-        if len(values) != 1 or not values[0]:
+        if len(values) != 1 or EMPTY.fullmatch(values[0]):
             errs.append(f"請為「{key}」填寫一項依據")
     return errs
 
@@ -258,11 +259,8 @@ def check_issue(text, kind="feature", ws=None):
                 errs.append(f"Test seams：請將「{target}」改為產品的公開介面或內容")
     visible = re.sub(r"<!--.*?-->", "", text, flags=re.S)
     content = re.sub(APPROVAL_FIELD + r".*$", "", _section(visible, "內容") or "", flags=re.M)
-    if re.search(r"^[ \t]*(?:[-*][ \t]+)?委託(?:核准|記錄)：", visible, re.M):
-        content = DELEGATION_FIELD.sub("", content)
     targets = set(_test_targets(re.sub(r"https?://\S+", "", content, flags=re.I)))
-    if targets == {True}:
-        errs.extend(_approval_errors(visible, ws))
+    errs.extend(_approval_errors(visible, ws, tests_only=targets == {True}))
     acc = _section(text, "驗收標準")
     if acc and kind != "research" and not re.search(r"^\s*[-*]\s*\[[ xX]\]", acc, re.M):
         errs.append("驗收標準需要至少一個核取方塊（- [ ] …）")
