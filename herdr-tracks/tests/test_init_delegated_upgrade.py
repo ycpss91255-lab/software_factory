@@ -231,6 +231,18 @@ class DelegatedUpgrade(WsCase):
         self.cli("--delegated-upgrade", command=command)
         self.assertEqual((self.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
 
+    def test_upgrade_rejects_config_substitution_without_writes(self):
+        self.config = self.config.rename(self.root / "base.toml")
+        self.cli("--grant-upgrade", agent=False, terminal=True)
+        self.git("checkout", "-b", "main")
+        self.release("1.2.0")
+        self.config = self.root / "sf.toml"
+        self.config.write_text('[workspace]\ndefault_branch = "main"\n')
+        before = self.state()
+        output = self.cli("--delegated-upgrade", success=False)
+        self.assertEqual(self.state(), before)
+        self.assertIn("base.toml", output)
+
     def test_missing_delegation_refuses_without_writes(self):
         before = self.state()
         output = self.cli("--delegated-upgrade", success=False)
