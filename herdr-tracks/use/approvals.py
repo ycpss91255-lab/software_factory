@@ -24,6 +24,7 @@ import argparse
 import datetime
 import json
 from collections import Counter
+from itertools import product
 import os
 import re
 import subprocess
@@ -36,7 +37,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import herdr_drive  # noqa: E402
 import herdr_space  # noqa: E402
 import team_layout  # noqa: E402
-from approval_prompt import parse_prompt  # noqa: E402,F401
+from approval_prompt import _PIPEFAIL_LINE, parse_prompt  # noqa: E402,F401
 import policy  # noqa: E402
 import report  # noqa: E402
 from command_approval import classify_command, test_writer_may_edit, test_writer_shell  # noqa: E402,F401
@@ -104,6 +105,22 @@ def _quote_head(text):
     return ""
 
 
+def _classify_wraps(pol, role, cmd, ctx, cwd):
+    lines = cmd.split("\n")
+    gaps = [("\n",) if _PIPEFAIL_LINE.match(line) else ("\n", " ") for line in lines[:-1]]
+    if sum(len(gap) == 2 for gap in gaps) > 4:
+        return "escalate", "無法確認的換行超過四處", "major", "ambiguous"
+    result = None
+    for separators in product(*gaps):
+        candidate = "".join(line + sep for line, sep in zip(lines, separators)) + lines[-1]
+        verdict = classify_command(pol, role, candidate, ctx, cwd)
+        if result is None:
+            result = verdict
+        elif verdict[0] != result[0]:
+            return "escalate", "畫面折行的不同解讀判定不一致", "major", "ambiguous"
+    return result
+
+
 def classify_prompt(pol, role, prompt, ctx, cwd=None):
     t = prompt.get("type")
     if t == "conflict":
@@ -131,19 +148,17 @@ def classify_prompt(pol, role, prompt, ctx, cwd=None):
                             "把該 pane 加寬（worker 欄至少 60 寬，#531）後以相同指令重跑"), "major", "ambiguous"
     if t == "command":
         cmd = prompt.get("command") or ""
+        if not prompt.get("claude_bash") and (prompt.get("unverified") or prompt.get("unchanged_wrap")):
+            return _classify_wraps(pol, role, cmd, ctx, cwd)
         result = classify_command(pol, role, cmd, ctx, cwd)
         if prompt.get("claude_bash"):
             if result[0] == "approve":
                 return "escalate", "政策允許，但 Claude Bash 沒有可用的單次批准鍵", "major", "unverifiable"
             return result
-        if "\n" in cmd and (result[0] == "reject" or prompt.get("unchanged_wrap")):
+        if "\n" in cmd and result[0] == "reject":
             joined = classify_command(pol, role, cmd.replace("\n", " "), ctx, cwd)
             if joined[0] == "escalate":
                 return joined
-            if result[0] != joined[0] and (prompt.get("unverified") or prompt.get("unchanged_wrap")):
-                return "escalate", "無法核對畫面折行", "major", "ambiguous"
-        if prompt.get("unverified") and result[0] == "approve":
-            return "escalate", "無法核對畫面折行", "major", "ambiguous"
         return result
     if t == "edit" and prompt.get("collapsed"):
         return "escalate", ("codex 的檔案編輯提示被收合，暫時調高 pane 後仍讀不到寫入路徑（#513）：不送按鍵，避免 esc 後重試又被收合；"
