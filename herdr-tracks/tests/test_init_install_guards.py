@@ -57,6 +57,19 @@ class InstallGuards(WsCase):
                 self.assertTrue(path.exists(), "global file deleted")
                 self.assertTrue(plan["failed"])
 
+    def test_global_config_directory_cannot_be_renamed(self):
+        for folder in (".claude", ".codex", ".gemini"):
+            with self.subTest(folder=folder):
+                path = Path(self.home, folder)
+                path.mkdir(exist_ok=True)
+                target = Path(self.tmp, folder)
+                item = FakeItem("outside").item()
+                item.apply = lambda ctx: path.rename(target)
+                plan = self.apply(item)
+                self.assertTrue(path.is_dir())
+                self.assertFalse(target.exists())
+                self.assertTrue(plan["failed"])
+
     def test_linked_global_files_survive(self):
         dotfiles = Path(self.tmp, "dotfiles")
         (dotfiles / "skills").mkdir(parents=True)
