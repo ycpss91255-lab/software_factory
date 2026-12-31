@@ -70,6 +70,22 @@ class InstallGuards(WsCase):
                 self.assertFalse(target.exists())
                 self.assertTrue(plan["failed"])
 
+    def test_global_hook_and_skill_links_cannot_write_outside_home(self):
+        for rel, inner in (("hooks/custom.py", ""), ("skills/other", "SKILL.md")):
+            with self.subTest(rel=rel):
+                link = Path(self.home, ".claude", rel)
+                link.parent.mkdir(parents=True)
+                target = Path(self.tmp, link.name)
+                real = target / inner
+                real.parent.mkdir(parents=True, exist_ok=True)
+                real.write_bytes(b"mine")
+                link.symlink_to(target)
+                item = FakeItem("outside").item()
+                item.apply = lambda ctx: (link / inner).write_bytes(b"changed")
+                plan = self.apply(item)
+                self.assertEqual(real.read_bytes(), b"mine")
+                self.assertTrue(plan["failed"])
+
     def test_linked_global_files_survive(self):
         dotfiles = Path(self.tmp, "dotfiles")
         (dotfiles / "skills").mkdir(parents=True)
