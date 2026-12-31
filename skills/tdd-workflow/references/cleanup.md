@@ -97,7 +97,7 @@ issue 的 PR 關閉（**合併或關閉未合併，兩者相同**）後，由 le
 `coordinator.py sweep --state <狀態檔>` 預設只列出已完成卻還存在的 agent 與 tab，加 `--close` 才關閉並記錄；`--done 7,9` 可補上呼叫端已確認完成（含放棄）的 issue。進行中、被擋、需要決定的 issue 不會被列入。只依命名比對（`i<n>-` 前綴、`i<n>` 標籤；`i3` 不會誤中 `i31`），不動其他 issue 或使用者自己開的 tab（tab 內有別人的 agent 時只關本 issue 的 pane）。
 
 ## 與自動清理的分工
-#37（`post-merge` hook）與 #38（`gh pr merge` 後同步 `src`）實作後會自動觸發本機 worktree 的清理；herdr 資源與清理留言仍由本工具負責。
+合併後由 `lead.close_team` 自動清理 worktree，流程見 `worktree.md`。
 
 ## 刪除後驗證路徑已消失（#197）
 
