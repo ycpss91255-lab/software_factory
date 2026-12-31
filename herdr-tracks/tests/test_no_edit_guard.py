@@ -79,7 +79,7 @@ class NoEditGuardTest(unittest.TestCase):
                 rc, err = run_hook(form.format("needs-decision"))
                 self.assertEqual(rc, 2)
                 self.assertIn("coordinator.py decide", err)
-                self.assertEqual(run_hook(form.format("bug"))[0], 0)
+                self.assertEqual(run_hook(form.format("bug"))[0], 2)
         rc, err = run_hook("gh api 2>&1 -X DELETE repos/o/r/issues/5/labels/needs-decision")
         self.assertEqual(rc, 2)
         self.assertIn("coordinator.py decide", err)
@@ -90,7 +90,7 @@ class NoEditGuardTest(unittest.TestCase):
                 rc, err = run_hook(f"bash {options} 'gh issue edit 5 --remove-label needs-decision'")
                 self.assertEqual(rc, 2)
                 self.assertIn("coordinator.py decide", err)
-                self.assertEqual(run_hook(f"bash {options} 'gh issue edit 5 --remove-label bug'")[0], 0)
+                self.assertEqual(run_hook(f"bash {options} 'gh issue edit 5 --remove-label bug'")[0], 2)
 
     def test_edit_option_values_before_action_cannot_hide_label_removal(self):
         for option in ("-m v1", "--type Bug", "--parent 42"):
@@ -178,7 +178,7 @@ class NoEditGuardTest(unittest.TestCase):
                 rc, err = run_hook(f"gh {group} edit 5 --remove-label needs-decision")
                 self.assertEqual(rc, 2)
                 self.assertIn("coordinator.py decide", err)
-                self.assertEqual(run_hook(f"gh {group} edit 5 --remove-label bug")[0], 0)
+                self.assertEqual(run_hook(f"gh {group} edit 5 --remove-label bug")[0], 2)
 
     def test_flags_before_subcommand_cannot_bypass_escalation_removal(self):
         for form in ("gh issue --remove-label {} edit 5",
@@ -190,7 +190,7 @@ class NoEditGuardTest(unittest.TestCase):
                 rc, err = run_hook(form.format("needs-decision"))
                 self.assertEqual(rc, 2)
                 self.assertIn("coordinator.py decide", err)
-                self.assertEqual(run_hook(form.format("bug"))[0], 0)
+                self.assertEqual(run_hook(form.format("bug"))[0], 2)
 
     def test_edits_blocked_with_reason_in_and_out_of_agent_pane(self):
         for agent in (True, False):
@@ -202,7 +202,7 @@ class NoEditGuardTest(unittest.TestCase):
     def test_labels_assignees_and_new_comments_pass(self):
         for cmd in ALLOWED:
             if cmd == "gh issue edit 5 --remove-label needs-decision":
-                cmd = "gh issue edit 5 --remove-label needs-triage --add-label needs-decision"
+                cmd = "gh issue edit 5 --remove-label needs-triage"
             self.assertEqual(run_hook(cmd)[0], 0, cmd)
         cmd = "python3 -I use/coordinator.py decide --config sf.toml --issue 5 --kind approve --basis '#5' 同意"
         self.assertEqual(run_hook(cmd)[0], 0)
@@ -210,14 +210,15 @@ class NoEditGuardTest(unittest.TestCase):
     def test_other_label_changes_not_mistaken_for_escalation_removal(self):
         add = 'mutation { addLabelsToLabelable(input: {labelableId: "x", labelIds: ["y"]}) { clientMutationId } }'
         for cmd in ("gh issue edit 5 --remove-label needs-decision-later",
-                    "gh issue edit 5 --remove-label bug --add-label Needs-Decision",
                     "gh api repos/o/r/issues/5/labels -f 'labels[]=needs-decision'",
                     f"gh api graphql -f query='{add}'"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(run_hook(cmd)[0], 0)
 
-    def test_shell_and_csv_syntax_with_other_labels_passes(self):
-        for cmd in ("gh issue edit 5 --remove-label bug>/dev/null",
+    def test_shell_and_csv_syntax_with_other_labels_is_rejected(self):
+        for cmd in ("gh issue edit 5 --remove-label needs-triage --add-label needs-decision",
+                    "gh issue edit 5 --remove-label bug --add-label Needs-Decision",
+                    "gh issue edit 5 --remove-label bug>/dev/null",
                     "gh issue edit 5 --remove-label bug 2>&1",
                     "gh issue edit 5 --remove-label={bug,docs}",
                     "gh issue edit 5 --remove-label bug --add-label=needs-{decision,info}",
@@ -226,7 +227,7 @@ class NoEditGuardTest(unittest.TestCase):
                     """gh issue edit 5 --remove-label '"bug"'""",
                     """gh issue edit 5 --remove-label bug --add-label '"needs-decision"'"""):
             with self.subTest(cmd=cmd):
-                self.assertEqual(run_hook(cmd)[0], 0)
+                self.assertEqual(run_hook(cmd)[0], 2)
 
     def test_wrapped_and_chained_forms_blocked(self):
         for cmd in ("bash -c 'gh issue edit 5 --body x'",
