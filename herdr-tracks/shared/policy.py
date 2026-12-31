@@ -255,14 +255,18 @@ def _scan(cmd):
 _DOLLAR_QUOTE = re.compile(r"\$(?:\\\n)*(\$|'(?:[^'\\]|\\.)*')", re.S)
 
 
-def _scan_seps(cmd, *, for_prefixes=False):
+def _scan_seps(cmd, *, dollar_parts=None):
+    for_prefixes = dollar_parts is not None
     segs, seps, buf, q, i, subst = [], [], [], None, 0, False
     while i < len(cmd):
         ch = cmd[i]
-        if for_prefixes and not q and ch == "$" and (match := _DOLLAR_QUOTE.match(cmd, i)):
-            buf.append("$$" if match[1] == "$" else shlex.quote(match[1][1:-1]))
-            i = match.end()
-            continue
+        if for_prefixes and not q and ch == "$":
+            if cmd.startswith(("$'", '$"'), i):
+                dollar_parts.add(len(segs))
+            if match := _DOLLAR_QUOTE.match(cmd, i):
+                buf.append("$$" if match[1] == "$" else shlex.quote(match[1][1:-1]))
+                i = match.end()
+                continue
         if for_prefixes and not q and ch == "#" and (not buf or buf[-1] in " \t()<>|&"):
             i = cmd.find("\n", i)
             if i == -1:
@@ -1086,14 +1090,10 @@ def _unlisted_prefix(cmd, allowed):
     if "=" not in cmd:
         return None
     text = _TOKEN_SUBST.sub("TOKEN", _mask_heredoc(cmd) if "<<" in cmd else cmd)
-    if "$'" in text or '$"' in text:
-        plain = re.sub(r"""\\\n|\$?['"]|\\""", "", text)
-        for word in re.split(r"[\s;&|()]+", plain):
-            if (match := _ASSIGN_PREFIX.match(word)) and match[1] not in allowed:
-                return match[1]
-    parts, _, balanced = _scan_seps(text, for_prefixes=True)
+    dollar_parts = set()
+    parts, _, balanced = _scan_seps(text, dollar_parts=dollar_parts)
     commands = []
-    for part in parts:
+    for index, part in enumerate(parts):
         words = []
         target = False
         for token in _PREFIX_WORD.finditer(part):
@@ -1116,6 +1116,11 @@ def _unlisted_prefix(cmd, allowed):
                 if match[1] not in allowed:
                     return match[1]
             else:
+                if not words and index in dollar_parts:
+                    plain = re.sub(r"""\\\n|\$?['"]|\\""", "", raw)
+                    for word in re.split(r"[\s;&|()]+", plain):
+                        if (match := _ASSIGN_PREFIX.match(word)) and match[1] not in allowed:
+                            return match[1]
                 words.append(raw)
         if target:
             balanced = False
