@@ -100,6 +100,13 @@ class DelegatedApprovalTest(unittest.TestCase):
         self.reject(self.approval.replace("委託核准：coordinator", personal),
                     self.grant, "委託核准")
 
+    def test_personal_approval_stands_beside_a_quoted_delegation_example(self):
+        example = f"```text\n{self.approval}\n```"
+        code, message = self.lint(example, None)
+        self.assertEqual(code, 1, message)
+        code, message = self.lint(f"使用者核准：{APPROVAL_LINK}\n\n{example}", None)
+        self.assertEqual(code, 0, message)
+
     def test_record_in_content_is_not_a_product_change(self):
         code, message = self.lint(self.approval, None, inline=True)
         self.assertEqual(code, 1, message)
