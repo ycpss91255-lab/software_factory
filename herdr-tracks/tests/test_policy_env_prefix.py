@@ -134,6 +134,20 @@ class EnvPrefixTest(unittest.TestCase):
                                   f"exit={result.returncode}: {result.stderr}")
                     self.assertEqual(result.returncode, 2)
 
+    def test_ansi_c_escaped_quote_preserves_separator_before_unlisted_prefix(self):
+        (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
+        (self.wt / "cat").touch()
+        for separator in ("\n", "; ", " && ", " || ", " | ", " & "):
+            for redirect in ("", "<./cat "):
+                command = (r"echo $'\''" + separator + redirect
+                           + "UNLISTED_1111=x cat AGENTS.md # '")
+                for check in (self.cli, self.hook):
+                    with self.subTest(interface=check.__name__, command=command):
+                        result = check(command, "reviewer")
+                        self.assertIn("前置環境變數 UNLISTED_1111", result.stderr,
+                                      f"exit={result.returncode}: {result.stderr}")
+                        self.assertEqual(result.returncode, 2)
+
     def test_hook_names_unlisted_prefix_after_redirection(self):
         (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
         (self.wt / "cat").touch()
