@@ -364,6 +364,22 @@ class EnvPrefixTest(unittest.TestCase):
                     result = check(command)
                     self.assertEqual(result.returncode, code, result.stdout + result.stderr)
 
+    def test_grep_end_anchor_keeps_assignment_pattern_as_argument(self):
+        (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
+        cases = (
+            ("reviewer", "grep 'VERSION=.*$' AGENTS.md"),
+            ("reviewer", "grep 'version=1$' AGENTS.md"),
+            ("builder", 'grep "version=1$" AGENTS.md'),
+            ("reviewer", "grep -nE '^(def|version=1)$' AGENTS.md"),
+        )
+        for role, command in cases:
+            for check in (self.cli, self.hook):
+                with self.subTest(interface=check.__name__, command=command):
+                    control = check(command.replace("$", ""), role)
+                    self.assertEqual(control.returncode, 0, control.stderr)
+                    result = check(command, role)
+                    self.assertEqual(result.returncode, control.returncode, result.stderr)
+
     def test_assignment_text_in_arguments_is_not_a_prefix(self):
         (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
         commands = ("grep UNLISTED_1111=~/x AGENTS.md", "head -n 1 AGENTS.md UNLISTED_1111=~/x")
