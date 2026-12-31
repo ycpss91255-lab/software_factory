@@ -1,6 +1,13 @@
+import argparse
+import json
 import os
 import re
 import sys
+import tempfile
+import tomllib
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
 
 _SHARED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared")
 if _SHARED not in sys.path:
@@ -160,8 +167,12 @@ def require_coordinator(name):
 
 
 def check_chain_vendor(cfg, ws=None):
-    builder = VENDOR[load_roles(cfg)["coding"]]
-    chain = load_chain(cfg, ws)
+    kinds, chain = assignments(cfg, ws)
+    return violations(kinds["coding"], chain)
+
+
+def violations(coding, chain):
+    builder = VENDOR[coding]
     out = []
     if VENDOR[chain["final_review"]] == builder:
         out.append(("final_review", "coding", builder))
@@ -346,6 +357,123 @@ def check_separation(cfg):
     return out
 
 
+def policy(ws):
+    path = Path(ws, ".herdr-tracks/settings/role_switch.json")
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    if not isinstance(record, dict) or record.get("key") != "role_switch" or not isinstance(record.get("value"), dict):
+        raise ValueError("請使用者重新確認切換規則")
+    return role_chain.switch_policy(record["value"])
+
+
+def journal(ws):
+    return Path(ws, ".herdr-tracks/role-switch.jsonl")
+
+
+@contextmanager
+def locked_journal(ws):
+    import fcntl
+    with journal(ws).with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def last_switch(ws):
+    path = journal(ws)
+    if path.exists():
+        for line in reversed(path.read_text(encoding="utf-8").splitlines()):
+            row = json.loads(line)
+            if not isinstance(row, dict):
+                raise ValueError("角色切換紀錄損壞")
+            if "current" in row:
+                if not isinstance(row["current"], dict):
+                    raise ValueError("角色切換紀錄損壞")
+                return row
+    return {}
+
+
+def record_switch(ws, before, changes, reason, quota, **metadata):
+    path = journal(ws)
+    prior = path.read_bytes() if path.exists() else b""
+    stamp = datetime.now(timezone.utc).isoformat()
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        try:
+            stream.write(prior)
+            for key, value in changes.items():
+                row = dict(time=stamp, role=key, old=before[key], new=value, reason=reason, quota=quota, **metadata)
+                stream.write((json.dumps(row, ensure_ascii=False) + "\n").encode())
+            stream.close()
+            os.replace(stream.name, path)
+        finally:
+            Path(stream.name).unlink(missing_ok=True)
+
+
+def review_warning(coding, review):
+    if VENDOR[coding] == VENDOR[review]:
+        return [f"code_review 與 coding 同廠牌（{coding}）"]
+    return []
+
+
+def switch(argv):
+    if os.environ.get("HERDR_TRACKS_ROLE") != "coordinator":
+        raise ValueError("只有 coordinator 可以切換或還原角色")
+    parser = argparse.ArgumentParser()
+    for flag in ("ws", "config", "reason", "quota"):
+        parser.add_argument("--" + flag, required=True)
+    if argv[0] == "switch":
+        parser.add_argument("--changes", required=True)
+    args = parser.parse_args(argv[1:])
+    ws = args.ws
+    rules = policy(ws)
+    quota = json.loads(args.quota)
+    if not rules or not args.reason.strip() or not isinstance(quota, dict):
+        raise ValueError("缺少使用者同意、原因或額度")
+    if any(k not in AGENTS or not role_chain.percent(v) for k, v in quota.items()):
+        raise ValueError("額度格式錯誤")
+    with locked_journal(ws):
+        with open(args.config, "rb") as stream:
+            cfg = tomllib.load(stream)
+            resolved = resolve_all(cfg, ws)
+        before = dict(resolved["chain"], coding=resolved["roles"]["coding"])
+        last = last_switch(ws)
+        changes = json.loads(args.changes) if argv[0] == "switch" else last.get("previous")
+        if not isinstance(changes, dict) or not changes or changes.keys() - before.keys():
+            raise ValueError("缺少有效的切換內容或還原紀錄")
+        for key, value in changes.items():
+            names = _chain_writers(value) if key == "test_writers" else [value]
+            if key == "test_writers":
+                changes[key] = names
+            for name in names:
+                if name not in rules["priority"].get(key, []) or quota.get(name, -1) <= rules["reserve"][name]:
+                    raise ValueError(f"{key} 超出使用者同意範圍或額度不足")
+        after = before | changes
+        hits = violations(after["coding"], after)
+        if hits:
+            raise ValueError(f"違反角色分工 {hits}")
+        base = dict(load_chain(cfg, ws), coding=load_roles(cfg)['coding'])
+        current = {k: v for k, v in after.items() if base[k] != v}
+        record_switch(ws, before, changes, args.reason, quota,
+                      current=current, previous={k: before[k] for k in changes})
+    print(json.dumps(dict(roles=after, warnings=review_warning(after["coding"], after["code_review"])), ensure_ascii=False))
+    return 0
+
+
+def assignments(cfg, ws=None):
+    kinds = load_roles(cfg)
+    chain = load_chain(cfg, ws)
+    changes = last_switch(ws).get("current", {}) if ws else {}
+    for key, value in changes.items():
+        if key == "coding":
+            kinds[key] = canonical_agent(key, value)
+        elif key in CHAIN_KEYS:
+            chain[key] = _chain_writers(value) if key == "test_writers" else canonical_agent(key, value)
+        else:
+            raise ValueError("角色切換紀錄損壞")
+    return kinds, chain
+
+
 def resolve_all(cfg, ws=None):
     import os
     import sys
@@ -359,18 +487,23 @@ def resolve_all(cfg, ws=None):
     ci_account = ((cfg or {}).get("forge") or {}).get("full_suite_ci_account")
     if ci_account is not None and (not isinstance(ci_account, str) or not ci_account.strip()):
         raise ValueError("forge.full_suite_ci_account 必須是 CI 建立者帳號")
+    kinds, chain = assignments(cfg, ws)
+    hits = violations(kinds["coding"], chain)
+    warnings = vendor_warnings(cfg, ws) if hits else []
+    if not hits:
+        warnings.extend(review_warning(kinds["coding"], chain["code_review"]))
     return {
         "full_suite_ci_account": ci_account.strip() if ci_account else None,
         "full_suite_ci_check": check.strip(),
         "test": (cfg or {}).get("test", {}),
-        "roles": load_roles(cfg),
+        "roles": kinds,
         "coordinator": coordinator_session(cfg, ws),
         "accounts": resolve_accounts(cfg),
         "separation_violations": [list(v) for v in check_separation(cfg)],
-        "chain": load_chain(cfg, ws),
-        "chain_vendor_violations": [list(v) for v in check_chain_vendor(cfg, ws)],
-        "same_vendor_override": same_vendor_override(cfg, ws),
-        "vendor_warnings": vendor_warnings(cfg, ws),
+        "chain": chain,
+        "chain_vendor_violations": [list(v) for v in hits],
+        "same_vendor_override": same_vendor_override(cfg, ws) if hits else None,
+        "vendor_warnings": warnings,
         "start_args": {k: start_args(k, "{name}") for k in AGENTS},
         "agent_settings": settings_for(cfg),
         "language": effective_language(cfg, ((cfg or {}).get("forge") or {}).get("repo")),
@@ -382,6 +515,12 @@ def main(argv=None):
     import sys
     import tomllib
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] in (["switch"], ["restore"]):
+        try:
+            return switch(argv)
+        except (ValueError, OSError) as exc:
+            print(f"請使用者處理：{exc}")
+            return 2
     if argv[:1] in (["-h"], ["--help"]):
         print("用法：roles.py <config.toml> [--ws <ws>]")
         return 0
