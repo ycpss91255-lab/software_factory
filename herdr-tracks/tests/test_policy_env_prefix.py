@@ -147,6 +147,23 @@ class EnvPrefixTest(unittest.TestCase):
                     result = check(command)
                     self.assertEqual(result.returncode, code, result.stdout + result.stderr)
 
+    def test_assignment_text_in_arguments_is_not_a_prefix(self):
+        (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
+        commands = ("grep UNLISTED_1111=~/x AGENTS.md", "head -n 1 AGENTS.md UNLISTED_1111=~/x")
+        for check in (self.cli, self.hook):
+            for command in commands:
+                with self.subTest(interface=check.__name__, command=command):
+                    result = check(command, "reviewer")
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_listed_prefix_with_unparsed_value_stays_uncovered(self):
+        (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
+        for value in ("~/x", '"$PWD/x"'):
+            command = f"TMPDIR={value} cat AGENTS.md"
+            with self.subTest(command=command):
+                result = self.cli(command, "reviewer")
+                self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+
     def test_documented_prefixes_stay_allowed(self):
         (self.wt / "worktree-tools/tests").mkdir(parents=True)
         config = self.ws / "sf.toml"
