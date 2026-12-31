@@ -92,6 +92,18 @@ class LocalSuiteBypassTest(unittest.TestCase):
             f"{DISCOVER} -p test_a.py 2> /dev/null",
         )
 
+    def test_hash_in_parameter_expansion_preserves_following_suite(self):
+        for prefix in ("echo ${X:- #}", "echo ${X:-${Y:-default} #}"):
+            for separator in ("; ", " && ", "\n"):
+                self.check_rejected(f"{prefix}{separator}./test-all", f"{prefix}{separator}{DISCOVER}")
+
+    def test_hash_in_parameter_expansion_preserves_warning_rule(self):
+        for role in ("builder", "test_writer"):
+            with self.subTest(role=role):
+                command = "pytest -W ignore tests/test_a.py"
+                self.assertEqual(self.decide(role, command)[0], "reject")
+                self.assertEqual(self.decide(role, "echo ${X:- #}; " + command)[0], "reject")
+
     def test_shell_comments_do_not_supply_unittest_targets(self):
         self.check_rejected(
             f"{DISCOVER} # full",
