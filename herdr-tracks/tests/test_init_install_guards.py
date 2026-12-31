@@ -73,6 +73,18 @@ class InstallGuards(WsCase):
                 self.assertEqual(real.read_bytes(), b"mine")
                 self.assertTrue(plan["failed"])
 
+    def test_global_hook_survives_write_through_workspace_link(self):
+        hook = Path(self.home, ".claude/hooks/custom.py")
+        hook.parent.mkdir(parents=True)
+        hook.write_text("mine", encoding="utf-8")
+        link = Path(self.ws, "linked")
+        link.symlink_to(hook.parent, target_is_directory=True)
+        item = FakeItem("outside").item()
+        item.apply = lambda ctx: (link / hook.name).write_bytes(b"changed")
+        plan = self.apply(item)
+        self.assertEqual(hook.read_bytes(), b"mine")
+        self.assertTrue(plan["failed"])
+
     def test_direct_workspace_write_fails(self):
         item = FakeItem("direct").item()
 
