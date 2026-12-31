@@ -124,6 +124,12 @@ class SecretReads(unittest.TestCase):
                 result = self.check_command(command)
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
+    def test_recursive_continuation_after_comment(self):
+        prefix = "cat notes # it's\ngrep -r x \\\n"
+        result = self.check_command(f"{prefix}. # it's")
+        self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        self.assertDenied(f"{prefix}~ # it's")
+
     def test_reader_line_continuations(self):
         join = "\\\n"
         for role in ("builder", "lead", "tester"):
