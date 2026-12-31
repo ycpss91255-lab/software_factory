@@ -54,3 +54,18 @@ class DelegatedApprovalTest(unittest.TestCase):
     def test_coordinator_with_matching_grant_and_evidence(self):
         code, message = self.lint(self.approval, self.grant)
         self.assertEqual(code, 0, message)
+
+    def test_delegation_requires_live_repo_specific_test_grant(self):
+        for label, grant, reason in (
+            ("missing", None, "委託記錄|委託紀錄"),
+            ("upgrade only", self.upgrade, "測試委託|核准純測試|測試核准"),
+            ("other repo", dict(self.upgrade, test_approval={"repo": "org/other"}), "repo|儲存庫"),
+        ):
+            with self.subTest(label):
+                self.reject(self.approval, grant, reason)
+        self.reject(self.approval.replace(f"委託記錄：{RECORD}\n", ""), self.grant, "委託記錄|委託紀錄")
+
+    def test_revocation_takes_effect_on_next_check(self):
+        code, message = self.lint(self.approval, self.grant)
+        self.assertEqual(code, 0, message)
+        self.reject(self.approval, None, "委託記錄|委託紀錄|撤回")
