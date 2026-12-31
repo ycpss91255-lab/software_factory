@@ -130,6 +130,19 @@ class SecretReads(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), "allow", result.stderr)
         self.assertDenied(f"{prefix}~ # it's")
 
+    def test_search_pattern_glob_files(self):
+        secrets = self.home / ".ssh"
+        secrets.mkdir()
+        (secrets / "config").touch()
+        (secrets / "known_hosts").touch()
+        for command in ("grep no* notes", "grep x.* notes", "rg [a-z] notes", "grep '~/.ssh/*' notes"):
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        for command in ("grep ~/.ssh/*", "grep ../../../../.ssh/*", "rg ~/.ssh/*"):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+
     def test_reader_line_continuations(self):
         join = "\\\n"
         for role in ("builder", "lead", "tester"):
