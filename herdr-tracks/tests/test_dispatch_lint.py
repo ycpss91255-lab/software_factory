@@ -105,6 +105,18 @@ class DispatchLintTest(Env):
         self.assertNotIn("正文標記982", summary)
         self.assertNotIn("留言標記982", summary)
 
+    def test_invalid_record_prompts_topic_command(self):
+        body = self.NO_SEAMS + self.SEAMS
+        path = Path(self.tmp, ".box", "i7-single-topic.json")
+        path.parent.mkdir(exist_ok=True)
+        for state in ("missing", "broken", "stale"):
+            with self.subTest(state=state):
+                if state == "broken":
+                    path.write_text("{", encoding="utf-8")
+                elif state == "stale":
+                    self.topic_record(body + "舊版")
+                self.assert_blocked(body, "topic", "--issue", record_current=False)
+
     def test_missing_topic_record(self):
         body = self.NO_SEAMS + self.SEAMS
         self.assert_blocked(body, "單一", "判斷", "記錄", record_current=False)
