@@ -589,26 +589,30 @@ def _claude_weekly(home, now):
     return _remaining(data["weeklyUsage"], reset, now)
 
 
-def _local_remaining(kind, box, now):
+def _local_quota(kind, box, now):
     try:
         try:
             block = json.loads((box / f"quota-{kind}.json").read_text(encoding="utf-8"))
-            if (block["reset_at"] or 0) > now:
-                return 0
+            reset = block["reset_at"]
+            if type(reset) in (int, float) and reset > now:
+                return dict(remaining=0)
+            if kind == "agy" and type(reset) in (int, float) and 0 < reset <= now:
+                return dict(remaining=None, limit_expired=True)
         except FileNotFoundError:
             pass
         if kind == "codex":
-            return _codex_weekly(Path.home(), now)
+            return dict(remaining=_codex_weekly(Path.home(), now))
         if kind == "claude":
-            return _claude_weekly(Path.home(), now)
+            return dict(remaining=_claude_weekly(Path.home(), now))
     except (OSError, ValueError, KeyError, TypeError, OverflowError):
-        return None
+        pass
+    return dict(remaining=None)
 
 
 def _local_weekly(box):
     import approvals
     now = time.time()
-    return {kind: dict(remaining=_local_remaining(kind, box, now),
+    return {kind: dict(_local_quota(kind, box, now),
                        logged_in=shutil.which(kind) is not None and not (box / f"login-required-{kind}").exists(),
                        approval=kind in approvals.APPROVE_KEY) for kind in AGENTS}
 
@@ -632,8 +636,10 @@ def weekly(ws, box=None):
     return {k: data[k] if isinstance(data.get(k), dict) else {} for k in AGENTS}
 
 
-def quota_recovered(previous, sample):
-    return any(status != previous[name] and role_chain.percent(status.get("remaining"))
+def quota_recovered(previous, sample, allowed=()):
+    return any(status != previous[name]
+               and (role_chain.percent(status.get("remaining"))
+                    or (name in allowed and status.get("limit_expired") is True))
                and status.get("logged_in") is True and status.get("approval") is True
                for name, status in sample.items())
 
@@ -696,7 +702,7 @@ def select_role(ws, issue, key, current, *, box=None, waiting=False, completed_w
             if name in retained or status.get("logged_in") is not True or status.get("approval") is not True:
                 continue
             if quota[name] is None:
-                if not waiting and name in rules.get("allow_unknown", []):
+                if name in rules.get("allow_unknown", []) and (not waiting or status.get("limit_expired") is True):
                     available.append(name)
             elif quota[name] > rules["reserve"][name]:
                 available.append(name)

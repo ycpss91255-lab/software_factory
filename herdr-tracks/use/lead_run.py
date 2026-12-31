@@ -4843,7 +4843,8 @@ def main(argv=None, run=None, home=None, *, wait_for_quota=False):
             if not wait_for_quota or not runner.quota_block:
                 return rc
             try:
-                while not roles.quota_recovered(runner.quota_sample, roles.weekly(a.ws, box)):
+                allowed = (roles.policy(a.ws) or {}).get("allow_unknown", [])
+                while not roles.quota_recovered(runner.quota_sample, roles.weekly(a.ws, box), allowed):
                     runner.set_quota_until(time.time() + 60)
                     time.sleep(30)
             finally:
