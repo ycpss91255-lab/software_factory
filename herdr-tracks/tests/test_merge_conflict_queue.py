@@ -7,11 +7,13 @@ import lead_io  # noqa: E402
 from test_merge_binding import BIND, SHA, io_for, merges, view  # noqa: E402
 
 
-def status(state="OPEN", mergeable="MERGEABLE", mss="CLEAN", entry=None, queue=True, sha=SHA):
+def status(state="OPEN", mergeable="MERGEABLE", mss="CLEAN", entry=None, queue=True, sha=SHA, reason=None):
     return 0, json.dumps({"data": {"repository": {
         "mergeQueue": {"id": "MQ_x"} if queue else None,
         "pullRequest": {"id": "PR_x", "state": state, "headRefOid": sha, "baseRefName": "agent",
                         "mergeable": mergeable, "mergeStateStatus": mss,
+                        "timelineItems": {"nodes": [{"__typename": "RemovedFromMergeQueueEvent",
+                                                     "reason": reason}] if reason else []},
                         "mergeQueueEntry": {"state": entry} if entry else None}}}})
 
 
@@ -179,21 +181,19 @@ COMPARE = f"repos/org/repo/compare/{SHA}...agent"
 MERGE_SHA = "c" * 40
 
 
-def removed(r, included, reason, failures=0):
+def removed(r, included, failures=0):
     parent = "b" * 40
     commit = {"sha": MERGE_SHA, "parents": [{"sha": parent}, {"sha": SHA if included else "d" * 40}]}
     comparison = {"status": "ahead" if included else "diverged", "ahead_by": 1,
                   "behind_by": 0 if included else 1, "commits": [commit],
                   "merge_base_commit": {"sha": SHA if included else parent}}
     r.on("gh", "api", COMPARE, seq=[(1, "HTTP 503")] * failures + [(0, json.dumps(comparison))])
-    event = {"event": "removed_from_merge_queue", "reason": reason}
-    r.on("gh", "api", "repos/org/repo/issues/12/timeline", out=json.dumps([event]))
 
 
 class QueueRemovalTest(unittest.TestCase):
     def test_open_pr_with_confirmed_merge_finishes_team_cleanup(self):
-        io, r, fixes, _ = team(OPEN_VIEWS, [status(), status(entry="QUEUED"), status()])
-        removed(r, True, "already_merged")
+        io, r, fixes, _ = team(OPEN_VIEWS, [status(), status(entry="QUEUED"), status(reason="already_merged")])
+        removed(r, True)
         cleaned = []
         io._cleaner = cleaned.append
         self.assertEqual(lead.run_issue(7, io)["status"], "done")
@@ -201,8 +201,8 @@ class QueueRemovalTest(unittest.TestCase):
         self.assertEqual(fixes, [])
 
     def test_target_query_retries_after_503_before_accepting_head(self):
-        io, r, _ = with_graphql(io_for(OPEN_VIEWS), [status(), status(entry="QUEUED"), status()])
-        removed(r, True, "already_merged", failures=1)
+        io, r, _ = with_graphql(io_for(OPEN_VIEWS), [status(), status(entry="QUEUED"), status(reason="already_merged")])
+        removed(r, True, failures=1)
         self.assertEqual(io.merge(7, BIND)["pr"], 12)
         calls = r.cmds()
         queries = [i for i, c in enumerate(calls) if c[:3] == ["gh", "api", COMPARE]]
@@ -213,15 +213,15 @@ class QueueRemovalTest(unittest.TestCase):
     def test_missing_head_reports_removal_reason_even_if_already_merged(self):
         for reason in ("checks_failed", "already_merged"):
             with self.subTest(reason=reason):
-                io, r, _ = with_graphql(io_for(OPEN_VIEWS), [status(), status(entry="QUEUED"), status()])
-                removed(r, False, reason)
+                io, r, _ = with_graphql(io_for(OPEN_VIEWS), [status(), status(entry="QUEUED"), status(reason=reason)])
+                removed(r, False)
                 with self.assertRaisesRegex(lead_io.MergeError, reason):
                     io.merge(7, BIND)
                 self.assertFalse(any(c[:3] == ["gh", "issue", "close"] for c in r.cmds()))
 
     def test_open_pr_with_included_head_records_merge_and_closes_issue(self):
-        io, r, _ = with_graphql(io_for(OPEN_VIEWS), [status(), status(entry="QUEUED"), status()])
-        removed(r, True, "already_merged")
+        io, r, _ = with_graphql(io_for(OPEN_VIEWS), [status(), status(entry="QUEUED"), status(reason="already_merged")])
+        removed(r, True)
         r.on("gh", "issue", "view", "7", "-R", io.repo, "--json", "state",
              seq=[(0, '{"state":"OPEN"}'), (0, '{"state":"CLOSED"}')])
         r.on("gh", "issue", "view", out="[]")
@@ -232,8 +232,8 @@ class QueueRemovalTest(unittest.TestCase):
         self.assertTrue(any(c[:4] == ["gh", "issue", "close", "7"] for c in r.cmds()))
 
     def test_entry_that_disappears_while_the_pr_stays_open_is_reported_before_the_timeout(self):
-        io, r, enq = with_graphql(io_for(OPEN_VIEWS), [status(), status(entry="QUEUED"), status()])
-        removed(r, False, "checks_failed")
+        io, r, enq = with_graphql(io_for(OPEN_VIEWS), [status(), status(entry="QUEUED"), status(reason="checks_failed")])
+        removed(r, False)
         with self.assertRaises(lead_io.MergeError) as cm:
             io.merge(7, BIND)
         self.assertNotIn("逾時", str(cm.exception))
