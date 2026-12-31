@@ -269,3 +269,20 @@ class Prelaunch(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         rc, status = self.call("status", "--ws", str(self.team.ws))
         self.assertIn("| #7 | 完成 |", status)
+
+    def test_failed_launch_can_be_closed_once_recorded(self):
+        with patch.object(self.team, "launch", side_effect=RuntimeError("agent_not_ready")):
+            rc, out = self.call("dispatch", *self.team.args)
+        self.assertNotEqual(rc, 0, out)
+        close = ("sweep", "--done", "7", "--close", "--ws", str(self.team.ws))
+        with self.subTest(record="none"):
+            rc, out = self.call(*close)
+            self.assertNotEqual(rc, 0, out)
+            self.assertIn("--abandon", out)
+        self.team.handoff("supervisor", "report", None)
+        self.team.comments[0]["author"]["login"] = "lead-acct"
+        with self.subTest(record="finished"):
+            rc, out = self.call(*close)
+            self.assertEqual(rc, 0, out)
+            rc, status = self.call("status", "--ws", str(self.team.ws))
+            self.assertIn("| #7 | 完成 |", status)
