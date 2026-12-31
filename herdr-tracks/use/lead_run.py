@@ -2466,8 +2466,8 @@ class Runner:
                 cycle=cycle, writer_feedback=why,
             )
             return
-        self.ctx["writer_cycle"] = cycle + 1
-        round_restart.update_state(self.box, self.n, writer_cycle=cycle + 1, writer_feedback=why)
+        self.ctx.update(writer_cycle=cycle + 1, tests_written=False)
+        round_restart.update_state(self.box, self.n, writer_cycle=cycle + 1, writers_done=cycle, writer_feedback=why)
         self._writers(cycle + 1, why)
         if not self.ctx["blocker"]:
             self._builder(feedback, sync=sync)
@@ -3198,6 +3198,15 @@ class Runner:
                 suite_failure = self._verify_suite(head, self.account_of("tester"), rnd)
                 if suite_failure:
                     o = self._check_outcome(suite_failure)
+            if o is None and final:
+                rec = round_restart.round_record(round_restart.read_state(self.box, self.n), rnd)
+                first = self._first_stage(rec)
+                if (first and rec.get("stages", {}).get("code_review") == "pass"
+                        and rec.get("pr") == self.ctx["pr"]
+                        and round_restart.same_target(rec, self.ctx["pr"], head, pid, self.ctx.get("decision"))):
+                    results = rec["stages"].get("review_results", [dict(reused_from=rnd, code_review="pass")])
+                    o = dict(ok=True, feedback="", suggestions=first.get("suggestions") or [],
+                             pre_existing=first.get("pre_existing") or [], problems=[], review_items=[])
             if o is None:
                 tasks = {s["name"]: self.review_task(s["axis"], self.ctx["pr"]) for s in steps}
                 results = self._collect_round(steps, tasks, rnd)
@@ -3212,9 +3221,11 @@ class Runner:
                             first_stage[key] = o[key]
                     round_restart.record_stage(self.box, self.n, rnd, "first_stage", first_stage)
                     round_restart.record_stage(self.box, self.n, rnd, "code_review", "pass" if o["ok"] else "return")
-                if o["ok"] and final:
-                    suite_head = head if "head_sha" in snap or "full_suite_ci_check" in self.R else None
-                    o = self._final_review(final, rnd, results, o, suite_head)
+                    if o["ok"]:
+                        round_restart.record_stage(self.box, self.n, rnd, "review_results", results)
+            if o["ok"] and final:
+                suite_head = head if "head_sha" in snap or "full_suite_ci_check" in self.R else None
+                o = self._final_review(final, rnd, results, o, suite_head)
             round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], self.ctx.get("patch_id"), o["ok"], o["feedback"],
                                          suggestions=o["suggestions"], pre_existing=o["pre_existing"], head=head,
                                          decision=self.ctx.get("decision"), problems=o["problems"], review_items=o["review_items"],
@@ -3929,9 +3940,10 @@ class Runner:
         if rnd and self.writes_red():
             state = round_restart.read_state(self.box, self.n)
             cycle = state.get("writer_cycle", 1)
-            if cycle > self.ctx.get("writer_cycle", 1):
+            done = state.get("writers_done")
+            if cycle > self.ctx.get("writer_cycle", 1) or (isinstance(done, int) and done < cycle):
                 self.ctx.update(writer_cycle=cycle, tests_written=False)
-                self._writers(cycle, state["writer_feedback"])
+                self._writers(cycle, state.get("writer_feedback"))
                 if self.ctx["blocker"]:
                     return
         self._builder(feedback)

@@ -7,6 +7,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 
 from init_helpers import WsCase, complete_marker, snapshot, trust_codex_hooks
 
@@ -41,7 +42,41 @@ class DelegatedUpgrade(WsCase):
         self.git("add", ".")
         self.git("commit", "-m", version)
 
-    def cli(self, *args, agent=None, terminal=False, success=True, command=None):
+    def run_terminal(self, cmd, env, answers):
+        master, slave = pty.openpty()
+        chunks = []
+
+        def drain():
+            while True:
+                try:
+                    chunk = os.read(master, 4096)
+                except OSError:
+                    return
+                if not chunk:
+                    return
+                chunks.append(chunk)
+
+        try:
+            os.write(master, answers.encode())
+            with subprocess.Popen(cmd, cwd=self.source, env=env, stdin=slave,
+                                  stdout=slave, stderr=slave) as process:
+                os.close(slave)
+                reader = threading.Thread(target=drain, daemon=True)
+                reader.start()
+                try:
+                    process.wait(timeout=15)
+                    stuck = False
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    stuck = True
+            reader.join(timeout=5)
+        finally:
+            os.close(master)
+        output = b"".join(chunks).decode(errors="replace")
+        self.assertFalse(stuck, output)
+        return process, output
+
+    def cli(self, *args, agent=None, terminal=False, success=True, command=None, answers="yes\n"):
         cmd = command or [sys.executable, "-I", self.app / "init/init.py", "--ws", self.ws,
                           "--config", self.config, "--home", self.home, *args]
         env = dict(os.environ, CODEX_HOME=str(Path(self.home) / ".codex"))
@@ -50,15 +85,7 @@ class DelegatedUpgrade(WsCase):
         else:
             env["HERDR_TRACKS_AGENT"] = "0" if agent is False else "1"
         if terminal:
-            master, slave = pty.openpty()
-            try:
-                os.write(master, b"yes\n")
-                result = subprocess.run(cmd, cwd=self.source, env=env, stdin=slave,
-                                        stdout=slave, stderr=slave, timeout=15)
-                output = os.read(master, 8192).decode()
-            finally:
-                os.close(master)
-                os.close(slave)
+            result, output = self.run_terminal(cmd, env, answers)
         else:
             result = subprocess.run(cmd, cwd=self.source, env=env, input="yes\n",
                                     capture_output=True, text=True, timeout=15)
@@ -72,6 +99,122 @@ class DelegatedUpgrade(WsCase):
     def state(self):
         return {path: digest for path, digest in snapshot(self.tmp).items()
                 if not {".git", "__pycache__"} & set(Path(path).parts)}
+
+    def complete_settings(self, target="src"):
+        import commit_lint
+
+        subprocess.run(["git", "init", "-q", "src"], cwd=self.ws, check=True)
+        settings = self.root / ".herdr-tracks/settings"
+        values = {"target_dir": target, "herdr_space": "demo", "workspace_code": "demo"}
+        for key, value in values.items():
+            if value:
+                (settings / f"{key}.json").write_text(json.dumps({"key": key, "value": value}))
+        (settings / "commit_lint_since.json").write_text(
+            json.dumps({"version": commit_lint.COMMIT_LINT_SINCE_VERSION, "shas": []}))
+
+    def test_single_consent_installs_trusts_and_enables_next_upgrade(self):
+        import tomllib
+        from init_helpers import codex_hook_records
+
+        self.complete_settings()
+        hooks = self.root / ".codex/hooks.json"
+        old = hooks.read_bytes()
+        module = self.app / "shared/ws_harness.py"
+        module.write_text(module.read_text().replace("HOOK_TIMEOUT_S = 30", "HOOK_TIMEOUT_S = 31"))
+        self.release("1.2.0")
+        self.cli("--apply", "--grant-upgrade", agent=False, terminal=True)
+        version = self.root / ".herdr-tracks/app/VERSION"
+        self.assertEqual(version.read_text(), "1.2.0\n")
+        self.assertNotEqual(old, hooks.read_bytes())
+        home = Path(self.home)
+        cfg = tomllib.loads((home / ".codex/config.toml").read_text())
+        self.assertEqual(cfg["projects"][self.ws]["trust_level"], "trusted")
+        for key, digest in codex_hook_records(self.ws).items():
+            self.assertEqual(cfg["hooks"]["state"][key]["trusted_hash"], digest)
+        claude = json.loads((home / ".claude.json").read_text())
+        agy = json.loads((home / ".gemini/antigravity-cli/settings.json").read_text())
+        for folder in (self.ws, str(self.root / "src")):
+            self.assertTrue(claude["projects"][folder]["hasTrustDialogAccepted"])
+            self.assertIn(folder, agy["trustedWorkspaces"])
+        grant = json.loads((self.root / ".herdr-tracks/upgrade-delegation.json").read_text())
+        self.assertEqual(grant["workspace"], self.ws)
+        self.assertCountEqual(grant["allowed"], ["app", "skills", "hooks", "docs"])
+        self.release("1.3.0")
+        self.cli("--delegated-upgrade")
+        self.assertEqual(version.read_text(), "1.3.0\n")
+
+
+    def test_combined_upgrade_previews_before_consent_and_refuses_unsafe_input(self):
+        self.complete_settings()
+        before = self.state()
+        for agent, terminal in ((True, True), (False, False)):
+            self.cli("--apply", "--grant-upgrade", agent=agent, terminal=terminal, success=False)
+            self.assertEqual(self.state(), before)
+        self.cli("--apply", "--yes", "--grant-upgrade", agent=False, success=False)
+        self.assertEqual(self.state(), before)
+        output = self.cli("--apply", "--grant-upgrade", agent=False, terminal=True, success=False, answers="no\n")
+        self.assertEqual(self.state(), before)
+        for item in ("app/VERSION", self.ws, str(self.root / "src"), "hook", "--revoke-upgrade"):
+            self.assertIn(item, output)
+        self.assertRegex(output, r"(?i)trust|信任")
+        self.assertRegex(output, r"(?i)delegat|委託")
+        self.assertRegex(output, r"(?i)skills|技能")
+        self.assertRegex(output, r"(?i)docs|文件")
+
+
+    def refuse_combined(self, step, problem):
+        output = self.cli("--apply", "--grant-upgrade", terminal=True, agent=False, success=False)
+        self.assertFalse((self.root / ".herdr-tracks/upgrade-delegation.json").exists())
+        reports = [line for line in output.splitlines() if re.search(problem, line, re.I)]
+        self.assertRegex("\n".join(reports), step, output)
+        return output
+
+    def block_install(self):
+        added = self.app / "use/upgrade_fixture"
+        added.mkdir()
+        (added / "example.py").write_text("value = 1\n")
+        self.release("1.2.0")
+        (self.root / ".herdr-tracks/app/use/upgrade_fixture").write_text("existing file")
+
+    def test_combined_upgrade_reports_install_failure_without_grant(self):
+        self.complete_settings()
+        self.block_install()
+        self.refuse_combined(r"(?i)install|安裝", "失敗|fail")
+
+    def test_combined_upgrade_stops_before_trust_when_install_fails(self):
+        self.complete_settings()
+        self.block_install()
+        before = snapshot(self.home)
+        self.refuse_combined(r"(?i)install|安裝", "失敗|fail")
+        self.assertEqual(snapshot(self.home), before)
+
+    def test_combined_upgrade_reports_completed_install_when_trust_fails(self):
+        self.complete_settings()
+        (Path(self.home) / ".gemini").write_text("existing file")
+        output = self.refuse_combined(r"(?i)trust|信任", "失敗|fail")
+        self.assertEqual((self.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
+        self.assertRegex(output, r"(?i)安裝[^\n]*完成|完成[^\n]*安裝|已安裝|installed|install[^\n]*(complete|done)")
+
+    def test_combined_upgrade_reports_unreadable_trust_without_grant(self):
+        self.complete_settings()
+        (Path(self.home) / ".codex/config.toml").write_text("[invalid\n")
+        self.refuse_combined(r"(?i)trust|信任", "失敗|無法|不可|停止|衝突|fail|cannot|unable|stop|conflict")
+
+
+    def test_combined_upgrade_collects_target_before_one_consent(self):
+        self.complete_settings(target=None)
+        subprocess.run(["git", "init", "-q", "project"], cwd=self.ws, check=True)
+        marker = self.root / ".herdr-tracks/init.json"
+        data = json.loads(marker.read_text())
+        data["items"]["target-repo"].update(state="missing", completed_at=None)
+        marker.write_text(json.dumps(data))
+        target = self.root / ".herdr-tracks/settings/target_dir.json"
+        self.cli("--apply", "--grant-upgrade", agent=False, terminal=True, answers="project\nyes\n")
+        self.assertEqual(json.loads(target.read_text())["value"], "project")
+        claude = json.loads((Path(self.home) / ".claude.json").read_text())
+        self.assertTrue(claude["projects"][str(self.root / "project")]["hasTrustDialogAccepted"])
+        self.assertTrue((self.root / ".herdr-tracks/upgrade-delegation.json").is_file())
+
 
     def test_missing_delegation_refuses_without_writes(self):
         before = self.state()

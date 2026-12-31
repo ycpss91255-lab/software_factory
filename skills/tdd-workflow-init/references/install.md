@@ -1,6 +1,10 @@
 # skill 裝在 repo（#388）
 
-## 委託升級（#1083）
+## 委託升級（#1083、#1094）
+
+1. **首次從舊版升級**。來源 clone 更新後，使用者在終端機執行 `python3 -I <clone>/herdr-tracks/init/init.py --ws <ws> --config <config> --apply --grant-upgrade`。先回答缺少的設定，核對更新檔案、工作區和目標目錄的信任、hook 雜湊及委託範圍，再輸入一次 `yes`。安裝和信任都完成後才寫入委託。失敗時依訊息檢查已完成的步驟，修正後重跑，已寫入的檔案可能保留。
+2. **後續升級**。coordinator 在來源 clone 更新到整合分支後執行 `python3 -I <clone>/herdr-tracks/init/init.py --ws <ws> --config <config> --delegated-upgrade`。若有新設定待選、需重新信任 Codex hook、檔案衝突或變更超出委託範圍，升級會停止。請使用者檢查提示，必要時重新執行第一步。
+3. **撤回**。使用者在終端機執行 `python3 -I <clone>/herdr-tracks/init/init.py --ws <ws> --revoke-upgrade` 並輸入 `yes`。這只撤回後續升級權限，保留既有安裝和信任。
 
 使用者可在終端機以 `python3 -I <clone>/herdr-tracks/init/init.py --ws <ws> --grant-upgrade` 建立委託，改用 `--revoke-upgrade` 即可撤回。委託只涵蓋程式、skill、hook 註冊與說明檔，不含重新信任。coordinator 使用 `--delegated-upgrade` 從設定的整合分支升級。程式先備份並印出還原指令，使用者可在終端機執行該指令並確認還原。
 
@@ -48,7 +52,7 @@ main session（coordinator）與 lead 一律在 `<name>_ws` 啟動（#620），s
 
 ## 安裝後確認
 
-在 `<ws>/src` 啟動 Claude Code，輸入 `/tdd-workflow-init` 與 `/tdd-workflow`，兩個 skill 都應被載入；兩者的觸發情境不重疊（init：第一次設定、設定缺項；use：平行跑 issue）。程式（`init/`、`use/`、`shared/`、`gates/`）仍從 clone 執行，路徑由 skill 的指示給出；`shared/` 是兩個 skill 共用的程式目錄，沒有 SKILL.md，不是第三個 skill。
+在 `<ws>` 啟動 Claude Code，輸入 `/tdd-workflow-init` 與 `/tdd-workflow`，兩個 skill 都應被載入；兩者的觸發情境不重疊（init：第一次設定、設定缺項；use：平行跑 issue）。程式（`init/`、`use/`、`shared/`、`gates/`）仍從 clone 執行，路徑由 skill 的指示給出；`shared/` 是兩個 skill 共用的程式目錄，沒有 SKILL.md，不是第三個 skill。
 
 ## 遠端機器
 
@@ -56,12 +60,11 @@ main session（coordinator）與 lead 一律在 `<name>_ws` 啟動（#620），s
 
 ## init 建立 issue 與 PR 模板（#228）
 
-模板是 skill 的交付物（來源 `.agents/skills/tdd-workflow-init/templates/github/`，說明與 gh 實測見 tdd-workflow skill 的 `references/templates.md`），由 init 在**目標 repo** 建立，只在使用者同意時寫入：
+init 以 `init_templates.py` 比對模板，dry-run 可預覽差異。即使套用（`--apply`），也不覆蓋本機修改，不動目標 repo 的預設分支或 org 預設模板。來源與 GitHub 使用方式見 tdd-workflow 的 `references/templates.md`。
 
-1. 預覽（dry-run，預設，不寫任何東西）：`python3 -I <clone>/herdr-tracks/init/init_templates.py --target <ws>/src`。列出 `.github/ISSUE_TEMPLATE/` 的三個 forms、`config.yml`、`pull_request_template.md` 各自是缺少、相同或內容不同（附 diff）。預檢也會提示目標 repo 是否已有模板。
-2. 問使用者是否同意；同意才加 `--apply`。只寫**缺少**的檔，已存在的檔**不覆蓋**（內容不同只列差異，由使用者決定要不要合併）。
-3. 寫入位置不是預設分支：目標在預設分支時，工具另建 worktree 與分支（預設 `chore/herdr-tracks-templates`，在 `<ws>/worktree/init/<slug>/`，沒有 issue 所以第一層用途名 `init`）再寫入；`--branch` 指到預設分支或分支已存在一律拒絕。工具**不 commit、不 push、不開 PR**，只印出下一步：檢查變更、用 commit 範本 commit、以 builder 帳號 push、`body_lint.py pr` 通過後開 PR。
-4. 與 org 標準的關係：這組模板不屬於 software_factory 或 org；是否提供給 software_factory 或放進 org 的 `.github` repo 當預設，由使用者決定，skill 不自行套用（見 tdd-workflow skill 的 `references/templates.md`）。
+使用者在終端機執行 `python3 -I <clone>/herdr-tracks/init/init.py --ws <ws>`，確認 `issue-pr-templates` 後，init 在 `<ws>/.github` 補齊缺檔並更新未經修改的舊版模板。若有本機修改，先列出衝突。安裝雜湊記在 `<ws>/.herdr-tracks/template-hashes.json`。這一步不建立工作分支或 PR。
+
+沒有 issue 的工作若另需工作樹，可用用途名作第一層，例如 `<ws>/worktree/init/<slug>/`（見 tdd-workflow 的 `references/worktree.md`）。安裝模板不會建立這個目錄。
 
 ## init 框架與標記（#250）
 
