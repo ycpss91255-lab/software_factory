@@ -5,7 +5,7 @@ import unittest
 from contextlib import redirect_stdout
 
 import _paths  # noqa: F401
-from init_helpers import complete_marker  # noqa: E402
+from init_helpers import complete_marker, topic_record  # noqa: E402
 import approvals  # noqa: E402
 import coordinator  # noqa: E402
 import herdr_drive  # noqa: E402
@@ -130,6 +130,7 @@ class DispatchTest(unittest.TestCase):
         with open(p, "w", encoding="utf-8") as f:
             f.write(BASE_CFG % coord_table)
         complete_marker(tmp + "/p_ws")
+        topic_record(tmp + "/p_ws")
         seen = {}
 
         def launcher(issue, config_path, workspace, cwd, gh_user, **kw):

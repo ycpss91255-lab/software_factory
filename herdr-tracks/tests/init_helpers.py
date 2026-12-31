@@ -123,6 +123,16 @@ def complete_marker(ws, skill_version=None, drop=(), states=None, versions=None,
     return init.marker_path(ws)
 
 
+def topic_record(ws, number=7, body=""):
+    import json
+    box = os.path.join(ws, ".box")
+    os.makedirs(box, exist_ok=True)
+    fd, pending = tempfile.mkstemp(dir=box)
+    with open(fd, "w", encoding="utf-8") as f:
+        json.dump({"single": True, "body": body, "comments": []}, f, ensure_ascii=False)
+    os.replace(pending, os.path.join(box, f"i{number}-single-topic.json"))
+
+
 CHAIN_ACCOUNTS = {"lead": "lead-acct", "builder": "bld", "test_writer": "tw", "acceptance": "acc", "final_reviewer": "fin"}
 CHAIN_CFG = {"forge": {"accounts": dict(CHAIN_ACCOUNTS)}}
 CHAIN_TOML = "[forge.accounts]\n" + "".join(f'{k} = "{v}"\n' for k, v in CHAIN_ACCOUNTS.items())

@@ -6,7 +6,7 @@ import unittest
 from contextlib import redirect_stdout
 
 import _paths  # noqa: F401
-from init_helpers import complete_marker  # noqa: E402
+from init_helpers import complete_marker, topic_record  # noqa: E402
 import coordinator  # noqa: E402
 import report  # noqa: E402
 
@@ -36,6 +36,7 @@ class Env(unittest.TestCase):
         self.state = os.path.join(self.tmp, "s.json")
         complete_marker(self.tmp)
         complete_marker(self.tmp + "/p_ws")
+        topic_record(self.tmp + "/p_ws")
 
 
 class DispatchTest(Env):
@@ -70,6 +71,7 @@ class DispatchTest(Env):
         home = _paths.tmpdir()
         ws = os.path.join(home, "p_ws")
         complete_marker(ws, home=home)
+        topic_record(ws)
         with patch.dict(os.environ, HOME=home):
             rc, out = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo",
                            "--ws", "~/p_ws", "--cwd", self.tmp, "--state", self.state], launcher=launcher, now=1)
