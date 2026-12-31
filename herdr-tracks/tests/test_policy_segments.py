@@ -118,6 +118,15 @@ class SegmentTest(unittest.TestCase):
             self.check(f"echo {word}", "allow")
         self.check("echo $${ # }\\\ngh pr merge 1", "uncovered", "deny")
 
+    def test_pid_expansion_inside_and_before_parameter_expansion(self):
+        self.check("echo ${x:-$${} #\\\ngh pr merge 1", "uncovered", "deny")
+        self.check("echo ${x:-$${} #\\\nunknown_demo_tool x", "uncovered")
+        self.check("echo $$#\\\necho ok", "allow")
+        self.check("echo $$${x:- #}; unknown_demo_tool x", "uncovered")
+        self.check("echo $$${x:- #}; gh pr merge 1", "deny")
+        self.check("sh -c 'echo $$${x:- #}; echo a &>/dev/null unknown_demo_tool x'", "uncovered")
+        self.check("sh -c 'echo $$${x:- #}; echo a'", "allow")
+
     def test_hash_in_parameter_expansion_preserves_following_command(self):
         self.check("echo ${x:- #}; unknown_demo_tool x", "uncovered")
         self.check("echo ${x:- #}; gh pr merge 1", "deny")
