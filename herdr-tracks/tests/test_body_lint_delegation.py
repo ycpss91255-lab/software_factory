@@ -134,3 +134,10 @@ class DelegatedApprovalTest(unittest.TestCase):
             with self.subTest(grant=grant):
                 self.reject(self.approval, grant, "委託記錄|委託紀錄|測試委託|測試核准|核准純測試")
                 self.assertNotIn("Traceback", self.lint(self.approval, grant)[1])
+
+    def test_product_path_in_evidence_is_not_a_product_change(self):
+        approval = self.approval.replace(f"委託記錄：{RECORD}\n", "").replace(
+            PROOFS["未涵蓋"], "將 src/parser.py 改成回傳 None 後 unittest 仍顯示 OK")
+        code, message = self.lint(approval, self.grant, inline=True)
+        self.assertEqual(code, 1, message)
+        self.assertRegex(message, "委託記錄|委託紀錄")
