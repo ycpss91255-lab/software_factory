@@ -1121,25 +1121,38 @@ def _suite_words(body):
     return _canon_tokens(" ".join(words))
 
 
+_BLOCKED_RUNNERS = {"test-all", "py.test", "nose", "nose2", "nosetests", "tox", "nox", "coverage"}
+
+
+def _blocked_runner(path):
+    directory, name = os.path.split(os.path.normpath(path))
+    return name in _BLOCKED_RUNNERS or (
+        name == "__main__.py" and os.path.basename(directory) in {"unittest", "pytest"}
+    )
+
+
 def _local_suite(words, body, pytest_addopts):
     if "<" in body or ">" in body or "HEREDOC" in body:
         words = _suite_words(body)
     if not words:
         return False
     program, args = os.path.basename(words[0]), words[1:]
-    if program == "test-all":
+    if _blocked_runner(words[0]):
         return True
     if program in {"bash", "sh", "dash", "zsh"} or re.fullmatch(r"python[\d.]*", program):
         for i, arg in enumerate(args):
             if arg == "-c":
                 return False
             if arg == "-m":
-                if i + 1 >= len(args) or args[i + 1] not in {"unittest", "pytest"}:
+                if i + 1 >= len(args):
                     return False
-                program, args = args[i + 1], args[i + 2:]
+                module = args[i + 1]
+                program, args = module.partition(".")[0], args[i + 2:]
+                if program in _BLOCKED_RUNNERS or module.split(".")[:2] == ["py", "test"]:
+                    return True
                 break
             if not arg.startswith("-"):
-                return os.path.basename(arg) == "test-all"
+                return _blocked_runner(arg)
         else:
             return False
     if program not in {"pytest", "unittest"}:
