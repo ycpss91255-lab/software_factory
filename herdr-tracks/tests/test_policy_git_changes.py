@@ -96,6 +96,28 @@ class GitChangesTest(unittest.TestCase):
                         )
                         self.assertEqual((result.stdout.strip(), result.returncode), expected, result.stderr)
 
+    def test_add_directory_created_in_same_command_denied(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp).resolve()
+            wt = ws / "worktree" / "1" / "demo"
+            (wt / "tests").mkdir(parents=True)
+            (wt / "tests" / "test_demo.py").touch()
+            for role in ("builder", "test_writer"):
+                for command in (
+                    "cp -r tests copied && git add copied",
+                    "mv tests moved && git add moved",
+                    "git mv tests moved && git add moved",
+                    "mkdir created && git add created",
+                ):
+                    with self.subTest(role=role, command=command):
+                        result = subprocess.run(
+                            [sys.executable, "-I", str(POLICY), "check-command",
+                             "--role", role, "--cwd", wt, "--worktree", wt,
+                             "--ws", ws, "--box", ws / ".box", command],
+                            cwd=wt, capture_output=True, text=True,
+                        )
+                        self.assertEqual((result.stdout.strip(), result.returncode), ("deny", 2), result.stderr)
+
     def test_add_all_denied(self):
         self.check_commands((
             "git add -A",
