@@ -141,6 +141,21 @@ Context.write_text = _write_text
 _active_item = ContextVar("init_item", default=None)
 
 
+def _protected_global(path, home):
+    if path.startswith(home + os.sep):
+        rel = os.path.relpath(path, home).split(os.sep)
+        if len(rel) == 1 and rel[0] in (".claude", ".codex", ".gemini"):
+            return True
+        if rel == [".claude", "settings.json"] or any(p in ("skills", "hooks", "hooks.json") for p in rel):
+            return True
+    for folder in (".claude", ".codex", ".gemini", ".agents"):
+        for name in ("settings.json", "hooks.json", "hooks", "skills"):
+            target = os.path.realpath(os.path.join(home, folder, name))
+            if path == target or path.startswith(target + os.sep):
+                return True
+    return False
+
+
 def _guard_write(event, args):
     active = _active_item.get()
     if active is None:
@@ -164,13 +179,12 @@ def _guard_write(event, args):
             if event in ("os.remove", "os.rmdir") and callback is getattr(sys.modules.get("init_sandbox_image"), "apply", None):
                 continue
             raise InitError(tr("init.direct_write", path=path))
-        real = os.path.realpath(path)
+        if event in ("open", "os.truncate", "os.chmod"):
+            real = os.path.realpath(path)
+        else:
+            parent, name = os.path.split(path.rstrip(os.sep) or os.sep)
+            real = os.path.join(os.path.realpath(parent), name)
         root = os.path.realpath(ctx.ws)
-        for candidate, home in ((os.path.abspath(path), os.path.abspath(ctx.home)), (real, os.path.realpath(ctx.home))):
-            if candidate.startswith(home + os.sep) and not candidate.startswith(root + os.sep):
-                rel = os.path.relpath(candidate, home).split(os.sep)
-                if rel == [".claude", "settings.json"] or any(p in ("skills", "hooks", "hooks.json") for p in rel):
-                    raise InitError(tr("init.direct_write", path=path))
         if real.startswith(root + os.sep):
             if event in ("os.symlink", "os.remove") and callback is getattr(sys.modules.get("init_harness"), "apply", None):
                 continue
@@ -178,6 +192,8 @@ def _guard_write(event, args):
                 parts = os.path.relpath(real, root).split(os.sep)
                 if len(parts) >= 2 and parts[0] == ".box" and (parts[1] == "sandbox-image" or parts[1].startswith("dl-")):
                     continue
+            raise InitError(tr("init.direct_write", path=path))
+        if _protected_global(real, os.path.realpath(ctx.home)):
             raise InitError(tr("init.direct_write", path=path))
 
 
