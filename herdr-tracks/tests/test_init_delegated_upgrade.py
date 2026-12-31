@@ -307,6 +307,19 @@ class DelegatedUpgrade(WsCase):
         link.symlink_to(self.root.parent, target_is_directory=True)
         return link / self.root.name / "sf.toml"
 
+    def assert_grant_upgrades_with_canonical_config(self, config):
+        self.config = config
+        self.cli("--grant-upgrade", agent=False, terminal=True)
+        self.config = self.root / "sf.toml"
+        self.cli("--delegated-upgrade")
+        self.assertEqual((self.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
+
+    def test_grant_accepts_config_with_dotdot(self):
+        self.assert_grant_upgrades_with_canonical_config(self.root / ".herdr-tracks" / ".." / "sf.toml")
+
+    def test_grant_accepts_config_via_parent_link(self):
+        self.assert_grant_upgrades_with_canonical_config(self.config_via_parent_link())
+
     def test_legacy_upgrade_accepts_config_with_dotdot(self):
         self.grant()
         self.config = self.root / ".herdr-tracks" / ".." / "sf.toml"
