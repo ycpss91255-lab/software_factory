@@ -162,6 +162,16 @@ class RereadScreenTest(unittest.TestCase):
                 else:
                     self.assertIn((result["action"], keys), [("rejected", ["esc"]), ("escalate", [])])
 
+    def test_pipefail_approves_allowed_test_command_without_widening(self):
+        prompt = CODEX.format("set -o pipefail\n  python3 -I -m unittest discover -s herdr-tracks/tests | rg x")
+        for layout in ({"zoomed": True}, {"left": None, "right": None}):
+            with self.subTest(layout=layout), tempfile.TemporaryDirectory() as cwd:
+                screen = WidthHerdr(prompt, prompt, **layout)
+                result = approvals.handle(policy.load(), "builder", "codex", AGENT, dict(CTX, worktree=cwd),
+                                          cwd, screen, os.path.join(cwd, "audit"))
+                keys = [call[-1] for call in screen.keys()]
+                self.assertEqual((result["action"], keys), ("approved", ["y"]))
+
     def test_mixed_break_denial_escalates_without_keys(self):
         lines = ["git status",
                  "python3 -I herdr-tracks/use/open_pr.py --config sf.toml --worktree w --title-file t.txt --body-file",
