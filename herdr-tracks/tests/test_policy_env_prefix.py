@@ -74,6 +74,18 @@ class EnvPrefixTest(unittest.TestCase):
                                   result.stdout + result.stderr)
                     self.assertIn(name, result.stderr)
 
+    def test_unlisted_prefix_is_named_for_escaped_glob_and_brace_values(self):
+        (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
+        values = (r"a\ b", "'a'b", "$'a b'", "*.so", "{a,b}", "${HOME}/x")
+        for check in (self.cli, self.hook):
+            for value in values:
+                command = f"UNLISTED_1111={value} cat AGENTS.md"
+                with self.subTest(interface=check.__name__, command=command):
+                    result = check(command, "reviewer")
+                    self.assertIn(result.returncode, (2, 3) if check == self.cli else (2,),
+                                  result.stdout + result.stderr)
+                    self.assertIn("UNLISTED_1111", result.stderr)
+
     def test_unlisted_prefix_is_named_in_every_position_independently_of_value_syntax(self):
         (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
         commands = (
