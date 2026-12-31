@@ -104,6 +104,11 @@ class LocalSuiteBypassTest(unittest.TestCase):
                 self.assertEqual(self.decide(role, command)[0], "reject")
                 self.assertEqual(self.decide(role, "echo ${X:- #}; " + command)[0], "reject")
 
+    def test_hash_in_ansi_c_quotes_preserves_following_suite(self):
+        prefix = r"echo $'\' #'"
+        for separator in ("; ", " && ", "\n"):
+            self.check_rejected(f"{prefix}{separator}./test-all", f"{prefix}{separator}{DISCOVER}")
+
     def test_shell_comments_do_not_supply_unittest_targets(self):
         self.check_rejected(
             f"{DISCOVER} # full",
