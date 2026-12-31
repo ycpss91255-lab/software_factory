@@ -69,6 +69,21 @@ class EnvPrefixTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                 self.assertIn(name, result.stderr)
 
+    def test_unlisted_append_prefix_is_named_independently_of_value_syntax(self):
+        (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
+        cases = (
+            (self.cli, "TMPDIR=~/x UNLISTED_1111+=/tmp/x/cat cat AGENTS.md"),
+            (self.hook, "TMPDIR=~/x UNLISTED_1111+=/tmp/x/cat cat AGENTS.md"),
+            (self.hook, "UNLISTED_1111+=~/x/cat cat AGENTS.md"),
+            (self.hook, 'UNLISTED_1111+="$PWD/cat" cat AGENTS.md'),
+        )
+        for check, command in cases:
+            with self.subTest(interface=check.__name__, command=command):
+                result = check(command, "reviewer")
+                self.assertIn(result.returncode, (2, 3) if check == self.cli else (2,),
+                              result.stdout + result.stderr)
+                self.assertIn("UNLISTED_1111", result.stderr)
+
     def test_unlisted_prefix_is_blocked_and_named_independently_of_value_syntax(self):
         (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
         cases = (
