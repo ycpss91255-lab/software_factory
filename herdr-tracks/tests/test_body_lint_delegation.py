@@ -80,3 +80,10 @@ class DelegatedApprovalTest(unittest.TestCase):
         for role in ("builder", "test_writer"):
             with self.subTest(role=role):
                 self.reject(self.approval, self.grant, "coordinator|角色|" + role, role)
+
+    def test_delegation_cannot_use_personal_approval_field(self):
+        personal = "使用者核准：" + APPROVAL_LINK
+        code, message = self.lint(personal, None)
+        self.assertEqual(code, 0, message)
+        self.reject(self.approval.replace("委託核准：coordinator", personal),
+                    self.grant, "委託核准")
