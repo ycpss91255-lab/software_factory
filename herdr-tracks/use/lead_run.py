@@ -1592,6 +1592,15 @@ class Runner:
     def _post_review(self, pr):
         return "審查內容寫到留言檔，由 lead 核對 PR head 後送出。"
 
+    def _review_dispatched(self, axis, rnd):
+        name = self.reviewer_name(axis, rnd)
+        try:
+            state = json.loads((Path(self.box) / f"{name}.state.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        return (isinstance(state, dict) and state.get("phase") in ("submitting", "submitted", "done", "quota")
+                and isinstance(state.get("hash"), str) and bool(re.fullmatch(r"[0-9a-f]{16}", state["hash"])))
+
     def _replay_command(self):
         script = os.path.normpath(os.path.join(HERE, os.pardir, "tools", "accept.py"))
         parts = ["python3", "-I", script, "--replay", "--worktree", self.wt_path, "--branch", self.branch,
@@ -3350,10 +3359,10 @@ class Runner:
                 replay = next((c["command"] for c in data["checks"] if c["kind"] == "replay"), None)
                 if replay:
                     saved = data.setdefault("completed_replays", {})
-                    if suite_passed:
-                        saved.setdefault(round_restart.FINAL, replay)
-                    for axis in round_restart.AXES:
-                        saved.setdefault(axis, replay)
+                    axes = round_restart.AXES + ((round_restart.FINAL,) if suite_passed else ())
+                    for axis in axes:
+                        if self._review_dispatched(axis, rnd):
+                            saved.setdefault(axis, replay)
             data["checks"] = []
             data.pop("failure", None)
         failure = self._review_checks(data, commands)
@@ -3361,7 +3370,10 @@ class Runner:
                 and data["reviewed_diff"] == hashlib.sha256(data["checks"][0]["output"].encode()).hexdigest()
                 and data.get("body") == snap["body"] and data.get("decisions") == self.ctx["review_decisions"]
                 and data.get("issue") == self.issue_text(self.n)):
-            self.ctx["completed_replays"] = data.get("completed_replays", {})
+            self.ctx["completed_replays"] = {
+                axis: command for axis, command in data.get("completed_replays", {}).items()
+                if self._review_dispatched(axis, rnd)
+            }
             if data.get("use_review_summary") and record["stages"].get("code_review") == "pass":
                 self.ctx["resumed_review"] = self._first_stage(record)
         if not failure and snap.get("diff") and not data["checks"][0]["output"].strip():
