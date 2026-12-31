@@ -649,8 +649,12 @@ def select_role(ws, issue, key, current, *, box=None):
         available = list(retained)
         for name in order:
             status = stats[name]
-            if (quota[name] is not None and quota[name] > rules["reserve"][name] and status.get("logged_in") is True
-                    and status.get("approval") is True):
+            if name in retained or status.get("logged_in") is not True or status.get("approval") is not True:
+                continue
+            if quota[name] is None:
+                if name in rules.get("allow_unknown", []):
+                    available.append(name)
+            elif quota[name] > rules["reserve"][name]:
                 available.append(name)
         return available
 
