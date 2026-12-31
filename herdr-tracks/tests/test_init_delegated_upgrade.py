@@ -1,0 +1,292 @@
+import json
+import os
+from pathlib import Path
+import pty
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+
+from init_helpers import WsCase, complete_marker, snapshot, trust_codex_hooks
+
+
+class DelegatedUpgrade(WsCase):
+    def setUp(self):
+        super().setUp()
+        self.root = Path(self.ws)
+        self.source = Path(self.tmp) / "source"
+        self.app = self.source / "herdr-tracks"
+        for part in ("herdr-tracks", "skills", "worktree-tools"):
+            shutil.copytree(Path(__file__).resolve().parents[2] / part, self.source / part,
+                            ignore=shutil.ignore_patterns("__pycache__", "tests", ".git"))
+        self.config = self.root / "sf.toml"
+        self.config.write_text('[workspace]\ndefault_branch = "agent"\n')
+        (self.source / ".gitignore").write_text("__pycache__/\n")
+        self.git("init", "-b", "agent")
+        self.release("1.0.0")
+        complete_marker(self.ws, skill_version="1.0.0", drop=("ws-harness",))
+        self.cli("--only", "ws-harness", "--apply", "--yes", agent=False)
+        trust_codex_hooks(self.home, self.ws)
+        self.release("1.1.0")
+
+    def git(self, *args):
+        subprocess.run(["git", *args], cwd=self.source, capture_output=True, check=True,
+                       env=dict(os.environ, GIT_AUTHOR_NAME="fixture", GIT_COMMITTER_NAME="fixture",
+                                GIT_AUTHOR_EMAIL="fixture@example.invalid",
+                                GIT_COMMITTER_EMAIL="fixture@example.invalid"))
+
+    def release(self, version):
+        (self.app / "VERSION").write_text(version + "\n")
+        self.git("add", ".")
+        self.git("commit", "-m", version)
+
+    def cli(self, *args, agent=None, terminal=False, success=True, command=None):
+        cmd = command or [sys.executable, "-I", self.app / "init/init.py", "--ws", self.ws,
+                          "--config", self.config, "--home", self.home, *args]
+        env = dict(os.environ, CODEX_HOME=str(Path(self.home) / ".codex"))
+        if agent is None and "--delegated-upgrade" in args:
+            env.pop("HERDR_TRACKS_AGENT", None)
+        else:
+            env["HERDR_TRACKS_AGENT"] = "0" if agent is False else "1"
+        if terminal:
+            master, slave = pty.openpty()
+            try:
+                os.write(master, b"yes\n")
+                result = subprocess.run(cmd, cwd=self.source, env=env, stdin=slave,
+                                        stdout=slave, stderr=slave, timeout=15)
+                output = os.read(master, 8192).decode()
+            finally:
+                os.close(master)
+                os.close(slave)
+        else:
+            result = subprocess.run(cmd, cwd=self.source, env=env, input="yes\n",
+                                    capture_output=True, text=True, timeout=15)
+            output = result.stdout + result.stderr
+        if success is not None:
+            self.assertEqual(result.returncode == 0, success, output)
+        self.assertNotIn("unrecognized arguments", output)
+        self.assertNotIn("Traceback", output)
+        return output
+
+    def state(self):
+        return {path: digest for path, digest in snapshot(self.tmp).items()
+                if not {".git", "__pycache__"} & set(Path(path).parts)}
+
+    def test_missing_delegation_refuses_without_writes(self):
+        before = self.state()
+        output = self.cli("--delegated-upgrade", success=False)
+        self.assertRegex(output, r"(?i)委託|delegation")
+        self.assertEqual(self.state(), before)
+
+    def test_only_terminal_user_controls_delegation(self):
+        before = self.state()
+        for agent, terminal in ((True, True), (True, False), (False, False)):
+            self.cli("--grant-upgrade", agent=agent, terminal=terminal, success=False)
+            self.assertEqual(self.state(), before)
+        self.cli("--grant-upgrade", agent=False, terminal=True)
+        record = self.root / ".herdr-tracks/upgrade-delegation.json"
+        grant = json.loads(record.read_text())
+        self.assertEqual(grant["workspace"], self.ws)
+        self.assertRegex(grant["date"], r"^\d{4}-\d{2}-\d{2}")
+        self.assertCountEqual(grant["allowed"], ["app", "skills", "hooks", "docs"])
+        granted = self.state()
+        for action in ("--grant-upgrade", "--revoke-upgrade"):
+            self.cli(action, terminal=True, success=False)
+            self.assertEqual(self.state(), granted)
+        self.cli("--revoke-upgrade", agent=False, terminal=True)
+        revoked = self.state()
+        self.cli("--delegated-upgrade", success=False)
+        self.assertEqual(self.state(), revoked)
+
+    def grant(self, workspace=None, allowed=("app", "skills", "hooks", "docs")):
+        record = self.root / ".herdr-tracks/upgrade-delegation.json"
+        record.write_text(json.dumps({
+            "workspace": workspace or self.ws, "date": "2026-01-01",
+            "allowed": list(allowed),
+        }))
+        return record
+
+    def test_agent_cannot_upgrade_with_valid_delegation(self):
+        self.grant()
+        before = self.state()
+        self.cli("--delegated-upgrade", agent=True, success=False)
+        self.assertEqual(self.state(), before)
+
+    def test_upgrade_records_delegated_actor_and_changes(self):
+        record = self.grant()
+        grant = record.read_bytes()
+        config = self.config.read_bytes()
+        output = self.cli("--delegated-upgrade")
+        self.assertEqual((self.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
+        self.assertEqual(record.read_bytes(), grant)
+        self.assertEqual(self.config.read_bytes(), config)
+        self.assertRegex(output, r"(?i)restore|還原")
+        log = self.root / ".herdr-tracks/upgrades.jsonl"
+        event = json.loads(log.read_text().splitlines()[-1])
+        self.assertEqual(event["before"], "1.0.0")
+        self.assertEqual(event["after"], "1.1.0")
+        self.assertIn(".herdr-tracks/app/VERSION", event["files"])
+        self.assertIn(event["actor"], ("agent", "coordinator"))
+        self.assertEqual(event["mode"], "委託執行")
+        self.assertFalse(event.get("user_consent"))
+
+    def test_main_only_commit_is_outside_configured_branch(self):
+        self.grant()
+        self.git("checkout", "-b", "main")
+        self.release("1.2.0")
+        before = snapshot(self.ws)
+        output = self.cli("--delegated-upgrade", success=False)
+        self.assertIn("agent", output)
+        self.assertRegex(output, r"(?i)branch|分支")
+        self.assertEqual(snapshot(self.ws), before)
+
+    def test_changed_hook_registration_requires_fresh_trust(self):
+        self.grant()
+        module = self.app / "shared/ws_harness.py"
+        source = module.read_text()
+        changed = source.replace("HOOK_TIMEOUT_S = 30", "HOOK_TIMEOUT_S = 31")
+        self.assertNotEqual(source, changed)
+        module.write_text(changed)
+        self.release("1.2.0")
+        before = self.state()
+        output = self.cli("--delegated-upgrade", success=False)
+        self.assertRegex(output, r"(?i)trust|信任")
+        self.assertIn("hook", output.lower())
+        self.assertEqual(self.state(), before)
+
+    def test_out_of_scope_changes_are_listed_before_writes(self):
+        self.grant()
+        path = self.root / ".herdr-tracks/init.json"
+        marker = json.loads(path.read_text())
+        pending = ("role-chain", "sandbox-consent", "target-repo", "herdr-space", "trust")
+        for name in pending:
+            marker["items"][name].update(state="missing", completed_at=None)
+        path.write_text(json.dumps(marker))
+        before = snapshot(self.ws)
+        output = self.cli("--delegated-upgrade", success=False)
+        for name in pending:
+            self.assertIn(name, output)
+        self.assertEqual(snapshot(self.ws), before)
+
+    def test_workspace_and_init_required(self):
+        self.grant(str(self.root.parent / "another_ws"))
+        before = snapshot(self.ws)
+        output = self.cli("--delegated-upgrade", success=False)
+        self.assertRegex(output, r"(?i)workspace|工作區")
+        self.assertEqual(snapshot(self.ws), before)
+        self.grant()
+        (self.root / ".herdr-tracks/init.json").unlink()
+        before = snapshot(self.ws)
+        output = self.cli("--delegated-upgrade", success=False)
+        self.assertRegex(output, r"(?i)init|初始化")
+        self.assertEqual(snapshot(self.ws), before)
+
+    def test_failed_upgrade_restores_all_installed_files(self):
+        self.grant()
+        template = self.source / "skills/tdd-workflow-init/templates/ws/AGENTS.md"
+        template.write_text(template.read_text() + "\nUpdated guide\n")
+        added = self.app / "use/upgrade_fixture"
+        added.mkdir()
+        module = added / "example.py"
+        obstruction = self.root / ".herdr-tracks/app/use/upgrade_fixture"
+        for phase in ("install", "check"):
+            with self.subTest(phase=phase):
+                if phase == "install":
+                    obstruction.write_text("existing file")
+                    module.write_text("value = 1\n")
+                    self.release("1.2.0")
+                else:
+                    obstruction.unlink()
+                    module.write_text("value =\n")
+                    self.release("1.3.0")
+                before = snapshot(self.ws)
+                output = self.cli("--delegated-upgrade", success=False)
+                self.assertRegex(output, r"(?i)restored|rolled back|已還原|已復原")
+                after = snapshot(self.ws)
+                for path, digest in before.items():
+                    self.assertEqual(after.get(path), digest, path)
+                backup = re.search(r"--restore-upgrade (\w+)", output)
+                self.assertIsNotNone(backup, output)
+                self.assertEqual(set(after) - set(before),
+                                 {f".herdr-tracks/upgrade-{backup.group(1)}{suffix}"
+                                  for suffix in (".json", ".failure.json")})
+                self.assertFalse(obstruction.is_dir())
+                self.assertFalse((self.root / "AGENTS.md").read_text().endswith("Updated guide\n"))
+
+    def test_upgrade_changes_only_delegated_files(self):
+        self.grant()
+        guide = "skills/tdd-workflow-init/templates/ws/AGENTS.md"
+        updates = {
+            ".herdr-tracks/app/policy.default.toml": self.app / "policy.default.toml",
+            ".agents/skills/tdd-workflow/SKILL.md": self.source / "skills/tdd-workflow/SKILL.md",
+            "AGENTS.md": self.source / guide,
+        }
+        for source in updates.values():
+            source.write_text(source.read_text() + "\n# updated\n")
+        self.release("1.2.0")
+        before = self.state()
+        output = self.cli("--delegated-upgrade")
+        after = self.state()
+        for path in updates:
+            self.assertTrue((self.root / path).read_text().endswith("\n# updated\n"), path)
+        changed = {path for path in before if after.get(path) != before[path]}
+        delegated = {*updates, "CLAUDE.md", ".agents/" + guide, ".herdr-tracks/app/VERSION",
+                     ".herdr-tracks/harness.json", ".herdr-tracks/init.json"}
+        self.assertLessEqual(changed, {f"{self.root.name}/{path}" for path in delegated})
+        backup = re.search(r"--restore-upgrade (\w+)", output)
+        self.assertIsNotNone(backup, output)
+        records = {f"{self.root.name}/.herdr-tracks/{name}"
+                   for name in ("upgrades.jsonl", f"upgrade-{backup.group(1)}.json")}
+        self.assertEqual(set(after) - set(before), records)
+        log = self.root / ".herdr-tracks/upgrades.jsonl"
+        files = json.loads(log.read_text().splitlines()[-1])["files"]
+        self.assertLessEqual(set(updates), set(files))
+        for path in files:
+            key = f"{self.root.name}/{path}"
+            self.assertNotEqual(after.get(key), before.get(key), path)
+
+    def test_item_missing_from_delegation_stops_upgrade(self):
+        self.grant(allowed=("skills", "hooks", "docs"))
+        before = self.state()
+        output = self.cli("--delegated-upgrade", success=False)
+        self.assertRegex(output, r"\bapp\b|程式")
+        self.assertEqual(self.state(), before)
+
+    def test_new_consent_version_stops_upgrade(self):
+        self.grant()
+        contract = self.app / "shared/init_contract.py"
+        source = contract.read_text()
+        changed = source.replace('"sandbox-consent": 1', '"sandbox-consent": 2')
+        self.assertNotEqual(source, changed)
+        contract.write_text(changed)
+        self.release("1.2.0")
+        before = self.state()
+        output = self.cli("--delegated-upgrade", success=False)
+        self.assertIn("sandbox-consent", output)
+        self.assertEqual(self.state(), before)
+
+    def test_uncommitted_source_is_not_installed(self):
+        self.grant()
+        policy = self.app / "policy.default.toml"
+        policy.write_text(policy.read_text() + "\n# uncommitted\n")
+        self.cli("--delegated-upgrade", success=None)
+        installed = self.root / ".herdr-tracks/app/policy.default.toml"
+        self.assertNotIn("# uncommitted", installed.read_text())
+
+    def test_printed_restore_command_recovers_previous_version(self):
+        self.grant()
+        added = self.app / "use/upgrade_fixture.py"
+        added.write_text("value = 1\n")
+        self.release("1.2.0")
+        before = snapshot(self.ws)
+        output = self.cli("--delegated-upgrade")
+        installed = self.root / ".herdr-tracks/app/use/upgrade_fixture.py"
+        self.assertTrue(installed.is_file())
+        restore = re.search(r"python3 -I [^\n]*--restore-upgrade[^\n]*", output)
+        self.assertIsNotNone(restore, output)
+        self.cli(command=shlex.split(restore.group()), agent=False, terminal=True)
+        after = snapshot(self.ws)
+        for path, digest in before.items():
+            self.assertEqual(after.get(path), digest, path)
+        self.assertFalse(installed.exists())

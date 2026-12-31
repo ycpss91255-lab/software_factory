@@ -633,6 +633,11 @@ def main(argv=None):
     ap.add_argument("--base", help=tr("init.help_base"))
     ap.add_argument("--config", help=tr("init.help_config"))
     ap.add_argument("--json", action="store_true", help=tr("init.help_json"))
+    upgrade = ap.add_mutually_exclusive_group()
+    upgrade.add_argument("--grant-upgrade", action="store_true")
+    upgrade.add_argument("--revoke-upgrade", action="store_true")
+    upgrade.add_argument("--delegated-upgrade", action="store_true")
+    upgrade.add_argument("--restore-upgrade", metavar="BACKUP")
     a = ap.parse_args(argv)
     if a.config:
         os.environ["HERDR_TRACKS_CONFIG"] = os.path.abspath(a.config)
@@ -645,6 +650,9 @@ def main(argv=None):
         return 2
     options = {"base": a.base} if a.base else None
     try:
+        if a.grant_upgrade or a.revoke_upgrade or a.delegated_upgrade or a.restore_upgrade is not None:
+            import delegated_upgrade
+            return delegated_upgrade.run(a)
         if a.apply and a.yes:
             plan = run(a.ws, dry_run=False, consent=True, home=a.home, options=options, only=a.only)
             print(json.dumps(plan, ensure_ascii=False) if a.json else render(plan))
