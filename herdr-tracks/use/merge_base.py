@@ -140,16 +140,26 @@ class Merge:
                 raise Refused("暫存區有尚未提交的內容，不開始合併；先以 commit_tdd 提交或 git restore --staged 還原")
         tree = self.base_red(target)
         if not heads:
+            local = self.names("diff", "--name-only", "--no-renames", "HEAD")
+            local += self.names("ls-files", "--others", "--exclude-standard")
             rc, out, err = self.git("merge", "--no-ff", "--no-commit", target)
             if rc != 0 and not (self.rev("MERGE_HEAD") and self.unmerged()):
                 raise Failed(f"git merge 失敗：{(err or out).strip()[:300]}")
+            record, key = self.local_record()
+            record.write_text(json.dumps({"merge": key, "paths": local}), encoding="utf-8")
+        left = self.unmerged()
+        if tree and self.role == "builder":
+            changed = self.names("diff", "--cached", "--name-only", "--no-renames", tree)
+            hit = sorted(merge_test_paths(changed + left, self.red_locked(), self.cfg) - self.red_conflicts)
+            if hit:
+                self.abort_test_edit("暫存內容改了紅燈 commit 的測試檔，與自動合併結果不符", hit, tree)
         if self.red_conflicts:
-            result = self.handoff(target, not heads)
+            result = self.handoff(target, not heads, tree)
             if result:
                 return result
         elif self.role == "test_writer":
             raise Refused("沒有可交接的紅燈衝突")
-        return self.finish(tree)
+        return self.finish(left)
 
     def merge_heads(self):
         path = self.out("rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD").strip()
@@ -228,18 +238,22 @@ class Merge:
     def unmerged_red(self):
         return self.red_conflicts.intersection(self.unmerged())
 
-    def handoff(self, target, starting):
+    def handoff(self, target, starting, tree):
         path = Path(self.out("rev-parse", "--absolute-git-dir").strip()) / "red-conflict.json"
         key = [self.rev("HEAD"), target, sorted(self.red_conflicts), (path.parent / "MERGE_HEAD").stat().st_ctime_ns]
         if starting:
             state = {"merge": key, "outside": self.outside_snapshot(), "initial": self.red_index()}
             path.write_text(json.dumps(state), encoding="utf-8")
             raise RedConflict(sorted(self.red_conflicts))
-        if not path.exists():
-            raise Refused("缺少紅燈衝突交接記錄：" + "、".join(sorted(self.red_conflicts)))
-        state = json.loads(path.read_text(encoding="utf-8"))
-        if state["merge"] != key:
-            raise Refused("紅燈交接不屬於目前的合併")
+        state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        if state.get("merge") != key:
+            reason = "紅燈交接不屬於目前的合併" if state else "缺少紅燈衝突交接記錄"
+            if self.role == "builder":
+                changed = self.names("diff", "--cached", "--name-only", "--no-renames", tree)
+                edited = self.red_conflicts.intersection(changed) - self.unmerged_red()
+                if edited:
+                    self.abort_test_edit(reason, sorted(edited), tree)
+            raise Refused(reason + "：" + "、".join(sorted(self.red_conflicts)))
         if self.role == "test_writer":
             if "resolved" in state or state["outside"] != self.outside_snapshot():
                 raise Refused("已交接或 tester 改動了紅燈衝突以外的檔案")
@@ -250,9 +264,37 @@ class Merge:
             return {"status": "resolved", "files": sorted(self.red_conflicts)}
         if "resolved" not in state and state.get("initial") == self.red_index():
             raise RedConflict(sorted(self.red_conflicts))
-        if state.get("resolved") != self.resolution():
-            raise Refused("紅燈測試檔與 tester 交接版本不符")
+        if state.get("resolved") != self.red_index() or self.out("diff", "--name-only", "-z", "--", *sorted(self.red_conflicts)):
+            self.abort_test_edit("紅燈測試檔與 tester 交接版本不符", sorted(self.red_conflicts), tree)
         return None
+
+    def local_record(self):
+        directory = Path(self.out("rev-parse", "--absolute-git-dir").strip())
+        key = [self.rev("HEAD"), self.rev("MERGE_HEAD"), (directory / "MERGE_HEAD").stat().st_ctime_ns]
+        return directory / "merge-local.json", key
+
+    def abort_test_edit(self, reason, files, tree):
+        record, key = self.local_record()
+        state = json.loads(record.read_text(encoding="utf-8")) if record.exists() else {}
+        if state.get("merge") == key:
+            local = set(state["paths"])
+            staged = self.names("diff", "--cached", "--name-only", "--no-renames", "HEAD")
+            saved = local.intersection(staged)
+            if saved:
+                self.out("--literal-pathspecs", "restore", "--staged", "--", *sorted(saved))
+        for source in ("HEAD", tree):
+            deleted = self.names("diff", "--cached", "--name-only", "--no-renames", "--diff-filter=D", source)
+            if deleted:
+                copies = set(deleted).intersection(self.names("ls-files", "--others"))
+                if copies:
+                    self.out("--literal-pathspecs", "restore", "--source", source,
+                             "--staged", "--worktree", "--", *sorted(copies))
+        staged = self.names("diff", "--cached", "--name-only", "--no-renames", "--diff-filter=AMT", "HEAD")
+        dirty = set(staged).intersection(self.names("diff", "--name-only", "--no-renames"))
+        if dirty:
+            self.out("--literal-pathspecs", "restore", "--worktree", "--", *sorted(dirty))
+        self.out("merge", "--abort")
+        raise Refused(reason + "：" + "、".join(files) + "；已執行 git merge --abort 還原，請交由寫測試的 tester 處理")
 
     def check_tests(self, file):
         if self.markers(file) or not self.rev(":" + file):
@@ -353,14 +395,7 @@ class Merge:
                     break
         return required - available
 
-    def finish(self, tree):
-        left = self.unmerged()
-        if tree:
-            changed = self.names("diff", "--cached", "--name-only", "--no-renames", tree)
-            hit = sorted(merge_test_paths(changed + left, self.red_locked(), self.cfg) - self.red_conflicts)
-            if hit:
-                raise Refused("暫存內容改了紅燈 commit 的測試檔，與自動合併結果不符：" + "、".join(hit)
-                              + "；以 git merge --abort 還原並回報 blocked_real")
+    def finish(self, left):
         if left:
             raise Conflicted(left)
         mb = self.out("merge-base", "HEAD", "MERGE_HEAD").strip()

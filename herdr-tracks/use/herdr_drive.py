@@ -1022,6 +1022,16 @@ def worker_args(a, settings_file=None):
                       config=_opt(a, "config"), cwd=_opt(a, "cwd"))
 
 
+def _read_proc_fields(path):
+    data = path.read_bytes()
+    for _ in range(2):
+        if data:
+            break
+        time.sleep(0.01)
+        data = path.read_bytes()
+    return os.fsdecode(data).rstrip("\0").split("\0")
+
+
 def dispatched_worker(a, pane):
     info = process_info(lambda *x: herdr(*x, check=False), pane)
     expected = worker_args(a)
@@ -1042,13 +1052,13 @@ def dispatched_worker(a, pane):
             if type(pid) is not int or pid <= 0:
                 continue
             root = Path("/proc") / str(pid)
-            argv = os.fsdecode((root / "cmdline").read_bytes()).rstrip("\0").split("\0")
+            argv = _read_proc_fields(root / "cmdline")
             if process.get("name") != a.kind and os.path.basename(argv[0]) != a.kind:
                 continue
             if expected and argv[-len(expected):] != expected:
                 continue
             env = dict(item.split("=", 1) for item in
-                       os.fsdecode((root / "environ").read_bytes()).split("\0") if "=" in item)
+                       _read_proc_fields(root / "environ") if "=" in item)
             if env.get("GH_TOKEN") and required.items() <= env.items():
                 return True
     except (OSError, KeyError, TypeError):
