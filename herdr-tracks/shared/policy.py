@@ -648,18 +648,129 @@ def _interactive_git_option(option):
             or option.startswith("--e") and "--edit".startswith(option))
 
 
-def _interactive_git(toks):
-    if not toks or os.path.basename(toks[0]) != "git":
+def _config_write(args):
+    operands = []
+    query = False
+    for arg in args:
+        if arg == "--":
+            operands.extend(args)
+            break
+        if arg in ("--file", "-f", "--blob", "--type", "--default", "--comment"):
+            next(args, None)
+        elif arg.startswith("-"):
+            option = arg.split("=", 1)[0]
+            if re.match(r"^-[lz]*e", option) or any(flag.startswith(option) for flag in (
+                "--add", "--replace-all", "--unset", "--unset-all", "--rename-section",
+                "--remove-section", "--edit",
+            )):
+                return True
+            if option.startswith("--get"):
+                query = True
+        else:
+            operands.append(arg)
+    if query or operands and operands[0] in ("get", "list"):
+        return False
+    return len(operands) > 1 or operands == ["edit"]
+
+
+_SHELL_QUOTED = r"""(?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.)"""
+_GIT_TOKEN = re.compile(
+    rf"""(?P<operator>[<>&|]+)|(?:{_SHELL_QUOTED}|[^\s<>&|'"\\])+""",
+    re.S,
+)
+
+
+def _shell_expands(raw):
+    unquoted = re.sub(_SHELL_QUOTED, "", raw, flags=re.S)
+    if raw.startswith("~") or re.search(r"[$`]|\{.*(?:,|\.\.).*\}", unquoted):
+        return True
+    for match in re.finditer(_SHELL_QUOTED, raw, re.S):
+        if match[0].startswith('"') and re.search(r"[$`]", re.sub(r"\\.", "", match[0], flags=re.S)):
+            return True
+    return False
+
+
+def _git_arguments(body):
+    def quoted_word(match):
+        token = match[0]
+        if not token.startswith('"'):
+            return token
+        return re.sub(r"\\.", lambda pair: pair[0][1] if pair[0][1] in "$`" else pair[0], token, flags=re.S)
+
+    def join_lines(match):
+        token = match[0]
+        if token.startswith("'"):
+            return token
+        return re.sub(r"\\.", lambda pair: "" if pair[0] == "\\\n" else pair[0], token, flags=re.S)
+
+    if "\\\n" in body:
+        body = re.sub(_SHELL_QUOTED, join_lines, body, flags=re.S)
+    words = []
+    redirect = False
+    expands = False
+    for token in _GIT_TOKEN.finditer(body):
+        if token["operator"]:
+            redirect = True
+        elif redirect:
+            redirect = False
+        else:
+            raw = token[0]
+            words.append(re.sub(_SHELL_QUOTED, quoted_word, raw, flags=re.S))
+            expands = expands or _shell_expands(raw)
+    return _canon_tokens(" ".join(words)), expands
+
+
+_ADD_OPTIONS = {"-v", "--verbose", "-n", "--dry-run", "-f", "--force", "-N", "--intent-to-add"}
+
+
+def _broad_add(args, cwd, worktree):
+    options = True
+    has_path = False
+    for arg in args:
+        if options and arg == "--":
+            options = False
+        elif options and arg.startswith("-"):
+            if arg not in _ADD_OPTIONS:
+                return True
+        else:
+            has_path = True
+            if arg.startswith(":") or any(c in arg for c in "*?["):
+                return True
+            if not arg or arg.endswith("/") or os.path.basename(arg) in (".", ".."):
+                return True
+            path = os.path.join(cwd or "", arg)
+            if not os.path.isabs(path) or os.path.isdir(path):
+                return True
+            if worktree:
+                root, target = _real(worktree), _real(path)
+                if target == root or not _under(target, root):
+                    return True
+    return not has_path
+
+
+def _git_restriction(body, cwd, worktree, add_blocked):
+    toks, expands = _git_arguments(body)
+    if not toks:
         return None
     args = iter(toks[1:])
     for subcommand in args:
-        if subcommand in ("-C", "-c", "--git-dir", "--work-tree", "--namespace"):
+        if subcommand == "-C":
+            cwd = os.path.join(cwd or "", next(args, ""))
+        elif subcommand in ("-c", "--git-dir", "--work-tree", "--namespace"):
             next(args, None)
         elif not subcommand.startswith("-"):
             break
     else:
         return None
-    if subcommand not in ("add", "commit"):
+    if subcommand == "config" and _config_write(args):
+        return "禁止寫入 git config"
+    if subcommand == "add":
+        if add_blocked:
+            return "前置指令可能改變暫存路徑，請分成兩次執行，單獨執行 git add <檔案>"
+        if expands or _broad_add(args, cwd, worktree):
+            return "請使用 git add <檔案> 明列路徑，不得整批或互動式暫存。切換目錄請用 git -C 指定絕對路徑或以 && 串接 cd"
+        return None
+    if subcommand != "commit":
         return None
     commit_hint = "禁止互動式提交，請改用 git commit -m <訊息> 或 git commit -F <檔案>"
     needs_editor = True
@@ -667,10 +778,6 @@ def _interactive_git(toks):
         if arg == "--":
             break
         option = arg.split("=", 1)[0]
-        if subcommand == "add":
-            if _interactive_git_option(option) or re.match(r"-[A-Za-z]*[pie]", arg):
-                return "禁止互動式暫存，請改用 git add <檔案>"
-            continue
         if (_interactive_git_option(option) or option == "--reedit-message"
                 or re.match(r"^-[asvqinobz]*[epc]", arg)):
             return commit_hint
@@ -912,6 +1019,9 @@ def _go_test_decision(role, names, body, cwd, worktree):
     return "allow", ""
 
 
+_SHELL_COMMAND = re.compile(r"^(?:\S*/)?(?:ba|da|z)?sh\s+-\w*c\w*\s+(\S.*)$", re.S)
+
+
 def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
     if re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", seg):
         outer_error = "git 指令含控制字元，請移除後再執行"
@@ -969,7 +1079,7 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
         if cwd and any(_under(_real(tgt), r) for r in _roots(pol["paths"]["write"], ctx)):
             return "allow", ""
         return "uncovered", f"cd 只允許切到可寫範圍內的路徑：{cd.group(1)[:80]}；請上報"
-    wrapped = re.match(r"^(?:\S*/)?(?:ba|da|z)?sh\s+-\w*c\w*\s+(\S.*)$", body, re.S)
+    wrapped = _SHELL_COMMAND.match(body)
     if wrapped:
         try:
             toks = shlex.split(wrapped.group(1))
@@ -1018,9 +1128,12 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
         return "deny", "只允許 git remote -v 列出遠端"
     if creates_space(htoks):
         return "deny", SPACE_CONSENT
-    interactive = _interactive_git(htoks)
-    if interactive:
-        return "deny", interactive
+    if htoks and os.path.basename(htoks[0]) == "git":
+        worktree = ctx.get("worktree")
+        restriction = _git_restriction(body, ctx.get("go_cwd", cwd or worktree), worktree,
+                                       ctx.get("add_prefix", {}).get("blocked", False))
+        if restriction:
+            return "deny", restriction
     if htoks is None and re.match(r"^herdr\b", body):
         return "deny", "herdr 指令無法解析，視為禁止"
     if htoks is None:
@@ -1191,6 +1304,8 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
         if not delegated and not _LITERAL_QUERY.fullmatch(cmd):
             return "deny", "委託升級只允許 coordinator 使用固定指令，建立、撤回與還原限使用者在終端機操作"
     cmd = strip_pipefail(cmd)
+    if "add_prefix" not in ctx:
+        ctx = dict(ctx, add_prefix={"blocked": False})
     worst = ("allow", "")
     rank = {"allow": 0, "uncovered": 1, "deny": 2}
     masked = _mask_data(cmd)
@@ -1224,11 +1339,15 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
                 ctx = dict(ctx, go_cwd=os.path.normpath(os.path.join(go_cwd, target[2])))
             else:
                 ctx = dict(ctx, go_cwd=None)
+                ctx["add_prefix"]["blocked"] = True
             cd = re.fullmatch(r"cd\s+(/[\w./-]+)", seg)
             if chained and cd:
                 cwd = cd[1]
             else:
                 ctx = dict(ctx, repo_commands_blocked=True)
+        elif v != "allow" or not (_SHELL_COMMAND.match(seg) or
+                                  re.match(r"^git\s+(?:add|status|diff|log)(?:\s|$)", seg)):
+            ctx["add_prefix"]["blocked"] = True
         if rank[v] > rank[worst[0]]:
             worst = (v, why)
     return worst

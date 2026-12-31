@@ -1098,6 +1098,13 @@ def _suite_elapsed(suites, box, n, reader):
     return None
 
 
+def _watch_suppressed(entry, box, issue):
+    import expand
+    import round_restart
+    return (expand.paused(entry) or entry.get("status") == "queued"
+            or (lead_running(box, issue) and bool(round_restart.read_state(box, issue).get("lead_active"))))
+
+
 def watch_all(a, run, now, git, forge, readers):
     import expand
     import full_suite
@@ -1121,7 +1128,7 @@ def watch_all(a, run, now, git, forge, readers):
                 if row["state"] != "完成":
                     release_idle(n, row, run, expand.paused(issues.get(n, {})), a.machine)
         active = {n: row for n, row in table.rows.items() if not row.get("closed")
-                  and row["state"] != "完成" and not expand.paused(issues.get(n, {}))}
+                  and row["state"] != "完成" and not _watch_suppressed(issues.get(n, {}), _team_box(a, row), n)}
         if forge is None:
             import watch_remote
             reports = watch_remote.poll(a.state, active, readers, sessions,
@@ -1539,12 +1546,14 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     if a.cmd == "watch":
         run = run or _herdr_run
         box = _team_box(a, t.rows.get(a.issue))
+        if _watch_suppressed(expand.load_queue(a.state)["issues"].get(a.issue, {}), box, a.issue):
+            return 0
         fg = forge_for(a.issue)
         if fg is not None and unresolved_team(a.issue, run, a.machine, box):
             _emit({"error": "無法辨識工作區，請指定 --ws 或 --box"})
             return 1
         rc, out = watch(a.issue, run, a.machine, a.timeout_ms, box)
-        if expand.paused(expand.load_queue(a.state)["issues"].get(a.issue, {})):
+        if _watch_suppressed(expand.load_queue(a.state)["issues"].get(a.issue, {}), box, a.issue):
             return 0
         try:
             status = json.loads(out)["result"]["agent"]["agent_status"] if rc == 0 else None
