@@ -302,6 +302,23 @@ class DelegatedUpgrade(WsCase):
         self.cli("--delegated-upgrade", command=self.without_config("--delegated-upgrade"))
         self.assertEqual((self.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
 
+    def config_via_parent_link(self):
+        link = self.root.parent / "parent-link"
+        link.symlink_to(self.root.parent, target_is_directory=True)
+        return link / self.root.name / "sf.toml"
+
+    def test_legacy_upgrade_accepts_config_with_dotdot(self):
+        self.grant()
+        self.config = self.root / ".herdr-tracks" / ".." / "sf.toml"
+        self.cli("--delegated-upgrade")
+        self.assertEqual((self.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
+
+    def test_legacy_upgrade_accepts_config_via_parent_link(self):
+        self.grant()
+        self.config = self.config_via_parent_link()
+        self.cli("--delegated-upgrade")
+        self.assertEqual((self.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
+
     def test_record_without_config_field_rejects_other_config(self):
         self.grant()
         self.config = self.root / "base.toml"
