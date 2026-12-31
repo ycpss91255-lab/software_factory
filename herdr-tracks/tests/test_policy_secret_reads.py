@@ -114,6 +114,16 @@ class SecretReads(unittest.TestCase):
                 result = self.check_command(command)
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
+    def test_search_brace_positions(self):
+        for command in ("rg {x,~/.ssh/config}", "grep -n {x,../../../../.ssh/config}", "grep {-r,x,~}"):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+        for command in ("grep 'x{1,2}' notes", 'grep -E "x{1,2}" notes', r"grep x\{1,2\} notes",
+                        "grep a{1} notes", "grep {x} notes"):
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+
     def test_reader_line_continuations(self):
         join = "\\\n"
         for role in ("builder", "lead", "tester"):
