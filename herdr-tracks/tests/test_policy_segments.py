@@ -101,6 +101,9 @@ class SegmentTest(unittest.TestCase):
             self.check(f"echo x # {quote}a{quote}\necho {quote}#\\\nb{quote}", "allow")
         self.check("bash -c 'echo x # \"\necho y &>/dev/null # \"'", "allow")
 
+    def test_unmatched_quote_in_ordinary_comment(self):
+        self.check("echo ok # don't", "uncovered")
+
     def test_forbidden_command_after_ambiguous_segment(self):
         self.check("echo x\ngh pr merge 1", "deny")
         self.check("echo x # text\\\ngh pr merge 1", "uncovered", "deny")
