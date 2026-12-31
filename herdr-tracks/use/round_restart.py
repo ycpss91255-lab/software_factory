@@ -58,6 +58,11 @@ def state_path(box, issue):
     return os.path.join(box, f"lead-{issue}.state.json")
 
 
+def builder_resume_name(issue, branch):
+    digest = hashlib.sha256(branch.encode("utf-8")).hexdigest()
+    return f"builder-{issue}-{digest}.resume.txt"
+
+
 def read_state(box, issue):
     try:
         with open(state_path(box, issue), encoding="utf-8") as f:

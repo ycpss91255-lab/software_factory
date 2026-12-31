@@ -37,9 +37,9 @@ def check(ctx):
             detail += " " + tr("harness.update", paths=", ".join(updates))
         if removes:
             detail += " " + tr("harness.remove", paths=", ".join(removes))
-        return init.Status("missing", detail, **fingerprints)
+        return init.Status("missing", detail, paths=(*writes, *removes, ws_harness.MANIFEST), **fingerprints)
     if todo:
-        return init.Status("missing", tr("harness.record", ws=ctx.ws), **fingerprints)
+        return init.Status("missing", tr("harness.record", ws=ctx.ws), paths=(ws_harness.MANIFEST,), **fingerprints)
     return init.Status("done", tr("harness.done", ws=ctx.ws) + _codex_hint(ctx), **fingerprints)
 
 

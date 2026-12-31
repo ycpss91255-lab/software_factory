@@ -6,7 +6,7 @@ import unittest
 from contextlib import redirect_stdout
 
 import _paths  # noqa: F401
-from init_helpers import complete_marker  # noqa: E402
+from init_helpers import complete_marker, topic_record  # noqa: E402
 import coordinator  # noqa: E402
 import report  # noqa: E402
 
@@ -36,6 +36,7 @@ class Env(unittest.TestCase):
         self.state = os.path.join(self.tmp, "s.json")
         complete_marker(self.tmp)
         complete_marker(self.tmp + "/p_ws")
+        topic_record(self.tmp + "/p_ws")
 
 
 class DispatchTest(Env):
@@ -70,6 +71,7 @@ class DispatchTest(Env):
         home = _paths.tmpdir()
         ws = os.path.join(home, "p_ws")
         complete_marker(ws, home=home)
+        topic_record(ws)
         with patch.dict(os.environ, HOME=home):
             rc, out = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo",
                            "--ws", "~/p_ws", "--cwd", self.tmp, "--state", self.state], launcher=launcher, now=1)
@@ -79,9 +81,11 @@ class DispatchTest(Env):
         self.assertEqual((args[args.index("--ws") + 1], seen["cwd"], seen["box"]),
                          (ws, ws, os.path.join(ws, ".box")))
 
-    def test_exempt_issue_is_dispatched_when_its_content_is_unreadable(self):
+    def test_exempt_issue_is_dispatched_with_current_topic_record(self):
         from test_expand import FakeGh, issue
 
+        body = "舊格式"
+        topic_record(self.tmp, body=body)
         calls = []
 
         def launcher(issue, config_path, workspace, cwd, gh_user, **kw):
@@ -90,8 +94,8 @@ class DispatchTest(Env):
 
         def gh(*args):
             if "graphql" in args:
-                return FakeGh({7: issue(7)})(*args)
-            raise RuntimeError("gh 失敗")
+                return FakeGh({7: issue(7, body=body)})(*args)
+            return json.dumps({"body": body, "labels": [], "comments": []})
         rc, out = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo", "--ws", self.tmp,
                        "--cwd", self.tmp, "--state", self.state], launcher=launcher, now=1, gh=gh)
         self.assertEqual(rc, 0, out)

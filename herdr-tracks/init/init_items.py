@@ -98,7 +98,10 @@ def trust_check(ctx):
     if not ch and not hooks:
         return init.Status("done", tr("items.trust_done"), paths=tuple(_targets(ctx)))
     diff = "\n".join(f"{c['file']}: {c['preview'].replace(chr(10), ' / ')}" for c in ch)
-    return init.Status("missing", _detail(ctx, ch, hooks), diff)
+    paths = {c["file"] for c in ch}
+    if hooks:
+        paths.add(os.path.join(ctx.home, ".codex", "config.toml"))
+    return init.Status("missing", _detail(ctx, ch, hooks), diff, paths=tuple(sorted(paths)))
 
 
 def trust_apply(ctx):
@@ -173,20 +176,21 @@ def _template_plan(ctx):
 def templates_check(ctx):
     gh = os.path.join(ctx.ws, ".github")
     try:
-        files, _, installed, hashes = _template_plan(ctx)
+        files, path, installed, hashes = _template_plan(ctx)
     except (OSError, ValueError) as e:
         return init.Status("conflict", tr("items.tpl_unknown", error=e))
     if any(f["status"] == "differs" for f in files):
         return init.Status("conflict", tr("items.tpl_differs", gh=gh), _diffs(files))
+    paths = tuple(os.path.join(gh, f["path"]) for f in files if f["status"] != "identical") + (path,)
     fingerprints = dict(fingerprint=init.content_fingerprint(hashes),
                         installed_fingerprint=init.content_fingerprint(installed) if installed else "")
     if any(f["status"] == "upgrade" for f in files):
-        return init.Status("missing", tr("items.tpl_upgrade", gh=gh), **fingerprints)
+        return init.Status("missing", tr("items.tpl_upgrade", gh=gh), paths=paths, **fingerprints)
     n = sum(f["status"] == "missing" for f in files)
     if n:
-        return init.Status("missing", tr("items.tpl_missing", n=n, gh=gh), **fingerprints)
+        return init.Status("missing", tr("items.tpl_missing", n=n, gh=gh), paths=paths, **fingerprints)
     if installed != hashes:
-        return init.Status("missing", tr("items.tpl_record", gh=gh), **fingerprints)
+        return init.Status("missing", tr("items.tpl_record", gh=gh), paths=paths, **fingerprints)
     return init.Status("done", tr("items.tpl_done", gh=gh), **fingerprints)
 
 
