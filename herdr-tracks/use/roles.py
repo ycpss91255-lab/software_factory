@@ -592,17 +592,23 @@ def _claude_weekly(home, now):
     return _remaining(data["weeklyUsage"], reset, now)
 
 
-def _local_quota(kind, box, now):
+def _quota_limit(kind, box, now):
     try:
-        try:
-            block = json.loads((box / f"quota-{kind}.json").read_text(encoding="utf-8"))
-            reset = block["reset_at"]
-            if type(reset) in (int, float) and reset > now:
-                return dict(remaining=0)
-            if kind == "agy" and type(reset) in (int, float) and 0 < reset <= now:
-                return dict(remaining=None, limit_expired=True)
-        except FileNotFoundError:
-            pass
+        reset = json.loads((box / f"quota-{kind}.json").read_text(encoding="utf-8"))["reset_at"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if reset is None or (type(reset) in (int, float) and reset > now):
+        return dict(remaining=0)
+    if kind == "agy" and type(reset) in (int, float) and 0 < reset <= now:
+        return dict(remaining=None, limit_expired=True)
+    return None
+
+
+def _local_quota(kind, box, now):
+    limit = _quota_limit(kind, box, now)
+    if limit:
+        return limit
+    try:
         if kind == "codex":
             return dict(remaining=_codex_weekly(Path.home(), now))
         if kind == "claude":
@@ -660,7 +666,14 @@ def weekly(ws, box=None):
         data = {}
     if not isinstance(data, dict):
         data = {}
-    return {k: data[k] if isinstance(data.get(k), dict) else {} for k in AGENTS}
+    stats = {k: data[k] if isinstance(data.get(k), dict) else {} for k in AGENTS}
+    root = Path(box) if box else Path(ws, ".box")
+    now = time.time()
+    for kind in stats:
+        limit = _quota_limit(kind, root, now)
+        if limit and limit["remaining"] == 0:
+            stats[kind]["remaining"] = 0
+    return stats
 
 
 def quota_recovered(previous, sample, allowed=()):
