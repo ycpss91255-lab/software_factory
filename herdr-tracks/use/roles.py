@@ -558,27 +558,35 @@ class NoCandidate(Exception):
         self.stats = stats
 
 
-def _remaining(used, reset, now):
+def _weekly_sample(used, reset, now, recorded_at):
     if not role_chain.percent(used) or type(reset) not in (int, float) or reset <= 0:
-        return None
-    return 100 if reset <= now else 100 - used
+        return dict(remaining=None)
+    return dict(remaining=100 if reset <= now else 100 - used, recorded_at=recorded_at, reset_at=reset)
 
 
 def _codex_weekly(home, now):
     path = max((home / ".codex/sessions").rglob("*.jsonl"), key=lambda p: p.stat().st_mtime_ns)
     primary = None
     with path.open("rb") as stream:
+        modified = os.fstat(stream.fileno()).st_mtime
         for line in stream:
             if b'"rate_limits"' not in line:
                 continue
             try:
-                value = json.loads(line)["payload"]["rate_limits"]["primary"]
+                event = json.loads(line)
+                value = event["payload"]["rate_limits"]["primary"]
             except (KeyError, TypeError, ValueError):
                 continue
             if isinstance(value, dict):
                 primary = value
+                stamp = event.get("timestamp", modified)
     if primary and primary.get("window_minutes") == 10080:
-        return _remaining(primary.get("used_percent"), primary.get("resets_at"), now)
+        if isinstance(stamp, str):
+            try:
+                stamp = datetime.fromisoformat(stamp).timestamp()
+            except (ValueError, OverflowError, OSError):
+                stamp = None
+        return _weekly_sample(primary.get("used_percent"), primary.get("resets_at"), now, stamp)
 
 
 def _claude_weekly(home, now):
@@ -589,30 +597,41 @@ def _claude_weekly(home, now):
     reset = data["weeklyResetAt"]
     if isinstance(reset, str):
         reset = datetime.fromisoformat(reset).timestamp()
-    return _remaining(data["weeklyUsage"], reset, now)
+    return _weekly_sample(data["weeklyUsage"], reset, now, path.stat().st_mtime)
 
 
-def _quota_limit(kind, box, now):
+def _quota_limit(kind, box, now, sample):
     try:
-        reset = json.loads((box / f"quota-{kind}.json").read_text(encoding="utf-8"))["reset_at"]
+        with (box / f"quota-{kind}.json").open(encoding="utf-8") as stream:
+            reset = json.load(stream)["reset_at"]
+            exhausted = os.fstat(stream.fileno()).st_mtime
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    if reset is None or (type(reset) in (int, float) and reset > now):
+    if reset is None:
+        stamp = sample.get("recorded_at")
+        weekly_reset = sample.get("reset_at")
+        remaining = sample.get("remaining")
+        if type(weekly_reset) in (int, float) and exhausted < weekly_reset <= now:
+            return dict(remaining=100)
+        if (type(stamp) in (int, float) and exhausted < stamp <= now
+                and role_chain.percent(remaining) and remaining > 0):
+            return None
+        if now - exhausted >= 3600:
+            return dict(limit_expired=True)
+        return dict(remaining=0)
+    if type(reset) in (int, float) and reset > now:
         return dict(remaining=0)
     if kind == "agy" and type(reset) in (int, float) and 0 < reset <= now:
-        return dict(remaining=None, limit_expired=True)
+        return dict(limit_expired=True)
     return None
 
 
-def _local_quota(kind, box, now):
-    limit = _quota_limit(kind, box, now)
-    if limit:
-        return limit
+def _local_quota(kind, now):
     try:
         if kind == "codex":
-            return dict(remaining=_codex_weekly(Path.home(), now))
+            return _codex_weekly(Path.home(), now) or dict(remaining=None)
         if kind == "claude":
-            return dict(remaining=_claude_weekly(Path.home(), now))
+            return _claude_weekly(Path.home(), now) or dict(remaining=None)
     except (OSError, ValueError, KeyError, TypeError, OverflowError):
         pass
     return dict(remaining=None)
@@ -645,7 +664,7 @@ def _logged_in(kind, box, now):
 def _local_weekly(box):
     import approvals
     now = time.time()
-    return {kind: dict(_local_quota(kind, box, now),
+    return {kind: dict(_local_quota(kind, now),
                        logged_in=_logged_in(kind, box, now),
                        approval=kind in approvals.APPROVE_KEY) for kind in AGENTS}
 
@@ -661,7 +680,7 @@ def weekly(ws, box=None):
             try:
                 data = json.loads(Path(ws, ".herdr-tracks/weekly-quota.json").read_text(encoding="utf-8"))
             except FileNotFoundError:
-                return _local_weekly(Path(box) if box else Path(ws, ".box"))
+                data = _local_weekly(Path(box) if box else Path(ws, ".box"))
     except (ValueError, OSError, subprocess.SubprocessError):
         data = {}
     if not isinstance(data, dict):
@@ -669,10 +688,12 @@ def weekly(ws, box=None):
     stats = {k: data[k] if isinstance(data.get(k), dict) else {} for k in AGENTS}
     root = Path(box) if box else Path(ws, ".box")
     now = time.time()
-    for kind in stats:
-        limit = _quota_limit(kind, root, now)
-        if limit and limit["remaining"] == 0:
-            stats[kind]["remaining"] = 0
+    for kind, sample in stats.items():
+        limit = _quota_limit(kind, root, now, sample)
+        if limit:
+            sample.update(limit)
+        sample.pop("recorded_at", None)
+        sample.pop("reset_at", None)
     return stats
 
 
