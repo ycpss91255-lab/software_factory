@@ -7,11 +7,13 @@ import lead_io  # noqa: E402
 from test_merge_binding import BIND, SHA, io_for, merges, view  # noqa: E402
 
 
-def status(state="OPEN", mergeable="MERGEABLE", mss="CLEAN", entry=None, queue=True, sha=SHA):
+def status(state="OPEN", mergeable="MERGEABLE", mss="CLEAN", entry=None, queue=True, sha=SHA, reason=None):
     return 0, json.dumps({"data": {"repository": {
         "mergeQueue": {"id": "MQ_x"} if queue else None,
         "pullRequest": {"id": "PR_x", "state": state, "headRefOid": sha, "baseRefName": "agent",
                         "mergeable": mergeable, "mergeStateStatus": mss,
+                        "timelineItems": {"nodes": [{"__typename": "RemovedFromMergeQueueEvent",
+                                                     "reason": reason}] if reason else []},
                         "mergeQueueEntry": {"state": entry} if entry else None}}}})
 
 
@@ -175,11 +177,80 @@ class EnqueueFallbackTest(unittest.TestCase):
 
 
 OPEN_VIEWS = [view()] * 3
+COMPARE = f"repos/org/repo/compare/{SHA}...agent"
+MERGE_SHA = "c" * 40
+
+
+def removed(r, included, failures=0, later=()):
+    parent = "b" * 40
+    commit = {"sha": MERGE_SHA, "parents": [{"sha": parent}, {"sha": SHA if included else "d" * 40}]}
+    comparison = {"status": "ahead" if included else "diverged", "ahead_by": 1 + len(later),
+                  "behind_by": 0 if included else 1, "commits": [commit, *later],
+                  "merge_base_commit": {"sha": SHA if included else parent}}
+    r.on("gh", "api", COMPARE, seq=[(1, "HTTP 503")] * failures + [(0, json.dumps(comparison))])
 
 
 class QueueRemovalTest(unittest.TestCase):
+    def test_open_pr_with_confirmed_merge_finishes_team_cleanup(self):
+        io, r, fixes, _ = team(OPEN_VIEWS, [status(), status(entry="QUEUED"), status(reason="already_merged")])
+        removed(r, True)
+        cleaned = []
+        io._cleaner = cleaned.append
+        self.assertEqual(lead.run_issue(7, io)["status"], "done")
+        self.assertEqual(cleaned, [7])
+        self.assertEqual(fixes, [])
+
+    def test_target_query_retries_after_503_before_accepting_head(self):
+        io, r, _ = with_graphql(io_for(OPEN_VIEWS), [status(), status(entry="QUEUED"), status(reason="already_merged")])
+        removed(r, True, failures=1)
+        self.assertEqual(io.merge(7, BIND)["pr"], 12)
+        calls = r.cmds()
+        queries = [i for i, c in enumerate(calls) if c[:3] == ["gh", "api", COMPARE]]
+        self.assertGreaterEqual(len(queries), 2)
+        self.assertFalse(any(c[:3] == ["gh", "issue", "close"] for c in calls[:queries[1]]))
+        self.assertEqual(len(merges(r)), 1)
+
+    def test_target_query_that_keeps_failing_is_neither_merged_nor_reported_as_unmerged(self):
+        io, r, _ = with_graphql(io_for(OPEN_VIEWS), [status(), status(entry="QUEUED"), status(reason="already_merged")])
+        r.on("gh", "api", COMPARE, rc=1, out="HTTP 503")
+        with self.assertRaises(lead_io.GhError) as cm:
+            io.merge(7, BIND)
+        self.assertNotIn("未合併", str(cm.exception))
+        self.assertGreaterEqual(len([c for c in r.cmds() if c[:3] == ["gh", "api", COMPARE]]), 2)
+        self.assertFalse(any(c[:3] == ["gh", "issue", "close"] for c in r.cmds()))
+
+    def test_missing_head_reports_removal_reason_even_if_already_merged(self):
+        for reason in ("checks_failed", "already_merged"):
+            with self.subTest(reason=reason):
+                io, r, _ = with_graphql(io_for(OPEN_VIEWS), [status(), status(entry="QUEUED"), status(reason=reason)])
+                removed(r, False)
+                with self.assertRaisesRegex(lead_io.MergeError, reason):
+                    io.merge(7, BIND)
+                self.assertFalse(any(c[:3] == ["gh", "issue", "close"] for c in r.cmds()))
+
+    def test_open_pr_with_included_head_records_merge_and_closes_issue(self):
+        io, r, _ = with_graphql(io_for(OPEN_VIEWS), [status(), status(entry="QUEUED"), status(reason="already_merged")])
+        removed(r, True)
+        r.on("gh", "issue", "view", "7", "-R", io.repo, "--json", "state",
+             seq=[(0, '{"state":"OPEN"}'), (0, '{"state":"CLOSED"}')])
+        r.on("gh", "issue", "view", out="[]")
+        result = io.merge(7, BIND)
+        self.assertEqual(result["pr"], 12)
+        self.assertEqual(result["head_sha"], SHA[:12])
+        self.assertIn(MERGE_SHA, result.values())
+        self.assertTrue(any(c[:4] == ["gh", "issue", "close", "7"] for c in r.cmds()))
+
+    def test_recorded_merge_is_the_commit_that_brought_the_head_not_the_newest_target_commit(self):
+        io, r, _ = with_graphql(io_for(OPEN_VIEWS), [status(), status(entry="QUEUED"), status(reason="already_merged")])
+        newest = {"sha": "e" * 40, "parents": [{"sha": MERGE_SHA}, {"sha": "f" * 40}]}
+        removed(r, True, later=[newest])
+        result = io.merge(7, BIND)
+        self.assertIn(MERGE_SHA, result.values())
+        self.assertNotIn(newest["sha"], result.values())
+
     def test_entry_that_disappears_while_the_pr_stays_open_is_reported_before_the_timeout(self):
-        io, r, enq = with_graphql(io_for(OPEN_VIEWS), [status(), status(entry="QUEUED"), status()])
+        io, r, enq = with_graphql(io_for(OPEN_VIEWS), [status(), status(entry="QUEUED"), status(reason="checks_failed")])
+        removed(r, False)
         with self.assertRaises(lead_io.MergeError) as cm:
             io.merge(7, BIND)
         self.assertNotIn("逾時", str(cm.exception))
