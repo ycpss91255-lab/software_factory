@@ -21,6 +21,13 @@ def run_hook(command, tool="Bash", raw=None, agent=False):
 
 
 class NoEditGuardTest(unittest.TestCase):
+    def test_graphql_endpoint_with_leading_slash_blocks_label_removal(self):
+        query = 'mutation { removeLabelsFromLabelable(input: {labelableId: "x", labelIds: ["y"]}) { clientMutationId } }'
+        rc, err = run_hook(f"gh api /graphql -f query='{query}'")
+        self.assertEqual(rc, 2)
+        self.assertIn("coordinator.py decide", err)
+        self.assertEqual(run_hook("gh api /graphql -f query='{ viewer { login } }'")[0], 0)
+
     def test_csv_quoted_escalation_label_cannot_be_removed(self):
         rc, err = run_hook("""gh issue edit 5 --remove-label '"needs-decision"'""")
         self.assertEqual(rc, 2)
