@@ -36,13 +36,15 @@ class DispatchLintTest(Env):
         path.write_text(json.dumps(record), encoding="utf-8")
 
     def dispatch(self, body, *extra, target=("--issue", "7", "--slug", "demo"), labels=(), comments=(),
-                 record_current=True):
+                 record_current=True, readable=True):
         if record_current:
             self.topic_record(body, comments)
 
         def gh(*args):
             if "graphql" in args:
                 return FakeGh({7: relation_issue(7, body=body)})(*args)
+            if not readable:
+                raise RuntimeError("gh 失敗")
             issue = {"number": 7, "body": body, "labels": [{"name": name} for name in labels],
                      "comments": [{"author": {"login": login}, "body": text, "createdAt": "2026-12-30T01:00:00Z",
                                    "url": f"https://github.com/o/r/issues/7#issuecomment-{number}"}
@@ -119,6 +121,10 @@ class DispatchLintTest(Env):
                 self.launch.reset_mock()
                 self.run.reset_mock()
                 self.assert_blocked(body, "重新", "判斷", comments=[("adm", reply)], record_current=False)
+
+    def test_exempt_unreadable_content(self):
+        self.since(8)
+        self.assert_blocked("舊格式", readable=False)
 
     def test_missing_sections_reported_before_launch(self):
         body = "## 任務目標\n新增查詢\n## 內容\n修改 app.py"
