@@ -6,6 +6,8 @@ import subprocess
 import sys
 import unittest
 
+import _paths
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 GIT_DIRS = ("git", "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
@@ -136,6 +138,8 @@ class ResultTests(unittest.TestCase):
             command = tuple(cmd)
             if command in checkout:
                 output = checkout[command]
+            elif command[:2] == ("git", "fetch") and "origin" in command:
+                output = ""
             elif command[:2] == ("git", "log"):
                 self.assertEqual(command[3:], (expected_range, "--"))
                 scanned.append(command[2])
@@ -149,6 +153,95 @@ class ResultTests(unittest.TestCase):
         self.assertEqual(status, 0, output)
         self.assertEqual(output.splitlines()[-1], "驗收通過")
         self.assertCountEqual(scanned, ["--format=%ae", "--format=%B"])
+
+    def test_refresh_base_before_checks(self):
+        for target in (["--branch", "topic", "--base", "origin/agent"], ["--pr", "7"],
+                       ["--pr", "7", "--base", "refs/remotes/origin/agent"]):
+            for missing in (False, True):
+                with self.subTest(target=target, missing=missing):
+                    root = Path(_paths.tmpdir())
+                    remote = root / "remote"
+                    local = root / "local"
+
+                    def git(repo, *args):
+                        return subprocess.check_output(["git", "-C", repo, *args], text=True).strip()
+
+                    remote.mkdir()
+                    git(remote, "init", "-q", "-b", "agent")
+                    git(remote, "config", "user.name", "Test")
+                    git(remote, "config", "user.email", "test@example.invalid")
+                    git(remote, "commit", "-q", "--allow-empty", "-m", "old")
+                    git(root, "clone", "-q", str(remote), str(local))
+                    git(remote, "commit", "-q", "--allow-empty", "-m", "new")
+                    latest = git(remote, "rev-parse", "HEAD")
+                    if missing:
+                        remote.rename(root / "offline")
+                    oid = "a" * 40
+                    checkout = {
+                        GIT_DIRS: LINKED_DIRS,
+                        ("git", "status", "--porcelain"): "",
+                        ("git", "rev-parse", "--verify", "refs/heads/topic^{commit}"): oid,
+                        PR_VIEW: json.dumps({"headRefOid": oid, "baseRefName": "main" if "--base" in target else "agent"}),
+                        PR_FETCH: "",
+                        FETCH_HEAD: oid,
+                        ("git", "switch", "--detach", oid): "",
+                        ("git", "rev-parse", "--verify", "HEAD"): oid,
+                    }
+                    checks = []
+
+                    def run(cmd):
+                        command = tuple(cmd)
+                        if command in checkout:
+                            return subprocess.CompletedProcess(cmd, 0, checkout[command])
+                        if command[0] == "git" and command[1] not in ("log", "ls-files"):
+                            return subprocess.run(cmd, cwd=local, text=True, stdout=subprocess.PIPE,
+                                                  stderr=subprocess.STDOUT)
+                        checks.append(git(local, "rev-parse", "origin/agent"))
+                        output = "1+example@users.noreply.github.com" if "--format=%ae" in cmd else ""
+                        return subprocess.CompletedProcess(cmd, 0, output)
+
+                    status, output = accept(target, run)
+                    if missing:
+                        self.assertEqual(checks, [])
+                        self.assertNotEqual(status, 0, output)
+                    else:
+                        self.assertEqual(set(checks), {latest})
+                        self.assertEqual(status, 0, output)
+
+    def test_pr_scan_excludes_commits_already_in_remote_base(self):
+        root = Path(_paths.tmpdir())
+        remote, local, wt = root / "remote", root / "local", root / "wt"
+        base = "milestone/v1.0.0"
+
+        def git(repo, *args):
+            return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
+
+        def commit(email, subject):
+            git(remote, "-c", "user.name=Test", "-c", f"user.email={email}",
+                "commit", "-q", "--allow-empty", f"--author=Test <{email}>", "-m", subject)
+
+        remote.mkdir()
+        git(remote, "init", "-q", "-b", base)
+        commit("test@example.invalid", "old")
+        git(root, "clone", "-q", str(remote), str(local))
+        git(local, "worktree", "add", "-q", "--detach", str(wt))
+        commit("test@example.invalid", "merged")
+        git(remote, "switch", "-q", "-c", "topic")
+        commit("1+example@users.noreply.github.com", "topic")
+        head = git(remote, "rev-parse", "HEAD")
+        git(remote, "update-ref", "refs/pull/7/head", head)
+
+        def run(cmd):
+            if tuple(cmd) == PR_VIEW:
+                payload = json.dumps({"headRefOid": head, "baseRefName": base})
+                return subprocess.CompletedProcess(cmd, 0, payload)
+            if cmd[0] == "git":
+                return subprocess.run(cmd, cwd=wt, text=True, capture_output=True)
+            return subprocess.CompletedProcess(cmd, 0, "")
+
+        status, output = accept(["--pr", "7"], run)
+        self.assertEqual(status, 0, output)
+        self.assertEqual(git(wt, "rev-parse", "HEAD"), head)
 
     def test_pr_base_branch_sets_both_commit_ranges(self):
         self.assert_successful_scan(["--pr", "7"], {
@@ -228,6 +321,8 @@ class ResultTests(unittest.TestCase):
                 def run_command(cmd):
                     command = tuple(cmd)
                     calls.add(command)
+                    if command[:2] == ("git", "fetch") and "origin" in command:
+                        return subprocess.CompletedProcess(cmd, 0, "")
                     code, output = outcomes[command]
                     return subprocess.CompletedProcess(cmd, code, output)
 
