@@ -34,7 +34,11 @@ class DelegatedApprovalTest(unittest.TestCase):
         if grant is None:
             self.record.unlink(missing_ok=True)
         else:
-            self.record.write_text(json.dumps(grant))
+            self.record.write_text(grant if isinstance(grant, str) else json.dumps(grant))
+        env = dict(os.environ, HERDR_TRACKS_ROLE=role or "")
+        if role is None:
+            for mark in ("HERDR_TRACKS_AGENT", "HERDR_TRACKS_ROLE"):
+                env.pop(mark, None)
         before = self.record.read_bytes() if self.record.exists() else None
         body = self.ws / "issue.md"
         change = "新增 tests/test_demo.py 的空輸入案例。"
@@ -44,8 +48,7 @@ class DelegatedApprovalTest(unittest.TestCase):
         body.write_text(issue(seams_text=PRODUCT_SEAM, extra=extra).replace("新增解析函式。", change))
         result = subprocess.run(
             [sys.executable, "-I", os.path.join(GATES, "body_lint.py"), "issue",
-             str(body), "--ws", str(self.ws)], text=True, capture_output=True,
-            env=dict(os.environ, HERDR_TRACKS_ROLE=role))
+             str(body), "--ws", str(self.ws)], text=True, capture_output=True, env=env)
         self.assertEqual(self.record.read_bytes() if self.record.exists() else None, before)
         return result.returncode, result.stdout.split("範例（")[0] + result.stderr
 
