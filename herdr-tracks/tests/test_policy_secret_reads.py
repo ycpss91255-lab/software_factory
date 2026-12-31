@@ -71,6 +71,16 @@ class SecretReads(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), "allow", result.stderr)
         self.assertDenied("grep {x,~/.ssh/config}")
 
+    def test_continuation_after_comment(self):
+        join = "\\\n"
+        for comment in ("it's", 'it"s'):
+            prefix = f"cat notes # {comment}\ncat "
+            with self.subTest(comment=comment, target="notes"):
+                result = self.check_command(f"{prefix}no{join}tes # {comment}")
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+            with self.subTest(comment=comment, target="config"):
+                self.assertDenied(f"{prefix}~/.s{join}sh/config # {comment}")
+
     def test_reader_line_continuations(self):
         join = "\\\n"
         for role in ("builder", "lead", "tester"):
