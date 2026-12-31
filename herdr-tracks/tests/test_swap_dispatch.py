@@ -25,6 +25,25 @@ def setUpModule():
 
 
 class SwapDispatchTest(Env):
+    def test_watch_rejects_invalid_swap_threshold_before_sampling(self):
+        import io
+        from contextlib import redirect_stderr
+        from pathlib import Path
+        from test_resources import FakeRun
+
+        with open(self.cfg, "a", encoding="utf-8") as config:
+            config.write("[resources]\nswap_free_low_mb=-1\n")
+        log = Path(self.cfg).with_name("watch.jsonl")
+        err = io.StringIO()
+        with redirect_stderr(err):
+            rc = resources.main(["--config", self.cfg, "--local-only", "--watch",
+                                 "--count", "1", "--out", str(log)],
+                                run=FakeRun({"local": (0, host_probe(15220, 0, 77), "")}))
+        samples = log.read_text(encoding="utf-8") if log.exists() else ""
+        self.assertEqual(rc, 2, samples or err.getvalue())
+        self.assertIn("swap_free_low_mb", err.getvalue())
+        self.assertEqual(samples, "")
+
     def test_resource_cli_explains_low_swap_decision(self):
         import io
         from test_resources import FakeRun
