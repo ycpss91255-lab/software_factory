@@ -176,6 +176,20 @@ class RereadScreenTest(unittest.TestCase):
         result, keys = self.handle(prompt, prompt)
         self.assertEqual((result["action"], keys), ("escalate", []))
 
+    def test_mixed_break_approval_escalates_without_keys(self):
+        lines = ["python3 -I herdr-tracks/use/open_pr.py --config sf.toml --worktree w",
+                 "--title-file t.txt --body-file",
+                 "test/long-directory-name/pull-request-body.md --draft"]
+        prompt = "\n".join(lines)
+        with tempfile.TemporaryDirectory() as cwd, patch.dict(os.environ, {
+                "HERDR_TRACKS_ROLE": "builder", "HERDR_TRACKS_WORKTREE": cwd}):
+            for raw, expected in ((prompt, "reject"), (" ".join(lines), "reject"),
+                                  (" ".join(lines[:2]) + "\n" + lines[2], "approve")):
+                verdict, reason = policy_guard.command_policy(raw, cwd, None)
+                self.assertEqual(verdict, expected, reason)
+        result, keys = self.handle(prompt, prompt)
+        self.assertEqual((result["action"], keys), ("escalate", []))
+
     def test_more_than_four_uncertain_breaks_escalate_without_keys(self):
         for breaks, expected in ((4, ("approved", ["y"])), (5, ("escalate", []))):
             with self.subTest(breaks=breaks):
