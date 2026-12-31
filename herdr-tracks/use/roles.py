@@ -382,6 +382,16 @@ def locked_journal(ws):
         yield
 
 
+def init_versions(ws):
+    versions = {}
+    for key, setting in role_chain.SETTING_KEYS.items():
+        try:
+            versions[key] = os.stat(role_chain.setting_path(ws, setting)).st_mtime_ns
+        except FileNotFoundError:
+            versions[key] = None
+    return versions
+
+
 def last_switch(ws):
     path = journal(ws)
     if path.exists():
@@ -392,11 +402,18 @@ def last_switch(ws):
             if "current" in row:
                 if not isinstance(row["current"], dict):
                     raise ValueError("角色切換紀錄損壞")
+                if "init_versions" in row:
+                    for key, version in init_versions(ws).items():
+                        if row["init_versions"].get(key) != version:
+                            row["current"].pop(key, None)
+                            if key in row.get("previous", {}):
+                                row.pop("previous")
                 return row
     return {}
 
 
 def record_switch(ws, before, changes, reason, quota, **metadata):
+    metadata["init_versions"] = init_versions(ws)
     path = journal(ws)
     prior = path.read_bytes() if path.exists() else b""
     stamp = datetime.now(timezone.utc).isoformat()
