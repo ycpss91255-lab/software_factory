@@ -113,6 +113,25 @@ class HarnessUpgradeTest(WsCase):
         os.rename(previous, self.ws)
         self.assert_reinstalled_hooks(previous)
 
+    def test_first_install_through_workspace_link_in_home(self):
+        physical = Path(self.tmp, "physical_ws")
+        physical.mkdir()
+        alias = Path(self.home, "alias_ws")
+        alias.symlink_to(physical, target_is_directory=True)
+        self.ws = str(alias)
+        self.assertEqual(row(self.install_release(OLD))["state"], "done")
+        self.assertTrue((physical / ".claude/skills").is_symlink())
+
+    def test_first_install_under_linked_home(self):
+        alias = Path(self.tmp, "linked_home")
+        alias.symlink_to(self.home, target_is_directory=True)
+        self.home = str(alias)
+        workspace = alias / "new_ws"
+        workspace.mkdir()
+        self.ws = str(workspace)
+        self.assertEqual(row(self.install_release(OLD))["state"], "done")
+        self.assertTrue((workspace / ".claude/skills").is_symlink())
+
     def test_same_release_from_symlink_then_physical_workspace(self):
         physical = Path(self.tmp) / "physical_ws"
         physical.mkdir()
