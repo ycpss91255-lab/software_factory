@@ -111,6 +111,13 @@ class SegmentTest(unittest.TestCase):
         self.check("echo x # `id`", "uncovered")
         self.check("echo x # text", "allow")
 
+    def test_comment_after_pid_expansion_and_literal_brace(self):
+        for word in ("$${", "$$$${", "$${x}"):
+            self.check(f"echo {word} #\\\ngh pr merge 1", "uncovered", "deny")
+            self.check(f"echo {word} #\\\nunknown_demo_tool x", "uncovered")
+            self.check(f"echo {word}", "allow")
+        self.check("echo $${ # }\\\ngh pr merge 1", "uncovered", "deny")
+
     def test_hash_in_parameter_expansion_preserves_following_command(self):
         self.check("echo ${x:- #}; unknown_demo_tool x", "uncovered")
         self.check("echo ${x:- #}; gh pr merge 1", "deny")
