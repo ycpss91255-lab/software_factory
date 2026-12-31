@@ -281,6 +281,21 @@ class EnvPrefixTest(unittest.TestCase):
                     result = check(command, "reviewer")
                     self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_continuations_and_redirections_without_prefix_keep_decisions(self):
+        (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
+        cases = {
+            "cat \\\nAGENTS.md": 0,
+            "grep \\\nUNLISTED_1111=1 AGENTS.md": 0,
+            "grep '\\\nUNLISTED_1111=1' AGENTS.md": 0,
+            "grep UNLISTED_1111=1 <AGENTS.md": 0,
+            "git diff \\\nHEAD~1": 2,
+        }
+        for check in (self.cli, self.hook):
+            for command, code in cases.items():
+                with self.subTest(interface=check.__name__, command=command):
+                    result = check(command, "reviewer")
+                    self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+
     def test_listed_prefix_with_unparsed_value_stays_uncovered(self):
         (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
         for value in ("~/x", '"$PWD/x"'):
