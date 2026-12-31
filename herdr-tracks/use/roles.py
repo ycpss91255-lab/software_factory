@@ -3,9 +3,11 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -544,7 +546,65 @@ class NoCandidate(Exception):
         self.stats = stats
 
 
-def weekly(ws):
+def _remaining(used, reset, now):
+    if not role_chain.percent(used) or type(reset) not in (int, float) or reset <= 0:
+        return None
+    return 100 if reset <= now else 100 - used
+
+
+def _codex_weekly(home, now):
+    path = max((home / ".codex/sessions").rglob("*.jsonl"), key=lambda p: p.stat().st_mtime_ns)
+    primary = None
+    with path.open("rb") as stream:
+        for line in stream:
+            if b'"rate_limits"' not in line:
+                continue
+            try:
+                value = json.loads(line)["payload"]["rate_limits"]["primary"]
+            except (KeyError, TypeError, ValueError):
+                continue
+            if isinstance(value, dict):
+                primary = value
+    if primary and primary.get("window_minutes") == 10080:
+        return _remaining(primary.get("used_percent"), primary.get("resets_at"), now)
+
+
+def _claude_weekly(home, now):
+    path = max((home / ".cache/ccstatusline").glob("usage-*.json"), key=lambda p: p.stat().st_mtime_ns)
+    if now - path.stat().st_mtime > 86400:
+        return None
+    data = json.loads(path.read_text(encoding="utf-8"))
+    reset = data["weeklyResetAt"]
+    if isinstance(reset, str):
+        reset = datetime.fromisoformat(reset).timestamp()
+    return _remaining(data["weeklyUsage"], reset, now)
+
+
+def _local_remaining(kind, box, now):
+    try:
+        try:
+            block = json.loads((box / f"quota-{kind}.json").read_text(encoding="utf-8"))
+            if (block["reset_at"] or 0) > now:
+                return 0
+        except FileNotFoundError:
+            pass
+        if kind == "codex":
+            return _codex_weekly(Path.home(), now)
+        if kind == "claude":
+            return _claude_weekly(Path.home(), now)
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        return None
+
+
+def _local_weekly(box):
+    import approvals
+    now = time.time()
+    return {kind: dict(remaining=_local_remaining(kind, box, now),
+                       logged_in=shutil.which(kind) is not None,
+                       approval=kind in approvals.APPROVE_KEY) for kind in AGENTS}
+
+
+def weekly(ws, box=None):
     command = os.environ.get("HERDR_TRACKS_WEEKLY_QUOTA_COMMAND", "").strip()
     try:
         if command:
@@ -552,7 +612,10 @@ def weekly(ws):
                                     timeout=15, check=True, encoding="utf-8")
             data = json.loads(result.stdout)
         else:
-            data = json.loads(Path(ws, ".herdr-tracks/weekly-quota.json").read_text(encoding="utf-8"))
+            try:
+                data = json.loads(Path(ws, ".herdr-tracks/weekly-quota.json").read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                return _local_weekly(Path(box) if box else Path(ws, ".box"))
     except (ValueError, OSError, subprocess.SubprocessError):
         data = {}
     if not isinstance(data, dict):
@@ -560,14 +623,14 @@ def weekly(ws):
     return {k: data[k] if isinstance(data.get(k), dict) else {} for k in AGENTS}
 
 
-def select_role(ws, issue, key, current):
+def select_role(ws, issue, key, current, *, box=None):
     rules = policy(ws)
     if not rules or key not in rules["priority"]:
         return {}
     selected = last_switch(ws, issue).get("current", {})
     if key in selected:
         current[key] = selected[key]
-    stats = weekly(ws)
+    stats = weekly(ws, box)
     quota = {k: s.get("remaining") if role_chain.percent(s.get("remaining")) else None for k, s in stats.items()}
     unknown = set()
 
