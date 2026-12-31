@@ -84,6 +84,23 @@ class EnvPrefixTest(unittest.TestCase):
                               result.stdout + result.stderr)
                 self.assertIn("UNLISTED_1111", result.stderr)
 
+    def test_hook_names_unlisted_prefix_with_append_in_every_position(self):
+        (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
+        commands = (
+            "TMPDIR+=/tmp/x/cat UNLISTED_1111=1 cat AGENTS.md",
+            "TMPDIR+=/tmp/x/cat UNLISTED_1111+=/tmp/x/cat cat AGENTS.md",
+            "git status && UNLISTED_1111+=/tmp/x/cat cat AGENTS.md",
+            "UNLISTED_1111+=/tmp/x/cat cat AGENTS.md | head -n 3",
+            "bash -c 'UNLISTED_1111+=/tmp/x/cat cat AGENTS.md'",
+            "UNLISTED_1111+=/tmp/x/cat bash -c 'cat AGENTS.md'",
+            f"UNLISTED_1111+=/tmp/x/cat {DIFF}",
+        )
+        for command in commands:
+            with self.subTest(command=command):
+                result = self.hook(command, "reviewer")
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("UNLISTED_1111", result.stderr)
+
     def test_unlisted_prefix_is_blocked_and_named_independently_of_value_syntax(self):
         (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
         cases = (
