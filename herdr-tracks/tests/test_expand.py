@@ -30,7 +30,8 @@ def abandon_notice(n, reason="改由其他 issue 處理"):
     digest = hashlib.sha256(reason.encode()).hexdigest()[:12]
     return (f"結論：lead 放棄 issue #{n}（尚無 PR）\n\n原因：{reason}\n\n"
             "接著整組關閉 issue team：關閉非 lead 的 agent 與 pane、清理 worktree、信任記錄與位置表；遠端分支與舊 PR 不動。\n\n"
-            f"<!-- herdr-tracks:abandon:{digest} -->\n\n依據：https://github.com/o/r/issues/{n}\n")
+            f"<!-- herdr-tracks:abandon:{digest} -->\n\n依據：https://github.com/o/r/issues/{n}\n\n"
+            f"<!-- outbox:{digest:0<32} -->\n")
 
 
 def setUpModule():
