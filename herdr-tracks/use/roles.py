@@ -656,7 +656,7 @@ def manual_choices(ws, rules, quota):
         return pins
 
 
-def select_role(ws, issue, key, current, *, box=None, waiting=False):
+def select_role(ws, issue, key, current, *, box=None, waiting=False, completed_writers=()):
     rules = policy(ws)
     if not rules or key not in rules["priority"]:
         return {}
@@ -707,6 +707,8 @@ def select_role(ws, issue, key, current, *, box=None, waiting=False):
         finals = options("final_review")
         writers = options("test_writers") if key == "test_writers" else current["test_writers"]
         count = len(current["test_writers"])
+        if completed_writers:
+            writers = [*completed_writers, *(w for w in writers if w not in completed_writers)]
         for builder in options("coding"):
             final = next((a for a in finals if a != builder), None)
             team = [w for w in writers if count > 1 or w != builder][:count]

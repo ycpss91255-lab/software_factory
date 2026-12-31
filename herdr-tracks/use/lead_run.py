@@ -764,11 +764,11 @@ class Runner:
             else:
                 self.roles[key] = value
 
-    def _select(self, key):
+    def _select(self, key, *, completed_writers=()):
         waiting = round_restart.read_state(self.box, self.n).get("quota_block") == key
         try:
             chosen = roles.select_role(self.ws, self.n, key, {**self.roles, **self.R.get("chain", {})},
-                                       box=self.box, waiting=waiting)
+                                       box=self.box, waiting=waiting, completed_writers=completed_writers)
         except roles.NoCandidate as exc:
             self.quota_block = key
             self.quota_sample = exc.stats
@@ -2145,28 +2145,44 @@ class Runner:
         _, rec = round_restart.last_round(round_restart.read_state(self.box, self.n))
         if (rec or {}).get("verdict") and isinstance(rec.get("agents"), dict):
             self.finish_reviewers([a for a in rec["agents"] if a in round_restart.AXES + (round_restart.FINAL,)])
-        prev = None
-        self._select("test_writers")
-        steps = self.writer_steps(cycle)
+        progress = round_restart.read_state(self.box, self.n).get("writer_progress", {})
+        completed = progress.get("kinds", []) if progress.get("cycle") == cycle else []
+        prev = progress.get("last") if completed else None
+        count = len(self.writer_steps(cycle))
         cap = self.ctx.get("cap") or {}
         sync_start = cap.get("sync_start") if cap.get("sync_cycle") == cycle and not feedback else None
-        for st in steps:
+        for index in range(len(completed), count):
             if self._merge_blocks_writer():
                 return
-            r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
-                           self.writer_task(st, prev, feedback if prev is None else None), TESTW_SCHEMA, instance=st["instance"])
+            st = progress.get("active") if progress.get("cycle") == cycle else None
+            if not st:
+                self._select("test_writers", completed_writers=completed)
+                st = self.writer_steps(cycle)[index]
+            request = self.writer_task(st, prev, feedback if prev is None else None)
+            try:
+                r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
+                               request, TESTW_SCHEMA, instance=st["instance"])
+            except Waiting as wait:
+                if wait.reason == "running" and "test_writers" in self.selected:
+                    progress = dict(cycle=cycle, kinds=completed, last=prev, active=st)
+                    round_restart.update_state(self.box, self.n, writer_progress=progress)
+                raise
             if r["status"] != "done":
                 self._hold(f"寫測試的 tester {st['name']} 無法完成：" + blocked_reason(r)
                            + "。處理後須帶新的 --decision 重開一輪，直接重跑會沿用舊結果。",
                            "unrecoverable")
                 return
-            if prev is None and len(steps) > 1 and sync_start and self._verified_sync(sync_start):
+            if prev is None and count > 1 and sync_start and self._verified_sync(sync_start):
                 break
             prev = st["name"]
+            completed.append(st["kind"])
+            if "test_writers" in self.selected:
+                progress = dict(cycle=cycle, kinds=completed, last=prev)
+                round_restart.update_state(self.box, self.n, writer_progress=progress)
         if self._merge_blocks_writer():
             return
         self.ctx["tests_written"] = True
-        round_restart.update_state(self.box, self.n, writers_done=cycle)
+        round_restart.update_state(self.box, self.n, writers_done=cycle, remove=("writer_progress",))
         self.retire_writers(cycle)
 
     def writer_feedback(self):
