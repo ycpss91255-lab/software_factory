@@ -188,6 +188,13 @@ class DelegatedUpgrade(WsCase):
         self.refuse_combined(r"(?i)install|安裝", "失敗|fail")
         self.assertEqual(snapshot(self.home), before)
 
+    def test_combined_upgrade_reports_completed_install_when_trust_fails(self):
+        self.complete_settings()
+        (Path(self.home) / ".gemini").write_text("existing file")
+        output = self.refuse_combined(r"(?i)trust|信任", "失敗|fail")
+        self.assertEqual((self.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
+        self.assertRegex(output, r"(?i)安裝[^\n]*完成|完成[^\n]*安裝|已安裝|installed|install[^\n]*(complete|done)")
+
     def test_combined_upgrade_reports_unreadable_trust_without_grant(self):
         self.complete_settings()
         (Path(self.home) / ".codex/config.toml").write_text("[invalid\n")
