@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import json
 import fcntl
 import os
@@ -712,22 +713,75 @@ MACHINE_UNSUPPORTED = ("dispatch 暫不支援 --machine（#497）：lead 只會�
 BATCH_OPTIONS = ("config", "ws", "cwd", "base", "branch_type", "machine", "workspace", "box")
 
 
-def _topic_problems(a, data):
-    path = Path(_team_box(a)) / f"i{a.issue}-single-topic.json"
-    missing = [f"請 coordinator 讀完整內文與留言，在 {path.name} 記錄單一事件判斷"]
+def _topic_path(a):
+    return Path(_team_box(a)) / f"i{a.issue}-single-topic.json"
+
+
+def _issue_data(read, repo, issue):
+    return json.loads(read("issue", "view", str(issue), "-R", repo, "--json", "body,labels,comments"))
+
+
+def _topic_digest(data):
+    comments = [((c.get("author") or {}).get("login"), c["body"]) for c in data["comments"]]
+    content = json.dumps([data["body"], comments], ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def run_topic(a, gh):
+    import herdr_drive
+    import tomllib
+
+    if "HERDR_TRACKS_AGENT" in os.environ:
+        _emit({"error": "只有 coordinator 可以執行 topic"})
+        return 1
+    if not a.reason or a.issue <= 0:
+        _emit({"error": "請提供正整數 issue 編號及非空白的判斷原因"})
+        return 1
     try:
-        record = json.loads(path.read_text(encoding="utf-8"))
+        with open(a.config, "rb") as f:
+            cfg = tomllib.load(f)
+        data = _issue_data(gh or _default_gh(cfg), cfg["forge"]["repo"], a.issue)
+        record = {"single": a.single == "yes", "reason": a.reason, "sha256": _topic_digest(data),
+                  "time": int(time.time())}
+        path = _topic_path(a)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        herdr_drive.write_json_atomic(path, record)
+    except Exception as exc:  # noqa: BLE001
+        _emit({"error": f"無法記錄單一事件判斷：{exc}"})
+        return 1
+    _emit({"issue": a.issue, "single": record["single"]})
+    return 0
+
+
+def _topic_problems(a, data):
+    command = f"coordinator.py topic --issue {a.issue} --single yes|no --reason <原因> --config <設定檔> --ws <工作區>"
+    missing = [f"請 coordinator 讀完整內文與留言，記錄單一事件判斷：{command}"]
+    try:
+        record = json.loads(_topic_path(a).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return missing
-    if not isinstance(record, dict) or not isinstance(record.get("single"), bool):
+    if (not isinstance(record, dict) or not isinstance(record.get("single"), bool)
+            or not isinstance(record.get("reason"), str) or not record["reason"].strip()
+            or type(record.get("time")) is not int or record["time"] <= 0):
         return missing
-    comments = [{"author": {"login": (c.get("author") or {}).get("login")}, "body": c["body"]}
-                for c in data["comments"]]
-    if record.get("body") != data["body"] or record.get("comments") != comments:
-        return ["內文或留言與紀錄不符，請重新判斷單一事件並更新記錄"]
+    if record.get("sha256") != _topic_digest(data):
+        return [f"內文或留言與紀錄不符，請重新判斷單一事件並執行 {command}"]
     if not record["single"]:
         return ["包含多件事，請 coordinator 先拆分 issue 再分別派工"]
     return []
+
+
+def _started(a, read, repo):
+    import single_issue
+    if (Path(_team_box(a)) / f"lead-{a.issue}.state.json").is_file():
+        return True
+    try:
+        prs = json.loads(read("pr", "list", "-R", repo, "--state", "all", "--search", f"{a.issue} in:body",
+                              "--limit", "1000", "--json", "body"))
+        return any(not single_issue.validate(pr, a.issue, repo) for pr in prs)
+    except Exception:  # noqa: BLE001
+        print(f"無法確認 #{a.issue} 是否已有 PR，依首次派工核對單一事件", file=sys.stderr)
+        return False
 
 
 def _dispatch_problems(a, cfg, accounts, gh):
@@ -735,11 +789,14 @@ def _dispatch_problems(a, cfg, accounts, gh):
     from lead_run import body_lint
 
     read = gh or _default_gh(cfg)
-    data = json.loads(read("issue", "view", str(a.issue), "-R", cfg["forge"]["repo"],
-                           "--json", "body,labels,comments"))
-    problems = _topic_problems(a, data)
-    if problems or a.no_behavior:
-        return problems
+    repo = cfg["forge"]["repo"]
+    data = _issue_data(read, repo, a.issue)
+    if not _started(a, read, repo):
+        problems = _topic_problems(a, data)
+        if problems:
+            return problems
+    if a.no_behavior:
+        return []
     if body_lint.is_exempt(a.issue, body_lint.issue_lint_since(a.ws)):
         return []
     labels = {label["name"] for label in data["labels"]}
@@ -1248,6 +1305,13 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         if action == "pause":
             parser.add_argument("--reason", default="")
             parser.add_argument("--basis", default="")
+    topic = sub.add_parser("topic", help="記錄首次派工的單一事件判斷")
+    topic.add_argument("--config", required=True)
+    topic.add_argument("--ws", type=os.path.expanduser, required=True)
+    topic.add_argument("--box")
+    topic.add_argument("--issue", type=int, required=True)
+    topic.add_argument("--single", choices=("yes", "no"), required=True)
+    topic.add_argument("--reason", type=str.strip, required=True)
     d = sub.add_parser("dispatch", help="開 i<n> tab 並啟動 lead")
     d.add_argument("--config", required=True)
     one = d.add_mutually_exclusive_group(required=True)
@@ -1323,6 +1387,8 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     import dashboard
     dashboard.add_args(sub.add_parser("dashboard", help="長時間運行的只讀看板：定期刷新、狀態變化主動通知、效能指標（#324）"))
     a = ap.parse_args(argv)
+    if a.cmd == "topic":
+        return run_topic(a, gh)
     if a.cmd in ("brief", "resolve"):
         import escalation_digest
         try:
