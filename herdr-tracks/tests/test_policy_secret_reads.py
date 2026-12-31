@@ -87,6 +87,18 @@ class SecretReads(unittest.TestCase):
         result = self.check_command('grep "~/.ssh/config" notes')
         self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
+    def test_raw_command_relative_path_resolution(self):
+        (self.ws / ".claude").mkdir()
+        (self.ws / ".claude/rules").touch()
+        for command in (r"grep ../../../../.cl\aude/rules notes", "grep x{1} notes # ../../../../.co'd'ex/auth.json"):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+        for command in ("cat ../../../.claude/rules # note", r"cat ../../../.cl\aude/rules",
+                        'grep "$X" ../../../.claude/rules'):
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+
     def test_git_literal_punctuation(self):
         for pattern in ("foo#bar", "結論："):
             for value in (pattern, f"'{pattern}'"):
