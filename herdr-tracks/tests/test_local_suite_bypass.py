@@ -41,6 +41,19 @@ class LocalSuiteBypassTest(unittest.TestCase):
                     self.assertRegex(why, r"(移除|拿掉|去掉|刪除).*註解")
         self.check_approved(f"{discover} -p test_a.py", f"{runner} test_a")
 
+    def test_split_unittest_name_with_comment_is_rejected_through_wrappers(self):
+        runner = "python3 -I -m unit\\\ntest"
+        discover = f"{runner} discover -s herdr-tracks/tests"
+        for wrapper in ("bash -c '{}'", "X=1 {}"):
+            self.check_rejected(
+                wrapper.format(f"{discover} # -p test_a.py"),
+                wrapper.format(f"{runner} # test_a"),
+            )
+            self.check_approved(
+                wrapper.format(f"{discover} -p test_a.py"),
+                wrapper.format(f"{runner} test_a"),
+            )
+
     def test_line_continuations_do_not_supply_unittest_targets(self):
         self.check_rejected(
             "python3 -I -m unittest discover \\\n-s herdr-tracks/tests",
