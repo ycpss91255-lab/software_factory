@@ -1189,9 +1189,11 @@ def _compound_deny(pol, role, segs):
 def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_error=None):
     if role not in ROLES:
         raise ValueError(f"未知角色：{role!r}（可用：{', '.join(ROLES)}）")
-    if (role in {"builder", "test_writer"} and re.search(r"(?<!\S)#", cmd)
-            and re.search(r"\b(?:unittest|pytest|test-all)\b", cmd)):
-        return "deny", "請移除註解後再執行相關的單一測試檔，完整測試由最後把關執行。"
+    if role in {"builder", "test_writer"} and "#" in cmd:
+        runner_text = cmd.replace("\\\n", "").translate(str.maketrans("", "", "'\"\\"))
+        if ("$" in cmd or "`" in cmd or
+                (re.search(r"(?<!\S)#", cmd) and re.search(r"\b(?:unittest|pytest|test-all)\b", runner_text))):
+            return "deny", "請移除註解後再執行相關的單一測試檔，完整測試由最後把關執行。"
     cmd = strip_pipefail(cmd)
     worst = ("allow", "")
     rank = {"allow": 0, "uncovered": 1, "deny": 2}
