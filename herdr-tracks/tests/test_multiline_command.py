@@ -176,6 +176,13 @@ class RereadScreenTest(unittest.TestCase):
         result, keys = self.handle(prompt, prompt)
         self.assertEqual((result["action"], keys), ("escalate", []))
 
+    def test_more_than_four_uncertain_breaks_escalate_without_keys(self):
+        for breaks, expected in ((4, ("approved", ["y"])), (5, ("escalate", []))):
+            with self.subTest(breaks=breaks):
+                prompt = "\n".join(["git status"] * (breaks + 1))
+                result, keys = self.handle(prompt, prompt)
+                self.assertEqual((result["action"], keys), expected)
+
     def test_unchanged_break_escalates_when_joined_command_is_denied(self):
         first = "python3 -I herdr-tracks/use/open_pr.py --config sf.toml --worktree w --title-file t.txt --body-file"
         second = "test/long-directory-name/pull-request-body.md --draft"
