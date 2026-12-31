@@ -34,8 +34,9 @@ DEFAULT = os.path.join(HERE, "..", "policy.default.toml")
 POLICY_HINT = ("不要請人手動核准單一指令：改用政策允許的寫法，或在回報中指出政策檔"
                "（預設 herdr-tracks/policy.default.toml，或設定檔 [policy] file）要補哪一條規則")
 _TOKEN_SUBST = re.compile(r"\$\(\s*gh\s+auth\s+token\s+--user\s+[\w.@-]+\s*\)")
-_ASSIGN = re.compile(
-    r"""([A-Za-z_][A-Za-z_0-9]*)=(?:<tok>|'[^']*'|"\$[A-Za-z_][A-Za-z_0-9]*"|"""
+_ASSIGN_PREFIX = re.compile(r"([A-Za-z_][A-Za-z_0-9]*)(\+?=)")
+_ASSIGN_VALUE = re.compile(
+    r"""(?:<tok>|'[^']*'|"\$[A-Za-z_][A-Za-z_0-9]*"|"""
     r""""[^"$\x60\\]*"|[^\s'"$\x60\\<>~*?{}\[\]()]*)(?:[ \t]+|$)"""
 )
 
@@ -43,9 +44,12 @@ _ASSIGN = re.compile(
 def _assignments(seg):
     names = []
     pos = 0
-    while match := _ASSIGN.match(seg, pos):
+    while match := _ASSIGN_PREFIX.match(seg, pos):
+        value = _ASSIGN_VALUE.match(seg, match.end())
+        if match[2] == "+=" or not value:
+            break
         names.append(match[1])
-        pos = match.end()
+        pos = value.end()
     return names, seg[pos:]
 
 
@@ -352,7 +356,7 @@ def _canon_tokens(seg):
     except ValueError:
         return None
     i = 0
-    while i < len(toks) and (toks[i] == "env" or re.match(r"^[A-Za-z_]\w*=", toks[i])):
+    while i < len(toks) and (toks[i] == "env" or _ASSIGN_PREFIX.match(toks[i])):
         i += 1
     toks = toks[i:]
     if toks and os.path.basename(toks[0]) == "gh":
@@ -949,17 +953,17 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
     redirected = _redirect(pol, seg, ctx, cwd)
     if redirected:
         return redirected
-    if re.match(r"^[A-Za-z_]\w*=", body):
+    if _ASSIGN_PREFIX.match(body):
         remaining = body
         try:
             for _, raw in _git_words(body):
-                match = re.match(r"^([A-Za-z_]\w*)=", raw)
+                match = _ASSIGN_PREFIX.match(raw)
                 if not match:
                     break
                 name = match[1]
                 if name not in pol["allowed_env_prefixes"]:
                     return "deny", f"前置環境變數 {name} 未列入允許清單"
-                has_token = has_token or name == "GH_TOKEN"
+                has_token = has_token or (name == "GH_TOKEN" and match[2] == "=")
                 remaining = remaining[len(raw):].lstrip(" \t")
         except ValueError:
             remaining = ""
