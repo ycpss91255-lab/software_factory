@@ -155,6 +155,12 @@ class GitChangesTest(unittest.TestCase):
             "mv tests/nested_cases docs/nested_cases && git add docs/nested_cases",
         ), ("deny", 2))
 
+    def test_add_file_replaced_by_directory_denied(self):
+        self.check_directory_commands((
+            "rm tests/test_demo.py && mkdir tests/test_demo.py && git add tests/test_demo.py",
+            "rm tests/test_demo.py && mv docs tests/test_demo.py && git add tests/test_demo.py",
+        ), ("deny", 2))
+
     def test_add_all_denied(self):
         self.check_commands((
             "git add -A",
