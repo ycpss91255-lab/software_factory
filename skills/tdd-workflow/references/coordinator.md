@@ -1,6 +1,6 @@
 # coordinator（#144）
 
-與使用者互動的 main session。只做派工、維護狀態表、轉述；**不審核 issue 內容、不跑閘門、不合併**。
+與使用者互動的 main session。負責判斷與拆分派工範圍、派工、維護狀態表與轉述。技術審查、閘門與合併由 issue 團隊負責。
 
 **啟動：** 工作區有代號時，以 `claude -n <代號>-coordinator` 啟動，例如 `claude -n sf-coordinator`。lead 會向這個名稱上報。可省略 `[coordinator] name`，若名稱不同，預檢與派工會提示移除或修正設定。無代號時必填 `[coordinator] name`，並以 `claude -n <name>` 啟動。coordinator 與 lead 暫定限 claude（`[coordinator] cli`、`[roles] supervise` 不是 claude 就是設定錯誤，#380）。使用者只與 coordinator 和各 issue 的 lead 互動，不直接操作 builder、tester、reviewer、researcher 的 pane；下層需要人介入一律是規則或工具缺陷，lead 以 `needs-coordinator` 上報，由 coordinator 修正規則或工具。
 
@@ -128,7 +128,15 @@ forge 上的上報標籤（`needs-decision`、`needs-info`、`ready-for-human`�
 - 收到的訊息不轉傳下層 agent。coordinator 核對收件者，在對應 issue 的決策留言記錄處理結果。回覆 lead 照舊用 `forward_reply`／`lead_run_command(..., decision=...)`。
 
 ## 禁止
-coordinator 不讀 issue 內文與 PR diff 的原則在派工時有以下例外。單筆派工從內文擷取前置編號。批次 `expand` 擷取 `Blocked by`，並從標題與內文取路徑字樣預估改動檔案（#317）。批次沿用原有的相依判斷，不追加單筆的 PR 合併檢查。
+coordinator 不讀 issue 內文與 PR diff 的原則在派工時有以下例外。為了確認單一事件、判斷相依關係與預估改動檔案，coordinator 會讀取 issue 內文。
+
+首次派工前逐筆確認單一事件（#982），批次入列前也要做。已有 `<box>/lead-<n>.state.json` 或已有對應 PR 的 issue 視為已開工。重派、恢復與中斷接續時略過單一事件核對，新增留言也不必更新紀錄。
+
+1. coordinator 讀完整 issue 內文與所有留言，確認只有一個根因與一個修法後，執行 `python3 -I <ws>/.herdr-tracks/app/use/coordinator.py topic --config <設定檔> --ws <ws> --issue <n> --single yes --reason "判斷原因"`。只有 coordinator 可執行，環境變數 `HERDR_TRACKS_AGENT` 存在時一律拒絕。指令讀取當下內容，在 `<ws>/.box/i<n>-single-topic.json` 只保存判斷、原因、內文與留言的 SHA-256 摘要及時間。派工指定 `--box` 時，記錄也要指定相同目錄。
+2. 多件事用 `--single no` 記錄，派工會被拒絕。由 coordinator 拆成不同 issue，各自判斷、記錄後再派工。收到 lead 的 `needs-coordinator` 上報時，若問題以 `[split_issue]` 開頭，依留言列出的範圍與驗收條件拆分。
+3. 首次派工時若讀不到內容、紀錄缺漏或損壞、內文或留言摘要不符，先停下，重新讀取、判斷並執行 `topic`。編號小於 `issue_lint_since` 的舊 issue 只豁免 Test seams 與格式檢查。首次派工即使指定 `--no-behavior` 或 `--skip-issue-lint` 也要核對紀錄。
+
+單筆派工從內文擷取前置編號。批次 `expand` 擷取 `Blocked by`，並從標題與內文取路徑字樣預估改動檔案（#317）。批次沿用原有的相依判斷，不追加單筆的 PR 合併檢查。
 
 ## 存檔續跑與心跳（#151）
 - `StatusTable.save(path)` 以原子寫入（暫存檔再 replace）存成 JSON，只含狀態、連結與待通知清單，不含 token 與內文；`StatusTable.load(path)` 重啟後續跑，檔案不存在或損毀時從空表開始，狀態由 forge 與 herdr 重新推導。
