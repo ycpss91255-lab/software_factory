@@ -98,3 +98,7 @@ class DelegatedApprovalTest(unittest.TestCase):
         code, message = self.lint(self.approval, None, inline=True)
         self.assertEqual(code, 1, message)
         self.assertRegex(message, "委託記錄|委託紀錄")
+
+    def test_unmarked_coordinator_environment_is_accepted(self):
+        code, message = self.lint(self.approval, self.grant, role=None)
+        self.assertEqual(code, 0, message)
