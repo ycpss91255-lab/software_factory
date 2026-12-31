@@ -1,4 +1,6 @@
 import json
+import os
+from unittest.mock import patch
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -83,6 +85,25 @@ class DispatchLintTest(Env):
     def test_resume_with_pr_without_record(self):
         pr = {"number": 42, "state": "OPEN", "headRefName": "feat/7-demo", "body": "Closes #7"}
         self.assert_dispatched(self.NO_SEAMS + self.SEAMS, prs=[pr], record_current=False)
+
+    def test_first_dispatch_with_topic_summary(self):
+        body = self.NO_SEAMS + self.SEAMS + "正文標記982"
+        replies = [("adm", "留言標記982")]
+        data = {"body": body, "labels": [], "comments": [{"author": {"login": "adm"}, "body": replies[0][1]}]}
+        with patch.dict(os.environ):
+            os.environ.pop("HERDR_TRACKS_AGENT", None)
+            try:
+                rc, out = cli(["topic", "--config", self.cfg, "--ws", self.tmp, "--issue", "7",
+                               "--single", "yes", "--reason", "只有查詢功能"], gh=lambda *args: json.dumps(data))
+            except SystemExit as exc:
+                self.fail(f"topic 指令無法產生派工紀錄，退出碼 {exc.code}")
+        self.assertEqual(rc, 0, out)
+        self.assert_dispatched(body, comments=replies, record_current=False)
+        record = Path(self.tmp, ".box", "i7-single-topic.json")
+        summary = json.dumps(json.loads(record.read_text(encoding="utf-8")), ensure_ascii=False)
+        self.assertIn("只有查詢功能", summary)
+        self.assertNotIn("正文標記982", summary)
+        self.assertNotIn("留言標記982", summary)
 
     def test_missing_topic_record(self):
         body = self.NO_SEAMS + self.SEAMS
