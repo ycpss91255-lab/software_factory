@@ -98,3 +98,11 @@ class AcceptedDifferences(unittest.TestCase):
         self.assertIn(new, output)
         self.assertEqual(self.settings.read_bytes(), original)
         self.assertEqual(self.version.read_text().strip(), "1.2.0")
+
+    def test_regular_install_preserves_accepted_file(self):
+        original = self.remove_event("Stop")
+        self.cli("--grant-upgrade", agent=False, terminal=True)
+        output = self.cli("--only", "ws-harness", "--apply", "--yes", agent=False)
+        self.assertIn(self.relative, output)
+        self.assertEqual(self.settings.read_bytes(), original)
+        self.assertEqual(self.version.read_text().strip(), "1.1.0")
