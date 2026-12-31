@@ -999,6 +999,18 @@ class SecretReads(unittest.TestCase):
                     result = self.check_command(safe + suffix, role)
                     self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
+    def test_trailing_comment_keeps_other_read_forms(self):
+        (self.home / ".ssh").mkdir()
+        for forbidden, safe in (("cat <~/.ssh/config", "cat <notes"), ("cat '#' ~/.ssh/config", "cat notes"),
+                                ("git grep x -- ~/.ssh", "git grep x -- notes"),
+                                ("git grep --no-index x notes", "git grep x notes")):
+            for command in (forbidden, forbidden + " # <><"):
+                with self.subTest(command=command):
+                    self.assertDenied(command)
+            with self.subTest(command=safe):
+                result = self.check_command(safe + " # <><")
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+
     def test_indirect_filename_list_option_forms(self):
         for command in ("sort -f notes", "file -b notes", "grep -f notes notes"):
             with self.subTest(command=command):
