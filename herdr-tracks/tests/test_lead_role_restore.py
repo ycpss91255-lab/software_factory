@@ -23,7 +23,8 @@ class RestoreTest(LogCase):
         self.update(None)
         args = ["restore", "--ws", str(self.root.parent), "--config", str(Path(self.tmp, "c.toml")),
                 "--reason", "回復原選派", "--quota", json.dumps(dict(codex=95, agy=70, claude=80))]
-        with patch.dict(os.environ, HERDR_TRACKS_ROLE="coordinator", HERDR_TRACKS_ISSUE="7"):
+        with patch.dict(os.environ, HERDR_TRACKS_ROLE="coordinator"):
+            os.environ.pop("HERDR_TRACKS_ISSUE", None)
             self.assertEqual(roles.main(args), 0)
         row = self.rows("coding")[-1]
         self.assertEqual((row["issue"], row["old"], row["new"]), (7, "agy", "codex"))
