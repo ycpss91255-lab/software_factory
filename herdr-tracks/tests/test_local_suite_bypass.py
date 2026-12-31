@@ -131,9 +131,9 @@ class LocalSuiteBypassTest(unittest.TestCase):
             f"{DISCOVER} -q # -p test_a.py",
             "python3 -I -m unittest # test_a",
             f"bash -c '{DISCOVER} # full'",
+            f"{DISCOVER} -p test_a.py # full",
         )
         self.check_approved(
-            f"{DISCOVER} -p test_a.py # full",
             f"{DISCOVER} -p '#test_a.py'",
             f'{DISCOVER} -p "#test_a.py"',
             f"{DISCOVER} -p test#a.py",
@@ -148,9 +148,9 @@ class LocalSuiteBypassTest(unittest.TestCase):
             f"true # note\n{DISCOVER}",
         )
 
-    def test_shell_comment_content_does_not_block_single_file(self):
+    def test_shell_comment_blocks_single_file_regardless_of_content(self):
         target = "herdr-tracks/tests/test_a.py"
-        self.check_approved(
+        self.check_rejected(
             f"{DISCOVER} -p test_a.py # test*.py",
             f"{DISCOVER} -p test_a.py # a -p 'test*.py'",
             f"python3 -I -m pytest {target} # full",
