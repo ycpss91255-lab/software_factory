@@ -2534,7 +2534,10 @@ class Runner:
             return
         if not cap or cap["pr"] != pr["number"]:
             _, last = round_restart.last_round(state)
-            if "dispatch_decision" in last:
+            resumed = last.get("stages", {}).get("resumed_decision")
+            if resumed:
+                handled = resumed["dispatch"] == key
+            elif "dispatch_decision" in last:
                 handled = last["dispatch_decision"] == key
             else:
                 handled = last.get("decision") in (key, round_restart.decision_key(all_decisions))
@@ -2542,6 +2545,8 @@ class Runner:
                 return
             cap = None
         if key and (not cap or key != cap["decision"]):
+            if not changed and kinds in (["return"], ["approve"]) and self._resume_review(state, pr, key):
+                return
             if not cap:
                 if kinds != ["return"]:
                     return
@@ -2579,6 +2584,31 @@ class Runner:
                                        cap=cap, **changes)
         if "head" in cap:
             self.ctx["cap"] = cap
+
+    def _resume_review(self, state, pr, key):
+        rnd, rec = round_restart.last_round(state)
+        head = pr.get("headRefOid")
+        if (not rnd or not self.two_stage() or rec.get("pr") != pr["number"] or rec.get("fix")
+                or state.get("tests_wrong_hold") or not head or head != rec.get("head")):
+            return False
+        stages = rec.get("stages", {})
+        if rec.get("verdict"):
+            if (stages.get("code_review") != "pass" or not self._first_stage(rec)
+                    or stages.get("final") != "fixes" or not stages.get("suite_missing")
+                    or rec["verdict"].get("review") != "return"):
+                return False
+        elif stages.get("code_review") == "pass":
+            if not self._first_stage(rec) or stages.get("final"):
+                return False
+        elif not any(slot in REVIEW_SETTINGS and failure.get("round") == rnd
+                     and failure.get("pr") == pr["number"]
+                     and any("TeamLayoutError" in reason for reason in failure.get("reasons", []))
+                     for slot, failure in state.get("start_failures", {}).items()):
+            return False
+        if rec.get("patch_id") != self.patch_id(head):
+            return False
+        self.ctx["resume_review"] = (rnd, key)
+        return True
 
     def _poll_while_locked(self, operation, *args):
         while True:
@@ -2773,7 +2803,9 @@ class Runner:
         message = f"無法從 origin 取得 {target}：{detail}"
         permanent = auth or re.search(r"repository .*not found", diagnostic, re.I) or any(
             code.startswith("4") and not lead_io.temporary_http_status(code) for code in codes)
-        temporary = rc == 124 or any(map(lead_io.temporary_http_status, codes)) or re.search(
+        ref_race = re.search(r"^error: fetching ref refs/remotes/origin/\S+ failed: incorrect old value provided$",
+                             detail, re.M)
+        temporary = ref_race or rc == 124 or any(map(lead_io.temporary_http_status, codes)) or re.search(
             r"failed to connect|could not connect|\bconnection\b|\bEOF\b|no route to host|"
             r"remote end hung up unexpectedly|end of response with \d+ bytes? missing|"
             r"(?<![\w/.-])timed? ?out(?![\w/.-])|could not resolve host|network is unreachable|empty reply from server",
@@ -3460,6 +3492,8 @@ class Runner:
             match = re.fullmatch(r"test --all \(exit (-?\d+)\) tests=\d+", row.get("description") or "")
             if row.get("state") == "failure" and match and int(match[1]) != 0:
                 verified.add("full_suite")
+            elif set(reasons) == {"full_suite"} and (not row or row.get("state") in ("error", "pending")):
+                round_restart.record_stage(self.box, self.n, rnd, "suite_missing", True)
         return [reason if reason in verified else "defect" for reason in reasons]
 
     @staticmethod
@@ -3669,6 +3703,21 @@ class Runner:
         if not last:
             return None
         stale = isinstance(rec.get("verdict"), dict) and not round_restart.verdict_trusted(state, last)
+        stages = rec.get("stages", {})
+        resumed = stages.get("resumed_decision")
+        if (not rec.get("verdict") and round_restart.same_target(rec, self.ctx["pr"], head, pid, rec.get("decision"))):
+            if self.ctx.get("resume_review") == (last, self.ctx.get("dispatch_decision")):
+                if stages.get("code_review") == "pass":
+                    self.ctx["round"] = last + 1
+                    return None
+                resumed = dict(key=self.ctx["decision"], dispatch=self.ctx["dispatch_decision"])
+                round_restart.record_stage(self.box, self.n, last, "resumed_decision", resumed)
+            if resumed and resumed["key"] == self.ctx.get("decision"):
+                self.ctx.update(round=last, review_context=rec.get("review_context", ""),
+                                decision=rec.get("decision"), dispatch_decision=rec.get("dispatch_decision"))
+                return None
+        if resumed:
+            rec = dict(rec, decision=resumed["key"])
         if stale or not round_restart.same_target(rec, self.ctx["pr"], head, pid, self.ctx.get("decision")):
             self.ctx["round"] = last + 1
             return None
@@ -3736,7 +3785,16 @@ class Runner:
 
     def reuse_round(self, rnd, binding=None, pid=None, snap=None):
         state = round_restart.read_state(self.box, self.n)
+        prev, source = round_restart.last_round(state)
+        if (self.ctx.get("resume_review") == (prev, self.ctx.get("dispatch_decision"))
+                and rnd == prev + 1
+                and round_restart.same_target(source, self.ctx["pr"], self.ctx["head"], pid, source.get("decision"))):
+            return self._resume_final(rnd, prev, source, binding, snap)
         cur = round_restart.round_record(state, rnd)
+        retry = cur.get("stages", {}).get("retry_final_from")
+        if retry and not cur.get("verdict"):
+            source = round_restart.round_record(state, retry)
+            return self._resume_final(rnd, retry, source, binding, snap)
         if cur.get("reused_from") is not None and isinstance(cur.get("verdict"), dict):
             self.ctx["verdict_round"] = rnd
             return self._reused_result(cur["verdict"], binding, cur.get("review_items"))
@@ -3786,12 +3844,19 @@ class Runner:
             print(f"警告：第 {rnd} 輪的沿用留言失敗：{type(e).__name__}", file=sys.stderr)
         return self._reused_result(v, binding, review_items)
 
+    def _resume_final(self, rnd, prev, source, binding, snap):
+        first = self._first_stage(source)
+        verdict = source.get("verdict") or dict(first, review="pending_final")
+        return self._repeat_final(rnd, prev, verdict, binding, snap, first)
+
     def _repeat_final(self, rnd, prev, v, binding, snap, first_stage=None):
         vendor = self.final_vendor_problem()
         if vendor:
             return self._stop(vendor, "coordinator_decision")
         pending = v["review"] == "pending_final"
         rnd, steps = self.start_round(rnd, final_only=True, reused_from=prev if pending else None)
+        if self.ctx.get("resume_review") == (prev, self.ctx.get("dispatch_decision")):
+            round_restart.record_stage(self.box, self.n, rnd, "retry_final_from", prev)
         failure = self._prepare_review(snap, self.ctx["review_gates"], rnd)
         head = self.ctx["head"]
         if failure:

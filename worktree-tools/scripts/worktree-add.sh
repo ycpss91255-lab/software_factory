@@ -94,7 +94,12 @@ printf '%s' "$G" | grep -Eq "$NAME_RE" && printf '%s' "$T" | grep -Eq "$NAME_RE"
 TARGET="$WS/worktree/$G/$T"
 check_layout "$TARGET"
 
-git -C "$SRC" fetch -q origin "$BASE" 2>/dev/null || die 1 "無法 fetch origin/$BASE"
+for attempt in 1 2 3; do
+  error=$(git -C "$SRC" fetch -q origin "$BASE" 2>&1) && break
+  [[ "$error" == *"fetching ref refs/remotes/origin/$BASE failed: incorrect old value provided"* ]] || die 1 "無法 fetch origin/$BASE"
+  (( attempt < 3 )) || die 1 "無法 fetch origin/$BASE：$error"
+  sleep 1
+done
 BEHIND=$(git -C "$SRC" rev-list --count "$BASE..origin/$BASE" 2>/dev/null) || die 1 "找不到本機 $BASE 或 origin/$BASE（可用 WT_BASE 指定）"
 START=$BASE
 if [ "$BEHIND" -gt 0 ]; then

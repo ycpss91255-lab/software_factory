@@ -23,13 +23,15 @@ lead 對 builder 的批准與拒絕（記錄指令類型與理由，不貼完整
 沒有權限的人做的決定，稽核會標為 `unauthorized`。
 
 ## 決定的結構與決策留言
-交接區塊 `decisions` 的每一筆是物件，不能只是一句話：
+交接區塊的 `decisions` 是字串陣列。每筆字串摘要一項決定，沒有決定時填 `[]`。
 
 ```json
-{"id": "d1", "kind": "approve", "by": "supervisor", "summary": "核准 builder 在 worktree 內安裝測試相依"}
+["核准 builder 在 worktree 內安裝測試相依"]
 ```
 
-`decisions.format_comment` 依 `by` 欄位產生留言標題。此例中的 `supervisor` 是 lead 在決策協定中沿用的舊別名。
+稽核只將字串摘要計入 `string_count`。舊交接陣列中的決策物件仍可讀取，稽核會檢查欄位、決策權限與對應的決策留言。
+
+交接摘要不能取代決策留言。`decisions.format_comment` 依 `by` 欄位產生留言標題。下例中的 `supervisor` 是 lead 在決策協定中沿用的舊別名。
 
 ```text
 supervisor 決定（2026-12-03）
