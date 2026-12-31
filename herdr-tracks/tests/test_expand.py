@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import os
@@ -22,6 +23,13 @@ def issue(n, state="OPEN", body="", blocked_by=(), parent=None, subs=()):
     nodes = lambda xs: {"nodes": [{"number": a, "state": b} for a, b in xs]}  # noqa: E731
     return {"number": n, "state": state, "title": f"t{n}", "body": body, "blockedBy": nodes(blocked_by),
             "subIssues": nodes(subs), "parent": None if parent is None else {"number": parent[0], "subIssues": nodes(parent[1])}}
+
+
+def abandon_notice(n, reason="改由其他 issue 處理"):
+    digest = hashlib.sha256(reason.encode()).hexdigest()[:12]
+    return (f"結論：lead 放棄 issue #{n}（尚無 PR）\n\n原因：{reason}\n\n"
+            "接著整組關閉 issue team：關閉非 lead 的 agent 與 pane、清理 worktree、信任記錄與位置表；遠端分支與舊 PR 不動。\n\n"
+            f"<!-- herdr-tracks:abandon:{digest} -->\n\n依據：https://github.com/o/r/issues/{n}\n")
 
 
 def setUpModule():
@@ -87,9 +95,8 @@ class Env(unittest.TestCase):
         lines = [json.loads(x) for x in out.splitlines() if x.startswith("{")]
         return next(x["expand"] for x in lines if "expand" in x)
 
-    def abandoned(self):
-        body = "lead 放棄 issue\n\n原因：改由其他 issue 處理\n\n<!-- herdr-tracks:abandon:0123456789ab -->"
-        comments = json.dumps([{"author": {"login": "lead-acct"}, "body": body}])
+    def abandoned(self, *issues):
+        comments = json.dumps([{"author": {"login": "lead-acct"}, "body": abandon_notice(n)} for n in issues])
         self.enterContext(mock.patch.dict(os.environ, FAKE_ISSUE_COMMENTS=comments))
 
     def states(self):
@@ -272,7 +279,7 @@ class OverlapAndCapacityTest(Env):
         self.assertEqual(rc, 0, out + err)
         self.assertEqual(self.summary(out)["deferred"][0]["blockers"], [7])
         self.herdr = StatefulHerdr(*world(), never={"t8", "p8a"})
-        self.abandoned()
+        self.abandoned(7, 8)
         rc, out, err = self.call("sweep", "--state", self.state, "--done", "7,8", "--close")
         self.assertEqual(rc, 0, out + err)
         with open(self.state, encoding="utf-8") as f:
@@ -293,7 +300,7 @@ class OverlapAndCapacityTest(Env):
         rc, out, err = self.batch("7,10")
         self.assertEqual(rc, 0, out + err)
         self.herdr = StatefulHerdr(*world())
-        self.abandoned()
+        self.abandoned(7)
         rc, out, err = self.call("sweep", "--state", self.state, "--done", "7", "--close")
         self.assertEqual(rc, 0, out + err)
         with open(self.state, encoding="utf-8") as f:
@@ -316,7 +323,7 @@ class OverlapAndCapacityTest(Env):
         rc, out, err = self.batch("7,9,10")
         self.assertEqual(rc, 0, out + err)
         self.assertEqual(self.summary(out)["deferred"][0]["blockers"], [7])
-        self.abandoned()
+        self.abandoned(7)
         rc, out, err = self.call("sweep", "--state", self.state, "--done", "7", "--close")
         self.assertEqual(rc, 0, out + err)
         with open(self.state, encoding="utf-8") as f:
