@@ -48,13 +48,13 @@ def category(rel):
     raise init.InitError(tr("upgrade.scope", rel=rel))
 
 
-def source_check(ws, config):
+def source_check(ws, config, granted):
     root = Path(harness.APP_SRC)
     if tool_paths.source_root(str(ws / harness.APP_REL)) != str(root):
         raise init.InitError(tr("upgrade.source"))
-    cfg = checked(ws, "sf.toml")
-    if config and Path(config).resolve() != cfg:
-        raise init.InitError(tr("upgrade.config"))
+    cfg = checked(ws, granted)
+    if config is not None and Path(config).absolute() != cfg:
+        raise init.InitError(tr("upgrade.config", name=granted))
     with cfg.open("rb") as stream:
         branch = tomllib.load(stream).get("workspace", {}).get("default_branch", "")
 
@@ -184,7 +184,7 @@ def upgrade(ws, args, record):
     allowed = grant["allowed"]
     if not isinstance(allowed, list) or not set(allowed) <= set(ALLOWED):
         raise init.InitError(tr("upgrade.invalid"))
-    revision = source_check(ws, args.config)
+    revision = source_check(ws, args.config, grant.get("config", "sf.toml"))
     before, todo = plan(ws, args.home, allowed)
     paths = [rel for rel, kind, _ in todo if kind != "record"] + [harness.MANIFEST, MARKER]
     data = snapshot(ws, paths)
@@ -225,6 +225,9 @@ def run(args):
         action = tr("upgrade.grant") if args.grant_upgrade else (
             tr("upgrade.revoke") if args.revoke_upgrade else tr("upgrade.restore"))
         prompt = tr("upgrade.confirm", ws=ws, action=action)
+        if args.grant_upgrade:
+            path = Path(args.config).absolute() if args.config is not None else ws / "sf.toml"
+            config = str(checked(ws, path).relative_to(ws))
         if args.apply:
             prompt = tr("upgrade.combined", record=record, allowed=", ".join(ALLOWED)) + "\n" + prompt
             try:
@@ -238,7 +241,8 @@ def run(args):
             if init.load_marker(str(ws))["status"] != "ok":
                 raise init.InitError(tr("upgrade.init"))
             try:
-                init._atomic_write(record, json.dumps(dict(workspace=str(ws), date=init._now(), allowed=ALLOWED)))
+                grant = dict(workspace=str(ws), date=init._now(), allowed=ALLOWED, config=config)
+                init._atomic_write(record, json.dumps(grant))
             except OSError as error:
                 if args.apply:
                     raise init.InitError(tr("upgrade.grant_failed", error=error)) from error
