@@ -784,9 +784,6 @@ class Runner:
             raise Waiting("blocked", str(exc)) from exc
         except (ValueError, OSError) as exc:
             raise Waiting("blocked", f"自動選派停止，請確認額度與使用者設定。{exc}") from exc
-        if waiting:
-            self.clear_escalation("needs-coordinator")
-            round_restart.update_state(self.box, self.n, remove=("quota_block", "blocked_logins"))
         if not chosen:
             return
         self._apply_selection(chosen)
@@ -1021,6 +1018,9 @@ class Runner:
                     pinned[task_key] = kind
                     round_restart.update_state(self.box, self.n, role_tasks=pinned)
                 raise
+            if round_restart.read_state(self.box, self.n).get("quota_block") == key:
+                self.clear_escalation("needs-coordinator")
+                round_restart.update_state(self.box, self.n, remove=("quota_block", "blocked_logins"))
             if self.selected and task_key not in pinned:
                 pinned[task_key] = kind
                 round_restart.update_state(self.box, self.n, role_tasks=pinned)
