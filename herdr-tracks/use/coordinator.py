@@ -1535,6 +1535,8 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
                 result["closed"] = []
                 result["cleanup_error"] = str(ce)[:200]
             t.blocked(a.issue, ts)
+            t.rows[a.issue].setdefault("config", a.config)
+            t.rows[a.issue].setdefault("box", _team_box(a))
             notes = _flush_notifications(t)
             t.save(a.state)
             _emit(result)
