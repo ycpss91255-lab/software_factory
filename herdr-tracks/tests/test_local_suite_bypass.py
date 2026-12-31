@@ -54,6 +54,11 @@ class LocalSuiteBypassTest(unittest.TestCase):
                 wrapper.format(f"{runner} test_a"),
             )
 
+    def test_split_pytest_name_does_not_take_target_from_comment(self):
+        for runner in ("py\\\ntest", "python3 -I -m py\\\ntest"):
+            self.check_rejected(f"{runner} #test_a.py", f"bash -c '{runner} #test_a.py'")
+            self.check_approved(f"{runner} test_a.py", f"bash -c '{runner} test_a.py'")
+
     def test_line_continuations_do_not_supply_unittest_targets(self):
         self.check_rejected(
             "python3 -I -m unittest discover \\\n-s herdr-tracks/tests",
