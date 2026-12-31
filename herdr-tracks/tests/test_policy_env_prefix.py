@@ -56,6 +56,24 @@ class EnvPrefixTest(unittest.TestCase):
                                   result.stdout + result.stderr)
                     self.assertIn(name, result.stderr)
 
+    def test_unlisted_prefix_is_blocked_and_named_independently_of_value_syntax(self):
+        (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
+        cases = (
+            ("UNLISTED_1111", "~/x"),
+            ("LD_PRELOAD", "~/x.so"),
+            ("LD_PRELOAD", '"$PWD/x.so"'),
+            ("UNLISTED_1111", "$PWD/x"),
+            ("UNLISTED_1111", 'dir/"x"'),
+        )
+        for check in (self.cli, self.hook):
+            for name, value in cases:
+                command = f"{name}={value} cat AGENTS.md"
+                with self.subTest(interface=check.__name__, command=command):
+                    result = check(command, "reviewer")
+                    self.assertIn(result.returncode, (2, 3) if check == self.cli else (2,),
+                                  result.stdout + result.stderr)
+                    self.assertIn(name, result.stderr)
+
     def test_unlisted_prefix_is_blocked_in_every_position(self):
         suite = "python3 -I -m unittest discover -s herdr-tracks/tests -p test_policy.py"
         commands = (
