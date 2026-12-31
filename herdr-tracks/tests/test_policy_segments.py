@@ -69,6 +69,11 @@ class SegmentTest(unittest.TestCase):
         for line in ("echo ok", "gh pr merge 1"):
             self.check(f"cat <<'EOF'\n$ #\\\n{line}\nEOF", "allow")
 
+    def test_heredoc_data_does_not_complete_hash_check_outside(self):
+        self.check("cat <<'EOF'\n$\nEOF\necho '#\\\ntext'", "allow")
+        for line in ("text", "gh pr merge 1"):
+            self.check(f"cat <<'EOF'\n#\\\n{line}\nEOF\necho \"$HOME\"", "allow")
+
     def test_command_after_quoted_heredoc_still_checked(self):
         self.check("cat <<'EOF'\ndata\nEOF\necho $ #\\\ngh pr merge 1", "deny")
 
