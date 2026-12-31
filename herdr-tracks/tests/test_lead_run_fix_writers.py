@@ -1,10 +1,12 @@
+import json
 import os
 import unittest
 
 import _paths  # noqa: F401
+import lead_run
 import round_restart as rr  # noqa: E402
 from test_lead_run import GOOD_BUILD, make, ok  # noqa: E402
-from test_lead_run_retire_writers import Base  # noqa: E402
+from test_lead_run_retire_writers import Base, SlotDrive, WRONG, val  # noqa: E402
 from test_red_by_tester_chain import CHAIN, RecordsIO, chain_drive, names  # noqa: E402
 
 PR = 533
@@ -150,6 +152,48 @@ class PilotBRerunTest(unittest.TestCase):
 
 
 class PilotBLayoutTest(Base):
+    def test_reopened_fix_waits_for_second_writer_across_retries_and_restart(self):
+        self.seed(("builder", "reviewer-spec", "reviewer-standards", "tester"))
+        rr.update_state(self.box, 7, **pilot_b_state(), writer_base=2)
+        io = PrIO()
+        drive = SlotDrive(self.fh, self.box, [WRONG, ok(GOOD_BUILD)])
+        waiting = True
+        builder_states = []
+
+        def dispatch(argv):
+            name = val(argv, "--name")
+            if name == "i7-codex-builder":
+                state = rr.read_state(self.box, 7)
+                builder_states.append((state["writer_cycle"], state["writers_done"], set(self.table()["slots"])))
+            result = drive(argv)
+            if waiting and name == "i7-claude-test-writer-r6" and result[0] == 0:
+                return 5, json.dumps(dict(status="running", agent_status="working"))
+            return result
+
+        def resume():
+            runner, _, _ = make(self.tmp, drive=dispatch, resolved=CHAIN, io=io, herdr_run=self.fh)
+            runner.bind(io)
+            self.assertEqual(runner.resume_state(7), {"stage": "verify"})
+            return runner
+
+        runner = resume()
+        for attempt in range(5):
+            if attempt == 3:
+                runner = resume()
+            with self.assertRaises(lead_run.DriverRunning, msg=builder_states):
+                runner.verify(7)
+            self.assertEqual(len(builder_states), 1, builder_states)
+            self.assertEqual(names(drive)[-1], "i7-claude-test-writer-r6")
+            state = rr.read_state(self.box, 7)
+            self.assertEqual((state["writer_cycle"], state["writers_done"]), (3, 2))
+        waiting = False
+        runner.verify(7)
+        self.assertEqual(len(builder_states), 2)
+        cycle, done, slots = builder_states[-1]
+        self.assertEqual((cycle, done), (3, 3))
+        self.assertFalse({"tester#6", "tester#7"} & slots)
+        self.assertTrue(any("-tester" in name for name in drive.finished_at_start))
+
     def test_pilot_b_184x54_fix_round_writers_get_slots_after_round_three(self):
         self.seed(("builder", "reviewer-spec", "reviewer-standards", "tester"))
         state = pilot_b_state()
