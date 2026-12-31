@@ -4370,7 +4370,7 @@ def resolve_retries(cfg, ws, state):
 def launch_options(a):
     return dict(config=os.path.abspath(a.config), issue=a.issue, slug=a.slug, ws=os.path.abspath(a.ws),
                 cwd=os.path.abspath(a.cwd), base=a.base, branch_type=a.branch_type or "feat",
-                box=os.path.abspath(a.box) if a.box else None,
+                box=os.path.abspath(a.box or herdr_drive.default_box(a.ws)), test_host=a.test_host,
                 no_behavior=a.no_behavior, skip_issue_lint=None if a.no_behavior else a.skip_issue_lint)
 
 
@@ -4378,8 +4378,10 @@ def prelaunch_error(a, cfg, row):
     saved = row.get("launch_options")
     if saved and not (row.get("state") == "完成" and getattr(a, "cmd", None) == "dispatch"):
         options = launch_options(a)
-        if not saved["box"] and not hasattr(a, "cmd"):
-            options["box"] = None
+        if not saved["box"]:
+            saved = dict(saved, box=os.path.abspath(herdr_drive.default_box(saved["ws"])))
+        if "test_host" not in saved:
+            saved = dict(saved, test_host=row.get("test_host"))
         changed = [k for k, v in options.items() if saved.get(k) != v]
         if changed:
             return "請沿用原派工參數：" + "、".join(changed)

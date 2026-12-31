@@ -1466,6 +1466,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             launcher = lead.launch
         import lead_run
         from contextlib import redirect_stdout
+        a.test_host = test_host
         error = lead_run.prelaunch_error(a, cfg, t.rows.get(a.issue, {}))
         if error:
             _emit({"blocked": a.issue, "error": error})
