@@ -30,6 +30,17 @@ class LocalSuiteBypassTest(unittest.TestCase):
                 with self.subTest(role=role, command=command):
                     self.assertEqual(self.decide(role, command)[0], "approve")
 
+    def test_runner_main_modules_require_a_test_target(self):
+        runner = "python3 -I -m unittest.__main__"
+        discover = f"{runner} discover -s herdr-tracks/tests"
+        pytest = "python3 -I -m pytest.__main__ herdr-tracks/tests"
+        self.check_rejected(runner, discover, pytest, f"bash -c '{discover}'")
+        self.check_approved(
+            f"{discover} -p test_a.py",
+            f"{pytest}/test_a.py",
+            f"bash -c '{discover} -p test_a.py'",
+        )
+
     def test_split_unittest_name_still_requires_comment_removal(self):
         runner = "python3 -I -m unit\\\ntest"
         discover = f"{runner} discover -s herdr-tracks/tests"
