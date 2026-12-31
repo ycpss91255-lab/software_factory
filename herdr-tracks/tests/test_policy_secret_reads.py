@@ -38,6 +38,23 @@ class SecretReads(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertTrue(result.stderr.strip())
 
+    def test_raw_command_protected_paths(self):
+        for command in (
+            "cat notes # ~/.s's'h/config",
+            'cat notes # "$HOME/.ss"h/config',
+            f"cat notes # {self.home}/.s\\\nsh/config",
+            r"cat notes # ../../../../.s\sh/config",
+            "grep $HOME/.ssh/config notes",
+            "grep -E '~/.ssh/config'a{1} notes",
+            r"grep ~/.s\sh/config notes",
+        ):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+        for command in ("grep '$HOME/.ssh/config' notes", "cat notes # ~/.ssh-example/config"):
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+
     def test_git_literal_punctuation(self):
         for pattern in ("foo#bar", "結論："):
             for value in (pattern, f"'{pattern}'"):
