@@ -99,6 +99,21 @@ class EnvPrefixTest(unittest.TestCase):
                               f"exit={result.returncode}: {result.stderr}")
                 self.assertEqual(result.returncode, 2)
 
+    def test_escaped_character_before_newline_does_not_continue_in_other_forms(self):
+        tail = "<./cat UNLISTED_1111=/tmp/x/cat cat AGENTS.md"
+        commands = (
+            "echo x" + "\\" * 4 + f"\n{tail}",
+            "bash -c 'echo x" + "\\" * 2 + f"\n{tail}'",
+            f"echo x \\\r\n{tail}",
+        )
+        for check in (self.cli, self.hook):
+            for command in commands:
+                with self.subTest(interface=check.__name__, command=command):
+                    result = check(command, "reviewer")
+                    self.assertIn("前置環境變數 UNLISTED_1111", result.stderr,
+                                  f"exit={result.returncode}: {result.stderr}")
+                    self.assertEqual(result.returncode, 2)
+
     def test_comment_ends_at_newline_before_unlisted_prefix(self):
         (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
         (self.wt / "cat").touch()
