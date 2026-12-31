@@ -74,3 +74,10 @@ class AcceptedDifferences(unittest.TestCase):
         self.cli("--delegated-upgrade")
         self.assertEqual(self.version.read_text().strip(), "1.2.0")
         self.assertEqual(self.settings.read_bytes(), original)
+
+    def test_missing_pre_tool_use_cannot_be_accepted(self):
+        self.remove_event("PreToolUse")
+        before = self.case.state()
+        output = self.cli("--grant-upgrade", agent=False, terminal=True, success=False)
+        self.assertIn(self.relative, output)
+        self.assertEqual(self.case.state(), before)
