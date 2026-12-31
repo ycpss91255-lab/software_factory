@@ -90,6 +90,20 @@ class SecretReads(unittest.TestCase):
             with self.subTest(arguments=arguments):
                 self.assertDenied(f"git grep {arguments} -- notes")
 
+    def test_expanded_reader_name_forms(self):
+        for command, target, safe in (
+            ("cat${{UNSET}} {}", "../../../../.ssh/config", "cat notes"),
+            ('cat"$UNSET" {}', "~/.claude/.credentials.json", 'cat "notes"'),
+            ("cat$'' {}", "~/.ssh/config", "cat 'notes'"),
+            ("rg$UNSET x {}", "~", "rg x ."),
+            ("cat notes | head{{,}} {}", "~/.ssh/config", "cat notes | head notes"),
+        ):
+            with self.subTest(command=command):
+                self.assertDenied(command.format(target))
+            with self.subTest(safe=safe):
+                result = self.check_command(safe)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+
     def test_reader_line_continuations(self):
         join = "\\\n"
         for role in ("builder", "lead", "tester"):
