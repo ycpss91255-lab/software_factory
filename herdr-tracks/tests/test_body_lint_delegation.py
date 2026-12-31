@@ -116,3 +116,15 @@ class DelegatedApprovalTest(unittest.TestCase):
         for path in (".box/grant.json", str(decoy), ".herdr-tracks/../.box/grant.json"):
             with self.subTest(path=path):
                 self.reject(self.approval.replace(RECORD, path), None, "委託記錄|委託紀錄")
+
+    def test_message_identifies_which_conditions_are_missing(self):
+        messages = {key: self.lint(self.approval.replace(f"{key}：{value}", ""), self.grant)[1]
+                    for key, value in PROOFS.items()}
+        self.assertEqual(len(set(messages.values())), len(PROOFS), messages)
+        approval = self.approval
+        for key in ("現有行為", "測試範圍"):
+            approval = approval.replace(f"{key}：{PROOFS[key]}", "")
+        code, message = self.lint(approval, self.grant)
+        self.assertEqual(code, 1, message)
+        self.assertIn("現有行為", message)
+        self.assertIn("測試範圍", message)
