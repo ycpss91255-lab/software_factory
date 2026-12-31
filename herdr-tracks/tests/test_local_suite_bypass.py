@@ -104,6 +104,13 @@ class LocalSuiteBypassTest(unittest.TestCase):
                 self.assertEqual(self.decide(role, command)[0], "reject")
                 self.assertEqual(self.decide(role, "echo ${X:- #}; " + command)[0], "reject")
 
+    def test_quoted_or_expanded_hash_preserves_rules_for_other_commands(self):
+        denied = "git push --force"
+        for role in ("builder", "test_writer"):
+            for prefix in ("", "echo ${X:- #}; ", "echo ${X:- #} && ", r"echo $'\' #'; "):
+                with self.subTest(role=role, command=prefix + denied):
+                    self.assertEqual(self.decide(role, prefix + denied)[0], "reject")
+
     def test_hash_in_ansi_c_quotes_preserves_following_suite(self):
         prefix = r"echo $'\' #'"
         for separator in ("; ", " && ", "\n"):
