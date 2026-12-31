@@ -510,6 +510,75 @@ def resolve_all(cfg, ws=None):
     }
 
 
+class NoCandidate(Exception):
+    pass
+
+
+def weekly(ws):
+    try:
+        data = json.loads(Path(ws, ".herdr-tracks/weekly-quota.json").read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    return {k: data[k] if isinstance(data.get(k), dict) else {} for k in AGENTS}
+
+
+def select_role(ws, issue, key, current):
+    rules = policy(ws)
+    if not rules or key not in rules["priority"]:
+        return {}
+    stats = weekly(ws)
+    quota = {k: s.get("remaining") if role_chain.percent(s.get("remaining")) else None for k, s in stats.items()}
+    unknown = set()
+
+    def options(role):
+        old = current[role]
+        prior = old if isinstance(old, list) else [old]
+        order = rules["priority"].get(role)
+        if not order:
+            return prior
+        available = []
+        for name in order:
+            status = stats[name]
+            if quota[name] is None:
+                if not available:
+                    unknown.add(role)
+                    return prior
+                break
+            if (quota[name] > rules["reserve"][name] and status.get("logged_in") is True
+                    and status.get("approval") is True):
+                available.append(name)
+        return available
+
+    chosen = {}
+    if key in ("coding", "test_writers"):
+        finals = options("final_review")
+        writers = options("test_writers") if key == "test_writers" else current["test_writers"]
+        for builder in options("coding"):
+            final = next((a for a in finals if a != builder), None)
+            if final and any(w != builder for w in writers):
+                chosen = dict(coding=builder, final_review=final)
+                if key == "test_writers":
+                    chosen[key] = writers
+                break
+    else:
+        for name in options(key):
+            if key != "final_review" or name != current["coding"]:
+                chosen[key] = name
+                break
+    if not chosen:
+        raise NoCandidate(f"{key} 沒有符合週額度、登入、核准與分工規則的人選")
+    changes = {k: v for k, v in chosen.items() if current[k] != v or k in unknown}
+    if changes:
+        with locked_journal(ws):
+            reason = "依週額度、優先順序與分工規則選派"
+            if unknown:
+                reason += f"，{', '.join(sorted(unknown))} 額度未知，沿用目前角色"
+            record_switch(ws, current, changes, reason, quota, issue=issue)
+    return chosen
+
+
 def main(argv=None):
     import json
     import sys

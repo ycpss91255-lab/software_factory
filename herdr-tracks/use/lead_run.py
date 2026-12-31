@@ -740,6 +740,36 @@ class Runner:
         self.audit_file = os.path.join(box, f"approvals-{issue}.jsonl")
         self.closed_unmerged, self.agents_closed = False, False
         self._research = None
+        self.selected = round_restart.read_state(box, issue).get("selected_roles", {})
+        self.quota_block = None
+        self._apply_selection(self.selected)
+
+    def _apply_selection(self, selected):
+        for key, value in selected.items():
+            if key in roles.CHAIN_KEYS:
+                self.R["chain"][key] = value
+            else:
+                self.roles[key] = value
+
+    def _select(self, key):
+        try:
+            chosen = roles.select_role(self.ws, self.n, key, {**self.roles, **self.R.get("chain", {})})
+        except roles.NoCandidate as exc:
+            self.quota_block = key
+            raise Waiting("blocked", str(exc)) from exc
+        except (ValueError, OSError) as exc:
+            raise Waiting("blocked", f"自動選派停止，請確認額度與使用者設定。{exc}") from exc
+        if round_restart.read_state(self.box, self.n).get("quota_block") == key:
+            self.clear_escalation("needs-coordinator")
+            round_restart.update_state(self.box, self.n, remove=("quota_block",))
+        if not chosen:
+            return
+        self._apply_selection(chosen)
+        self.selected.update(chosen)
+        round_restart.update_state(self.box, self.n, selected_roles=self.selected)
+        if key == "code_review":
+            for warning in roles.review_warning(self.roles["coding"], chosen[key]):
+                print(f"警告：{warning}", file=sys.stderr)
 
     def builder_name(self):
         if self.code:
@@ -862,10 +892,26 @@ class Runner:
 
     def _step(self, name, kind, gh_user, role, task, schema, poll_s=480, instance=None):
         task_key = hashlib.sha256(f"{name}\n{task}".encode()).hexdigest()
+        key = {"tester": "acceptance", "review": "code_review"}.get(role, role)
+        pinned = round_restart.read_state(self.box, self.n).get("role_tasks", {})
+        if task_key in pinned:
+            kind = pinned[task_key]
+        elif key not in ("test_writer", "coding"):
+            self._select(key)
+            kind = self.selected.get(key, kind)
         while True:
             attempt = round_restart.read_state(self.box, self.n).get("lead_attempts", {}).get(task_key, 0)
             retry = f"\n停止後第 {attempt} 次接續，請重新確認現況。" if attempt else ""
-            result = self._drive_step(name, kind, gh_user, role, task + retry, schema, poll_s, instance)
+            try:
+                result = self._drive_step(name, kind, gh_user, role, task + retry, schema, poll_s, instance)
+            except Waiting as wait:
+                if wait.reason == "running" and self.selected:
+                    pinned[task_key] = kind
+                    round_restart.update_state(self.box, self.n, role_tasks=pinned)
+                raise
+            if self.selected and task_key not in pinned:
+                pinned[task_key] = kind
+                round_restart.update_state(self.box, self.n, role_tasks=pinned)
             if result.get("status") != "stalled":
                 return result
             code = result.get("reason_code") or "stalled"
@@ -1986,6 +2032,7 @@ class Runner:
         if (rec or {}).get("verdict") and isinstance(rec.get("agents"), dict):
             self.finish_reviewers([a for a in rec["agents"] if a in round_restart.AXES + (round_restart.FINAL,)])
         prev = None
+        self._select("test_writers")
         steps = self.writer_steps(cycle)
         cap = self.ctx.get("cap") or {}
         sync_start = cap.get("sync_start") if cap.get("sync_cycle") == cycle and not feedback else None
@@ -2223,6 +2270,12 @@ class Runner:
             if saved_task is None:
                 found = self.owner_decisions()
                 saved_task = self.build_task(request, found=found)
+                task_key = hashlib.sha256(f"{self.builder_name()}\n{saved_task}".encode()).hexdigest()
+                if task_key not in round_restart.read_state(self.box, self.n).get("role_tasks", {}):
+                    old = self.roles["coding"]
+                    self._select("coding")
+                    if old != self.roles["coding"]:
+                        saved_task = self.build_task(request, found=found)
                 if sync is not None:
                     sync.update(task=saved_task, feedback=request,
                                 decision=round_restart.decision_key(self.dispatch_decisions(found)),
@@ -4430,7 +4483,7 @@ def resolve_retries(cfg, ws, state):
     return resolved
 
 
-def main(argv=None, run=None, home=None):
+def main(argv=None, run=None, home=None, *, wait_for_quota=False):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", required=True)
     ap.add_argument("--issue", type=int, required=True)
@@ -4587,7 +4640,19 @@ def main(argv=None, run=None, home=None):
                     print(json.dumps({"status": "waiting", "reason": "running"}))
                     return 4
                 time.sleep(0.05)
-        return run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reason, repo)
+        while True:
+            sample = roles.weekly(a.ws) if wait_for_quota else None
+            runner.quota_block = None
+            rc = run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reason, repo)
+            if not wait_for_quota or not runner.quota_block:
+                return rc
+            try:
+                while sample == roles.weekly(a.ws):
+                    runner.set_quota_until(time.time() + 60)
+                    time.sleep(30)
+            finally:
+                runner.set_quota_until(None)
+            io.invalidate_issue(a.issue)
 
 
 def startup_records(io, a, resolved, lint_since, skip_reason):
@@ -4697,7 +4762,12 @@ def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reas
         emit_result(with_escalations({**res, "error": str(exc)}, runner.audit_file))
         return name_conflicts.EXIT
     except Waiting as w:
-        res = lead._escalate(a.issue, io, {"kind": "coordinator_decision", "question": w.detail})
+        if runner.quota_block and round_restart.read_state(box, a.issue).get("quota_block"):
+            res = {"status": "blocked", "reason": "quota"}
+        else:
+            res = lead._escalate(a.issue, io, {"kind": "coordinator_decision", "question": w.detail})
+            if runner.quota_block and not res.get("incomplete"):
+                round_restart.update_state(box, a.issue, quota_block=runner.quota_block)
     if runner.expired_prompts and not res.get("incomplete"):
         pending = round_restart.read_state(box, a.issue).get("prompt_waits", {})
         for name in runner.expired_prompts:
@@ -4709,4 +4779,4 @@ def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reas
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(wait_for_quota=True))
