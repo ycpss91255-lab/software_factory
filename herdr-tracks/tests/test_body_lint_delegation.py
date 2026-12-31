@@ -1,0 +1,56 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from test_body_lint import APPROVAL_LINK, GATES, PRODUCT_SEAM, issue
+
+
+RECORD = ".herdr-tracks/upgrade-delegation.json"
+PROOFS = {
+    "現有行為": "一般使用者傳入空字串會取得空清單",
+    "未涵蓋": "改成回傳 None 後執行 unittest 仍顯示 Ran 12 tests, OK",
+    "測試範圍": "只新增產品案例，不刪除或弱化既有測試，也不測試測試工具",
+}
+
+
+class DelegatedApprovalTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.ws = Path(tmp.name).resolve()
+        (self.ws / "sf.toml").write_text('[forge]\nrepo = "org/demo"\n')
+        self.record = self.ws / RECORD
+        self.record.parent.mkdir()
+        self.upgrade = dict(workspace=str(self.ws), date="2026-12-31", allowed=["app"])
+        self.grant = dict(self.upgrade, test_approval={"repo": "org/demo"})
+        self.approval = f"委託核准：coordinator\n委託記錄：{RECORD}\n" + "\n".join(
+            f"{key}：{value}" for key, value in PROOFS.items())
+
+    def lint(self, approval, grant, role="coordinator"):
+        if grant is None:
+            self.record.unlink(missing_ok=True)
+        else:
+            self.record.write_text(json.dumps(grant))
+        before = self.record.read_bytes() if self.record.exists() else None
+        body = self.ws / "issue.md"
+        body.write_text(issue(seams_text=PRODUCT_SEAM, extra="\n\n" + approval).replace(
+            "新增解析函式。", "新增 tests/test_demo.py 的空輸入案例。"))
+        result = subprocess.run(
+            [sys.executable, "-I", os.path.join(GATES, "body_lint.py"), "issue",
+             str(body), "--ws", str(self.ws)], text=True, capture_output=True,
+            env=dict(os.environ, HERDR_TRACKS_ROLE=role))
+        self.assertEqual(self.record.read_bytes() if self.record.exists() else None, before)
+        return result.returncode, result.stdout.split("範例（")[0] + result.stderr
+
+    def reject(self, approval, grant, reason, role="coordinator"):
+        code, message = self.lint(approval, grant, role)
+        self.assertEqual(code, 1, message)
+        self.assertRegex(message, reason)
+
+    def test_coordinator_with_matching_grant_and_evidence(self):
+        code, message = self.lint(self.approval, self.grant)
+        self.assertEqual(code, 0, message)
