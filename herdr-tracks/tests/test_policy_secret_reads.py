@@ -81,6 +81,15 @@ class SecretReads(unittest.TestCase):
             with self.subTest(comment=comment, target="config"):
                 self.assertDenied(f"{prefix}~/.s{join}sh/config # {comment}")
 
+    def test_git_unquoted_literal_forms(self):
+        for arguments in ("（甲、乙）", "a!", "-n a#b", "-n -e 結論："):
+            with self.subTest(arguments=arguments):
+                result = self.check_command(f"git grep {arguments} -- notes")
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        for arguments in ("結論：$UNKNOWN", "{a#b,-Ocat}"):
+            with self.subTest(arguments=arguments):
+                self.assertDenied(f"git grep {arguments} -- notes")
+
     def test_reader_line_continuations(self):
         join = "\\\n"
         for role in ("builder", "lead", "tester"):
