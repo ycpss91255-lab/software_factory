@@ -52,12 +52,14 @@ class CodexUpdateMenuTest(unittest.TestCase):
     def test_every_local_role_starts_codex_without_the_update_check(self):
         for role, name in ROLES:
             with self.subTest(role=role):
-                self.assertEqual(configs(started_args(role, name)), [hd.CODEX_MARKERS, NO_UPDATE])
+                self.assertEqual(configs(started_args(role, name)), [hd.CODEX_MARKERS, NO_UPDATE,
+                                  "notice.hide_rate_limit_model_nudge=true"])
 
     def test_every_remote_role_starts_codex_without_the_update_check(self):
         for role, name in ROLES:
             with self.subTest(role=role):
-                self.assertEqual(configs(started_args(role, name, extra=REMOTE)), [NO_UPDATE])
+                self.assertEqual(configs(started_args(role, name, extra=REMOTE)), [NO_UPDATE,
+                                  "notice.hide_rate_limit_model_nudge=true"])
 
     def test_other_clis_do_not_get_the_codex_setting(self):
         for kind in ("claude", "agy"):
