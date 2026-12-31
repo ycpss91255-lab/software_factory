@@ -1135,7 +1135,7 @@ def _conservative_targets(cmd, args, pending):
     return [], sorted(candidates), recursive, recursive
 
 
-def _reader_targets(cmd, args, pending):
+def _reader_targets(cmd, args, pending, patterns):
     short, long = _READERS[cmd]
     if cmd in ("diff", "grep"):
         short += "0123456789"
@@ -1176,8 +1176,12 @@ def _reader_targets(cmd, args, pending):
             recursive = True
         if cmd == "grep" and option in ("-d", "--directories") and "recurse".startswith(value):
             recursive = True
-    if pattern:
-        paths = paths[1:]
+    if pattern and paths:
+        expression = paths.pop(0)
+        if re.search(r"\{[^{}]*(?:,|\.\.)[^{}]*\}", expression):
+            pending.append("搜尋樣式展開可能增加讀取目標")
+        if glob.has_magic(expression):
+            patterns.append(expression)
     if cmd == "date":
         paths = [path for path in paths if not path.startswith("+")]
     return inputs, paths or (["."] if recursive else []), recursive, follow
@@ -1305,26 +1309,6 @@ def _git_read_guard(pol, args, ctx, cwd, words):
     return None
 
 
-def _join_read_lines(body):
-    if "\\\n" not in body:
-        return body
-    result = []
-    quote = None
-    chars = iter(body)
-    for char in chars:
-        if char == "\\" and quote != "'":
-            escaped = next(chars, "")
-            if escaped != "\n":
-                result.extend((char, escaped))
-            continue
-        if char == quote:
-            quote = None
-        elif quote is None and char in ("'", '"'):
-            quote = char
-        result.append(char)
-    return "".join(result)
-
-
 _READ_LITERAL = str.maketrans("$\x60{}*?[]~", "\x02\x03\x04\x05\x06\x07\x08\x0b\x0e")
 _READ_RESTORE = {value: chr(key) for key, value in _READ_LITERAL.items()}
 _READ_GLOB = {key: glob.escape(value) for key, value in _READ_RESTORE.items()}
@@ -1335,6 +1319,7 @@ def _read_words(body, outer_error):
     word = []
     raw = []
     quote = None
+    ansi = False
     i = 0
     while i < len(body):
         char = body[i]
@@ -1348,7 +1333,10 @@ def _read_words(body, outer_error):
                 words.append(("".join(word), "".join(raw)))
                 word.clear()
                 raw.clear()
-            if char in "<>":
+            if char == "\n":
+                words.append((char, None))
+                i += 1
+            elif char in "<>":
                 end = i + 1
                 while end < len(body) and body[end] in "<>":
                     end += 1
@@ -1359,14 +1347,18 @@ def _read_words(body, outer_error):
             continue
         i += 1
         if char in "'\"" and (not quote or quote == char):
+            ansi = not quote and char == "'" and word[-1:] == ["$"]
             quote = None if quote else char
             raw.append(char)
             continue
-        escaped = char == "\\" and quote != "'"
+        escaped = char == "\\" and (quote != "'" or ansi)
         if escaped:
             if i == len(body):
                 return None
-            if not quote or body[i] in '"\\$\x60':
+            if body[i] == "\n":
+                i += 1
+                continue
+            if not quote or ansi or body[i] in '"\\$\x60':
                 raw.append(char)
                 char = body[i]
                 i += 1
@@ -1394,6 +1386,15 @@ def _read_words(body, outer_error):
 
 
 def _read_guard(pol, words, ctx, cwd):
+    if ("\n", None) in words:
+        start = 0
+        for index, token in enumerate(words):
+            if token == ("\n", None):
+                denied = _read_guard(pol, words[start:index], ctx, cwd)
+                if denied:
+                    return denied
+                start = index + 1
+        words = words[start:]
     args, inputs, git_words = [], [], []
     tokens = iter(words)
     for word, raw in tokens:
@@ -1409,20 +1410,25 @@ def _read_guard(pol, words, ctx, cwd):
     recursive = False
     follow = False
     paths = []
+    patterns = []
     if cmd == "git":
         denied = _git_read_guard(pol, [arg.translate(_READ_RESTORE) for arg in args], ctx, cwd, git_words)
         if denied:
             return denied
     elif cmd in _READERS:
         try:
-            files, paths, recursive, follow = _reader_targets(cmd, args, ctx["pending_reads"])
+            files, paths, recursive, follow = _reader_targets(cmd, args, ctx["pending_reads"], patterns)
         except getopt.GetoptError:
             return "deny", "無法解析選項與讀取目標"
         inputs.extend(files)
-    if not inputs and not paths:
+    elif re.search(r"[$\x60{}*?\[]", cmd):
+        paths = args
+        recursive = True
+        ctx["pending_reads"].append("指令名稱含無法判定的展開")
+    if not inputs and not paths and not patterns:
         return None
     roots = _roots(pol["paths"]["deny"], ctx)
-    for target in inputs + paths:
+    for target in inputs + paths + patterns:
         path = target
         if not path or re.search(r"[$\x60{]|^~(?!/|$)", path):
             ctx["pending_reads"].append("讀取目標含無法判定的展開")
@@ -1434,10 +1440,13 @@ def _read_guard(pol, words, ctx, cwd):
             path = os.path.join(cwd, path)
         if glob.has_magic(path):
             prefix = os.path.dirname(re.split(r"[*?\[]", path, maxsplit=1)[0]).translate(_READ_RESTORE)
-            if decide_path(pol, prefix, "read", ctx)[0] != "allow":
+            if target in patterns and target not in inputs + paths:
+                if any(_under(_real(prefix), root) for root in roots):
+                    return "deny", "搜尋樣式展開目錄含禁止存取的位置"
+            elif decide_path(pol, prefix, "read", ctx)[0] != "allow":
                 return "deny", "萬用字元的搜尋目錄不在可讀範圍"
             matches = glob.glob(path.replace("[^", "[!").translate(_READ_GLOB))
-            if not matches:
+            if not matches and (target in inputs or target in paths):
                 return "deny", "萬用字元未匹配可確認的讀取目標"
         else:
             matches = [path.translate(_READ_RESTORE)]
@@ -1561,15 +1570,12 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
     output = _git_output(pol, role, htoks, ctx, body, outer_error)
     if output:
         return output
-    read_body = _join_read_lines(body)
-    prefix = re.match(r"^(\w+)\b", read_body)
-    if "<" in read_body or prefix and (prefix[1] in _READERS or prefix[1] == "git"):
-        words = _read_words(read_body, outer_error)
-        if words:
-            for directory in ctx.get("read_dirs", (cwd,)):
-                denied = _read_guard(pol, words, ctx, directory)
-                if denied:
-                    return denied
+    words = _read_words(body, outer_error)
+    if words:
+        for directory in ctx.get("read_dirs", (cwd,)):
+            denied = _read_guard(pol, words, ctx, directory)
+            if denied:
+                return denied
     if re.match(r"^(?:node\b|git\s+(?:fetch|ls-remote)\b)", body):
         command = re.sub(r"[ \t]+2>&1\Z", "", seg)
         if ctx.get("repo_commands_blocked") or not _repo_command(command, ctx, cwd):
