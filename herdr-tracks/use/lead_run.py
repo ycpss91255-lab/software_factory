@@ -59,6 +59,7 @@ import preflight  # noqa: E402
 import report  # noqa: E402
 import body_lint  # noqa: E402
 import commit_lint  # noqa: E402
+import lead_decision  # noqa: E402
 import no_comment_lint  # noqa: E402
 import policy  # noqa: E402
 import target  # noqa: E402
@@ -2301,10 +2302,16 @@ class Runner:
         if state.get("premise_pending"):
             base = state.get("premise_base")
             prior = base.get("head") if isinstance(base, dict) else None
-            if not self._verified_strengthening(prior=prior):
-                if self._local_stop("premise", "測試前提變更未通過斷言、範圍與重播檢查"):
+            try:
+                new_reds = lead_decision.only_new_reds(
+                    self.wt_path, self.branch, prior, self._worktree_head(), commit_lint.kind)
+            except (ValueError, SyntaxError, OSError, RecursionError, subprocess.SubprocessError):
+                new_reds = False
+            if not new_reds and not self._verified_strengthening(prior=prior):
+                cause = "測試前提變更未通過斷言、範圍與重播檢查" + self.ctx.pop("strengthening_error", "")
+                if self._local_stop("premise", cause):
                     return self._builder(feedback, retried=retried, task=task, sync=sync)
-                self._hold_tests_wrong("測試前提變更未通過斷言、範圍與重播檢查")
+                self._hold_tests_wrong(cause)
                 return
             round_restart.update_state(self.box, self.n, remove=("premise_pending", "premise_base"))
         saved = state.get("writer_backup")
@@ -2367,6 +2374,7 @@ class Runner:
 
     def _verified_strengthening(self, *, prior=None):
         category = "strengthen_tests"
+        self.ctx.pop("strengthening_error", None)
         try:
             rule = policy.load(self.policy_file)["lead_whitelist"][category]
             argv = [sys.executable, "-I", os.path.join(HERE, rule["script"]), "--category", category,
@@ -2379,6 +2387,9 @@ class Runner:
             rc, out = self.sh(argv, timeout=600)
             report = json.loads(out)
             if rc or report["category"] != category or report["allowed"] is not True:
+                self.ctx["strengthening_error"] = "".join(
+                    f"；{key}：{item['result']}" for key, item in report["checks"].items()
+                    if item["passed"] is False)
                 return False
             checks = report["checks"]
             if set(checks) != set(rule["checks"]):
