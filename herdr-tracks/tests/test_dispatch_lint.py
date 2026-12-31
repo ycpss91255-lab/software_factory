@@ -1,12 +1,15 @@
+import io
 import json
 import os
+import unittest
+from contextlib import redirect_stderr
 from unittest.mock import patch
 from pathlib import Path
 from unittest.mock import Mock
 
 import _paths  # noqa: F401
-from init_helpers import fake_gh_login, topic_record
-from test_coordinator_cli import Env, cli
+from init_helpers import complete_marker, fake_gh_login, topic_record
+from test_coordinator_cli import CFG, Env, cli
 from test_expand import FakeGh, issue as relation_issue
 
 
@@ -14,8 +17,60 @@ def setUpModule():
     fake_gh_login()
 
 
+class TopicAccessTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = _paths.tmpdir()
+        self.cfg = str(Path(self.tmp, "c.toml"))
+        Path(self.cfg).write_text(CFG, encoding="utf-8")
+        complete_marker(self.tmp)
+        self.launch = Mock(return_value="i7-claude-lead")
+
+    def topic(self, single, agent=None):
+        err = io.StringIO()
+        with patch.dict(os.environ), redirect_stderr(err):
+            os.environ.pop("HERDR_TRACKS_AGENT", None)
+            if agent is not None:
+                os.environ["HERDR_TRACKS_AGENT"] = agent
+            try:
+                rc, out = cli(["topic", "--config", self.cfg, "--ws", self.tmp, "--issue", "7",
+                               "--single", single, "--reason", "判斷原因"],
+                              gh=lambda *args: json.dumps({"body": "", "labels": [], "comments": []}))
+            except SystemExit as exc:
+                rc, out = exc.code, ""
+        return rc, out + err.getvalue()
+
+    def dispatch(self):
+        def gh(*args):
+            if args[:2] == ("pr", "list"):
+                return "[]"
+            if "graphql" in args:
+                return FakeGh({7: relation_issue(7, body="")})(*args)
+            return json.dumps({"body": "", "labels": [], "comments": []})
+
+        return cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo", "--ws", self.tmp,
+                    "--cwd", self.tmp, "--state", str(Path(self.tmp, "s.json"))],
+                   gh=gh, launcher=self.launch, now=100)
+
+    def test_agent_cannot_override_coordinator_topic(self):
+        rc, out = self.topic("no")
+        self.assertEqual(rc, 0, out)
+        for agent in ("1", ""):
+            with self.subTest(agent=agent):
+                rc, out = self.topic("yes", agent=agent)
+                self.assertNotEqual(rc, 0, out)
+                rc, out = self.dispatch()
+                self.assertNotEqual(rc, 0, out)
+                self.assertIn("拆分", out)
+                self.launch.assert_not_called()
+        rc, out = self.topic("yes")
+        self.assertEqual(rc, 0, out)
+        rc, out = self.dispatch()
+        self.assertEqual(rc, 0, out)
+        self.launch.assert_called_once()
+
+
 class DispatchLintTest(Env):
-    SEAMS = "## Test seams\n- 介面：app.py query｜抓得到：查詢失敗｜抓不到：畫面排版\n"
+    SEAMS= "## Test seams\n- 介面：app.py query｜抓得到：查詢失敗｜抓不到：畫面排版\n"
     NO_SEAMS = ("## 任務目標\n新增查詢\n## 內容\n修改 app.py\n"
                 "## 驗收標準\n- [ ] 可查詢\n## 相關\n上層：#1\n")
 
