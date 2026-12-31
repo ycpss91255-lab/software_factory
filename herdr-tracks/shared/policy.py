@@ -248,7 +248,6 @@ def _scan_seps(cmd, shell=None):
     segs, seps, buf, q, i, subst = [], [], [], None, 0, False
     word_start = True
     ambiguous = False
-    comment_end = -1
     while i < len(cmd):
         ch = cmd[i]
         if q != "'" and (cmd.startswith("$(", i) or ch == "`"):
@@ -259,13 +258,15 @@ def _scan_seps(cmd, shell=None):
             buf.append(ch + cmd[i + 1])
             i += 2
             continue
-        if not q and i > comment_end and ch == "#" and word_start:
+        if not q and ch == "#" and word_start:
             comment_end = cmd.find("\n", i)
             if comment_end == -1:
                 comment_end = len(cmd)
             if cmd[comment_end - 1] == "\\":
                 ambiguous = True
-        if not q and i > comment_end and shell in ("sh", "dash") and cmd.startswith("&>", i):
+            i = comment_end
+            continue
+        if not q and shell in ("sh", "dash") and cmd.startswith("&>", i):
             ambiguous = True
         word_start = not q and ch in " \t\n;|&<>()"
         if q:
