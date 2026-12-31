@@ -100,10 +100,23 @@ class DelegatedUpgrade(WsCase):
         return {path: digest for path, digest in snapshot(self.tmp).items()
                 if not {".git", "__pycache__"} & set(Path(path).parts)}
 
+    def complete_settings(self, target="src"):
+        import commit_lint
+
+        subprocess.run(["git", "init", "-q", "src"], cwd=self.ws, check=True)
+        settings = self.root / ".herdr-tracks/settings"
+        values = {"target_dir": target, "herdr_space": "demo", "workspace_code": "demo"}
+        for key, value in values.items():
+            if value:
+                (settings / f"{key}.json").write_text(json.dumps({"key": key, "value": value}))
+        (settings / "commit_lint_since.json").write_text(
+            json.dumps({"version": commit_lint.COMMIT_LINT_SINCE_VERSION, "shas": []}))
+
     def test_single_consent_installs_trusts_and_enables_next_upgrade(self):
         import tomllib
         from init_helpers import codex_hook_records
 
+        self.complete_settings()
         hooks = self.root / ".codex/hooks.json"
         old = hooks.read_bytes()
         module = self.app / "shared/ws_harness.py"
@@ -132,13 +145,16 @@ class DelegatedUpgrade(WsCase):
 
 
     def test_combined_upgrade_previews_before_consent_and_refuses_unsafe_input(self):
+        self.complete_settings()
         before = self.state()
         for agent, terminal in ((True, True), (False, False)):
             self.cli("--apply", "--grant-upgrade", agent=agent, terminal=terminal, success=False)
             self.assertEqual(self.state(), before)
+        self.cli("--apply", "--yes", "--grant-upgrade", agent=False, success=False)
+        self.assertEqual(self.state(), before)
         output = self.cli("--apply", "--grant-upgrade", agent=False, terminal=True, success=False, answers="no\n")
         self.assertEqual(self.state(), before)
-        for item in ("app/VERSION", self.ws, "hook", "--revoke-upgrade"):
+        for item in ("app/VERSION", self.ws, str(self.root / "src"), "hook", "--revoke-upgrade"):
             self.assertIn(item, output)
         self.assertRegex(output, r"(?i)trust|信任")
         self.assertRegex(output, r"(?i)delegat|委託")
@@ -146,32 +162,39 @@ class DelegatedUpgrade(WsCase):
         self.assertRegex(output, r"(?i)docs|文件")
 
 
-    def test_combined_upgrade_reports_failure_stage_without_grant(self):
-        for stage, pattern in (("install", r"(?i)install|安裝"), ("trust", r"(?i)trust|信任")):
-            with self.subTest(stage=stage):
-                if stage == "install":
-                    added = self.app / "use/upgrade_fixture"
-                    added.mkdir()
-                    (added / "example.py").write_text("value = 1\n")
-                    self.release("1.2.0")
-                    obstacle = self.root / ".herdr-tracks/app/use/upgrade_fixture"
-                    obstacle.write_text("existing file")
-                else:
-                    obstacle.unlink(missing_ok=True)
-                    (Path(self.home) / ".codex/config.toml").write_text("[invalid\n")
-                output = self.cli("--apply", "--grant-upgrade", terminal=True, agent=False, success=False)
-                self.assertFalse((self.root / ".herdr-tracks/upgrade-delegation.json").exists())
-                self.assertRegex(output, pattern)
+    def refuse_combined(self, step, problem):
+        output = self.cli("--apply", "--grant-upgrade", terminal=True, agent=False, success=False)
+        self.assertFalse((self.root / ".herdr-tracks/upgrade-delegation.json").exists())
+        reports = [line for line in output.splitlines() if re.search(problem, line, re.I)]
+        self.assertRegex("\n".join(reports), step, output)
+        return output
+
+    def block_install(self):
+        added = self.app / "use/upgrade_fixture"
+        added.mkdir()
+        (added / "example.py").write_text("value = 1\n")
+        self.release("1.2.0")
+        (self.root / ".herdr-tracks/app/use/upgrade_fixture").write_text("existing file")
+
+    def test_combined_upgrade_reports_install_failure_without_grant(self):
+        self.complete_settings()
+        self.block_install()
+        self.refuse_combined(r"(?i)install|安裝", "失敗|fail")
+
+    def test_combined_upgrade_reports_unreadable_trust_without_grant(self):
+        self.complete_settings()
+        (Path(self.home) / ".codex/config.toml").write_text("[invalid\n")
+        self.refuse_combined(r"(?i)trust|信任", "失敗|無法|不可|停止|衝突|fail|cannot|unable|stop|conflict")
 
 
     def test_combined_upgrade_collects_target_before_one_consent(self):
+        self.complete_settings(target=None)
         subprocess.run(["git", "init", "-q", "project"], cwd=self.ws, check=True)
         marker = self.root / ".herdr-tracks/init.json"
         data = json.loads(marker.read_text())
         data["items"]["target-repo"].update(state="missing", completed_at=None)
         marker.write_text(json.dumps(data))
         target = self.root / ".herdr-tracks/settings/target_dir.json"
-        target.unlink(missing_ok=True)
         self.cli("--apply", "--grant-upgrade", agent=False, terminal=True, answers="project\nyes\n")
         self.assertEqual(json.loads(target.read_text())["value"], "project")
         claude = json.loads((Path(self.home) / ".claude.json").read_text())
