@@ -1301,6 +1301,138 @@ def _compound_deny(pol, role, segs):
     return None
 
 
+_SCRIPT_EXPANSION = re.compile(r"[$?*\[{~`]")
+
+
+def _join_shell_lines(seg):
+    if "\\\n" not in seg:
+        return seg
+    result = []
+    quote = None
+    chars = iter(seg)
+    for char in chars:
+        if char == "\\" and quote != "'":
+            following = next(chars, "")
+            if following != "\n":
+                result.append(char + following)
+            continue
+        if char == quote:
+            quote = None
+        elif quote is None and char in ("'", '"'):
+            quote = char
+        result.append(char)
+    return "".join(result)
+
+
+_SHELL_LITERAL = r"""'(?:[^']*)'|"(?:\\.|[^"\\])*"|\\."""
+_INIT_REDIRECT = re.compile(
+    rf"""(?:{_SHELL_LITERAL})|(?P<redirect>(?:(?<!\S)[0-9]+)?(?:&>>?|>>|>\||>&|<&|<>|[<>])"""
+    rf"""[ \t]*(?![-\s])(?:{_SHELL_LITERAL}|[^\s<>&|'"\\])+)"""
+)
+
+
+def _init_invocations(seg, depth=0, expanded_redirect=False):
+    seg = _join_shell_lines(seg)
+    if ">" in seg or "<" in seg:
+        expanded_redirect = expanded_redirect or any(
+            match["redirect"] and _SCRIPT_EXPANSION.search(match["redirect"])
+            for match in _INIT_REDIRECT.finditer(seg)
+        )
+        seg = _INIT_REDIRECT.sub(lambda match: " " if match["redirect"] else match[0], seg)
+    lexer = shlex.shlex(seg, posix=True, punctuation_chars="<>&|")
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    words = []
+    try:
+        words.extend(lexer)
+    except ValueError:
+        if not expanded_redirect:
+            return
+    while words and re.match(r"^[A-Za-z_]\w*=", words[0]):
+        words.pop(0)
+    if not words or depth > 12:
+        return
+    inner = shell_command(words)
+    if inner:
+        for seg in _split(inner):
+            yield from _init_invocations(seg, depth + 1, expanded_redirect)
+        return
+    program = os.path.basename(words[0])
+    if program in {"env", "nohup", "time", "nice", "sudo", "exec", "command", "setsid", "timeout", "xargs", "stdbuf"}:
+        for i, word in enumerate(words[1:], 1):
+            if re.fullmatch(r"python[\d.]*|(?:ba|da|z)?sh|init\.py", os.path.basename(word)):
+                yield from _init_invocations(shlex.join(words[i:]), depth + 1, expanded_redirect)
+                break
+        return
+    if re.fullmatch(r"python[\d.]*", program):
+        words = words[1:]
+        while words and words[0].startswith("-"):
+            if words[0] in ("-c", "-m"):
+                return
+            words = words[2 if words[0] in ("-X", "-W") else 1:]
+        if words and _SCRIPT_EXPANSION.search(words[0]):
+            yield words, expanded_redirect
+            return
+    if words and (os.path.basename(words[0]) == "init.py" or "init" in words[0].split("/")[:-1]):
+        yield words, expanded_redirect
+
+
+def _read_only_init(args):
+    tokens = iter(args)
+    for token in tokens:
+        if token in ("--help", "-h", "--json"):
+            continue
+        option, attached, value = token.partition("=")
+        if option not in ("--ws", "--only", "--home", "--base", "--config"):
+            return False
+        if not attached:
+            value = next(tokens, "")
+        if not value or value.startswith("-") or "\n" in value:
+            return False
+        if option in ("--ws", "--config", "--home") and value.startswith("~/"):
+            value = value[2:]
+        if _SCRIPT_EXPANSION.search(value):
+            return False
+    return True
+
+
+def _init_denial(words, delegated):
+    if _SCRIPT_EXPANSION.search(words[0]):
+        return "Python 腳本路徑不得使用 shell 展開"
+    if os.path.basename(words[0]) != "init.py":
+        if any(_SCRIPT_EXPANSION.search(word) for word in words[1:]):
+            return "init 參數不得使用 shell 展開"
+        return None
+    if delegated or _read_only_init(words[1:]):
+        return None
+    return "agent 只可使用已知唯讀參數。請使用者在終端機執行互動模式 python3 -I <clone>/herdr-tracks/init/init.py --ws <ws>"
+
+
+def _fixed_upgrade(role, cmd, ctx):
+    ws = ctx.get("ws")
+    if role != "coordinator" or not ws:
+        return False
+    clone = ctx.get("skill")
+    if not clone:
+        import tool_paths
+        source = tool_paths.source_root()
+        if not source:
+            return False
+        clone = os.path.dirname(source)
+    entry = os.path.join(clone, "herdr-tracks", "init", "init.py")
+    return cmd == shlex.join(["python3", "-I", entry, "--ws", ws, "--delegated-upgrade"])
+
+
+def _mentions_upgrade(cmd):
+    plain = cmd.translate(str.maketrans("", "", "'\"\\\r\n"))
+    return re.search(r"(?:delegated|grant|revoke|restore)-upgrade", plain)
+
+
+_LITERAL_QUERY = re.compile(
+    r"""(?:grep|git)(?:[ \t]+(?:[\w./:@%+=,-]+|'[^'\r\n]*'|"[^"$`\\\r\n]*"))+[ \t]*"""
+)
+
+
 def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_error=None):
     if role not in ROLES:
         raise ValueError(f"未知角色：{role!r}（可用：{', '.join(ROLES)}）")
@@ -1309,6 +1441,11 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
         if ("$" in cmd or "`" in cmd or
                 (re.search(r"(?<!\S)#", cmd) and re.search(r"\b(?:unittest|pytest|test-all)\b", runner_text))):
             return "deny", "請移除註解後再執行相關的單一測試檔，完整測試由最後把關執行。"
+    delegated = False
+    if _mentions_upgrade(cmd):
+        delegated = _fixed_upgrade(role, cmd, ctx)
+        if not delegated and not _LITERAL_QUERY.fullmatch(cmd):
+            return "deny", "委託升級只允許 coordinator 使用固定指令，建立、撤回與還原限使用者在終端機操作"
     cmd = strip_pipefail(cmd)
     if "add_prefix" not in ctx:
         ctx = dict(ctx, add_prefix={"blocked": False})
@@ -1331,6 +1468,14 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
             continue
         error = "git 指令不可使用續行，請寫成一行" if i in continued else outer_error
         v, why = _segment(pol, role, seg, ctx, cwd, env_has_token, error)
+        if v == "deny":
+            return v, why
+        for words, expanded_redirect in _init_invocations(seg):
+            if expanded_redirect:
+                return "deny", "init 重導向目標必須為固定文字，不得含 shell 展開"
+            denial = _init_denial(words, delegated)
+            if denial:
+                return "deny", denial
         if re.match(r"^cd\s", _assignments(seg)[1]):
             go_cwd = ctx.get("go_cwd", cwd)
             target = re.fullmatch(r"""cd\s+(['"]?)([\w./-]+)\1""", seg)
@@ -1350,8 +1495,6 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
             ctx["add_prefix"]["blocked"] = True
         if rank[v] > rank[worst[0]]:
             worst = (v, why)
-        if v == "deny":
-            break
     return worst
 
 
