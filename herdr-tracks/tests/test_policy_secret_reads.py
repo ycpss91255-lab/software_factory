@@ -939,6 +939,23 @@ class SecretReads(unittest.TestCase):
                     with self.subTest(role=role, command=command):
                         self.assertDenied(command, role)
 
+    def test_reader_single_quoted_text(self):
+        for name in ("a$b", "{a}", "a{1,2}"):
+            (self.wt / name).touch()
+        for command in ("cat 'a$b'", "cat '{a}'", "head 'a{1,2}'", "wc -l 'a$b'", "cat < 'a$b'", "grep x 'a$b'",
+                        "cat 'a$b' <<'EOF'\nx\nEOF", "cat notes <<'EOF'\nx\nEOF"):
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        for command in ("cat 'a$b' ~/.ssh/config", f"cat '{self.home}/.ssh/config'",
+                        "sh -c \"cat '$HOME/.ssh/config'\"", "cat ~/.ssh/config <<'EOF'\nx\nEOF",
+                        "cat <<'EOF' ~/.ssh/config\nx\nEOF", "cat ~/.ssh/config <<EOF\nx\nEOF"):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+        for command in ("cat a$b", 'cat "a$b"', "cat {notes,../../../../.ssh/config}"):
+            with self.subTest(command=command):
+                self.assertIn(self.check_command(command).stdout.strip(), ("deny", "uncovered"))
+
     def test_indirect_filename_list_option_forms(self):
         for command in ("sort -f notes", "file -b notes", "grep -f notes notes"):
             with self.subTest(command=command):
