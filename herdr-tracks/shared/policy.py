@@ -953,9 +953,13 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
         remaining = body
         try:
             for _, raw in _git_words(body):
-                if not re.match(r"^[A-Za-z_]\w*=", raw):
+                match = re.match(r"^([A-Za-z_]\w*)=", raw)
+                if not match:
                     break
-                has_token = has_token or raw.startswith("GH_TOKEN=")
+                name = match[1]
+                if name not in pol["allowed_env_prefixes"]:
+                    return "deny", f"前置環境變數 {name} 未列入允許清單"
+                has_token = has_token or name == "GH_TOKEN"
                 remaining = remaining[len(raw):].lstrip(" \t")
         except ValueError:
             remaining = ""
