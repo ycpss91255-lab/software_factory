@@ -380,6 +380,12 @@ class EnvPrefixTest(unittest.TestCase):
                     result = check(command, role)
                     self.assertEqual(result.returncode, control.returncode, result.stderr)
 
+    def test_echo_assignment_argument_after_ansi_c_quote_is_allowed(self):
+        control = self.cli("echo 'x' a=1")
+        self.assertEqual(control.returncode, 0, control.stderr)
+        result = self.cli("echo $'x' a=1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_assignment_text_in_arguments_is_not_a_prefix(self):
         (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
         commands = ("grep UNLISTED_1111=~/x AGENTS.md", "head -n 1 AGENTS.md UNLISTED_1111=~/x")
