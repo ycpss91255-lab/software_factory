@@ -392,14 +392,14 @@ def init_versions(ws):
     return versions
 
 
-def last_switch(ws):
+def last_switch(ws, issue=None, *, latest=False):
     path = journal(ws)
     if path.exists():
         for line in reversed(path.read_text(encoding="utf-8").splitlines()):
             row = json.loads(line)
             if not isinstance(row, dict):
                 raise ValueError("角色切換紀錄損壞")
-            if "current" in row:
+            if "current" in row and (latest or row.get("issue") == issue):
                 if not isinstance(row["current"], dict):
                     raise ValueError("角色切換紀錄損壞")
                 if "init_versions" in row:
@@ -444,6 +444,8 @@ def switch(argv):
         parser.add_argument("--" + flag, required=True)
     if argv[0] == "switch":
         parser.add_argument("--changes", required=True)
+    else:
+        parser.add_argument("--issue", type=int)
     args = parser.parse_args(argv[1:])
     ws = args.ws
     rules = policy(ws)
@@ -457,7 +459,10 @@ def switch(argv):
             cfg = tomllib.load(stream)
             resolved = resolve_all(cfg, ws)
         before = dict(resolved["chain"], coding=resolved["roles"]["coding"])
-        last = last_switch(ws)
+        last = {} if argv[0] == "switch" else last_switch(ws, args.issue, latest=args.issue is None)
+        issue = last.get("issue")
+        if issue is not None:
+            before.update(last["current"])
         changes = json.loads(args.changes) if argv[0] == "switch" else last.get("previous")
         if not isinstance(changes, dict) or not changes or changes.keys() - before.keys():
             raise ValueError("缺少有效的切換內容或還原紀錄")
@@ -473,9 +478,12 @@ def switch(argv):
         if hits:
             raise ValueError(f"違反角色分工 {hits}")
         base = dict(load_chain(cfg, ws), coding=load_roles(cfg)['coding'])
-        current = {k: v for k, v in after.items() if base[k] != v}
+        if issue is None:
+            current = {k: v for k, v in after.items() if base[k] != v}
+        else:
+            current = last["current"] | changes
         record_switch(ws, before, changes, args.reason, quota,
-                      current=current, previous={k: before[k] for k in changes})
+                      current=current, previous={k: before[k] for k in changes}, issue=issue)
     print(json.dumps(dict(roles=after, warnings=review_warning(after["coding"], after["code_review"])), ensure_ascii=False))
     return 0
 
@@ -556,6 +564,9 @@ def select_role(ws, issue, key, current):
     rules = policy(ws)
     if not rules or key not in rules["priority"]:
         return {}
+    selected = last_switch(ws, issue).get("current", {})
+    if key in selected:
+        current[key] = selected[key]
     stats = weekly(ws)
     quota = {k: s.get("remaining") if role_chain.percent(s.get("remaining")) else None for k, s in stats.items()}
     unknown = set()
@@ -603,7 +614,12 @@ def select_role(ws, issue, key, current):
             reason = "依週額度、優先順序與分工規則選派"
             if unknown:
                 reason += f"，{', '.join(sorted(unknown))} 額度未知，沿用目前角色"
-            record_switch(ws, current, changes, reason, quota, issue=issue)
+            previous = {k: current[k] for k in changes if current[k] != changes[k]}
+            metadata = {}
+            if previous:
+                prior = last_switch(ws, issue).get("current", {})
+                metadata = dict(current=prior | {k: chosen[k] for k in previous}, previous=previous)
+            record_switch(ws, current, changes, reason, quota, issue=issue, **metadata)
     return chosen
 
 

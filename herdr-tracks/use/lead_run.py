@@ -741,7 +741,7 @@ class Runner:
         self.audit_file = os.path.join(box, f"approvals-{issue}.jsonl")
         self.closed_unmerged, self.agents_closed = False, False
         self._research = None
-        self.selected = round_restart.read_state(box, issue).get("selected_roles", {})
+        self.selected = roles.last_switch(ws, issue).get("current", {})
         self.quota_block = None
         self._apply_selection(self.selected)
 
@@ -768,7 +768,6 @@ class Runner:
             return
         self._apply_selection(chosen)
         self.selected.update(chosen)
-        round_restart.update_state(self.box, self.n, selected_roles=self.selected)
         if key == "code_review":
             for warning in roles.review_warning(self.roles["coding"], chosen[key]):
                 print(f"警告：{warning}", file=sys.stderr)
