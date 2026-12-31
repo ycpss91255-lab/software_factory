@@ -772,11 +772,12 @@ class Runner:
                 self.roles[key] = value
 
     def _select(self, key, *, completed_writers=(), exhausted=()):
-        waiting = round_restart.read_state(self.box, self.n).get("quota_block") == key
+        state = round_restart.read_state(self.box, self.n)
+        waiting = state.get("quota_block") == key
         try:
             chosen = roles.select_role(self.ws, self.n, key, {**self.roles, **self.R.get("chain", {})},
                                        box=self.box, waiting=waiting, completed_writers=completed_writers,
-                                       exhausted=exhausted)
+                                       exhausted=exhausted, blocked_logins=state.get("blocked_logins", ()))
         except roles.NoCandidate as exc:
             self.quota_block = key
             self.quota_sample = exc.stats
@@ -785,7 +786,7 @@ class Runner:
             raise Waiting("blocked", f"自動選派停止，請確認額度與使用者設定。{exc}") from exc
         if waiting:
             self.clear_escalation("needs-coordinator")
-            round_restart.update_state(self.box, self.n, remove=("quota_block",))
+            round_restart.update_state(self.box, self.n, remove=("quota_block", "blocked_logins"))
         if not chosen:
             return
         self._apply_selection(chosen)
@@ -5024,8 +5025,9 @@ def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reas
             res = {"status": "blocked", "reason": "quota"}
         else:
             res = lead._escalate(a.issue, io, {"kind": "coordinator_decision", "question": w.detail})
-            if runner.quota_block and not res.get("incomplete"):
-                round_restart.update_state(box, a.issue, quota_block=runner.quota_block)
+        if runner.quota_block and not res.get("incomplete"):
+            blocked = [name for name, status in runner.quota_sample.items() if status.get("logged_in") is False]
+            round_restart.update_state(box, a.issue, quota_block=runner.quota_block, blocked_logins=blocked)
     if runner.expired_prompts and not res.get("incomplete"):
         pending = round_restart.read_state(box, a.issue).get("prompt_waits", {})
         for name in runner.expired_prompts:

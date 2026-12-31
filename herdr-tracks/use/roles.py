@@ -665,7 +665,8 @@ def weekly(ws, box=None):
 
 def quota_recovered(previous, sample, allowed=()):
     return any(status != previous[name]
-               and (role_chain.percent(status.get("remaining"))
+               and (previous[name].get("logged_in") is False
+                    or role_chain.percent(status.get("remaining"))
                     or (name in allowed and status.get("limit_expired") is True))
                and status.get("logged_in") is True and status.get("approval") is True
                for name, status in sample.items())
@@ -689,7 +690,8 @@ def manual_choices(ws, rules, quota):
         return pins
 
 
-def select_role(ws, issue, key, current, *, box=None, waiting=False, completed_writers=(), exhausted=()):
+def select_role(ws, issue, key, current, *, box=None, waiting=False, completed_writers=(), exhausted=(),
+                blocked_logins=()):
     rules = policy(ws)
     if not rules or key not in rules["priority"]:
         return {}
@@ -703,6 +705,10 @@ def select_role(ws, issue, key, current, *, box=None, waiting=False, completed_w
     pins = manual_choices(ws, rules, quota)
     unknown = set()
 
+    def can_resume(name):
+        return not waiting or (name in blocked_logins and stats[name].get("logged_in") is True
+                               and stats[name].get("approval") is True)
+
     def options(role):
         if role in pins:
             current[role] = pins[role]
@@ -715,11 +721,11 @@ def select_role(ws, issue, key, current, *, box=None, waiting=False, completed_w
             if any(stats[n].get("logged_in") is False or stats[n].get("approval") is False for n in prior):
                 return []
             if any(quota[n] is None for n in prior):
-                if waiting:
+                if any(quota[n] is None and not can_resume(n) for n in prior):
                     return []
                 unknown.add(role)
             return prior
-        retained = [name for name in prior if not waiting and quota[name] is None
+        retained = [name for name in prior if can_resume(name) and quota[name] is None
                     and stats[name].get("logged_in") is not False and stats[name].get("approval") is not False]
         if retained:
             unknown.add(role)
@@ -731,7 +737,7 @@ def select_role(ws, issue, key, current, *, box=None, waiting=False, completed_w
             if name in retained or status.get("logged_in") is not True or status.get("approval") is not True:
                 continue
             if quota[name] is None:
-                if name in rules.get("allow_unknown", []) and (not waiting or status.get("limit_expired") is True):
+                if name in rules.get("allow_unknown", []) and (can_resume(name) or status.get("limit_expired") is True):
                     available.append(name)
             elif quota[name] > rules["reserve"][name]:
                 available.append(name)
