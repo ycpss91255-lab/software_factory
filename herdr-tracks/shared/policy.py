@@ -1619,10 +1619,35 @@ def _compound_deny(pol, role, segs):
     return None
 
 
+def _raw_protected_read(pol, cmd, ctx, cwd):
+    cmd = re.sub(r"""(?m)(?<!\S)#[^'"$\x60{}\\\n]*$""", "", cmd)
+    if re.match(r"git\s+(?:grep|diff)\b", cmd):
+        cmd = re.sub(r"(?<!\S)\\(?:~|\$HOME)(?=/)", "literal", cmd)
+    quote = None
+    for char in cmd:
+        if char == quote:
+            quote = None
+        elif not quote and char in "'\"":
+            quote = char
+        elif quote != "'" and char in "$\x60{}#\\":
+            break
+    else:
+        return False
+    plain = cmd.replace("\\\n", "").translate(str.maketrans("", "", "'\"\\"))
+    home = os.path.expanduser("~")
+    plain = re.sub(r"(?:~|\$HOME|\$\{HOME\})(?=/)", lambda _: home, plain)
+    if cwd:
+        plain = re.sub(r"(?<![\w./])(?:\.\./)+", lambda m: os.path.abspath(os.path.join(cwd, m[0])).rstrip("/") + "/", plain)
+    return any(re.search(re.escape(root) + r"(?=$|[/\s,;|&<>(){}\x60])", plain)
+               for root in _roots(pol["paths"]["deny"], ctx))
+
+
 def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_error=None):
     if role not in ROLES:
         raise ValueError(f"未知角色：{role!r}（可用：{', '.join(ROLES)}）")
     cmd = strip_pipefail(cmd)
+    if _raw_protected_read(pol, cmd, ctx, cwd):
+        return "deny", "指令原文含特殊字元及禁止讀取的位置"
     if "add_prefix" not in ctx:
         ctx = dict(ctx, add_prefix={"blocked": False})
     worst = ("allow", "")
