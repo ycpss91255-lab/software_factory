@@ -38,6 +38,13 @@ class SecretReads(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertTrue(result.stderr.strip())
 
+    def test_git_literal_punctuation(self):
+        for pattern in ("foo#bar", "結論："):
+            for value in (pattern, f"'{pattern}'"):
+                with self.subTest(value=value):
+                    result = self.check_command(f"git grep {value} -- AGENTS.md")
+                    self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+
     def test_reader_line_continuations(self):
         join = "\\\n"
         for role in ("builder", "lead", "tester"):
