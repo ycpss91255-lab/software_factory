@@ -161,6 +161,16 @@ class LocalSuiteBypassTest(unittest.TestCase):
             f"python3 -I -m pytest herdr-tracks/tests # {target}",
         )
 
+    def test_comment_rejection_requests_removal_before_retry(self):
+        single = f"{DISCOVER} -p test_a.py"
+        for role in ("builder", "test_writer"):
+            for command in (f"# note\n{single}", f"{single} # note", f'{single} -k "a # b"'):
+                with self.subTest(role=role, command=command):
+                    verdict, why = self.decide(role, command)
+                    self.assertEqual(verdict, "reject")
+                    self.assertIn("註解", why)
+                    self.assertRegex(why, "拿掉|移除|去掉|刪除|去除|不帶|不要加")
+
     def test_discover_case(self):
         self.check_rejected("python3 -I -m unittest DISCOVER", "python3 -I -m unittest DiScOvEr")
 
