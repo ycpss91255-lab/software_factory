@@ -249,7 +249,9 @@ def _scan_seps(cmd):
     segs, seps, buf, q, i, subst = [], [], [], None, 0, False
     while i < len(cmd):
         ch = cmd[i]
-        if q != "'" and (cmd.startswith("$(", i) or ch == "`"):
+        if q is None and cmd.startswith(("<(", ">("), i):
+            subst = True
+        elif q != "'" and (cmd.startswith("$(", i) or ch == "`"):
             subst = True
         if ch == "\\" and q != "'" and i + 1 < len(cmd):
             buf.append(ch + cmd[i + 1])
