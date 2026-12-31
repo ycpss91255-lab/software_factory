@@ -99,6 +99,26 @@ class EnvPrefixTest(unittest.TestCase):
                               f"exit={result.returncode}: {result.stderr}")
                 self.assertEqual(result.returncode, 2)
 
+    def test_comment_ends_at_newline_before_unlisted_prefix(self):
+        (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
+        (self.wt / "cat").touch()
+        prefixed = "UNLISTED_1111=/tmp/x/cat cat AGENTS.md"
+        commands = (
+            f"cat AGENTS.md # note\\\n{prefixed}",
+            f"cat AGENTS.md # note\\\n<./cat {prefixed}",
+            f"# note\\\n<./cat {prefixed}",
+            f"cat AGENTS.md # '\n{prefixed} # '",
+            f'cat AGENTS.md # "\n{prefixed} # "',
+            f"bash -c 'cat AGENTS.md # note\\\n{prefixed}'",
+        )
+        for check in (self.cli, self.hook):
+            for command in commands:
+                with self.subTest(interface=check.__name__, command=command):
+                    result = check(command, "reviewer")
+                    self.assertIn("前置環境變數 UNLISTED_1111", result.stderr,
+                                  f"exit={result.returncode}: {result.stderr}")
+                    self.assertEqual(result.returncode, 2)
+
     def test_hook_names_unlisted_prefix_after_redirection(self):
         (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
         (self.wt / "cat").touch()
