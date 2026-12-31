@@ -1694,6 +1694,15 @@ class Runner:
     def _post_review(self, pr):
         return "審查內容寫到留言檔，由 lead 核對 PR head 後送出。"
 
+    def _review_dispatched(self, axis, rnd):
+        name = self.reviewer_name(axis, rnd)
+        try:
+            state = json.loads((Path(self.box) / f"{name}.state.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        return (isinstance(state, dict) and state.get("phase") in ("submitting", "submitted", "done", "quota")
+                and isinstance(state.get("hash"), str) and bool(re.fullmatch(r"[0-9a-f]{16}", state["hash"])))
+
     def _replay_command(self):
         script = os.path.normpath(os.path.join(HERE, os.pardir, "tools", "accept.py"))
         parts = ["python3", "-I", script, "--replay", "--worktree", self.wt_path, "--branch", self.branch,
@@ -1708,8 +1717,8 @@ class Runner:
             parts += ["--config", config]
         return parts
 
-    def _replay(self):
-        parts = self._replay_command()
+    def _replay(self, parts=None):
+        parts = parts or self._replay_command()
         cmd = " ".join(shlex.quote(x) if re.search(r"[^\w@%+=:,./-]", x) else x for x in parts)
         return (f"重跑紅綠一律用固定入口（#572）：{cmd}\n"
                 "它在 box 下的拋棄式快照逐組重跑（紅須非 0、綠須為 0）、跑完刪除，不動任何 worktree；逐組印出紅綠 SHA、指令、"
@@ -1718,6 +1727,7 @@ class Runner:
 
     def review_task(self, axis, pr):
         acct = self.account_of(axis)
+        replay = self._replay(self.ctx.get("completed_replays", {}).get(axis))
         common = (f"{self._rules(self.reviewer_name(axis, self.ctx['round']))}\n\n你是 PR #{pr}（issue #{self.n}，repo {self.repo}）的 "
                   f"{'tester' if axis == 'tester' else 'reviewer'}，帳號 {acct}（不是 builder 的帳號）。不要改任何檔案、不要操作 builder。"
                   f"第 {self.ctx['round']} 輪審查。你是本輪新啟動的 agent（識別 {round_restart.identity(axis, self.ctx['round'])}），"
@@ -1740,14 +1750,14 @@ class Runner:
                     "改到行為的 PR 在此項附 rerun：red 與 green 各填 command（固定入口印出的指令）、exit_code（印出的紅、綠退出碼，紅非 0、綠為 0）、"
                     "output（印出的輸出末行），缺則不算通過）、"
                     "single_event（PR 只處理這個 issue，沒夾帶無關修改或個資）。axis 填 spec。" + self._post_review(pr)
-                    + "\n" + self._replay())
+                    + "\n" + replay)
         elif axis == "standards":
             duty = ("面向「Standards」：是否符合 repo 規範與慣例，以及測試與程式碼品質。逐項在 checks 回答："
                     "seam_only、no_internal_mock、independent_expected、red_reason_match、slice_pairs；"
                     "另檢查 commit 訊息是否含必填證據（指令、輸出、Red:／Green: SHA）、commit 單一職責與個資，結論以留言記錄。"
                     f"若含（REFACTOR）commit，以 python3 -I {_tool('use/refactor_check.py')} --repo . origin/{self.base}..HEAD 驗證它沒有修改測試檔。"
                     f"依審查資料中的格式檢查結果（必要時才用 python3 -I {_tool('gates/no_comment_lint.py')} --range origin/{self.base}..HEAD --repo .）確認新增或修改的程式行沒有功能說明註解或 docstring，並檢查允許的標記沒有夾帶說明（#415）。"
-                    "axis 填 standards。" + self._post_review(pr) + "\n" + self._replay())
+                    "axis 填 standards。" + self._post_review(pr) + "\n" + replay)
             if self.writes_red():
                 duty += ("新鏈路（#426）：紅燈 commit 由寫測試的 tester 集中在前、綠燈在後，不要求逐一交錯；"
                          "slice_pairs 檢查每個紅燈 commit 至少被一個綠燈 commit 的 Red: 行引用；一個綠燈 commit 可帶多行 Red:（一行一個），"
@@ -1757,7 +1767,7 @@ class Runner:
                     "在 box 下的拋棄式快照依序檢出重跑，確認紅 commit 的測試確實失敗、綠 commit 後同一指令通過；"
                     "快照取代原本的拋棄式 worktree，不要自己另開 worktree。"
                     "結果、指令與輸出（個資用佔位）寫入留言檔，不編輯任何既有留言或描述。"
-                    "另試至少三個 builder 沒涵蓋的邊界或反例；只讀不改。axis 填 tester，checks 填空陣列。\n" + self._replay())
+                    "另試至少三個 builder 沒涵蓋的邊界或反例；只讀不改。axis 填 tester，checks 填空陣列。\n" + replay)
         tester = axis == "tester"
         common += self._suite_task(axis, pr)
         return self._with_handoff(common + duty, "test" if tester else "review", "tester" if tester else "reviewer", pr,
@@ -3198,13 +3208,16 @@ class Runner:
                 suite_failure = self._verify_suite(head, self.account_of("tester"), rnd)
                 if suite_failure:
                     o = self._check_outcome(suite_failure)
-            if o is None and final:
+            if o is None and final and not self.ctx.get("collect_first_stage"):
                 rec = round_restart.round_record(round_restart.read_state(self.box, self.n), rnd)
                 first = self._first_stage(rec)
                 if (first and rec.get("stages", {}).get("code_review") == "pass"
                         and rec.get("pr") == self.ctx["pr"]
                         and round_restart.same_target(rec, self.ctx["pr"], head, pid, self.ctx.get("decision"))):
-                    results = rec["stages"].get("review_results", [dict(reused_from=rnd, code_review="pass")])
+                    fallback = dict(reused_from=rnd, code_review="pass")
+                    if self.ctx.get("resumed_review"):
+                        fallback["first_stage"] = first
+                    results = rec["stages"].get("review_results", [fallback])
                     o = dict(ok=True, feedback="", suggestions=first.get("suggestions") or [],
                              pre_existing=first.get("pre_existing") or [], problems=[], review_items=[])
             if o is None:
@@ -3321,7 +3334,7 @@ class Runner:
             tmp.write(raw)
         os.replace(tmp.name, path)
         digest = hashlib.sha256(raw).hexdigest()
-        round_restart.record_stage(self.box, self.n, self.ctx["round"], stage, digest)
+        round_restart.record_stage(self.box, self.n, self.ctx["round"], self.ctx["packet_prefix"] + stage, digest)
         self.ctx["packet_digest"] = digest
 
     def _read_packet(self):
@@ -3375,28 +3388,50 @@ class Runner:
             time.sleep(1)
             self._check_review_head(self.ctx["head"])
 
-    def _review_checks(self, data, commands, cached):
+    def _commands_changed(self, checks, commands, completed):
+        expected = list(commands)
+        changed = False
+        for index, check in enumerate(checks):
+            if index >= len(expected) or not isinstance(check, dict):
+                raise DriveFailed("既有審查資料的檢查數量或格式不符")
+            kind, cmd = expected[index]
+            if kind == "unavailable":
+                name, reason = cmd
+                if check != dict(kind=kind, path=name, output=f"未執行：{reason}"):
+                    raise DriveFailed("既有資料與未執行的測試檔不符")
+                continue
+            saved = check.get("command")
+            rc, out = check.get("exit_code"), check.get("output")
+            if (check.get("kind") != kind or not isinstance(saved, list) or not saved
+                    or not all(isinstance(arg, str) for arg in saved)
+                    or type(rc) is not int or not isinstance(out, str)):
+                raise DriveFailed("既有審查資料的指令或結果不符")
+            changed |= saved != cmd
+            if rc and not (kind == "related" and rc == 5):
+                if index + 1 != len(checks):
+                    raise DriveFailed("既有審查資料在失敗後仍有檢查結果")
+                return changed
+            if kind == "paths":
+                expected.extend(self._related_commands(out))
+        if completed and len(checks) != len(expected):
+            raise DriveFailed("既有審查資料缺少檢查結果")
+        return changed
+
+    def _review_checks(self, data, commands):
         empty_files = []
         ran_related = False
         checks = data["checks"]
         for index, (kind, cmd) in enumerate(commands):
-            reuse = cached or index < len(checks)
+            reuse = index < len(checks)
             if kind == "unavailable":
                 name, reason = cmd
                 record = dict(kind=kind, path=name, output=f"未執行：{reason}")
                 if not reuse:
                     checks.append(record)
-                elif index >= len(checks) or checks[index] != record:
-                    raise DriveFailed("既有資料與未執行的測試檔不符")
                 continue
             if reuse:
-                if index >= len(checks):
-                    raise DriveFailed("既有審查資料缺少檢查結果")
                 check = checks[index]
-                rc, out = check.get("exit_code"), check.get("output")
-                if (check.get("kind") != kind or check.get("command") != cmd
-                        or type(rc) is not int or not isinstance(out, str)):
-                    raise DriveFailed("既有審查資料的指令或結果不符")
+                rc, out = check["exit_code"], check["output"]
             else:
                 if kind == "related":
                     try:
@@ -3426,13 +3461,21 @@ class Runner:
     def _prepare_review(self, snap, gates, rnd):
         head = self.ctx["head"]
         self.ctx.pop("packet", None)
+        self.ctx.pop("resumed_review", None)
+        self.ctx.pop("collect_first_stage", None)
+        self.ctx.pop("completed_replays", None)
         if not head:
             return ""
         if not re.fullmatch("[a-f0-9]{40}", head):
             raise DriveFailed("審查缺少完整 head")
         self.ctx["packet"] = Path(self.box) / f"i{self.n}-pr{self.ctx['pr']}-r{rnd}-{head}.json"
         state = round_restart.read_state(self.box, self.n)
-        stages = round_restart.round_record(state, rnd).get("stages", {})
+        record = round_restart.round_record(state, rnd)
+        stages = record.get("stages", {})
+        generation = max((int(m[1]) for key in stages if (m := re.match(r"packet_(\d+)_", key))), default=0)
+        prefix = self.ctx["packet_prefix"] = f"packet_{generation}_" if generation else ""
+        if prefix:
+            stages = {k.removeprefix(prefix): v for k, v in stages.items() if k.startswith(prefix)}
         digest = stages.get("suite_digest") or stages.get("review_digest")
         completed = bool(digest)
         if not completed:
@@ -3463,11 +3506,41 @@ class Runner:
         if pr_gates.is_behavior_change(snap, self.gate_config()) and not self.no_red():
             commands.append(("replay", self._replay_command()))
         commands.append(("paths", git + ["--name-only", "--diff-filter=ACMR", "-z", target]))
-        failure = self._review_checks(data, commands, completed)
+        changed = digest and self._commands_changed(data["checks"], commands, completed)
+        if changed:
+            self.ctx["packet_prefix"] = f"packet_{generation + 1}_"
+            if completed:
+                data.setdefault("reviewed_diff", hashlib.sha256(data["checks"][0]["output"].encode()).hexdigest())
+                suite_passed = record["stages"].get("full_suite") == "success"
+                data.setdefault("use_review_summary", record["stages"].get("code_review") == "pass" and not suite_passed)
+                replay = next((c["command"] for c in data["checks"] if c["kind"] == "replay"), None)
+                if replay:
+                    saved = data.setdefault("completed_replays", {})
+                    axes = round_restart.AXES + ((round_restart.FINAL,) if suite_passed else ())
+                    for axis in axes:
+                        if self._review_dispatched(axis, rnd):
+                            saved.setdefault(axis, replay)
+            data["checks"] = []
+            data.pop("failure", None)
+        failure = self._review_checks(data, commands)
+        if (not failure and data.get("reviewed_diff")
+                and data["reviewed_diff"] == hashlib.sha256(data["checks"][0]["output"].encode()).hexdigest()
+                and data.get("body") == snap["body"] and data.get("decisions") == self.ctx["review_decisions"]
+                and data.get("issue") == self.issue_text(self.n)):
+            self.ctx["completed_replays"] = {
+                axis: command for axis, command in data.get("completed_replays", {}).items()
+                if self._review_dispatched(axis, rnd)
+            }
+            if data.get("use_review_summary") and record["stages"].get("code_review") == "pass":
+                self.ctx["resumed_review"] = self._first_stage(record)
+            elif "review_results" not in stages:
+                self.ctx["collect_first_stage"] = True
+        elif data.get("reviewed_diff"):
+            self.ctx["collect_first_stage"] = True
         if not failure and snap.get("diff") and not data["checks"][0]["output"].strip():
             raise DriveFailed("缺少 PR 差異")
         self._check_review_head(head)
-        if not completed:
+        if not completed or changed:
             if failure:
                 data["failure"] = failure
                 round_restart.record_stage(self.box, self.n, rnd, "check_failure", failure)
@@ -3806,7 +3879,7 @@ class Runner:
                 "分支落後填 behind_base，完整測試失敗填 full_suite，任何其他問題或不明原因填 defect。"
                 "程式問題另列，summary 一句話總結；" + self._post_review(pr)
                 + "交接留言內文引用上面的識別（不寫進 JSON 區塊），不要寫 agent 或模型名稱。\n"
-                + suite + "需要親自確認紅綠時，" + self._replay())
+                + suite + "需要親自確認紅綠時，" + self._replay(self.ctx.get("completed_replays", {}).get(round_restart.FINAL)))
         if self.autonomous:
             task += f"\n原驗收標準：{self._baseline()[1]}\n全部 lead 決定：\n"
             task += "\n".join(body for _, key, body in self._dispatch_decisions() if key.startswith("lead-"))
