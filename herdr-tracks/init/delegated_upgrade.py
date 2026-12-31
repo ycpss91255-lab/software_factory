@@ -12,6 +12,7 @@ import uuid
 import guided
 import init
 import init_contract
+from init_i18n import tr
 import tool_paths
 import ws_harness as harness
 
@@ -25,11 +26,11 @@ GRANT = ".herdr-tracks/upgrade-delegation.json"
 def checked(ws, rel):
     path = ws / rel
     if path == ws or ws not in path.parents or ".." in path.parts:
-        raise init.InitError(f"超出工作區 {rel}")
+        raise init.InitError(tr("upgrade.outside", rel=rel))
     current = path
     while current != ws:
         if current.is_symlink():
-            raise init.InitError(f"拒絕符號連結 {rel}")
+            raise init.InitError(tr("upgrade.symlink", rel=rel))
         current = current.parent
     init.ensure_outside_git(str(path))
     return path
@@ -44,16 +45,16 @@ def category(rel):
         return "skills"
     if rel.startswith(harness.APP_REL + "/"):
         return "app"
-    raise init.InitError(f"不在委託範圍 {rel}")
+    raise init.InitError(tr("upgrade.scope", rel=rel))
 
 
 def source_check(ws, config):
     root = Path(harness.APP_SRC)
     if tool_paths.source_root(str(ws / harness.APP_REL)) != str(root):
-        raise init.InitError("來源與已安裝工作區不同")
+        raise init.InitError(tr("upgrade.source"))
     cfg = checked(ws, "sf.toml")
     if config and Path(config).resolve() != cfg:
-        raise init.InitError("委託限定工作區 sf.toml")
+        raise init.InitError(tr("upgrade.config"))
     with cfg.open("rb") as stream:
         branch = tomllib.load(stream).get("workspace", {}).get("default_branch", "")
 
@@ -66,39 +67,39 @@ def source_check(ws, config):
     if not branch and remote:
         branch = git("symbolic-ref", "--short", "refs/remotes/origin/HEAD").removeprefix("origin/")
     if not branch:
-        raise init.InitError("找不到整合分支 default_branch")
+        raise init.InitError(tr("upgrade.missing_branch"))
     ref = ("refs/remotes/origin/" if remote else "refs/heads/") + branch
     try:
         git("check-ref-format", ref)
         git("merge-base", "--is-ancestor", "HEAD", ref)
     except subprocess.CalledProcessError:
-        raise init.InitError(f"來源提交不在整合分支 {branch}") from None
+        raise init.InitError(tr("upgrade.branch", branch=branch)) from None
     extra = git("ls-files", "--others", "-z", "--", "herdr-tracks", "skills", "worktree-tools")
     if git("status", "--porcelain") or any(
             p and "__pycache__" not in Path(p).parts and not p.endswith(".pyc")
             for p in extra.split("\0")):
-        raise init.InitError("來源有未提交的變更")
+        raise init.InitError(tr("upgrade.dirty"))
     return git("rev-parse", "HEAD")
 
 
 def plan(ws, home, allowed):
     marker = init.load_marker(str(ws))
     if marker["status"] != "ok":
-        raise init.InitError("工作區未完成 init")
+        raise init.InitError(tr("upgrade.init"))
     pending = list(marker["problems"])
     for item in init_contract.items():
         old = marker["items"].get(item.name, {})
         if old.get("state") != "done" or old.get("version") != item.version:
             pending.append(item.name)
     if pending:
-        raise init.InitError("需另外處理 " + ", ".join(pending))
+        raise init.InitError(tr("upgrade.pending", items=", ".join(pending)))
     before = (ws / harness.APP_REL / "VERSION").read_text().strip()
     if before != marker["skill_version"] or init.compare_versions(init.skill_version(), before) not in (0, 1):
-        raise init.InitError("init 版本不符或來源版本較舊")
+        raise init.InitError(tr("upgrade.version"))
     conflicts, todo = harness.inspect(str(ws))
     if not harness.codex_hook_trusted(home, str(ws)) or any(
             rel == harness.CODEX_HOOKS and kind != "record" for rel, kind, _ in todo):
-        pending.append("委託不含 hook 重新信任")
+        pending.append(tr("upgrade.trust"))
     pending.extend(conflicts)
     manifest = harness.load_manifest(str(ws))
     changes = []
@@ -108,12 +109,12 @@ def plan(ws, home, allowed):
             pending.append(group + " " + rel)
         if kind == "remove" and rel not in manifest:
             if not any(target.startswith(rel + os.sep) for target, _, _ in todo):
-                pending.append("未管理的檔案 " + rel)
+                pending.append(tr("upgrade.unmanaged", rel=rel))
             continue
         checked(ws, rel)
         changes.append((rel, kind, want))
     if pending:
-        raise init.InitError("停止升級 " + ", ".join(pending))
+        raise init.InitError(tr("upgrade.stop", items=", ".join(pending)))
     return before, changes
 
 
@@ -135,7 +136,7 @@ def snapshot(ws, paths):
 
 def restore(ws, data):
     if data["workspace"] != str(ws):
-        raise init.InitError("備份工作區不符")
+        raise init.InitError(tr("upgrade.backup"))
     for rel, old in data["files"].items():
         if rel not in (MARKER, harness.MANIFEST):
             category(rel)
@@ -150,7 +151,7 @@ def restore(ws, data):
         path = checked(ws, rel)
         if path.is_dir():
             path.rmdir()
-    print("已還原升級前的檔案")
+    print(tr("upgrade.restored"))
 
 
 def install(ws, todo):
@@ -165,7 +166,7 @@ def install(ws, todo):
     marker["skill_version"] = init.skill_version()
     init._atomic_write(ws / MARKER, harness.json_text(marker))
     if any(harness.inspect(str(ws))):
-        raise init.InitError("安裝後檔案不符")
+        raise init.InitError(tr("upgrade.verify"))
     for rel, kind, _ in todo:
         if rel.endswith(".py") and kind != "remove":
             compile((ws / rel).read_bytes(), rel, "exec")
@@ -173,16 +174,16 @@ def install(ws, todo):
 
 def upgrade(ws, args, record):
     if guided.is_agent():
-        raise init.InitError("下層角色不可執行委託升級")
+        raise init.InitError(tr("upgrade.agent"))
     if not record.is_file():
-        raise init.InitError("沒有委託記錄")
+        raise init.InitError(tr("upgrade.missing"))
     grant = json.loads(record.read_text())
     if grant["workspace"] != str(ws):
-        raise init.InitError("委託工作區不符")
+        raise init.InitError(tr("upgrade.workspace"))
     datetime.date.fromisoformat(grant["date"][:10])
     allowed = grant["allowed"]
     if not isinstance(allowed, list) or not set(allowed) <= set(ALLOWED):
-        raise init.InitError("委託項目無效")
+        raise init.InitError(tr("upgrade.invalid"))
     revision = source_check(ws, args.config)
     before, todo = plan(ws, args.home, allowed)
     paths = [rel for rel, kind, _ in todo if kind != "record"] + [harness.MANIFEST, MARKER]
@@ -191,9 +192,9 @@ def upgrade(ws, args, record):
     key = uuid.uuid4().hex
     backup = checked(ws, f".herdr-tracks/upgrade-{key}.json")
     init._atomic_write(backup, json.dumps(data))
-    print("還原指令", shlex.join(["python3", "-I", str(Path(init.__file__).resolve()),
+    print(tr("upgrade.command"), shlex.join(["python3", "-I", str(Path(init.__file__).resolve()),
                                 "--ws", str(ws), "--restore-upgrade", key]))
-    event = dict(before=before, after=before, actor="coordinator", mode="委託執行",
+    event = dict(before=before, after=before, actor="coordinator", mode=tr("upgrade.mode", _lang="zh_TW"),
                  date=init._now(), commit=revision, backup=key, files=[])
     try:
         install(ws, todo)
@@ -214,20 +215,20 @@ def run(args):
     ws = Path(args.ws).resolve()
     try:
         if args.apply or args.yes or args.only or args.base or args.json:
-            raise init.InitError("委託操作不可混用 init 選項")
+            raise init.InitError(tr("upgrade.options"))
         record = checked(ws, GRANT)
         if args.delegated_upgrade:
             upgrade(ws, args, record)
             return 0
         if guided.is_agent() or not sys.stdin.isatty() or not sys.stdout.isatty():
-            raise init.InitError("只有終端機使用者可管理委託或還原")
-        action = "建立委託（程式、skill、hook 註冊與說明檔，不含重新信任）" if args.grant_upgrade else (
-            "撤回委託" if args.revoke_upgrade else "還原升級")
-        if input(f"{ws} {action}？輸入 yes 確認 ").strip() != "yes":
-            raise init.InitError("未確認")
+            raise init.InitError(tr("upgrade.terminal"))
+        action = tr("upgrade.grant") if args.grant_upgrade else (
+            tr("upgrade.revoke") if args.revoke_upgrade else tr("upgrade.restore"))
+        if input(tr("upgrade.confirm", ws=ws, action=action)).strip() != "yes":
+            raise init.InitError(tr("upgrade.cancel"))
         if args.grant_upgrade:
             if init.load_marker(str(ws))["status"] != "ok":
-                raise init.InitError("工作區未完成 init")
+                raise init.InitError(tr("upgrade.init"))
             init._atomic_write(record, json.dumps(dict(workspace=str(ws), date=init._now(), allowed=ALLOWED)))
         elif args.revoke_upgrade:
             record.unlink(missing_ok=True)
@@ -237,4 +238,4 @@ def run(args):
         return 0
     except (OSError, ValueError, KeyError, TypeError, AttributeError, SyntaxError,
             EOFError, subprocess.CalledProcessError) as error:
-        raise init.InitError(f"委託升級失敗 {error}") from error
+        raise init.InitError(tr("upgrade.failed", error=error)) from error
