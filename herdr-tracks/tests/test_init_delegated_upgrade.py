@@ -131,6 +131,24 @@ class DelegatedUpgrade(WsCase):
         self.assertRegex(output, r"(?i)docs|文件")
 
 
+    def test_combined_upgrade_reports_failure_stage_without_grant(self):
+        for stage, pattern in (("install", r"(?i)install|安裝"), ("trust", r"(?i)trust|信任")):
+            with self.subTest(stage=stage):
+                if stage == "install":
+                    added = self.app / "use/upgrade_fixture"
+                    added.mkdir()
+                    (added / "example.py").write_text("value = 1\n")
+                    self.release("1.2.0")
+                    obstacle = self.root / ".herdr-tracks/app/use/upgrade_fixture"
+                    obstacle.write_text("existing file")
+                else:
+                    obstacle.unlink(missing_ok=True)
+                    (Path(self.home) / ".codex/config.toml").write_text("[invalid\n")
+                output = self.cli("--apply", "--grant-upgrade", terminal=True, agent=False, success=False)
+                self.assertFalse((self.root / ".herdr-tracks/upgrade-delegation.json").exists())
+                self.assertRegex(output, pattern)
+
+
     def test_missing_delegation_refuses_without_writes(self):
         before = self.state()
         output = self.cli("--delegated-upgrade", success=False)
