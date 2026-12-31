@@ -15,6 +15,28 @@ LEGACY_REVIEW_DEFAULT = "claude"
 SETTING_KEYS = {k: "role_" + k for k in CHAIN_KEYS}
 
 
+def percent(value):
+    return type(value) in (int, float) and 0 <= value <= 100
+
+
+def switch_policy(raw):
+    data = json.loads(raw) if isinstance(raw, str) else raw
+    error = "請使用者確認角色優先順序 priority 與每家保留百分比 reserve"
+    if not isinstance(data, dict) or set(data) != {"priority", "reserve"}:
+        raise ValueError(error)
+    order, reserve = data["priority"], data["reserve"]
+    if not isinstance(order, dict) or not order or not isinstance(reserve, dict):
+        raise ValueError(error)
+    if any(k not in AGENTS or not percent(v) for k, v in reserve.items()):
+        raise ValueError(error)
+    for key, agents in order.items():
+        if key not in (*CHAIN_KEYS, "coding", "research") or not isinstance(agents, list) or not agents:
+            raise ValueError(error)
+        if any(a not in AGENTS or a not in reserve for a in agents) or len(set(agents)) != len(agents):
+            raise ValueError(error)
+    return data
+
+
 def canonical(value):
     if not isinstance(value, str):
         return None

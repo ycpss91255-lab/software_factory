@@ -515,7 +515,9 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
     bulk, values, risky, excluded, done = [], [], [], [], 0
     for row in plan["items"]:
         item = by_name[row["name"]]
-        if row["state"] == "done":
+        if only and item.name in only and item.name in ("role-switch", "role-chain") and row["state"] == "done":
+            values.append(item)
+        elif row["state"] == "done":
             done += 1
         elif row["state"] == "conflict" or item.manual_only:
             excluded.append(row)
@@ -532,9 +534,12 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
         out.write("\n" + tr("init.once_answers", hint=guided.skip_once()) + "\n")
     for item in values:
         for q in item.questions:
-            if guided._load(ws, q)[0] != "absent":
+            state, old = guided._load(ws, q)
+            editing = only and item.name in only and item.name in ("role-switch", "role-chain")
+            if state != "absent" and not editing:
                 continue
-            v = guided._ask_one(q, inp, out, None if item.explicit_consent else guided.default_for(q, ws), ws, env)
+            default = old if editing and state == "ok" else guided.default_for(q, ws)
+            v = guided._ask_one(q, inp, out, None if item.explicit_consent else default, ws, env)
             if v is guided.SKIPPED:
                 skipped.append(item.name)
             else:
@@ -567,7 +572,7 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
             options = dict(options or {}, interactive=True, approved_plan=plan)
             ctx = Context(ws, home, True, options)
             if answers:
-                guided.write_answers(ctx, answers)
+                guided.write_answers(ctx, answers, edit_roles=bool(only))
             res["plan"] = run(ws, dry_run=False, consent=True, registry=registry, home=home, options=options, only=only,
                               now=now, apply_only={i.name for i in approved})
             res["written"] = True
