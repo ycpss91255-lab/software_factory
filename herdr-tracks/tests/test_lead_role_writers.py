@@ -1,8 +1,6 @@
 import json
-from unittest.mock import patch
 
 from test_lead_auto_roles import AutoCase
-import lead_run
 import test_lead_run as tlr
 from test_red_by_tester_chain import WROTE
 
@@ -20,9 +18,8 @@ class WritersTest(AutoCase):
             raise KeyboardInterrupt
 
         self.answer = stage
-        main = lead_run.main
-        with patch.object(lead_run, "main", lambda argv, **kw: main([a for a in argv if a != "--no-behavior"], **kw)):
-            self.interrupted(self.tmp)
+        with self.assertRaises(KeyboardInterrupt):
+            self.cli(self.tmp, flags=())
         writers = {kind for role, kind in self.calls if role.startswith("test-writer")}
         builders = {kind for role, kind in self.calls if role == "builder"}
         self.assertTrue(writers, self.calls)
