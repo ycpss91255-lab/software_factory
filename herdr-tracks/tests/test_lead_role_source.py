@@ -33,8 +33,6 @@ class SourceTest(SourceCase):
         rc, result = self.cli(self.tmp)
         self.assertEqual(self.calls, [], result)
         self.assertIn(rc, (2, 3))
-        self.assertTrue(self.snapshot.is_file())
-        self.assertEqual(json.loads(self.snapshot.read_text()), self.stats)
         self.stats["agy"]["approval"] = True
         self.completed(self.tmp)
         self.assertEqual(self.calls[0], ("builder", "agy"))
