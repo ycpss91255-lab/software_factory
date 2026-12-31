@@ -278,6 +278,33 @@ class BuilderTestEditRestoreTest(ConflictRepo):
     def test_preserve_untracked_file_staged_during_merge(self):
         self.check_local_work("add", "notes.txt")
 
+    def check_unstaged_local_change(self, path, *action):
+        self.put(self.wt, "notes.txt", "draft\n")
+        before = self.local_state()
+        rc, res, text = self.main()
+        self.assertEqual((rc, res.get("files")), (3, ["a.txt"]), text)
+        self.git(self.wt, *action, path)
+        if path != "tests/test_x.py":
+            self.put(self.wt, "tests/test_x.py", "x = 99\n")
+            self.git(self.wt, "add", "tests/test_x.py")
+        rc, res, text = self.main()
+        self.assertEqual((rc, res.get("status")), (2, "refused"), text)
+        self.assertRegex(res["reason"], "tester|test_writer|寫測試")
+        self.assertFalse(self.merging(), text)
+        self.assertEqual(self.local_state(), before)
+
+    def test_preserve_local_test_edit_staged_during_merge(self):
+        self.put(self.wt, "tests/test_x.py", "x = 7\n")
+        self.check_unstaged_local_change("tests/test_x.py", "add")
+
+    def test_preserve_local_test_edit_removed_from_index(self):
+        self.put(self.wt, "tests/test_x.py", "x = 7\n")
+        self.check_unstaged_local_change("tests/test_x.py", "rm", "--cached")
+
+    def test_preserve_local_deletion_staged_during_merge(self):
+        os.remove(os.path.join(self.wt, "b.txt"))
+        self.check_unstaged_local_change("b.txt", "rm", "--cached")
+
     def check_staged_deletion(self, removed, *options):
         red = "tests/test_x.py"
         self.put(self.wt, "b.txt", "local\n")
