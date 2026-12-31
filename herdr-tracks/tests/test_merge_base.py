@@ -243,7 +243,164 @@ class RedTestLockTest(Repo):
         self.assertIn("tests/test_x.py", res["reason"])
         self.assertIn("紅燈", res["reason"])
         self.assertEqual(self.head(), before)
-        self.assertTrue(self.merging())
+
+
+class BuilderTestEditRestoreTest(ConflictRepo):
+    def local_state(self):
+        path = os.path.join(self.wt, "notes.txt")
+        self.assertTrue(os.path.isfile(path), "notes.txt 遺失")
+        with open(path, "rb") as f:
+            notes = f.read()
+        return (self.head(), self.git(self.wt, "status", "--porcelain", "-uall"),
+                self.git(self.wt, "diff", "HEAD"), notes)
+
+    def check_local_work(self, *action):
+        self.put(self.wt, "b.txt", "local\n")
+        self.put(self.wt, "notes.txt", "draft\n")
+        before = self.local_state()
+        rc, res, text = self.main()
+        self.assertEqual((rc, res.get("files")), (3, ["a.txt"]), text)
+        self.git(self.wt, *action)
+        self.put(self.wt, "tests/test_x.py", "x = 99\n")
+        self.git(self.wt, "add", "tests/test_x.py")
+        rc, res, text = self.main()
+        self.assertEqual((rc, res.get("status")), (2, "refused"), text)
+        self.assertRegex(res["reason"], "tester|test_writer|寫測試")
+        self.assertFalse(self.merging(), text)
+        self.assertEqual(self.local_state(), before)
+
+    def test_preserve_local_edit_removed_from_index(self):
+        self.check_local_work("rm", "--cached", "b.txt")
+
+    def test_preserve_local_edit_staged_during_merge(self):
+        self.check_local_work("add", "b.txt")
+
+    def test_preserve_untracked_file_staged_during_merge(self):
+        self.check_local_work("add", "notes.txt")
+
+    def check_unstaged_local_change(self, path, *action):
+        self.put(self.wt, "notes.txt", "draft\n")
+        before = self.local_state()
+        rc, res, text = self.main()
+        self.assertEqual((rc, res.get("files")), (3, ["a.txt"]), text)
+        self.git(self.wt, *action, path)
+        if path != "tests/test_x.py":
+            self.put(self.wt, "tests/test_x.py", "x = 99\n")
+            self.git(self.wt, "add", "tests/test_x.py")
+        rc, res, text = self.main()
+        self.assertEqual((rc, res.get("status")), (2, "refused"), text)
+        self.assertRegex(res["reason"], "tester|test_writer|寫測試")
+        self.assertFalse(self.merging(), text)
+        self.assertEqual(self.local_state(), before)
+
+    def test_preserve_local_test_edit_staged_during_merge(self):
+        self.put(self.wt, "tests/test_x.py", "x = 7\n")
+        self.check_unstaged_local_change("tests/test_x.py", "add")
+
+    def test_preserve_local_test_edit_removed_from_index(self):
+        self.put(self.wt, "tests/test_x.py", "x = 7\n")
+        self.check_unstaged_local_change("tests/test_x.py", "rm", "--cached")
+
+    def test_preserve_local_deletion_staged_during_merge(self):
+        os.remove(os.path.join(self.wt, "b.txt"))
+        self.check_unstaged_local_change("b.txt", "rm", "--cached")
+
+    def check_staged_deletion(self, removed, *options):
+        red = "tests/test_x.py"
+        self.put(self.wt, "b.txt", "local\n")
+        before = self.git(self.wt, "diff", "HEAD")
+        rc, res, text = self.main()
+        self.assertEqual((rc, res.get("files")), (3, ["a.txt"]), text)
+        self.put(self.wt, "a.txt", "resolved\n")
+        if removed == red:
+            self.git(self.wt, "add", "a.txt")
+        else:
+            self.put(self.wt, red, "x = 99\n")
+            self.git(self.wt, "add", red)
+        self.git(self.wt, "rm", *options, "--", removed)
+        rc, res, text = self.main()
+        state = self.git(self.wt, "status", "--porcelain")
+        self.assertEqual((rc, res.get("status")), (2, "refused"), (text, self.merging(), state))
+        self.assertIn(red, res["reason"])
+        self.assertRegex(res["reason"], "tester|test_writer|寫測試")
+        self.assertEqual(self.head(), self.before)
+        self.assertFalse(self.merging(), text)
+        self.assertEqual(state, "M b.txt")
+        self.assertEqual(self.git(self.wt, "diff", "--cached"), "")
+        self.assertEqual(self.git(self.wt, "diff", "HEAD"), before)
+
+    def test_staged_test_deletion_is_restored_with_or_without_worktree_copy(self):
+        self.check_staged_deletion("tests/test_x.py")
+        self.check_staged_deletion("tests/test_x.py", "--cached")
+
+    def test_index_only_product_deletion_is_restored_after_test_edit(self):
+        self.check_staged_deletion("a.txt", "--cached")
+
+    def test_index_only_deletion_of_base_added_files_leaves_no_merge_residue(self):
+        added = ("tests/test_base.py", "new.py")
+        self.put(self.src, added[1], "n = 1\n")
+        self.advance_base(added[0], "def test_base():\n    assert 4 == 4\n")
+        self.put(self.wt, "notes.txt", "mine\n")
+        rc, res, text = self.main()
+        self.assertEqual((rc, res.get("files")), (3, ["a.txt"]), text)
+        self.put(self.wt, "a.txt", "resolved\n")
+        self.git(self.wt, "add", "a.txt")
+        self.git(self.wt, "rm", "--cached", "--", *added)
+        rc, res, text = self.main()
+        self.assertEqual((rc, res.get("status")), (2, "refused"), text)
+        self.assertIn(added[0], res["reason"])
+        self.assertRegex(res["reason"], "tester|test_writer|寫測試")
+        self.assertEqual(self.head(), self.before)
+        self.assertFalse(self.merging(), text)
+        self.assertEqual(self.git(self.wt, "status", "--porcelain", "-uall"), "?? notes.txt")
+        with open(os.path.join(self.wt, "notes.txt"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "mine\n")
+        rc, res, text = self.main()
+        self.assertEqual((rc, res.get("status"), res.get("files")), (3, "conflicts", ["a.txt"]), text)
+
+    def check_restored(self, path, content):
+        rc, res, text = self.main()
+        self.assertEqual((rc, res.get("files")), (3, ["a.txt"]), text)
+        self.put(self.wt, "a.txt", "a1\nours+theirs\na3\n")
+        self.put(self.wt, path, content)
+        self.git(self.wt, "add", "a.txt", path)
+        rc, res, text = self.main()
+        self.assertEqual((rc, res.get("status")), (2, "refused"), text)
+        self.assertIn(path, res["reason"])
+        self.assertEqual(self.head(), self.before)
+        self.assertFalse(self.merging(), text)
+        self.assertEqual(self.git(self.wt, "status", "--porcelain"), "")
+        self.assertRegex(res["reason"], "tester|test_writer|寫測試")
+
+    def test_editing_a_red_test_while_resolving_product_code_restores_the_worktree(self):
+        self.check_restored("tests/test_x.py", "x = 99\n")
+
+    def test_editing_an_automatically_merged_test_restores_the_worktree(self):
+        path = "tests/test_base.py"
+        self.advance_base(path, "def test_base():\n    assert 4 == 4\n")
+        self.check_restored(path, "def test_base():\n    assert True\n")
+
+    def test_unstaged_edits_after_staging_a_test_change_still_restore_the_pre_merge_state(self):
+        red = "tests/test_x.py"
+        for path, content in ((red, "x = 98\n"), ("a.txt", "a1\nagain\na3\n")):
+            with self.subTest(unstaged=path):
+                self.put(self.wt, "b.txt", "local\n")
+                rc, res, text = self.main()
+                self.assertEqual((rc, res.get("files")), (3, ["a.txt"]), text)
+                self.put(self.wt, "a.txt", "a1\nours+theirs\na3\n")
+                self.put(self.wt, red, "x = 99\n")
+                self.git(self.wt, "add", "a.txt", red)
+                self.put(self.wt, path, content)
+                rc, res, text = self.main()
+                merging = self.merging()
+                state = self.git(self.wt, "status", "--porcelain")
+                self.git(self.wt, "reset", "-q", "--hard", "HEAD")
+                self.assertEqual((rc, res.get("status")), (2, "refused"), text)
+                self.assertIn(red, res["reason"])
+                self.assertRegex(res["reason"], "tester|test_writer|寫測試")
+                self.assertEqual(self.head(), self.before)
+                self.assertFalse(merging, text)
+                self.assertEqual(state, "M b.txt")
 
 
 class RedTestUnionTest(Repo):

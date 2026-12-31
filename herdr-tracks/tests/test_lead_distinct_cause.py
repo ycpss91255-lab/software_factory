@@ -28,12 +28,25 @@ class DecisionScreens(CodedScreens):
         if args[:2] == ["issue", "view"]:
             body = f"決定：{self.decision}\n類型：approve\n\n[decision:coordinator-0123456789]"
             comment = dict(author=dict(login="lead-acct"), body=body)
-            return json.dumps(dict(json.loads(out), comments=[comment]))
+            issue = json.loads(out)
+            issue["comments"].insert(0, comment)
+            return json.dumps(issue)
         return out
 
     def run(self, argv, **kw):
         if argv[:2] == ["claude", "-p"]:
             self.lead_prompts.append(argv[2])
+        return super().run(argv, **kw)
+
+
+class ReviewerScreens(CodedScreens):
+    def __init__(self, steps):
+        super().__init__(steps)
+        self.prompts = {"review-spec": ["git status"] * 400}
+
+    def run(self, argv, **kw):
+        if argv[:2] == ["claude", "-p"] and self.events.count("lead") == 3:
+            self.prompts = {}
         return super().run(argv, **kw)
 
 
@@ -83,3 +96,11 @@ class LeadDistinctCauseTest(ScriptedCase):
                                     ("format", "branch_behind", "approval_stuck", "denied_stuck")])
         self.escalated(_paths.tmpdir())
         self.assertEqual(self.screen.events, ["stop", "lead"] * 3 + ["stop"])
+
+    def test_other_step_still_gets_a_lead_after_three_in_the_builder_step(self):
+        self.screen = ReviewerScreens([(code, "交接完成後停下") for code in
+                                       ("format", "branch_behind", "denied_stuck")])
+        rc, result = self.cli(_paths.tmpdir())
+        self.assertEqual(self.screen.events, ["stop", "lead"] * 3 + ["lead"], result)
+        self.assertEqual(rc, 0, result)
+        self.assertTrue(self.screen.reviewed)
