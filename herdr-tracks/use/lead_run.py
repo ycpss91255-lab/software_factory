@@ -1645,6 +1645,13 @@ class Runner:
             return "git add、commit_tdd.py 與 gh 由執行前政策檢查，允許的指令直接執行。"
         return _COMMIT_APPROVAL.format(gh="、gh")
 
+    def builder_resume(self):
+        path = Path(self.box) / round_restart.builder_resume_name(self.n, self.branch)
+        try:
+            return path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return ""
+
     def build_task(self, feedback=None, *, new_sync=False, found=None):
         if found is None:
             found = self.owner_decisions()
@@ -1666,7 +1673,7 @@ class Runner:
                      "第三次一律上報；需要決策或缺分類時立即上報。")
         approval = self.commit_approval("coding", self.roles["coding"])
         task = "\n\n".join(x for x in (self._rules(self.builder_name()), approval, self._changed_tests(), head + body, self._decision_text(found),
-                                       self._seam_text(), evidence) if x)
+                                       self._seam_text(), evidence, self.builder_resume()) if x)
         return self._with_handoff(task, "fix" if feedback else "build", "builder", self.ctx.get("pr") or None)
 
     def merge_base_command(self, issue=None):
