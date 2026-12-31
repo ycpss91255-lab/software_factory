@@ -44,6 +44,14 @@ class SegmentTest(unittest.TestCase):
         self.check("bash -c 'echo a &>/dev/null unknown_demo_tool x'", "allow")
         self.check("echo a &>/dev/null", "allow")
 
+    def test_split_non_bash_redirect(self):
+        for shell in ("sh", "dash"):
+            command = "echo $\\\n${ #\\\necho a &\\\n>/dev/null gh pr merge 1"
+            self.check(f"{shell} -c '{command}'", "deny")
+            self.check(f"{shell} -c 'echo a &\\\n>/dev/null unknown_demo_tool x'", "uncovered")
+            self.check(f"{shell} -c 'echo a &\\\n>/dev/null gh pr merge 1'", "uncovered", "deny")
+            self.check(f"{shell} -c 'echo a &\\\n>/dev/null'", "uncovered")
+
     def test_non_bash_redirect_invocations(self):
         for command in (
             "/bin/sh -c 'echo a &>/dev/null unknown_demo_tool x'",
@@ -110,6 +118,15 @@ class SegmentTest(unittest.TestCase):
         self.check("echo x # $(id)", "uncovered")
         self.check("echo x # `id`", "uncovered")
         self.check("echo x # text", "allow")
+
+    def test_hash_continuation_with_expansion_markers(self):
+        for word in ("$\\\n${", "$$\\\n{", "$\\\n$\\\n{", "'$'", "'`'"):
+            self.check(f"echo {word} #\\\nunknown_demo_tool x", "uncovered")
+            self.check(f"echo {word} #\\\ngh pr merge 1", "deny")
+        for marker in ("$", "`"):
+            self.check(f"echo '{marker} #\\\ntext'", "uncovered")
+        self.check("echo $\\\n${ \\\ntext", "allow")
+        self.check("echo $$ # text\necho a \\\nb", "allow")
 
     def test_comment_after_pid_expansion_and_literal_brace(self):
         for word in ("$${", "$$$${", "$${x}"):
