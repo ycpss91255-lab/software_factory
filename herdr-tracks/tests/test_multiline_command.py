@@ -172,6 +172,36 @@ class RereadScreenTest(unittest.TestCase):
                 keys = [call[-1] for call in screen.keys()]
                 self.assertEqual((result["action"], keys), ("approved", ["y"]))
 
+    def handle_fixed_width(self, command, layout):
+        prompt = CODEX.format(command.replace("\n", "\n  "))
+        options = dict(layout)
+        ratio = options.pop("ratio", None)
+        screen = WidthHerdr(prompt, prompt, **options)
+        if ratio is not None:
+            screen.ratio = ratio
+        start = screen.ratio
+        with tempfile.TemporaryDirectory() as cwd, patch.object(approvals, "_sleep", lambda seconds: None):
+            result = approvals.handle(policy.load(), "builder", "codex", AGENT, dict(CTX, worktree=cwd),
+                                      cwd, screen, os.path.join(cwd, "audit"))
+        self.assertEqual(screen.ratio, start)
+        return result, [call[-1] for call in screen.keys()]
+
+    def test_pipefail_uses_policy_when_resize_keeps_ratio(self):
+        test = "set -o pipefail\npython3 -I -m unittest discover -s herdr-tracks/tests | rg x"
+        with tempfile.TemporaryDirectory() as cwd, patch.dict(os.environ, {
+                "HERDR_TRACKS_ROLE": "builder", "HERDR_TRACKS_WORKTREE": cwd}):
+            verdict, reason = policy_guard.command_policy(test + " sudo ls", cwd, None)
+            self.assertEqual(verdict, "approve", reason)
+            verdict, reason = policy_guard.command_policy(test + "\nsudo ls", cwd, None)
+            self.assertNotEqual(verdict, "approve", reason)
+        for layout in ({"ratio": 0.05}, {"zoomed": True}, {"left": None, "right": None}):
+            with self.subTest(command="uncertain break", layout=layout):
+                result, keys = self.handle_fixed_width(test + "\nsudo ls", layout)
+                self.assertEqual((result["action"], keys), ("escalate", []))
+        with self.subTest(command="confirmed break"):
+            result, keys = self.handle_fixed_width(test, {"ratio": 0.05})
+            self.assertEqual((result["action"], keys), ("approved", ["y"]))
+
     def test_mixed_break_denial_escalates_without_keys(self):
         lines = ["git status",
                  "python3 -I herdr-tracks/use/open_pr.py --config sf.toml --worktree w --title-file t.txt --body-file",
