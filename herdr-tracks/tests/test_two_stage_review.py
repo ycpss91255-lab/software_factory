@@ -278,7 +278,8 @@ class ResumeTest(unittest.TestCase):
         second.ctx.update(pr=12, built=True)
         self.assertEqual(second.verify(7)["review"], "pass")
         self.assertNotIn("i7-codex-review-spec-r2", called(s))
-        self.assertIn("i7-codex-review-spec", drive.cached_hits)
+        self.assertNotIn("i7-claude-review-final-r2", called(s))
+        self.assertEqual(called(s).count("i7-codex-review-spec"), 1)
         self.assertIsNone(second.merge_guard(7, None))
 
 
