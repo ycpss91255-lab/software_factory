@@ -419,7 +419,8 @@ def review_warning(coding, review):
 
 
 def switch(argv):
-    if os.environ.get("HERDR_TRACKS_ROLE") != "coordinator":
+    role = os.environ.get("HERDR_TRACKS_ROLE")
+    if role != "coordinator" and (role or os.environ.get("HERDR_TRACKS_AGENT") or os.environ.get("HERDR_TRACKS_ISSUE")):
         raise ValueError("只有 coordinator 可以切換或還原角色")
     parser = argparse.ArgumentParser()
     for flag in ("ws", "config", "reason", "quota"):
