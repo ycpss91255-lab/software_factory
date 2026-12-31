@@ -202,6 +202,17 @@ class RereadScreenTest(unittest.TestCase):
             result, keys = self.handle_fixed_width(test, {"ratio": 0.05})
             self.assertEqual((result["action"], keys), ("approved", ["y"]))
 
+    def test_pipefail_denied_command_without_widening_sends_escape(self):
+        command = "set -o pipefail\ngit push origin agent"
+        with tempfile.TemporaryDirectory() as cwd, patch.dict(os.environ, {
+                "HERDR_TRACKS_ROLE": "builder", "HERDR_TRACKS_WORKTREE": cwd}):
+            verdict, reason = policy_guard.command_policy(command, cwd, None)
+            self.assertEqual(verdict, "reject", reason)
+        for layout in ({"ratio": 0.05}, {"zoomed": True}, {"left": None, "right": None}):
+            with self.subTest(layout=layout):
+                result, keys = self.handle_fixed_width(command, layout)
+                self.assertEqual((result["action"], keys), ("rejected", ["esc"]))
+
     def test_mixed_break_denial_escalates_without_keys(self):
         lines = ["git status",
                  "python3 -I herdr-tracks/use/open_pr.py --config sf.toml --worktree w --title-file t.txt --body-file",
