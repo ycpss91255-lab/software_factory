@@ -102,3 +102,9 @@ class DelegatedApprovalTest(unittest.TestCase):
     def test_unmarked_coordinator_environment_is_accepted(self):
         code, message = self.lint(self.approval, self.grant, role=None)
         self.assertEqual(code, 0, message)
+
+    def test_approver_field_must_name_coordinator(self):
+        for approver in ("builder", "test_writer", ""):
+            with self.subTest(approver=approver):
+                self.reject(self.approval.replace("委託核准：coordinator", "委託核准：" + approver),
+                            self.grant, "coordinator|核准者|角色", role=None)
