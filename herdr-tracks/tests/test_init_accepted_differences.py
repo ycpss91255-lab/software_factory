@@ -83,6 +83,19 @@ class AcceptedDifferences(unittest.TestCase):
         self.assertEqual(self.version.read_text().strip(), "1.2.0")
         self.assertEqual(self.settings.read_bytes(), original)
 
+    def test_accepted_guide_and_settings_are_both_preserved(self):
+        settings = self.remove_event("Stop")
+        guide = self.case.root / "AGENTS.md"
+        guide.write_text(guide.read_text() + "\nlocal rule\n")
+        original = guide.read_bytes()
+        self.cli("--grant-upgrade", agent=False, terminal=True)
+        output = self.cli("--delegated-upgrade")
+        self.assertIn("AGENTS.md", output)
+        self.assertIn(self.relative, output)
+        self.assertEqual(guide.read_bytes(), original)
+        self.assertEqual(self.settings.read_bytes(), settings)
+        self.assertEqual(self.version.read_text().strip(), "1.1.0")
+
     def test_missing_pre_tool_use_cannot_be_accepted(self):
         self.remove_event("PreToolUse")
         before = self.case.state()
