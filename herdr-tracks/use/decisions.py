@@ -248,6 +248,8 @@ def checked_line(result, limit=5):
 def _matches_comment(d, body):
     body = body.replace("\r\n", "\n").rstrip()
     body = re.sub(r"\n<!-- outbox:(?:[0-9a-f]{32}){1,2} -->\Z", "", body)
+    if "類型：return" in body.splitlines():
+        body = re.sub(r"\n退回對象：(?:尚無開啟的 PR|PR #[1-9]\d* @ [0-9a-f]{7,40})\Z", "", body.rstrip())
     who = "(?:supervisor|lead)" if d["by"] == "supervisor" else _TITLE_WHO.get(d["by"], d["by"])
     return (body.rstrip().endswith("\n" + marker(d["id"]))
             and re.search(rf"(?m)^{who} 決定（\d{{4}}-\d{{2}}-\d{{2}}）$", body)
