@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-import csv
 import json
 import re
 import shlex
@@ -9,7 +8,16 @@ from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "use"))
 
-LABEL_DENIAL = ("deny", "不得手動移除上報標籤，請使用 coordinator.py decide")
+LABEL_DENIAL = ("deny", "上報標籤請用 coordinator.py decide。一般標籤只允許單一指令，"
+                "例如 gh issue edit 5 --remove-label bug 或 gh pr edit 5 --remove-label docs。"
+                "說明文字請寫進檔案。")
+LABEL_LIST = r"[A-Za-z0-9:/-]+(?:,[A-Za-z0-9:/-]+)*"
+SIMPLE_REMOVAL = re.compile(
+    r"(?:GH_TOKEN=(?:[A-Za-z0-9_.-]+|\$\(gh auth token(?: --user [A-Za-z0-9-]+)?\))[ \t]+)?"
+    r"gh[ \t]+(?:issue|pr)[ \t]+edit[ \t]+[0-9]+[ \t]+"
+    rf"--remove-label(?:=|[ \t]+)(?P<labels>{LABEL_LIST})"
+    rf"(?:[ \t]+--add-label(?:=|[ \t]+){LABEL_LIST})?"
+)
 ALLOWED_EDIT_FLAGS = {"-R", "--repo", "--add-label", "--remove-label", "--add-assignee", "--remove-assignee",
                       "--add-reviewer", "--remove-reviewer", "--add-project", "--remove-project",
                       "--milestone", "--remove-milestone"}
@@ -94,15 +102,22 @@ def _protected(name):
     return name.strip().casefold() in ESCALATION_LABELS + LEGACY_LABELS
 
 
-def _removes_protected(value):
-    def expand(match):
-        return ",".join(match[1] + item + match[3] for item in match[2].split(","))
-
-    expanded = re.sub(r"([^,{}]*)\{([^{}]*,[^{}]*)\}([^,{}]*)", expand, value)
-    try:
-        return any(_protected(name) for row in csv.reader(expanded.splitlines()) for name in row)
-    except csv.Error:
+def _label_removal(command):
+    text = command.replace("\\\n", "").translate(str.maketrans("", "", "'\"\\")).lower()
+    if not re.search(r"\bgh\b", text):
+        return False
+    if re.search(r"remove-label|removelabels|clearlabels", text):
         return True
+    return bool(re.search(r"\bapi\b", text)
+                and re.search(r"(?:^|[\s/])labels(?=[/?\s;&|)]|$)", unquote(text))
+                and re.search(r"(?:-i*x|--method)(?:=|\s+)?(?:delete|put)\b", text))
+
+
+def _check_label_removal(command):
+    match = SIMPLE_REMOVAL.fullmatch(command.strip(" \t"))
+    if match and not any(_protected(name) for name in match["labels"].split(",")):
+        return "allow", ""
+    return LABEL_DENIAL
 
 
 def _check_gh(args):
@@ -110,9 +125,6 @@ def _check_gh(args):
     if len(words) < 2:
         return "allow", ""
     sub, action = words[:2]
-    if "edit" in words and ("issue" in words or "pr" in words):
-        if any(flag == "--remove-label" and _removes_protected(value) for flag, value in options):
-            return LABEL_DENIAL
     if sub in ("issue", "pr") and action == "edit":
         for flag, _ in options:
             if flag in BASE_FLAGS and sub == "pr":
@@ -126,16 +138,12 @@ def _check_gh(args):
         return "allow", ""
     if sub == "api":
         text = " ".join(args)
-        if "graphql" in args and re.search(r"\b(?:remove|clear)LabelsFromLabelable\b", text):
-            return LABEL_DENIAL
         if "graphql" in args and MUTATION.search(text):
             return _deny("graphql 的 update／delete mutation")
         method = next((v.upper() for f, v in reversed(options) if f in ("-X", "--method")), None)
         path = unquote(action.split("?")[0])
-        if method in ("DELETE", "PUT"):
-            labels = re.search(r"(?:^|/)issues/\d+/labels(?:/(.*))?$", path.rstrip("/"))
-            if labels and (not labels[1] or _protected(labels[1])):
-                return LABEL_DENIAL
+        if method in ("DELETE", "PUT") and re.search(r"(?:^|/)labels(?:/|$)", path):
+            return LABEL_DENIAL
         if method in ("PATCH", "PUT", "DELETE") and CONTENT_PATH.search(path):
             return _deny(f"gh api {method} {path.split('?')[0]}")
         has_body = any(f in ("-f", "-F", "--field", "--raw-field", "--input") for f, _ in options)
@@ -145,6 +153,8 @@ def _check_gh(args):
 
 
 def decide(command, _depth=0):
+    if _label_removal(command):
+        return _check_label_removal(command)
     if not re.search(r"\bgh\b", command):
         return "allow", ""
     if _depth > 3:
