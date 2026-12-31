@@ -3,11 +3,12 @@ import subprocess
 from pathlib import Path
 
 import _paths
-from test_approve_in_process import ApprovalCase, Screens
+from test_approve_in_process import ApprovalCase
+from test_lead_restart import DecisionScreens
 from test_lead_run import GOOD_BUILD, ok
 
 
-class JudgmentScreens(Screens):
+class JudgmentScreens(DecisionScreens):
     def __init__(self, stops):
         super().__init__({})
         self.stops = stops
@@ -20,7 +21,7 @@ class JudgmentScreens(Screens):
             self.events.append("stop")
             self.stops -= 1
             reason = "交接格式退回，需要判斷由哪位審查者補交"
-            result = dict(GOOD_BUILD, status="stalled", pr="", summary=reason, blockers=[reason])
+            result = dict(GOOD_BUILD, status="stalled", pr="", summary=reason, blockers=[reason], needs_decision="none")
             return 0, json.dumps(ok(result)[1])
         return super().drive(argv)
 
@@ -29,7 +30,10 @@ class JudgmentScreens(Screens):
             self.events.append("lead")
             if self.events.count("lead") > 1:
                 raise AssertionError("同一原因重複啟動")
-            return subprocess.CompletedProcess(argv, self.launch(), "", "")
+            outcome = self.launch()
+            if outcome == 0:
+                self.record("none")
+            return subprocess.CompletedProcess(argv, outcome, "", "")
         return super().run(argv, **kw)
 
 

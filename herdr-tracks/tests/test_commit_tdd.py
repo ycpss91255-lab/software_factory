@@ -342,6 +342,22 @@ class RealGitTest(unittest.TestCase):
             rc = commit_tdd.main(["--worktree", self.wt, "--message-file", p], environ=dict(self.env))
         return rc, out.getvalue()
 
+    def test_refuse_staged_merge_in_linked_worktree(self):
+        src = os.path.join(self.ws, "src")
+        with open(os.path.join(src, "base.txt"), "w", encoding="utf-8") as f:
+            f.write("base\n")
+        self.git(src, "add", "base.txt")
+        self.git(src, "commit", "-qm", "base")
+        before = self.git(self.wt, "rev-parse", "HEAD")
+        self.git(self.wt, "merge", "--no-ff", "--no-commit", "agent")
+        pending = self.git(self.wt, "rev-parse", "--verify", "MERGE_HEAD")
+        staged = self.git(self.wt, "write-tree")
+        rc, out = self.commit(GREEN, "green.txt")
+        self.assertEqual(rc, 2, out)
+        self.assertEqual(self.git(self.wt, "rev-parse", "HEAD"), before)
+        self.assertEqual(self.git(self.wt, "rev-parse", "--verify", "MERGE_HEAD"), pending)
+        self.assertEqual(self.git(self.wt, "write-tree"), staged)
+
     def test_red_then_green_multiline_messages_land_intact(self):
         with open(os.path.join(self.wt, "t.py"), "w", encoding="utf-8") as f:
             f.write("x = 1\n")
