@@ -36,11 +36,13 @@ class DispatchLintTest(Env):
         path.write_text(json.dumps(record), encoding="utf-8")
 
     def dispatch(self, body, *extra, target=("--issue", "7", "--slug", "demo"), labels=(), comments=(),
-                 record_current=True, readable=True):
+                 record_current=True, readable=True, prs=()):
         if record_current:
             self.topic_record(body, comments)
 
         def gh(*args):
+            if args[:2] == ("pr", "list"):
+                return json.dumps(prs)
             if "graphql" in args:
                 return FakeGh({7: relation_issue(7, body=body)})(*args)
             if not readable:
@@ -77,6 +79,10 @@ class DispatchLintTest(Env):
         self.topic_record(body)
         Path(self.tmp, ".box", "lead-7.state.json").write_text('{"issue": 7}')
         self.assert_dispatched(body, comments=[("lead-acct", "已完成測試")], record_current=False)
+
+    def test_resume_with_pr_without_record(self):
+        pr = {"number": 42, "state": "OPEN", "headRefName": "feat/7-demo", "body": "Closes #7"}
+        self.assert_dispatched(self.NO_SEAMS + self.SEAMS, prs=[pr], record_current=False)
 
     def test_missing_topic_record(self):
         body = self.NO_SEAMS + self.SEAMS
