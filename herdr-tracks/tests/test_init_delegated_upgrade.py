@@ -243,6 +243,18 @@ class DelegatedUpgrade(WsCase):
         self.assertEqual(self.state(), before)
         self.assertIn("base.toml", output)
 
+    def test_grant_rejects_external_config(self):
+        self.config = self.config.rename(self.root.parent / "base.toml")
+        self.cli("--grant-upgrade", agent=False, terminal=True, success=False)
+        self.assertFalse((self.root / ".herdr-tracks/upgrade-delegation.json").exists())
+
+    def test_grant_rejects_symlink_to_workspace_config(self):
+        link = self.root / "base.toml"
+        link.symlink_to(self.config)
+        self.config = link
+        self.cli("--grant-upgrade", agent=False, terminal=True, success=False)
+        self.assertFalse((self.root / ".herdr-tracks/upgrade-delegation.json").exists())
+
     def test_missing_delegation_refuses_without_writes(self):
         before = self.state()
         output = self.cli("--delegated-upgrade", success=False)
