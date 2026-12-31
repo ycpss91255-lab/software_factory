@@ -1088,6 +1088,8 @@ _GIT_READ_OPTIONS = {
     "grep": ("fO", "ABCem", ""),
 }
 _GIT_BLOCKED_LONG = ("--no-index", "--contents", "--ext-diff", "--output", "--open-files-in-pager")
+_GIT_GREP_VALUES = ("--after-context", "--before-context", "--context", "--max-count",
+                    "--max-depth", "--threads")
 _GIT_DIFF_TEXT = frozenset((
     "--ignore-matching-lines", "--anchored", "--line-prefix", "--src-prefix", "--dst-prefix",
     "--word-diff-regex",
@@ -1115,6 +1117,8 @@ def _git_checked_operands(verb, args):
                 continue
             if equal:
                 targets.append(value)
+            elif verb == "grep" and name in _GIT_GREP_VALUES:
+                targets.append(next(tokens, ""))
         elif arg.startswith("-") and arg != "-":
             for index, flag in enumerate(arg[1:], 2):
                 if flag in blocked:
@@ -1150,23 +1154,38 @@ def _mark_git_home(body):
     return re.sub(syntax, mark, body)
 
 
-def _git_read_guard(pol, args, ctx, cwd):
+def _git_read_guard(pol, args, ctx, cwd, body):
     while args[:1] == ["-C"] and len(args) >= 2:
         cwd = os.path.join(cwd or "", args[1])
         args = args[2:]
     if not args or args[0] not in _GIT_READ_OPTIONS:
         return None
     verb, *operands = args
+    roots = _roots(pol["paths"]["deny"], ctx)
+    paths_only = False
+    expanded = []
+    for word, raw in _git_words(body):
+        if paths_only and re.fullmatch(r"[\w./-]+/[\w.*?-]+", raw) and glob.has_magic(raw):
+            directory = _real(os.path.join(cwd or "", os.path.dirname(word)))
+            if any(_under(directory, root) or _under(root, directory) for root in roots):
+                return "deny", "Git 萬用字元的搜尋目錄含禁止存取的位置"
+            matches = glob.glob(word, root_dir=cwd)
+            if not matches:
+                return "deny", "萬用字元未匹配可確認的讀取目標"
+            expanded.extend(matches)
+        elif not _GIT_FIXED.fullmatch(re.sub(r"\x01|\$$", "x", raw)):
+            return "deny", "Git 讀取參數含無法確認的展開"
+        if word == "--":
+            paths_only = True
     targets = _git_checked_operands(verb, operands)
     if targets is None:
         return "deny", "Git 選項可存取外部檔案或執行外部程式"
-    roots = _roots(pol["paths"]["deny"], ctx)
-    for target in targets:
+    for target in targets + expanded:
         path = os.path.join(cwd or "", target)
         if not target or not os.path.exists(path):
             continue
         real = _real(path)
-        if any(_under(real, root) or (verb == "diff" and _under(root, real)) for root in roots):
+        if any(_under(real, root) or _under(root, real) for root in roots):
             return "deny", "Git 讀取範圍含禁止存取的位置"
     return None
 
@@ -1223,7 +1242,7 @@ def _read_guard(pol, body, ctx, cwd):
     follow = False
     paths = []
     if cmd == "git":
-        denied = _git_read_guard(pol, args, ctx, cwd)
+        denied = _git_read_guard(pol, args, ctx, cwd, body)
         if denied:
             return denied
     elif cmd in _READERS:
