@@ -108,3 +108,11 @@ class DelegatedApprovalTest(unittest.TestCase):
             with self.subTest(approver=approver):
                 self.reject(self.approval.replace("委託核准：coordinator", "委託核准：" + approver),
                             self.grant, "coordinator|核准者|角色", role=None)
+
+    def test_record_elsewhere_is_not_a_delegation(self):
+        decoy = self.ws / ".box" / "grant.json"
+        decoy.parent.mkdir()
+        decoy.write_text(json.dumps(self.grant))
+        for path in (".box/grant.json", str(decoy), ".herdr-tracks/../.box/grant.json"):
+            with self.subTest(path=path):
+                self.reject(self.approval.replace(RECORD, path), None, "委託記錄|委託紀錄")
