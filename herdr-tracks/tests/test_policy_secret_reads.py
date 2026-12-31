@@ -80,6 +80,13 @@ class SecretReads(unittest.TestCase):
                 result = self.check_command("grep '`x` ${HOME}/.ssh/config' notes", role)
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
+    def test_raw_command_double_quoted_home(self):
+        for command in ('grep "$HOME/.ssh/config" notes', 'rg "${HOME}/.aws/credentials" notes'):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+        result = self.check_command('grep "~/.ssh/config" notes')
+        self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+
     def test_git_literal_punctuation(self):
         for pattern in ("foo#bar", "結論："):
             for value in (pattern, f"'{pattern}'"):
