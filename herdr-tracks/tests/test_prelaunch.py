@@ -298,3 +298,19 @@ class Prelaunch(unittest.TestCase):
         self.team.effects.clear()
         rc, out = self.call("dispatch", *self.team.args)
         self.assertEqual((rc, self.team.effects), (0, ["launch"]), hinted + out)
+
+    def rerun_is_refused(self, *change):
+        self.dispatch()
+        rc, out, effects = self.lead_effects(*change)
+        self.assertEqual(effects, [], out)
+        self.assertNotIn(rc, (0, 130), out)
+
+    def test_rerun_keeps_dispatched_box(self):
+        self.rerun_is_refused("--box", str(self.team.ws / "other"))
+        rc, out, effects = self.lead_effects("--box", str(self.team.ws / ".box"))
+        self.assertIn("agent", effects, out)
+
+    def test_rerun_keeps_dispatched_test_host(self):
+        self.rerun_is_refused("--test-host", "other")
+        rc, out, effects = self.lead_effects()
+        self.assertIn("agent", effects, out)
