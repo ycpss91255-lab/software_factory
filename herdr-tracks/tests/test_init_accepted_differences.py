@@ -39,3 +39,38 @@ class AcceptedDifferences(unittest.TestCase):
         self.cli("--delegated-upgrade")
         self.assertEqual(self.settings.read_bytes(), original)
         self.assertEqual(self.version.read_text().strip(), "1.2.0")
+
+    def test_delegated_upgrade_skips_only_consented_bytes(self):
+        self.cli("--grant-upgrade", agent=False, terminal=True)
+        original = self.remove_event("Stop")
+
+        def assert_blocked():
+            before = self.case.state()
+            output = self.cli("--delegated-upgrade", success=False)
+            self.assertIn(self.relative, output)
+            self.assertEqual(self.case.state(), before)
+
+        def reject_automatic_consent():
+            before = self.case.state()
+            for agent, terminal in ((True, True), (False, False)):
+                self.cli("--grant-upgrade", agent=agent, terminal=terminal, success=False)
+                self.assertEqual(self.case.state(), before)
+            assert_blocked()
+
+        reject_automatic_consent()
+        self.cli("--grant-upgrade", agent=False, terminal=True)
+        output = self.cli("--delegated-upgrade")
+        self.assertIn(self.relative, output)
+        self.assertEqual(self.settings.read_bytes(), original)
+        self.assertEqual(self.version.read_text().strip(), "1.1.0")
+        log = self.case.root / ".herdr-tracks/upgrades.jsonl"
+        event = json.loads(log.read_text().splitlines()[-1])
+        self.assertIn(self.relative, json.dumps(event))
+        self.assertNotIn(self.relative, event["files"])
+        self.case.release("1.2.0")
+        self.settings.write_bytes(original + b"\n")
+        reject_automatic_consent()
+        self.settings.write_bytes(original)
+        self.cli("--delegated-upgrade")
+        self.assertEqual(self.version.read_text().strip(), "1.2.0")
+        self.assertEqual(self.settings.read_bytes(), original)
