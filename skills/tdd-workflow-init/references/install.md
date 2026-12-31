@@ -1,6 +1,10 @@
 # skill 裝在 repo（#388）
 
-## 委託升級（#1083）
+## 委託升級（#1083、#1094）
+
+1. **首次從舊版升級**。來源 clone 更新後，使用者在終端機執行 `python3 -I <clone>/herdr-tracks/init/init.py --ws <ws> --config <config> --apply --grant-upgrade`。先回答缺少的設定，核對更新檔案、工作區和目標目錄的信任、hook 雜湊及委託範圍，再輸入一次 `yes`。安裝和信任都完成後才寫入委託。失敗時依訊息檢查已完成的步驟，修正後重跑，已寫入的檔案可能保留。
+2. **後續升級**。coordinator 在來源 clone 更新到整合分支後執行 `python3 -I <clone>/herdr-tracks/init/init.py --ws <ws> --config <config> --delegated-upgrade`。若有新設定待選、需重新信任 Codex hook、檔案衝突或變更超出委託範圍，升級會停止。請使用者檢查提示，必要時重新執行第一步。
+3. **撤回**。使用者在終端機執行 `python3 -I <clone>/herdr-tracks/init/init.py --ws <ws> --revoke-upgrade` 並輸入 `yes`。這只撤回後續升級權限，保留既有安裝和信任。
 
 使用者可在終端機以 `python3 -I <clone>/herdr-tracks/init/init.py --ws <ws> --grant-upgrade` 建立委託，改用 `--revoke-upgrade` 即可撤回。委託只涵蓋程式、skill、hook 註冊與說明檔，不含重新信任。coordinator 使用 `--delegated-upgrade` 從設定的整合分支升級。程式先備份並印出還原指令，使用者可在終端機執行該指令並確認還原。
 

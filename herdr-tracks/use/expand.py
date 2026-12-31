@@ -217,8 +217,8 @@ def capacity(cfg=None, running=0, machine=None, collect=None, admit=None, mod=_A
         return _estimate(running, cores, mem_total)
     try:
         hosts = collect(cfg)["hosts"]
-    except Exception:  # noqa: BLE001
-        if tests:
+    except Exception as exc:  # noqa: BLE001
+        if tests or isinstance(exc, getattr(mod, "ConfigError", ())):
             raise
         return _estimate(running, cores, mem_total)
     out, total = [], 0
@@ -231,6 +231,8 @@ def capacity(cfg=None, running=0, machine=None, collect=None, admit=None, mod=_A
         elif h.get("name") in tests:
             tests[h["name"]] = n
         out.append({"name": h.get("name"), "dispatch_host": here, "admit": bool(ok), "reason": why, "slots": n})
+        if here and h.get("swap_warning"):
+            out[-1]["swap_warning"] = h["swap_warning"]
     if tests:
         return {"slots": min(total, sum(tests.values())), "source": "resources", "hosts": out, "test_slots": tests}
     return {"slots": total, "source": "resources", "hosts": out}

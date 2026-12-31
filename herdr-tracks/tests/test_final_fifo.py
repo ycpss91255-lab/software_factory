@@ -99,6 +99,23 @@ class FinalFIFO(unittest.TestCase):
         self.assertFalse(channel.poll(0.35), f"#{n} 提前派工")
         return proc, channel
 
+    def restart(self, n, synced=False):
+        channel, child = self.context.Pipe()
+        target, extra = (synced_worker, ()) if synced else (gate.worker, ("pass", self.merged, self.ws))
+        proc = self.context.Process(target=target, args=(self.ws, n, child, *extra))
+        proc.start()
+        child.close()
+        self.addCleanup(channel.close)
+        self.addCleanup(proc.join, 5)
+        self.addCleanup(proc.kill)
+        deadline = time.monotonic() + 15
+        while not re.search(rf"(?m)^(?=.*#{n}\b).*順位 1\b", self.status(n)):
+            self.assertLess(time.monotonic(), deadline, f"#{n} 重跑後未回到第一順位")
+            time.sleep(0.1)
+        while channel.poll(0.35):
+            self.assertEqual(self.receive(channel), "spec", f"#{n} 提前派工")
+        return proc, channel
+
     def stop(self, proc):
         proc.kill()
         proc.join(5)
@@ -216,7 +233,7 @@ class FinalFIFO(unittest.TestCase):
         original, _ = self.enqueue(41)
         later = self.enqueue(42)
         self.stop(original)
-        restarted = self.enqueue(41)
+        restarted = self.restart(41)
         self.check_order(owner, {41: restarted, 42: later})
 
     def test_same_head_keeps_position_after_killed_owner(self):
@@ -226,7 +243,7 @@ class FinalFIFO(unittest.TestCase):
         later = self.enqueue(55)
         self.stop(original)
         self.assertEqual(self.receive(successor), "final")
-        restarted = self.enqueue(53)
+        restarted = self.restart(53)
         self.check_order(successor, {53: restarted, 55: later})
 
     def test_synced_head_restart_keeps_position(self):
@@ -239,16 +256,8 @@ class FinalFIFO(unittest.TestCase):
         self.assertEqual(self.receive(active), "final")
         self.stop(original)
         self.assertEqual(self.receive(successor), "final")
-        channel, child = self.context.Pipe()
-        restarted = self.context.Process(target=synced_worker, args=(self.ws, 65, child))
-        restarted.start()
-        child.close()
-        self.addCleanup(channel.close)
-        self.addCleanup(restarted.join, 5)
-        self.addCleanup(restarted.kill)
-        self.assertEqual(self.receive(channel), "spec")
-        self.assertFalse(channel.poll(0.35), "#65 提前派工")
-        self.check_order(successor, {65: (restarted, channel), 67: later})
+        restarted = self.restart(65, synced=True)
+        self.check_order(successor, {65: restarted, 67: later})
 
     def test_same_head_keeps_position_after_temporary_merge_error(self):
         channel, child = self.context.Pipe()
