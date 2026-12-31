@@ -40,6 +40,14 @@ class AcceptedDifferences(unittest.TestCase):
         self.assertEqual(self.settings.read_bytes(), original)
         self.assertEqual(self.version.read_text().strip(), "1.2.0")
 
+    def test_separate_grant_previews_difference_before_consent(self):
+        self.remove_event("Stop")
+        before = self.case.state()
+        preview = self.cli("--grant-upgrade", agent=False, terminal=True, answers="no\n", success=False)
+        self.assertEqual(self.case.state(), before)
+        self.assertIn(self.relative, preview)
+        self.assertIn("coordinator_stop.py", preview)
+
     def test_delegated_upgrade_skips_only_consented_bytes(self):
         self.cli("--grant-upgrade", agent=False, terminal=True)
         original = self.remove_event("Stop")
