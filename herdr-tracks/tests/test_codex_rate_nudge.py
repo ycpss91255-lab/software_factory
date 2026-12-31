@@ -69,6 +69,16 @@ class CodexRateNudgeTest(unittest.TestCase):
         self.assertEqual((code, data["status"]), (3, "blocked"))
         self.assertRegex(data["reason"], r"(?i)model|nudge|換模型")
 
+    def test_rerunning_the_same_task_restarts_and_resubmits(self):
+        for extra in ((), REMOTE):
+            with self.subTest(remote=bool(extra)):
+                box = Path(_paths.tmpdir())
+                code, _, events = self.dispatch(COMPOSER["codex"], extra, after_prompt=MENU, poll="60", box=box)
+                self.assertEqual((code, events), (3, ["prompt"]))
+                code, data, events = self.dispatch(MENU, extra, box=box)
+                self.assertEqual(events, ["close", "start", "prompt"], data)
+                self.assertEqual((code, data["status"]), (5, "running"))
+
     def test_menu_text_above_a_ready_composer_does_not_restart(self):
         quoted = MENU + "\n" + COMPOSER["codex"]
         for status in ("idle", "working"):
@@ -83,8 +93,8 @@ class CodexRateNudgeTest(unittest.TestCase):
         self.assertEqual(events, [])
         self.assertEqual((code, data["status"], data["reason"]), (3, "blocked", "quota"))
 
-    def dispatch(self, initial, extra, status="blocked", after_prompt=None, poll="0"):
-        box = Path(_paths.tmpdir())
+    def dispatch(self, initial, extra, status="blocked", after_prompt=None, poll="0", box=None):
+        box = box or Path(_paths.tmpdir())
         task, schema = box / "task.md", box / "schema.json"
         task.write_text("下一個任務")
         schema.write_text("{}")
@@ -109,12 +119,17 @@ class CodexRateNudgeTest(unittest.TestCase):
                 events.append(action)
             return {}
 
+        def agent_status(name):
+            if "prompt" in events:
+                return status if after_prompt else "working"
+            return "idle" if "start" in events else status
+
         output = io.StringIO()
         with mock.patch.object(sys, "argv", argv), mock.patch.object(hd, "MACHINE", None), \
                 mock.patch.dict(hd.SSH), mock.patch.object(hd, "ssh_run"), mock.patch.object(hd, "scp_put"), \
                 mock.patch.object(hd, "scp_get", return_value=False), mock.patch.object(hd.time, "sleep"), \
                 mock.patch.object(hd, "dispatched_worker", return_value=True), \
-                mock.patch.object(hd, "agent_status", side_effect=lambda _: "working" if "prompt" in events and not after_prompt else status), \
+                mock.patch.object(hd, "agent_status", side_effect=agent_status), \
                 mock.patch.object(hd, "screen", side_effect=visible), mock.patch.object(hd, "herdr", side_effect=herdr), \
                 mock.patch.object(hd.team_layout, "rebalance"), mock.patch.object(hd, "wait_shell_ready"), \
                 mock.patch.object(hd.team_layout, "ensure_slot", return_value={"pane_id": "new", "created": True}), \
