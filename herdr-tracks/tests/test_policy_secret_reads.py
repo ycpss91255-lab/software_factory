@@ -132,6 +132,15 @@ class SecretReads(unittest.TestCase):
             with self.subTest(arguments=arguments):
                 self.assertDenied(f"git grep {arguments} -- notes")
 
+    def test_git_fullwidth_and_shell_wildcards(self):
+        for pattern in ("為何？", "＊", "［甲］", "'no*'"):
+            with self.subTest(pattern=pattern):
+                result = self.check_command(f"git grep {pattern} -- notes")
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        for pattern in ("no*", "note?", "note[s]"):
+            with self.subTest(pattern=pattern):
+                self.assertDenied(f"git grep {pattern} -- notes")
+
     def test_expanded_reader_name_forms(self):
         for command, target, safe in (
             ("cat${{UNSET}} {}", "../../../../.ssh/config", "cat notes"),
