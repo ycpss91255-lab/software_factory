@@ -74,6 +74,17 @@ class SegmentTest(unittest.TestCase):
         for line in ("text", "gh pr merge 1"):
             self.check(f"cat <<'EOF'\n#\\\n{line}\nEOF\necho \"$HOME\"", "allow")
 
+    def test_other_masked_heredoc_forms_ignored_by_hash_check(self):
+        for line in ("echo ok", "gh pr merge 1"):
+            self.check(f"cat <<-'EOF'\n\t$ #\\\n\t{line}\n\tEOF", "allow")
+            self.check(f"echo \"$(cat <<'EOF'\n$ #\\\n{line}\nEOF\n)\"", "allow")
+
+    def test_unmasked_heredoc_and_command_after_marked_data_still_checked(self):
+        self.check("cat <<EOF\n$ #\\\ngh pr merge 1\nEOF", "deny")
+        data = "cat <<'EOF'\n$ #\\\necho ok\nEOF\necho $ #\\\n"
+        self.check(data + "unknown_demo_tool x", "uncovered")
+        self.check(data + "gh pr merge 1", "deny")
+
     def test_command_after_quoted_heredoc_still_checked(self):
         self.check("cat <<'EOF'\ndata\nEOF\necho $ #\\\ngh pr merge 1", "deny")
 
