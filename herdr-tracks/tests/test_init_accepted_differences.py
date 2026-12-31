@@ -90,6 +90,21 @@ class AcceptedDifferences(unittest.TestCase):
         self.assertIn(self.relative, output)
         self.assertEqual(self.case.state(), before)
 
+    def test_removed_command_guard_cannot_be_accepted_in_any_hook_file(self):
+        for relative, section in ((self.relative, "hooks"), (".codex/hooks.json", "hooks"),
+                                  (".agents/hooks.json", "herdr-tracks")):
+            with self.subTest(relative=relative):
+                path = self.case.root / relative
+                original = path.read_bytes()
+                data = json.loads(original)
+                data[section]["PreToolUse"].pop(0)
+                path.write_text(json.dumps(data))
+                before = self.case.state()
+                output = self.cli("--grant-upgrade", agent=False, terminal=True, success=False)
+                self.assertIn(relative, output)
+                self.assertEqual(self.case.state(), before)
+                path.write_bytes(original)
+
     def test_new_standard_reports_replaced_hook_without_rewriting_settings(self):
         original = self.remove_event("Stop")
         self.cli("--grant-upgrade", agent=False, terminal=True)
