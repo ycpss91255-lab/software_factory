@@ -16,7 +16,7 @@ import lead  # noqa: E402
 import lead_io  # noqa: E402
 import lead_run  # noqa: E402
 import team_layout  # noqa: E402
-from init_helpers import complete_marker, snapshot  # noqa: E402
+from init_helpers import complete_marker, dispatched, snapshot  # noqa: E402
 from test_lead_run import GOOD_ISSUE  # noqa: E402
 from test_ws_code_names import configure_code  # noqa: E402
 
@@ -64,6 +64,8 @@ class ConflictReportTest(Workspace):
     def test_exit_8_reports_conflict_on_issue(self):
         complete_marker(self.ws, home=self.home)
         configure_code(self.ws, "sf")
+        dispatched(self, ["--config", self.cfg, "--issue", "7", "--slug", "demo", "--ws", self.ws, "--cwd", self.tmp],
+                   home=self.home)
         worktree = os.path.join(self.ws, "worktree", "7", "demo")
         subprocess.run(["git", "init", "-q", worktree], check=True)
         table = team_layout.new_table(7, "t1", "w1", None, False, 0.5)

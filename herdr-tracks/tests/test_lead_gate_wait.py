@@ -2,7 +2,7 @@ import threading
 from pathlib import Path
 
 import _paths
-from test_approve_in_process import ApprovalCase
+from test_approve_in_process import ApprovalCase, OtherTeamCase
 from test_merge_stale_base import QueryScreens
 
 
@@ -10,7 +10,7 @@ class GateHeld(BaseException):
     pass
 
 
-class OtherTeam(ApprovalCase):
+class OtherTeam(OtherTeamCase):
     def gate_free(self, repo):
         self.repo = repo
         self.screen = QueryScreens()

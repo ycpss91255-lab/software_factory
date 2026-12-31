@@ -17,6 +17,8 @@ from test_resources import probe_out
 from test_session_message import BASE_CFG
 from test_tester_approvals import RUN_SCREEN
 
+REAL_RUN = subprocess.run
+
 
 class Screens(tlr.FakeHerdr):
     def __init__(self, prompts, changed=None):
@@ -157,7 +159,9 @@ class ApprovalCase(unittest.TestCase):
                 "--ws", ws, "--cwd", tmp, "--box", str(Path(tmp, "box")), "--no-behavior"]
         dispatched(self, args, home=home)
         self.before_lead()
-        with mock.patch("subprocess.run", self.screen.run), mock.patch("time.sleep", side_effect=self.wait), redirect_stdout(out):
+        import launch_env
+        run = launch_env.commands(self.screen.run, "agent", self.screen.repo)
+        with mock.patch("subprocess.run", run), mock.patch("time.sleep", side_effect=self.wait), redirect_stdout(out):
             rc = lead_run.main(args, home=home)
         return rc, json.loads(out.getvalue().splitlines()[0])
 
@@ -178,6 +182,12 @@ class ApprovalCase(unittest.TestCase):
         self.assertEqual(rc, expected_rc, result)
         self.assertEqual(result["status"], expected_status)
         return json.dumps(result, ensure_ascii=False) + "\n".join(self.screen.comments)
+
+
+class OtherTeamCase(ApprovalCase):
+    def cli(self, tmp):
+        with mock.patch("subprocess.run", REAL_RUN):
+            return super().cli(tmp)
 
 
 class ApprovalTest(ApprovalCase):

@@ -11,6 +11,7 @@ import _paths  # noqa: F401
 from init_helpers import complete_marker, state_file  # noqa: E402
 import coordinator  # noqa: E402
 import herdr_drive  # noqa: E402
+import launch_env  # noqa: E402
 import lead_run  # noqa: E402
 
 CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
@@ -81,14 +82,16 @@ class CoordinatorStateWarnTest(unittest.TestCase):
     def test_state_outside_worktree_no_warning(self):
         tmp = _paths.tmpdir()
         cfg = os.path.join(tmp, "c.toml")
+        ws = os.path.join(tmp, "p_ws")
         with open(cfg, "w", encoding="utf-8") as f:
-            f.write(CFG)
-        err = io.StringIO()
-        with redirect_stdout(io.StringIO()), redirect_stderr(err):
-            complete_marker(os.path.join(tmp, "p_ws"))
-            coordinator.main(["dispatch", "--config", cfg, "--issue", "7", "--slug", "demo", "--ws", os.path.join(tmp, "p_ws"),
-                              "--cwd", tmp, "--state", state_file(os.path.join(tmp, "p_ws"))],
-                             launcher=lambda *a, **k: "i7-claude-lead", now=1)
+            f.write(launch_env.prepare(self, CFG, ws))
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = coordinator.main(["dispatch", "--config", cfg, "--issue", "7", "--slug", "demo", "--ws", ws,
+                                   "--cwd", tmp, "--state", state_file(ws)],
+                                  run=lambda argv: (0, '{"result": {"agents": []}}'),
+                                  launcher=lambda *a, **k: "i7-claude-lead", now=1)
+        self.assertEqual(rc, 0, out.getvalue() + err.getvalue())
         self.assertNotIn("git 工作樹", err.getvalue())
 
 
