@@ -331,10 +331,15 @@ def pids_low(h):
     return h.get("pids_remaining") is not None and h["pids_remaining"] < PIDS_PER_TEAM
 
 
-def swap_decision(h, cfg):
+def swap_threshold(cfg):
     low = (cfg.get("resources") or {}).get("swap_free_low_mb", 512)
     if not _is_num(low) or not math.isfinite(low) or low < 0:
         raise ConfigError("swap_free_low_mb 必須是非負有限數字")
+    return low
+
+
+def swap_decision(h, cfg):
+    low = swap_threshold(cfg)
     total, free = h.get("swap_total_mb"), h.get("swap_free_mb")
     if not _is_num(total) or not _is_num(free) or not 0 <= free <= total:
         return {"swap_block": "swap_unknown"}
@@ -513,6 +518,7 @@ def main(argv=None, run=_run, stdout=None):
                 cfg = tomllib.load(f)
             per_job_from_config(cfg, a.per_job_cores, a.per_job_mem_mb)
             monitor_thresholds(cfg)
+            swap_threshold(cfg)
             hosts_from_config(cfg)
         except (OSError, tomllib.TOMLDecodeError, ConfigError) as e:
             print(f"設定檔錯誤：{e}", file=sys.stderr)
