@@ -173,7 +173,7 @@ coordinator 可用 `roles.py switch` 搭配 `--ws`、`--config`、`--reason`、`
 - 「組織外」的判斷：目標 repo 的 owner 不在 `internal_owners` 清單裡（清單非空時才判斷；清單為空就一律用 `default`）。沿用 #82 規則 5 的做法就是 `default = "zh-TW"`、`external = "en"`、`internal_owners = ["<自己的組織>"]`。
 - 語言代碼格式如 `zh-TW`、`en`、`ja`；workflow 認得 `zh-TW`、`zh-CN`、`en`、`ja` 的名稱，其他代碼原樣寫進 prompt。
 - **機器可讀區塊的鍵名與列舉值固定英文**，是協定的一部分，不受語言設定影響。
-- 預檢顯示目前生效的語言；設定不合法為 ✗。`resolve_all` 的輸出有 `language`（這次實際使用的語言代碼），workflow 的共同規則依它產出。
+- 預檢顯示目前生效的語言；設定不合法為 ✗。`resolve_all` 的輸出有 `language`（這次實際使用的語言代碼），程式將它寫入任務提示。實際文字由撰寫者依 `rules.md` 核對並在交接留言記錄。
 
 ## init 標記落後（#251）
 
@@ -198,7 +198,7 @@ coordinator 可用 `roles.py switch` 搭配 `--ws`、`--config`、`--reason`、`
 | `extra_packages` | 空清單 | 套件名稱清單（小寫英數與 `+ . _ -`，可帶 `=版本`，最多 64 個）；`docker`、`podman`、`openssh`、`ssh` 類套件一律拒絕（映像不含 docker 與 ssh） |
 
 - **未知鍵與型別錯誤一律是設定錯誤**（結束碼 1，lead_run 與 coordinator dispatch 都是）。這同時是硬規則的強制點：**agent 容器永遠不取得 docker socket**，所以設定沒有任何掛載、socket、環境變數的鍵，也沒有 token 的鍵；**不設資源上限**，所以沒有 memory、cpus、pids 之類的鍵，也沒有資源上限的預設值，容器與 host 共用資源。
-- 範圍僅限 builder、tester、reviewer、researcher；lead 與 coordinator 不進容器。Windows 不處理（有 WSL 者視同 Ubuntu）。本設定與預檢不含容器啟動與映像建置（見後續 issue #281 起）。
+- 範圍僅限 builder、tester、reviewer、researcher；lead 與 coordinator 在容器外執行。Windows 不處理（有 WSL 者視同 Ubuntu）。本設定與預檢不含容器啟動與映像建置（見後續 issue #281 起）。
 - **預檢失敗一律停止並上報，不降級為無沙箱**：已啟用但預檢未過時，lead_run 與 coordinator dispatch 在 use 預檢之後、任何 agent 與 GitHub 動作之前停下，結束碼 7；lead 寫 blocked 回報（`blocked #<n> <issue 連結>`），coordinator 把該 issue 記為被擋。沒有任何旗標或環境變數可以略過。要暫時不用沙箱，由使用者自己把 `enabled` 改回 `false`（agent 不得代改設定）。
 - 預檢項目：devel stage 的 Dockerfile、docker 可連、是否 rootless、devel 映像基底是 glibc、daemon 與工作環境的路徑一致；細節見 `preflight.md`「沙箱預檢」。docker 不是 rootless 時，預檢警告，並要求使用者在 init 互動模式（TTY）輸入同意詞 `agree-non-rootless`；預檢自己讀同意記錄驗證（見 tdd-workflow-init 的 `init-settings.md`），無記錄、記錄被動過或與目前 daemon 不符都停止。
 
