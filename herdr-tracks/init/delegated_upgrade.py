@@ -214,7 +214,7 @@ def upgrade(ws, args, record):
 def run(args):
     ws = Path(args.ws).resolve()
     try:
-        if args.apply or args.yes or args.only or args.base or args.json:
+        if (args.apply and not args.grant_upgrade) or args.yes or args.only or args.base or args.json:
             raise init.InitError(tr("upgrade.options"))
         record = checked(ws, GRANT)
         if args.delegated_upgrade:
@@ -224,12 +224,25 @@ def run(args):
             raise init.InitError(tr("upgrade.terminal"))
         action = tr("upgrade.grant") if args.grant_upgrade else (
             tr("upgrade.revoke") if args.revoke_upgrade else tr("upgrade.restore"))
-        if input(tr("upgrade.confirm", ws=ws, action=action)).strip() != "yes":
+        prompt = tr("upgrade.confirm", ws=ws, action=action)
+        if args.apply:
+            prompt = tr("upgrade.combined", record=record, allowed=", ".join(ALLOWED)) + "\n" + prompt
+            try:
+                init.interact_all(str(ws), sys.stdin, sys.stdout, home=args.home, config=args.config,
+                                  grant_prompt=prompt)
+            except OSError as error:
+                raise init.InitError(tr("upgrade.install_failed", error=error)) from error
+        elif input(prompt).strip() != "yes":
             raise init.InitError(tr("upgrade.cancel"))
         if args.grant_upgrade:
             if init.load_marker(str(ws))["status"] != "ok":
                 raise init.InitError(tr("upgrade.init"))
-            init._atomic_write(record, json.dumps(dict(workspace=str(ws), date=init._now(), allowed=ALLOWED)))
+            try:
+                init._atomic_write(record, json.dumps(dict(workspace=str(ws), date=init._now(), allowed=ALLOWED)))
+            except OSError as error:
+                if args.apply:
+                    raise init.InitError(tr("upgrade.grant_failed", error=error)) from error
+                raise
         elif args.revoke_upgrade:
             record.unlink(missing_ok=True)
         else:

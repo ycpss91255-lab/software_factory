@@ -209,10 +209,19 @@ def quota_block(text):
     return {"reason": "quota", "reset_at": stamp, "hint": f"額度用完，恢復時間 {label}"}
 
 
+def is_model_nudge(text):
+    frame = " ".join(text.split())
+    return (frame.endswith("enter select · esc back")
+            and "Approaching rate limits" in frame
+            and "Keep current model" in frame)
+
+
 def classify_block(text, ws=None, kind=None):
     quota = quota_block(text)
     if quota:
         return quota
+    if kind == "codex" and is_model_nudge(text):
+        return {"reason": "rate_limit_model_nudge", "hint": "額度偏低，停在換模型選單，請重新交派"}
     if is_hook_review(text):
         import ws_harness
         command = ws_harness.codex_trust_command(ws or "<ws>")
@@ -729,7 +738,8 @@ def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False,
                 print(f"警告：無法辨識 claude 下游角色 {name!r}，保留原工具設定", file=sys.stderr)
     elif kind == "codex":
         base = ["-s", "workspace-write", "-a", "on-request", "--no-daemon",
-                *(["-c", CODEX_MARKERS] if ws else []), "-c", CODEX_NO_UPDATE]
+                *(["-c", CODEX_MARKERS] if ws else []), "-c", CODEX_NO_UPDATE,
+                "-c", "notice.hide_rate_limit_model_nudge=true"]
         if worker and policy_network(ws, codex_role(name), config):
             base += ["-c", "sandbox_workspace_write.network_access=true"]
             if add_dirs and codex_role(name) in ("builder", "test_writer"):
@@ -1068,9 +1078,14 @@ def dispatched_worker(a, pane):
 
 def ensure_agent(a):
     existing = agent_status(a.name) is not None
-    if existing and not MACHINE and _opt(a, "task_file"):
+    existing_task = existing and _opt(a, "task_file")
+    restart = False
+    if existing_task and a.kind == "codex":
+        current = screen(a.name)
+        restart = is_model_nudge(current) and not quota_block(current)
+    if existing_task and (not MACHINE or restart):
         pane = herdr("agent", "get", a.name)["result"]["agent"]["pane_id"]
-        if not dispatched_worker(a, pane):
+        if restart or not dispatched_worker(a, pane):
             if a.use_pane == pane:
                 a.use_pane = herdr("pane", "split", "--pane", pane, "--direction", "down",
                                    "--cwd", a.cwd, "--no-focus")["result"]["pane"]["pane_id"]

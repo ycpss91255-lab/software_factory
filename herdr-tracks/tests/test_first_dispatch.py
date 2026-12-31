@@ -10,7 +10,7 @@ import _paths  # noqa: F401
 import coordinator
 import lead_run
 import round_restart
-from init_helpers import complete_marker, fake_gh_login
+from init_helpers import complete_marker, fake_gh_login, topic_record
 from test_expand import FakeGh, issue
 from test_lead_pr_branch import pr
 from test_lead_resume import _block, _comment
@@ -174,7 +174,8 @@ class FirstDispatch(unittest.TestCase):
         buf = io.StringIO()
         with redirect_stdout(buf), redirect_stderr(buf), patch("subprocess.run", self.command):
             if dispatch:
-                args = ["dispatch", *self.args, "--state", str(self.ws / "state.json")]
+                topic_record(self.ws, body=ISSUE, comments=self.comments)
+                args = ["dispatch",*self.args, "--state", str(self.ws / "state.json")]
                 rc = coordinator.main(args, launcher=self.launch)
             else:
                 try:
