@@ -244,31 +244,51 @@ def _scan(cmd):
     return [s.strip() for s in segs if s.strip()], balanced
 
 
+def _ambiguous_segments(cmd, shell):
+    q, i = None, 0
+    word_start = True
+    parameter_depth = 0
+    while i < len(cmd):
+        ch = cmd[i]
+        if ch == "\\" and q != "'" and i + 1 < len(cmd):
+            if cmd[i + 1] != "\n":
+                word_start = False
+            i += 2
+            continue
+        if q:
+            if ch == q:
+                q = None
+        elif ch in "'\"":
+            q = ch
+        elif cmd.startswith("${", i):
+            parameter_depth += 1
+        elif ch == "}" and parameter_depth:
+            parameter_depth -= 1
+        elif ch == "#" and word_start and not parameter_depth:
+            end = cmd.find("\n", i)
+            if end == -1:
+                end = len(cmd)
+            if cmd[end - 1] == "\\":
+                return True
+            i = end
+            continue
+        elif shell in ("sh", "dash") and cmd.startswith("&>", i):
+            return True
+        word_start = not q and ch in " \t\n;|&<>()"
+        i += 1
+    return False
+
+
 def _scan_seps(cmd, shell=None):
     segs, seps, buf, q, i, subst = [], [], [], None, 0, False
-    word_start = True
-    ambiguous = False
     while i < len(cmd):
         ch = cmd[i]
         if q != "'" and (cmd.startswith("$(", i) or ch == "`"):
             subst = True
         if ch == "\\" and q != "'" and i + 1 < len(cmd):
-            if cmd[i + 1] != "\n":
-                word_start = False
             buf.append(ch + cmd[i + 1])
             i += 2
             continue
-        if not q and ch == "#" and word_start:
-            comment_end = cmd.find("\n", i)
-            if comment_end == -1:
-                comment_end = len(cmd)
-            if cmd[comment_end - 1] == "\\":
-                ambiguous = True
-            i = comment_end
-            continue
-        if not q and shell in ("sh", "dash") and cmd.startswith("&>", i):
-            ambiguous = True
-        word_start = not q and ch in " \t\n;|&<>()"
         if q:
             buf.append(ch)
             if ch == q:
@@ -291,7 +311,7 @@ def _scan_seps(cmd, shell=None):
             buf.append(ch)
         i += 1
     segs.append("".join(buf))
-    return segs, seps, q is None and not subst and not ambiguous
+    return segs, seps, q is None and not subst and not _ambiguous_segments(cmd, shell)
 
 
 _HEREDOC = re.compile(
