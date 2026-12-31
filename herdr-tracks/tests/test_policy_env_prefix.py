@@ -97,6 +97,36 @@ class EnvPrefixTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn("LD_PRELOAD", result.stderr)
 
+    def test_unlisted_prefix_is_named_around_redirections_in_every_position(self):
+        (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
+        (self.wt / "cat").touch()
+        tail = "UNLISTED_1111=/tmp/x/cat cat AGENTS.md"
+        cases = (
+            (self.hook, f"< ./cat {tail}"),
+            (self.hook, f"0<./cat {tail}"),
+            (self.hook, f"<>./cat {tail}"),
+            (self.hook, f"<'./cat' {tail}"),
+            (self.hook, f"2>/dev/null {tail}"),
+            (self.hook, f"2>&1 {tail}"),
+            (self.hook, f"<./cat <./cat {tail}"),
+            (self.hook, "<./cat UNLISTED_1111+=/tmp/x/cat cat AGENTS.md"),
+            (self.hook, "<./cat UNLISTED_1111=~/cat cat AGENTS.md"),
+            (self.hook, f"TMPDIR=/tmp/x <./cat {tail}"),
+            (self.hook, f"<./cat TMPDIR=/tmp/x {tail}"),
+            (self.hook, f"git status && <./cat {tail}"),
+            (self.hook, f"<./cat {tail} | head -n 3"),
+            (self.hook, f"bash -c '<./cat {tail}'"),
+            (self.hook, f"<./cat UNLISTED_1111=/tmp/x/cat {DIFF}"),
+            (self.hook, "<./cat UNLIST\\\nED_1111=/tmp/x/cat cat AGENTS.md"),
+            (self.cli, "<./cat UNLIST\\\nED_1111=/tmp/x/cat cat AGENTS.md"),
+        )
+        for check, command in cases:
+            with self.subTest(interface=check.__name__, command=command):
+                result = check(command, "reviewer")
+                self.assertIn(result.returncode, (2, 3) if check == self.cli else (2,),
+                              result.stdout + result.stderr)
+                self.assertIn("UNLISTED_1111", result.stderr)
+
     def test_hook_blocks_and_names_unlisted_append_prefix(self):
         (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
         cases = (
