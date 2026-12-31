@@ -245,6 +245,8 @@ def _scan(cmd):
 
 
 def _ambiguous_segments(cmd, shell):
+    if _hash_continuations(cmd):
+        return True
     q, i = None, 0
     word_start = True
     parameter_depth = 0
@@ -1333,6 +1335,23 @@ _LITERAL_QUERY = re.compile(
 )
 
 
+def _hash_continuations(cmd):
+    if "#" not in cmd or "\\" not in cmd:
+        return []
+    joined = cmd.replace("\\\n", "")
+    if "$" not in joined and "`" not in joined:
+        return []
+    lines = cmd.split("\n")
+    starts = []
+    for i, line in enumerate(lines):
+        if "#" not in line or not line.endswith("\\"):
+            continue
+        if i + 1 < len(lines) and re.fullmatch(r"[^#$`]*\s\$\$#\\", line):
+            continue
+        starts.append(i + 1)
+    return starts
+
+
 def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_error=None):
     if role not in ROLES:
         raise ValueError(f"未知角色：{role!r}（可用：{', '.join(ROLES)}）")
@@ -1346,6 +1365,18 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
         ctx = dict(ctx, add_prefix={"blocked": False})
     worst = ("allow", "")
     rank = {"allow": 0, "uncovered": 1, "deny": 2}
+    starts = _hash_continuations(cmd)
+    if starts:
+        worst = ("uncovered", "井字號續行與展開符號使切段有歧義")
+        lines = cmd.split("\n")
+        for start, end in zip(starts, starts[1:] + [len(lines)]):
+            tail = _join_shell_lines("\n".join(lines[start:end]))
+            if ctx.get("shell") in ("sh", "dash"):
+                tail = _INIT_REDIRECT.sub(lambda m: ";" if (m["redirect"] or "").startswith("&>") else m[0], tail)
+            for seg in _split(tail):
+                result = _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error)
+                if result[0] == "deny":
+                    return result
     masked = _mask_data(cmd)
     parts, seps, balanced = _scan_seps(masked, ctx.get("shell"))
     segs = [s.strip() for s in parts if s.strip()]
