@@ -256,6 +256,26 @@ class ReopenedWriterRetryTest(Base):
         self.assert_dispatched_once_after_writers(2, {"tester#4", "tester#5"})
         self.assertIn("i7-claude-tester", self.drive.finished_at_start)
 
+    def test_base_sync_waits_for_second_writer_across_retries_and_restart(self):
+        self.seed(("builder",))
+        sync = dict(pr=PR, head="29c61bc6cc37", feedback="合併目標分支", task="合併目標分支", writer_cycle=2, decision=None)
+        rr.update_state(self.box, 7, branch="feat/7-demo", writer_cycle=2, writer_base=2, writers_done=2,
+                        rounds={"1": {"pr": PR}}, pending_sync=sync)
+        running = (5, dict(status="running", agent_status="working"))
+        self.start("i7-claude-test-writer-r6", [WRONG, running])
+        io = PrIO()
+
+        def runner():
+            r, _, _ = make(self.tmp, drive=self.dispatch, resolved=CHAIN, io=io, herdr_run=self.fh)
+            r.bind(io)
+            self.assertEqual(r.resume_state(7), {"stage": "verify"})
+            return r
+
+        resumed = self.assert_waits(runner, 3)
+        with self.assertRaises(lead_run.DriverRunning):
+            resumed.verify(7)
+        self.assert_dispatched_once_after_writers(3, {"tester#6", "tester#7"})
+
 
 if __name__ == "__main__":
     unittest.main()
