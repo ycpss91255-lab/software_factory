@@ -984,7 +984,16 @@ _FILE_OPTIONS = {
 }
 
 
-def _conservative_targets(cmd, args):
+_FILENAME_LISTS = {
+    "sort": ("--files0-from",),
+    "wc": ("--files0-from",),
+    "file": ("--files-from", "-f"),
+    "tree": ("--fromfile",),
+}
+_UNKNOWN_LIST = "無法確認檔名清單中的讀取目標"
+
+
+def _conservative_targets(cmd, args, pending):
     candidates = set(args)
     for arg in args:
         if cmd == "file" and ":" in arg:
@@ -993,6 +1002,8 @@ def _conservative_targets(cmd, args):
             continue
         if arg.startswith("--"):
             name = arg.partition("=")[0]
+            if name != "--" and any(option.startswith(name) for option in _FILENAME_LISTS.get(cmd, ())):
+                pending.append(_UNKNOWN_LIST)
             programs = {"rg": ("--pre", "--hostname-bin"), "sort": ("--compress-program",)}
             if name != "--" and any(option.startswith(name) for option in programs.get(cmd, ())):
                 raise getopt.GetoptError("無法確認外部程式的讀取目標")
@@ -1000,6 +1011,8 @@ def _conservative_targets(cmd, args):
             candidates.add(arg.partition("=")[2])
         if arg.startswith("--"):
             continue
+        if cmd == "file" and "f" in arg[1:]:
+            pending.append(_UNKNOWN_LIST)
         for index, flag in enumerate(arg[1:-1], 2):
             if index > 128:
                 raise getopt.GetoptError("無法判定過長的選項組合")
@@ -1015,7 +1028,7 @@ def _conservative_targets(cmd, args):
     return [], sorted(candidates), recursive, recursive
 
 
-def _reader_targets(cmd, args):
+def _reader_targets(cmd, args, pending):
     short, long = _READERS[cmd]
     if cmd in ("diff", "grep"):
         short += "0123456789"
@@ -1032,12 +1045,14 @@ def _reader_targets(cmd, args):
     try:
         options, paths = getopt.gnu_getopt(normalized, short, [flag.rstrip("?") for flag in flags])
     except getopt.GetoptError:
-        return _conservative_targets(cmd, args)
+        return _conservative_targets(cmd, args, pending)
     recursive = cmd in ("rg", "tree")
     follow = cmd == "diff"
     pattern = cmd in ("grep", "rg", "sed")
     inputs = []
     for option, value in options:
+        if option in _FILENAME_LISTS.get(cmd, ()):
+            pending.append(_UNKNOWN_LIST)
         if cmd == "diff" and option == "--no-dereference":
             follow = False
         if (cmd, option) in {("ls", "-L"), ("ls", "--dereference"),
@@ -1262,7 +1277,7 @@ def _read_guard(pol, body, ctx, cwd, outer_error):
             return denied
     elif cmd in _READERS:
         try:
-            files, paths, recursive, follow = _reader_targets(cmd, args)
+            files, paths, recursive, follow = _reader_targets(cmd, args, ctx["pending_reads"])
         except getopt.GetoptError:
             return "deny", "無法解析選項與讀取目標"
         inputs.extend(files)
@@ -1297,7 +1312,17 @@ def _read_guard(pol, body, ctx, cwd, outer_error):
     return None
 
 
+def _apply_pending_reads(result, pending):
+    if result[0] == "allow" and pending:
+        return "deny", pending[0]
+    return result
+
+
 def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
+    if "pending_reads" not in ctx:
+        ctx = dict(ctx, pending_reads=[])
+        result = _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error)
+        return _apply_pending_reads(result, ctx["pending_reads"])
     if re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", seg):
         outer_error = "git 指令含控制字元，請移除後再執行"
     plain = _TOKEN_SUBST.sub("<tok>", seg)
@@ -1487,9 +1512,7 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
             worst = (v, why)
         if v == "deny":
             break
-    if worst[0] == "allow" and ctx["pending_reads"]:
-        return "deny", ctx["pending_reads"][0]
-    return worst
+    return _apply_pending_reads(worst, ctx["pending_reads"])
 
 
 def main(argv=None):
