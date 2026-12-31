@@ -143,13 +143,19 @@ class Merge:
             rc, out, err = self.git("merge", "--no-ff", "--no-commit", target)
             if rc != 0 and not (self.rev("MERGE_HEAD") and self.unmerged()):
                 raise Failed(f"git merge 失敗：{(err or out).strip()[:300]}")
+        left = self.unmerged()
+        if tree and self.role == "builder":
+            changed = self.names("diff", "--cached", "--name-only", "--no-renames", tree)
+            hit = sorted(merge_test_paths(changed + left, self.red_locked(), self.cfg) - self.red_conflicts)
+            if hit:
+                self.abort_test_edit("暫存內容改了紅燈 commit 的測試檔，與自動合併結果不符", hit, tree)
         if self.red_conflicts:
             result = self.handoff(target, not heads, tree)
             if result:
                 return result
         elif self.role == "test_writer":
             raise Refused("沒有可交接的紅燈衝突")
-        return self.finish(tree)
+        return self.finish(left)
 
     def merge_heads(self):
         path = self.out("rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD").strip()
@@ -372,13 +378,7 @@ class Merge:
                     break
         return required - available
 
-    def finish(self, tree):
-        left = self.unmerged()
-        if tree:
-            changed = self.names("diff", "--cached", "--name-only", "--no-renames", tree)
-            hit = sorted(merge_test_paths(changed + left, self.red_locked(), self.cfg) - self.red_conflicts)
-            if hit:
-                self.abort_test_edit("暫存內容改了紅燈 commit 的測試檔，與自動合併結果不符", hit, tree)
+    def finish(self, left):
         if left:
             raise Conflicted(left)
         mb = self.out("merge-base", "HEAD", "MERGE_HEAD").strip()
