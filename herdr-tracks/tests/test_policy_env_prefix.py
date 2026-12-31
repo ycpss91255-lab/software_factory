@@ -69,6 +69,27 @@ class EnvPrefixTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                 self.assertIn(name, result.stderr)
 
+    def test_unlisted_prefix_is_named_across_continuations_in_every_position(self):
+        (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
+        split = "UNLIST\\\nED_1111=/tmp/x/cat"
+        cases = (
+            (self.hook, "\\\nUNLISTED_1111=/tmp/x/cat cat AGENTS.md"),
+            (self.hook, "UNLISTED_1111\\\n=/tmp/x/cat cat AGENTS.md"),
+            (self.hook, "UNLISTED_1111+\\\n=/tmp/x/cat cat AGENTS.md"),
+            (self.hook, f"git status && {split} cat AGENTS.md"),
+            (self.hook, f"{split} cat AGENTS.md | head -n 3"),
+            (self.hook, f"bash -c '{split} cat AGENTS.md'"),
+            (self.hook, f"{split} {DIFF}"),
+            (self.cli, f"{split} cat AGENTS.md"),
+            (self.cli, f"{split} {DIFF}"),
+        )
+        for check, command in cases:
+            with self.subTest(interface=check.__name__, command=command):
+                result = check(command, "reviewer")
+                self.assertIn(result.returncode, (2, 3) if check == self.cli else (2,),
+                              result.stdout + result.stderr)
+                self.assertIn("UNLISTED_1111", result.stderr)
+
     def test_hook_names_unlisted_prefix_after_redirection(self):
         (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
         (self.wt / "cat").touch()
