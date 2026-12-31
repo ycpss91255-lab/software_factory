@@ -128,7 +128,7 @@ issue 開立時先在「## Test seams」欄位約定要測的公開介面，buil
 
 合併前以 PR head 的 commit status 清單依建立者與固定 context 篩選，只採計最新一筆。必須為 `success`，描述格式為 `test --all (exit 0) tests=4250`，其中測試數換成實跑的正整數。查詢失敗、沒有符合的狀態、尚在執行或測試失敗均不得合併。留言、Check Run 與其他帳號的狀態均不能代替這筆紀錄。head 改變後須重新驗證。
 
-所有角色都不得用 `-W` 或 `PYTHONWARNINGS` 隱藏警告。過濾測試輸出前先設 `set -o pipefail`，執行者立即核對管線的 `${PIPESTATUS[0]}`，在 commit 證據或交接留言記錄測試指令與結束碼。
+所有角色都不得用 `-W` 或 `PYTHONWARNINGS` 隱藏警告。過濾測試輸出時，執行者在同一次呼叫中先設 `set -o pipefail`，再執行測試管線。直接核對該次呼叫回傳的結束碼，並在 commit 證據或交接留言記錄完整指令與結束碼。
 
 ### 完成前的本機測試與紅綠證據（#118、#226）
 
