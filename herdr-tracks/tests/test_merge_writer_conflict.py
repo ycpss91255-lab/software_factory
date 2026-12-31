@@ -81,6 +81,22 @@ class WriterConflictTest(Repo):
         self.put(self.wt, self.path, self.common + self.ours)
         self.assert_builder_edit_rolled_back()
 
+    def test_builder_edit_of_auto_merged_test_rolls_back_with_test_conflict_pending(self):
+        other = "tests/test_other.py"
+        self.put(self.src, other, self.common)
+        self.start(RED_MSG, self.common + self.theirs)
+        self.put(self.wt, other, self.common + self.ours)
+        self.commit(self.wt, RED_MSG)
+        self.advance_base(other, self.theirs + self.common)
+        self.before = self.head()
+        self.assert_builder_stopped(self.path, self.before)
+        self.assertEqual(self.git(self.wt, "show", ":" + other),
+                         (self.theirs + self.common + self.ours).strip())
+        self.put(self.wt, other, self.common + self.ours)
+        self.git(self.wt, "add", other)
+        self.assertEqual(self.git(self.wt, "diff", "--name-only", "--diff-filter=U"), self.path)
+        self.assert_builder_edit_rolled_back()
+
     def test_builder_staging_one_of_two_test_conflicts_rolls_back(self):
         self.start(RED_MSG, self.common + self.theirs)
         other = "tests/test_x.py"
