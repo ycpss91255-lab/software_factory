@@ -57,6 +57,15 @@ class SecretReads(unittest.TestCase):
                 result = self.check_command(safe, role)
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
+    def test_grep_ansi_quote(self):
+        for role in ("builder", "tester"):
+            with self.subTest(role=role):
+                self.assertDenied(r"grep $'\'' ~/.ssh/config \'", role)
+        for command in ('grep "$X" AGENTS.md', r"sort -t $'\t' -k1 AGENTS.md"):
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+
     def test_reader_line_continuations(self):
         join = "\\\n"
         for role in ("builder", "lead", "tester"):
