@@ -104,6 +104,33 @@ class DelegatedUpgrade(WsCase):
         self.assertEqual(version.read_text(), "1.3.0\n")
 
 
+    def test_combined_upgrade_previews_before_consent_and_refuses_unsafe_input(self):
+        before = self.state()
+        for agent, terminal in ((True, True), (False, False)):
+            self.cli("--apply", "--grant-upgrade", agent=agent, terminal=terminal, success=False)
+            self.assertEqual(self.state(), before)
+        master, slave = pty.openpty()
+        try:
+            os.write(master, b"no\n")
+            result = subprocess.run(
+                [sys.executable, "-I", self.app / "init/init.py", "--ws", self.ws,
+                 "--config", self.config, "--home", self.home, "--apply", "--grant-upgrade"],
+                cwd=self.source, stdin=slave, stdout=slave, stderr=slave, timeout=15,
+                env=dict(os.environ, HERDR_TRACKS_AGENT="0", CODEX_HOME=str(Path(self.home) / ".codex")))
+            output = os.read(master, 8192).decode()
+        finally:
+            os.close(master)
+            os.close(slave)
+        self.assertEqual(self.state(), before)
+        self.assertNotEqual(result.returncode, 0)
+        for item in ("app/VERSION", self.ws, "hook", "--revoke-upgrade"):
+            self.assertIn(item, output)
+        self.assertRegex(output, r"(?i)trust|信任")
+        self.assertRegex(output, r"(?i)delegat|委託")
+        self.assertRegex(output, r"(?i)skills|技能")
+        self.assertRegex(output, r"(?i)docs|文件")
+
+
     def test_missing_delegation_refuses_without_writes(self):
         before = self.state()
         output = self.cli("--delegated-upgrade", success=False)
