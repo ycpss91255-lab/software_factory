@@ -386,6 +386,22 @@ class EnvPrefixTest(unittest.TestCase):
         result = self.cli("echo $'x' a=1")
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_dollar_quoted_arguments_with_assignment_text_keep_decisions(self):
+        (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
+        commands = (
+            "echo $'x' a=1",
+            'echo $"x" a=1',
+            "grep $'a version=1' AGENTS.md",
+            r"grep $'\tversion=1' AGENTS.md",
+        )
+        for check in (self.cli, self.hook):
+            for command in commands:
+                with self.subTest(interface=check.__name__, command=command):
+                    control = check(command.replace("$", ""))
+                    self.assertEqual(control.returncode, 0, control.stderr)
+                    result = check(command)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_assignment_text_in_arguments_is_not_a_prefix(self):
         (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
         commands = ("grep UNLISTED_1111=~/x AGENTS.md", "head -n 1 AGENTS.md UNLISTED_1111=~/x")
