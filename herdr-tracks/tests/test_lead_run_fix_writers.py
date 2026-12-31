@@ -5,7 +5,7 @@ import unittest
 import _paths  # noqa: F401
 import lead_run
 import round_restart as rr  # noqa: E402
-from test_lead_run import GOOD_BUILD, make, ok  # noqa: E402
+from test_lead_run import GOOD_BODY, GOOD_BUILD, make, ok  # noqa: E402
 from test_lead_run_retire_writers import Base, SlotDrive, WRONG, val  # noqa: E402
 from test_red_by_tester_chain import CHAIN, RecordsIO, chain_drive, names  # noqa: E402
 
@@ -277,6 +277,39 @@ class ReopenedWriterRetryTest(Base):
 
     def test_approved_fix_waits_for_second_writer_on_restart(self):
         self.check_approved_fix(True)
+
+    def test_approved_gate_fix_waits_for_second_writer_across_retry_and_restart(self):
+        self.seed(("builder",))
+        state = pilot_b_state()
+        state.update(writers_done=None, writer_feedback=None, writer_base=2, fix_rounds=3)
+        state["rounds"]["3"]["fix"]["done"] = True
+        rr.update_state(self.box, 7, **state)
+        self.start("i7-claude-test-writer-r6", [WRONG, ok(GOOD_BUILD)])
+        io = PrIO()
+        complete = io.snap
+        io.snap = dict(complete, body=GOOD_BODY.replace("Closes #7", ""))
+
+        def resume():
+            runner, _, _ = make(self.tmp, drive=self.dispatch, resolved=CHAIN, io=io, herdr_run=self.fh)
+            runner.bind(io)
+            self.assertEqual(runner.resume_state(7), {"stage": "verify"})
+            return runner
+
+        runner = resume()
+        for attempt in range(3):
+            if attempt == 2:
+                runner = resume()
+            with self.assertRaises(lead_run.DriverRunning, msg=self.dispatched):
+                runner.fix(7, runner.verify(7)["feedback"])
+            self.assertEqual([entry[:2] for entry in self.dispatched], [(2, None)])
+            self.assertEqual(names(self.drive)[-1], self.waiting)
+            self.assertEqual(rr.read_state(self.box, 7)["writer_cycle"], 3)
+        self.waiting = None
+        io.snap = complete
+        result = runner.verify(7)
+        self.assertNotIn("blocker", result, result)
+        self.assert_dispatched_once_after_writers(3, {"tester#6", "tester#7"})
+        self.assertTrue(any("-tester" in name for name in self.drive.finished_at_start))
 
     def test_first_build_waits_for_second_writer_across_retries_and_restart(self):
         self.start("i7-claude-test-writer-r4", [WRONG, ok(GOOD_BUILD)])
