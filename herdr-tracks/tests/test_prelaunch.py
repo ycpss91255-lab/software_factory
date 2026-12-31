@@ -1,5 +1,6 @@
 import io
 import shutil
+import subprocess
 import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -242,3 +243,29 @@ class Prelaunch(unittest.TestCase):
         self.assertNotEqual(rc, 0, out)
         self.assertEqual(self.team.effects, [], out)
         self.assertRegex(out, "restart herdr|offline")
+
+    def keep_comments(self, cleanup_error=None):
+        external = self.team.external
+
+        def run(argv, **kwargs):
+            cmd = list(map(str, argv))
+            if cleanup_error and any(arg.endswith("cleanup.py") for arg in cmd):
+                return subprocess.CompletedProcess(argv, 1, "", cleanup_error)
+            if cmd[:3] == ["gh", "pr", "view"]:
+                return subprocess.CompletedProcess(argv, 0, '{"state": "CLOSED"}', "")
+            if cmd[:3] == ["gh", "issue", "comment"]:
+                self.team.comments = [*self.team.comments, {"author": {"login": "lead-acct"}, "body": kwargs["input"]}]
+            return external(argv, **kwargs)
+
+        self.team.external = run
+
+    def test_abandonment_recorded_before_failed_cleanup_can_be_closed(self):
+        self.dispatch()
+        self.keep_comments(cleanup_error="unpushed commits")
+        rc, out, _ = self.lead_effects("--abandon", "改由 #8 處理")
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("原因：改由 #8 處理", self.team.comments[0]["body"])
+        rc, out = self.call("sweep", "--done", "7", "--close", "--ws", str(self.team.ws))
+        self.assertEqual(rc, 0, out)
+        rc, status = self.call("status", "--ws", str(self.team.ws))
+        self.assertIn("| #7 | 完成 |", status)
