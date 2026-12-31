@@ -966,6 +966,28 @@ class SecretReads(unittest.TestCase):
                 with self.subTest(name=name, quote=quote, link=True):
                     self.assertDenied(f"cat {quote}{name}{quote}")
 
+    def test_reader_mixed_quoting_literals(self):
+        secret = self.home / ".ssh/config"
+        secret.parent.mkdir()
+        secret.touch()
+        (self.wt / "[id]").mkdir()
+        for name in ("a[1].txt", "a$b", "[id]/page.tsx", "l"):
+            (self.wt / name).touch()
+        (self.wt / "[ln]").symlink_to(secret)
+        for command in ("cat a\\[1\\].txt", "cat a'[1]'.txt", "cat < 'a[1].txt'", "grep x 'a[1].txt'",
+                        "cat '[id]/page.tsx'", "cat '[id]'/*.tsx", "cat a\\$b", 'cat "a\\$b"'):
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        for command in ("cat \\[ln\\]", "cat '['ln']'", "cat < '[ln]'", "grep x '[ln]'"):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+        (self.wt / "i").mkdir()
+        (self.wt / "i/page.tsx").touch()
+        (self.wt / "[id]/link.tsx").symlink_to(secret)
+        with self.subTest(directory="[id]"):
+            self.assertDenied("cat '[id]'/*.tsx")
+
     def test_reader_single_quoted_text(self):
         for name in ("a$b", "{a}", "a{1,2}"):
             (self.wt / name).touch()
