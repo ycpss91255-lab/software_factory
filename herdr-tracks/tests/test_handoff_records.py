@@ -49,6 +49,32 @@ class HandoffRecordsTest(unittest.TestCase):
         check(dict(snapshot, comments=[handoff, decision("b1", "blocker 輸入錯誤")]), 0)
         check(snapshot, 0, extra_config=f'review_in_progress_head = "{G}"')
 
+    def test_active_review_does_not_waive_other_records(self):
+        url = "https://example.org/issues/7"
+        active = f'review_in_progress_head = "{G}"'
+        policy = dict(path="herdr-tracks/policy.default.toml", additions=1, deletions=1)
+        for role, phase, field, text, change, missing in (
+            ("reviewer", "review", "decisions", "批准安裝相依", None, "reviewer decisions[0]"),
+            ("builder", "fix", "blockers", "缺少測試環境", None, "builder blockers[0]"),
+            ("reviewer", "review", None, "同意修改政策檔 policy.default.toml", policy, "policy.default.toml"),
+        ):
+            with self.subTest(missing=missing):
+                block = dict(phase=phase, role=role, issue=7, pr=8, head_sha=G, next="", task_hash="",
+                             status="blocked" if field == "blockers" else "ok", blockers=[], decisions=[])
+                if field:
+                    block[field] = [f"{text} {url}"]
+                handoff = dict(author="lead", body=f"結論：交接見 {url}\n\n```json\n{json.dumps(block)}\n```")
+                snapshot = dict(pr(), createdAt=NEW, number=8, head_sha=G)
+                if change:
+                    snapshot["files"].append(change)
+                    snapshot["commits"][-1]["files"].append(change)
+                check(dict(snapshot, comments=[handoff, decision("a1", text)]), 0, extra_config=active)
+                output = check(dict(snapshot, comments=[handoff]), 1, extra_config=active)
+                failed = [line for line in output.splitlines() if line.startswith("✗")]
+                self.assertEqual(len(failed), 1, output)
+                self.assertIn("decision_records", failed[0])
+                self.assertIn(missing, failed[0])
+
     def test_new_head_does_not_waive_other_records(self):
         url = "https://example.org/issues/7"
         snapshot = dict(pr(), createdAt=NEW, number=8, head_sha=F)

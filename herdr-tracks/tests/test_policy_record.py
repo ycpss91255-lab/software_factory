@@ -27,6 +27,7 @@ def check(snapshot, expected, trusted=("lead", "owner"), *, decision_since=None,
                                 input=json.dumps(snapshot), text=True, capture_output=True, cwd=tmp)
     if result.returncode != expected:
         raise AssertionError(f"expected {expected}, got {result.returncode}\n{result.stdout}{result.stderr}")
+    return result.stdout
 
 
 def decision(key, summary):
