@@ -81,6 +81,14 @@ class SegmentTest(unittest.TestCase):
         self.check("echo a#b \\\nc", "allow")
         self.check("echo x # text\necho a \\\nb", "allow")
 
+    def test_quote_in_comment_does_not_hide_next_line_ambiguity(self):
+        for tail, expected in (
+            ("unknown_demo_tool x", ("uncovered",)),
+            ("gh pr merge 1", ("uncovered", "deny")),
+        ):
+            self.check(f'echo x # "\necho y #\\\n{tail} # "', *expected)
+            self.check(f"""sh -c 'echo x # "\necho y &>/dev/null {tail} # "'""", *expected)
+
     def test_forbidden_command_after_ambiguous_segment(self):
         self.check("echo x\ngh pr merge 1", "deny")
         self.check("echo x # text\\\ngh pr merge 1", "uncovered", "deny")
