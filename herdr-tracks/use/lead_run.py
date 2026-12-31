@@ -600,7 +600,17 @@ def fetch_snapshot(io, repo, pr, worktree=None):
     entries = _pull_rows(io, repo, pr, head, "commits", "commit { oid }")
     if not entries or entries[-1]["commit"]["oid"] != head:
         raise IncompleteSnapshot("commits", head, len(entries), len(entries), "末筆提交與 PR headRefOid 不符")
-    info["files"] = _pull_rows(io, repo, pr, head, "files", "path additions deletions")
+    files = _pull_rows(io, repo, pr, head, "files", "path additions deletions changeType")
+    renamed = [f for f in files if f.get("changeType") == "RENAMED"]
+    if renamed:
+        pages = json.loads(io.gh("api", f"repos/{repo}/pulls/{pr}/files?per_page=100",
+                                 "--paginate", "--slurp"))
+        previous = {f["filename"]: f["previous_filename"] for page in pages for f in page
+                    if f.get("status") == "renamed" and f.get("previous_filename")}
+        for f in renamed:
+            if f["path"] not in previous:
+                raise IncompleteSnapshot("files", head, len(previous), len(renamed), "缺少改名前的路徑")
+            f["previous_filename"] = previous[f["path"]]
     info["comments"] = _pull_rows(io, repo, pr, head, "comments", "createdAt body author { login }")
     info["reviews"] = _pull_rows(io, repo, pr, head, "reviews", "submittedAt body author { login }")
     commits = []
@@ -638,8 +648,9 @@ def fetch_snapshot(io, repo, pr, worktree=None):
     return {"number": pr, "head_sha": head, "statuses": [], "repo": repo,
             **{k: info[k] for k in ("baseRefName", "headRefName", "closingIssuesReferences", "defaultBranchRef") if k in info},
             "title": info.get("title", ""), "body": info.get("body", ""), "commits": commits, "diff": diff, "sources": sources,
-            "files": [{"path": f["path"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0)}
-                      for f in info.get("files", [])],
+            "files": [{"path": f["path"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0),
+                       **({"previous_filename": f["previous_filename"]} if "previous_filename" in f else {})}
+                      for f in files],
             "comments": _comments_and_reviews(info)}
 
 
@@ -1634,6 +1645,13 @@ class Runner:
             return "git add、commit_tdd.py 與 gh 由執行前政策檢查，允許的指令直接執行。"
         return _COMMIT_APPROVAL.format(gh="、gh")
 
+    def builder_resume(self):
+        path = Path(self.box) / round_restart.builder_resume_name(self.n, self.branch)
+        try:
+            return path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return ""
+
     def build_task(self, feedback=None, *, new_sync=False, found=None):
         if found is None:
             found = self.owner_decisions()
@@ -1655,7 +1673,7 @@ class Runner:
                      "第三次一律上報；需要決策或缺分類時立即上報。")
         approval = self.commit_approval("coding", self.roles["coding"])
         task = "\n\n".join(x for x in (self._rules(self.builder_name()), approval, self._changed_tests(), head + body, self._decision_text(found),
-                                       self._seam_text(), evidence) if x)
+                                       self._seam_text(), evidence, self.builder_resume()) if x)
         return self._with_handoff(task, "fix" if feedback else "build", "builder", self.ctx.get("pr") or None)
 
     def merge_base_command(self, issue=None):
@@ -3190,13 +3208,18 @@ class Runner:
                 suite_failure = self._verify_suite(head, self.account_of("tester"), rnd)
                 if suite_failure:
                     o = self._check_outcome(suite_failure)
-            if o is None and final and self.ctx.get("resumed_review"):
-                first = self.ctx["resumed_review"]
-                results = [dict(reused_from=rnd, code_review="pass", first_stage=first)]
-                o = dict(ok=True, feedback="", suggestions=first.get("suggestions", []),
-                         pre_existing=first.get("pre_existing", []), problems=[], review_items=[])
-                suite_head = head if "head_sha" in snap or "full_suite_ci_check" in self.R else None
-                o = self._final_review(final, rnd, results, o, suite_head)
+            if o is None and final and not self.ctx.get("collect_first_stage"):
+                rec = round_restart.round_record(round_restart.read_state(self.box, self.n), rnd)
+                first = self._first_stage(rec)
+                if (first and rec.get("stages", {}).get("code_review") == "pass"
+                        and rec.get("pr") == self.ctx["pr"]
+                        and round_restart.same_target(rec, self.ctx["pr"], head, pid, self.ctx.get("decision"))):
+                    fallback = dict(reused_from=rnd, code_review="pass")
+                    if self.ctx.get("resumed_review"):
+                        fallback["first_stage"] = first
+                    results = rec["stages"].get("review_results", [fallback])
+                    o = dict(ok=True, feedback="", suggestions=first.get("suggestions") or [],
+                             pre_existing=first.get("pre_existing") or [], problems=[], review_items=[])
             if o is None:
                 tasks = {s["name"]: self.review_task(s["axis"], self.ctx["pr"]) for s in steps}
                 results = self._collect_round(steps, tasks, rnd)
@@ -3211,9 +3234,11 @@ class Runner:
                             first_stage[key] = o[key]
                     round_restart.record_stage(self.box, self.n, rnd, "first_stage", first_stage)
                     round_restart.record_stage(self.box, self.n, rnd, "code_review", "pass" if o["ok"] else "return")
-                if o["ok"] and final:
-                    suite_head = head if "head_sha" in snap or "full_suite_ci_check" in self.R else None
-                    o = self._final_review(final, rnd, results, o, suite_head)
+                    if o["ok"]:
+                        round_restart.record_stage(self.box, self.n, rnd, "review_results", results)
+            if o["ok"] and final:
+                suite_head = head if "head_sha" in snap or "full_suite_ci_check" in self.R else None
+                o = self._final_review(final, rnd, results, o, suite_head)
             round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], self.ctx.get("patch_id"), o["ok"], o["feedback"],
                                          suggestions=o["suggestions"], pre_existing=o["pre_existing"], head=head,
                                          decision=self.ctx.get("decision"), problems=o["problems"], review_items=o["review_items"],
@@ -3437,6 +3462,7 @@ class Runner:
         head = self.ctx["head"]
         self.ctx.pop("packet", None)
         self.ctx.pop("resumed_review", None)
+        self.ctx.pop("collect_first_stage", None)
         self.ctx.pop("completed_replays", None)
         if not head:
             return ""
@@ -3507,6 +3533,10 @@ class Runner:
             }
             if data.get("use_review_summary") and record["stages"].get("code_review") == "pass":
                 self.ctx["resumed_review"] = self._first_stage(record)
+            elif "review_results" not in stages:
+                self.ctx["collect_first_stage"] = True
+        elif data.get("reviewed_diff"):
+            self.ctx["collect_first_stage"] = True
         if not failure and snap.get("diff") and not data["checks"][0]["output"].strip():
             raise DriveFailed("缺少 PR 差異")
         self._check_review_head(head)
@@ -3781,6 +3811,32 @@ class Runner:
             suite = pr_gates.gate_full_suite(snap, cfg)
             if suite["status"] == "fail":
                 return suite["detail"]
+        return self._publish_problem(pr, snap)
+
+    def _publish_problem(self, pr, snap):
+        if not self.config:
+            return None
+        try:
+            with open(self.config, "rb") as stream:
+                paths = tomllib.load(stream).get("merge", {}).get("publish_paths", [])
+        except (OSError, ValueError, AttributeError):
+            return "無法讀取發布路徑設定，不合併"
+        if not isinstance(paths, list) or not all(isinstance(p, str) and p.strip() for p in paths):
+            return "merge.publish_paths 須為非空白路徑的陣列，不合併"
+        if not paths:
+            return None
+        if not snap.get("head_sha") or "files" not in snap:
+            return "無法核對發布路徑與 PR head，不合併"
+        matched = sorted(set(paths).intersection(
+            path for f in snap["files"] for path in (f["path"], f.get("previous_filename"))))
+        if not matched:
+            return None
+        admin = (self.acct.get("admin") or "").lower()
+        command = f"/approve-publish {pr} {snap['head_sha']}"
+        if not admin or not any((c.get("author") or "").lower() == admin and
+                                (c.get("body") or "").strip() == command for c in snap["comments"]):
+            return (f"合併後會自動發布，命中路徑：{'、'.join(matched)}。"
+                    f"請 admin 在 PR #{pr} 留言 `{command}` 同意發布後，重跑原指令接續合併。")
         return None
 
     def _final_handoff(self, snap):

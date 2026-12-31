@@ -5,6 +5,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(__file__))
 import _paths  # noqa: F401
 import coordinator  # noqa: E402
+from init_helpers import topic_record  # noqa: E402
 from test_coordinator_cli import Env, cli  # noqa: E402
 
 
@@ -30,6 +31,7 @@ class DispatchBaseTest(Env):
         def launcher(issue, config_path, workspace, cwd, gh_user, **kw):
             seen["cmd"] = kw.get("cmd")
             return f"i{issue}-claude-lead"
+        topic_record(self.tmp)
         rc, _ = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo", "--ws", self.tmp,
                      "--cwd", self.tmp, "--state", self.state, *extra], launcher=launcher, now=1)
         self.assertEqual(rc, 0)
