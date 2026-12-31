@@ -132,6 +132,15 @@ class HarnessUpgradeTest(WsCase):
         self.assertEqual(row(self.install_release(OLD))["state"], "done")
         self.assertTrue((workspace / ".claude/skills").is_symlink())
 
+    def test_upgrade_removes_obsolete_hook_through_workspace_link_in_home(self):
+        obsolete = Path(self.ws, ".herdr-tracks/app/hooks/obsolete.py")
+        obsolete.write_text("pass\n", encoding="utf-8")
+        alias = Path(self.home, "alias_ws")
+        alias.symlink_to(self.ws, target_is_directory=True)
+        self.ws = str(alias)
+        self.assertEqual(row(self.install_release(OLD))["state"], "done")
+        self.assertFalse(obsolete.exists())
+
     def test_same_release_from_symlink_then_physical_workspace(self):
         physical = Path(self.tmp) / "physical_ws"
         physical.mkdir()
