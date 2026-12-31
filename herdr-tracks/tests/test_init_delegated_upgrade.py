@@ -7,6 +7,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 
 from init_helpers import WsCase, complete_marker, snapshot, trust_codex_hooks
 
@@ -41,7 +42,41 @@ class DelegatedUpgrade(WsCase):
         self.git("add", ".")
         self.git("commit", "-m", version)
 
-    def cli(self, *args, agent=None, terminal=False, success=True, command=None):
+    def run_terminal(self, cmd, env, answers):
+        master, slave = pty.openpty()
+        chunks = []
+
+        def drain():
+            while True:
+                try:
+                    chunk = os.read(master, 4096)
+                except OSError:
+                    return
+                if not chunk:
+                    return
+                chunks.append(chunk)
+
+        try:
+            os.write(master, answers.encode())
+            with subprocess.Popen(cmd, cwd=self.source, env=env, stdin=slave,
+                                  stdout=slave, stderr=slave) as process:
+                os.close(slave)
+                reader = threading.Thread(target=drain, daemon=True)
+                reader.start()
+                try:
+                    process.wait(timeout=15)
+                    stuck = False
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    stuck = True
+            reader.join(timeout=5)
+        finally:
+            os.close(master)
+        output = b"".join(chunks).decode(errors="replace")
+        self.assertFalse(stuck, output)
+        return process, output
+
+    def cli(self, *args, agent=None, terminal=False, success=True, command=None, answers="yes\n"):
         cmd = command or [sys.executable, "-I", self.app / "init/init.py", "--ws", self.ws,
                           "--config", self.config, "--home", self.home, *args]
         env = dict(os.environ, CODEX_HOME=str(Path(self.home) / ".codex"))
@@ -50,15 +85,7 @@ class DelegatedUpgrade(WsCase):
         else:
             env["HERDR_TRACKS_AGENT"] = "0" if agent is False else "1"
         if terminal:
-            master, slave = pty.openpty()
-            try:
-                os.write(master, b"yes\n")
-                result = subprocess.run(cmd, cwd=self.source, env=env, stdin=slave,
-                                        stdout=slave, stderr=slave, timeout=15)
-                output = os.read(master, 8192).decode()
-            finally:
-                os.close(master)
-                os.close(slave)
+            result, output = self.run_terminal(cmd, env, answers)
         else:
             result = subprocess.run(cmd, cwd=self.source, env=env, input="yes\n",
                                     capture_output=True, text=True, timeout=15)
@@ -109,20 +136,8 @@ class DelegatedUpgrade(WsCase):
         for agent, terminal in ((True, True), (False, False)):
             self.cli("--apply", "--grant-upgrade", agent=agent, terminal=terminal, success=False)
             self.assertEqual(self.state(), before)
-        master, slave = pty.openpty()
-        try:
-            os.write(master, b"no\n")
-            result = subprocess.run(
-                [sys.executable, "-I", self.app / "init/init.py", "--ws", self.ws,
-                 "--config", self.config, "--home", self.home, "--apply", "--grant-upgrade"],
-                cwd=self.source, stdin=slave, stdout=slave, stderr=slave, timeout=15,
-                env=dict(os.environ, HERDR_TRACKS_AGENT="0", CODEX_HOME=str(Path(self.home) / ".codex")))
-            output = os.read(master, 8192).decode()
-        finally:
-            os.close(master)
-            os.close(slave)
+        output = self.cli("--apply", "--grant-upgrade", agent=False, terminal=True, success=False, answers="no\n")
         self.assertEqual(self.state(), before)
-        self.assertNotEqual(result.returncode, 0)
         for item in ("app/VERSION", self.ws, "hook", "--revoke-upgrade"):
             self.assertIn(item, output)
         self.assertRegex(output, r"(?i)trust|信任")
@@ -157,18 +172,7 @@ class DelegatedUpgrade(WsCase):
         marker.write_text(json.dumps(data))
         target = self.root / ".herdr-tracks/settings/target_dir.json"
         target.unlink(missing_ok=True)
-        master, slave = pty.openpty()
-        try:
-            os.write(master, b"project\nyes\n")
-            result = subprocess.run(
-                [sys.executable, "-I", self.app / "init/init.py", "--ws", self.ws,
-                 "--config", self.config, "--home", self.home, "--apply", "--grant-upgrade"],
-                cwd=self.source, stdin=slave, stdout=slave, stderr=slave, timeout=15,
-                env=dict(os.environ, HERDR_TRACKS_AGENT="0", CODEX_HOME=str(Path(self.home) / ".codex")))
-            self.assertEqual(result.returncode, 0, os.read(master, 8192).decode())
-        finally:
-            os.close(master)
-            os.close(slave)
+        self.cli("--apply", "--grant-upgrade", agent=False, terminal=True, answers="project\nyes\n")
         self.assertEqual(json.loads(target.read_text())["value"], "project")
         claude = json.loads((Path(self.home) / ".claude.json").read_text())
         self.assertTrue(claude["projects"][str(self.root / "project")]["hasTrustDialogAccepted"])
