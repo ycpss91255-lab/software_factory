@@ -1,5 +1,108 @@
 # lead 與 coordinator 的回報與上報（#145）
 
+## 停止點清單（#1082）
+
+依程式出現順序列出同名呼叫。自動模式下，none 與只新增介面的 seam 由 lead 處理。同一代碼與分類再次停止、分類缺漏或未知、目標或驗收標準變動、移除或縮小介面，交 coordinator。上報只列結論、選項與建議。花費、對外發布、刪除他人資料或產品方向由 coordinator 請使用者決定。
+
+| 呼叫位置 | 處理者 | 理由 |
+|---|---|---|
+| `self._local_stop:pane_capacity` | lead | 回收閒置且有完成結果的位置並重試一次後仍不足，需安排位置 |
+| `self._local_stop:red_handoff` | lead | 紅燈衝突交接失敗，需確認暫存內容後重試 |
+| `self._local_stop:premise` | lead | 測試前提檢查失敗，修復後必須再驗證斷言與重播 |
+| `self._local_stop:tests_wrong` | lead | builder 要求新增測試介面，保留原介面與驗收標準 |
+| `self._local_stop:review` | lead | 審查要求新增測試介面，需確認未縮小範圍 |
+| `self._local_stop:seam_change` | lead | 缺少 Test seams 段落，需補上介面後重新檢查 |
+| `self._local_stop:handoff` | lead | 同一版本補件後交接仍不合格，需確認補件再驗收 |
+| `_local_stop:self._judgment` | lead | 單題判斷先看分類與原驗收條件 |
+| `_step:self._judgment` | lead | 停滯依固定代碼與分類分流 |
+| `_drive_step:Waiting` | coordinator | 連續核准達上限 |
+| `_drive_step:Waiting` | coordinator | 等待手動核准 |
+| `_drive_step:self._judgment` | lead | 可辨識的工作中斷可重試 |
+| `_drive_step:Waiting` | coordinator | 重試仍卡住或無法辨識 |
+| `_drive_step:Waiting` | coordinator | 需核准畫面操作 |
+| `_drive_step:Waiting` | coordinator | 畫面持續無法辨識 |
+| `_writer_backup:self._hold` | coordinator | 人工復原須避免覆蓋 |
+| `_writer_backup:self._hold` | coordinator | 備份失敗有資料風險 |
+| `_merge_blocks_writer:self._hold` | coordinator | 合併狀態不明 |
+| `_merge_blocks_writer:self._hold` | coordinator | 未完成合併需保留現場 |
+| `_writers:self._hold` | coordinator | 寫測試者無法完成或缺分類 |
+| `_resolve_red:self._hold` | coordinator | 合併雙親不明 |
+| `_resolve_red:self._hold` | lead | 紅燈衝突先由 lead 協調，重大或重複才上報 |
+| `_resolve_red:self._hold` | coordinator | 無法確認衝突檔案 |
+| `_resolve_red:self._hold` | coordinator | 重派後仍有衝突 |
+| `_resolve_red:self._hold` | lead | 紅燈交接可重試，再失敗上報 |
+| `_finish_merge_confirmation:self._hold` | coordinator | 合併確認受阻 |
+| `_finish_merge_confirmation:self._hold` | coordinator | 紅燈清單與提交矛盾 |
+| `_builder:self._hold_tests_wrong` | lead | 前提修復後重驗斷言，仍失敗上報 |
+| `_builder:self._hold` | coordinator | 過期合併無法安全復原 |
+| `_builder:self._hold` | coordinator | 實作受阻或缺分類 |
+| `_hold_tests_wrong:self._hold` | coordinator | 前提檢查無法放行 |
+| `_tests_wrong:self._hold_tests_wrong` | lead | 新增介面由 lead 判斷，重大或重複才上報 |
+| `_hold:self._stop` | coordinator | 保留阻擋原因 |
+| `_held:self._stop` | coordinator | 回傳既有阻擋 |
+| `resume_cap:self._hold` | coordinator | 退回已達上限 |
+| `resume_cap:self._hold` | coordinator | 缺有效續派決定 |
+| `resume_cap:self._hold` | coordinator | 無法核對修正基準 |
+| `_complete_sections:self._stop` | coordinator | 需求段落不完整 |
+| `_complete_sections:self._stop` | coordinator | 補件角色無法完成 |
+| `_complete_sections:self._stop` | coordinator | 補件涉及隱私 |
+| `_complete_sections:self._stop` | coordinator | 補件文字違規 |
+| `_complete_sections:self._stop` | coordinator | 補件仍不完整 |
+| `_complete_sections:self._stop` | coordinator | 補件發布失敗 |
+| `_complete_sections:self._stop` | coordinator | 補件留言不合規 |
+| `verify:self._stop` | coordinator | 取得資料失敗 |
+| `_fetch:FetchFailed` | coordinator | 認證或遠端讀取失敗 |
+| `_verify:self._stop` | coordinator | 同步對象衝突 |
+| `_verify:self._stop` | coordinator | 缺 PR 編號 |
+| `_verify:self._stop` | coordinator | 驗收對象讀取失敗 |
+| `_verify:self._stop` | coordinator | 修正後版本未變 |
+| `_verify:self._stop` | coordinator | 同步後版本未變 |
+| `_verify:self._stop` | coordinator | 合併確認對象不明 |
+| `_verify:self._stop` | coordinator | 分支不符 |
+| `_verify:self._stop` | coordinator | 同步無法安全對齊 |
+| `_verify:self._stop` | coordinator | 驗收無法安全對齊 |
+| `_verify:self._stop` | coordinator | 快照不可讀 |
+| `_verify:self._stop` | coordinator | 合併確認未推送 |
+| `_verify:self._stop` | coordinator | 重推仍缺確認 |
+| `_verify:self._stop` | lead | 交接補件不合格先重驗，重複才上報 |
+| `_verify:self._stop` | coordinator | 無法辨識補件角色 |
+| `_verify:self._stop` | coordinator | 審查角色獨立性不足 |
+| `_verify:self._stop` | lead | 畫面不足先回收有結果的閒置位置並重試一次，仍不足交 lead |
+| `_verify:self._stop` | coordinator | 無法重啟角色 |
+| `_verify:self._stop` | coordinator | 重啟檢查失敗 |
+| `_poll_steps:Waiting` | coordinator | 政策要求上報 |
+| `_collect_round:Waiting` | coordinator | 多角色仍受阻 |
+| `_read_packet:Waiting` | coordinator | 審查資料不可讀 |
+| `_read_packet:Waiting` | coordinator | 審查資料缺漏 |
+| `_pick_round:self._stop` | coordinator | 修正後仍為同一版本 |
+| `_repeat_final:self._stop` | coordinator | 最後把關角色衝突 |
+| `_verdict_result:self._stop` | coordinator | 同一問題第二次退回 |
+| `sync_base:self._hold` | coordinator | 同步驅動失敗 |
+| `fix:self._hold` | coordinator | 補件驅動失敗 |
+| `fix:self._hold` | coordinator | 修正驅動失敗 |
+| `run_locked:lead._escalate` | coordinator | 遠端持續失敗 |
+| `run_locked:lead._escalate` | coordinator | 重大政策事件 |
+| `run_locked:lead._escalate` | coordinator | 重大事件交付失敗 |
+| `run_locked:lead._escalate` | coordinator | 名稱衝突 |
+| `run_locked:lead._escalate` | coordinator | 其餘等待未解除 |
+| `lead.py:judge:escalate` | coordinator | 已確認阻擋 |
+| `lead.py:judge:escalate` | coordinator | 跨題衝突需排順序 |
+| `lead.py:judge:escalate` | coordinator | 超出單題權限 |
+| `lead.py:judge:escalate` | coordinator | 連續失敗達上限 |
+| `lead.py:_run_issue:_escalate` | coordinator | 無法續跑 PR |
+| `lead.py:_run_issue:_escalate` | coordinator | 同步次數已用完 |
+| `lead.py:_run_issue:_escalate` | coordinator | 驗收發生例外 |
+| `lead.py:_run_issue:escalate` | coordinator | 合併閘門拒絕 |
+| `lead.py:_run_issue:escalate` | coordinator | 驗收後版本反覆變動 |
+| `lead.py:_run_issue:_escalate` | coordinator | 合併衝突反覆發生 |
+| `lead.py:_run_issue:escalate` | coordinator | 必要 CI 逾時 |
+| `lead.py:_run_issue:escalate` | coordinator | 合併失敗 |
+| `lead.py:_run_issue:_escalate` | coordinator | 送出已判定的重大或重複事件 |
+| `lead.py:close_team:_escalate` | coordinator | 收尾前決策稽核發現缺漏、越權或格式錯誤，須先補正決策紀錄 |
+| `lead.py:close_team:_escalate` | coordinator | 清理未完成 |
+| `lead.py:close_team:_escalate` | coordinator | 清理例外 |
+| `lead.py:_guarded:_escalate` | coordinator | 未預期失敗 |
+
 ## coordinator_decision 停止點（#852）
 
 達上限後的續派與上報條件、各退回來源的次數上限與 `needs_decision` 分類，一律依 [達上限後的續派與上報表](lead.md#達上限後的續派與上報852) 判定，不比對失敗訊息、測試名稱或原因文字。先在 issue 留言，再加標籤，讀回確認後才能傳訊；恢復後移除上報標籤。

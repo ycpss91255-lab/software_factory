@@ -546,7 +546,16 @@ def _escalate(issue, io, escalation, *, url=None, review_items=None, cause="othe
     thash = escalation_hash(e["kind"], f"worker|{e['question']}|{question}" if data else question)
     nxt = ("等待 owner 決定" if status == "needs-decision" else
            "等待 coordinator 依 contract 決定" if e["kind"] == "coordinator_decision" else "等待排除阻礙")
-    prose = f"結論：{nxt}（{url}）\n\n{prose}"
+    if getattr(io, "lead_first", False) and question == e["question"]:
+        options = e.get("options") or [
+            {"name": "保留現場", "impact": "由 coordinator 確認阻擋原因與權限"},
+            {"name": "退回原隊伍", "impact": "附上決定後由 lead 接續"},
+        ]
+        recommendation = e.get("recommendation") or "先保留現場，確認權限與驗收標準後再續派。"
+        choices = "\n".join(f"- {option['name']}：{option['impact']}" for option in options)
+        prose = f"結論：{question}（{url}）\n\n選項\n{choices}\n\n建議：{recommendation}"
+    else:
+        prose = f"結論：{nxt}（{url}）\n\n{prose}"
     block = _block(issue, "blocked", None, "", [], blockers or [f"{question}（{url}）"], nxt, thash)
     block["cause"] = cause
 
