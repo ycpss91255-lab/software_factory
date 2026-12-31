@@ -69,3 +69,9 @@ class DelegatedApprovalTest(unittest.TestCase):
         code, message = self.lint(self.approval, self.grant)
         self.assertEqual(code, 0, message)
         self.reject(self.approval, None, "委託記錄|委託紀錄|撤回")
+
+    def test_each_condition_requires_evidence(self):
+        for key, value in PROOFS.items():
+            for missing in (value, f"{key}：{value}"):
+                with self.subTest(missing=missing):
+                    self.reject(self.approval.replace(missing, ""), self.grant, key)
