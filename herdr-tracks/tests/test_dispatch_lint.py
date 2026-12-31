@@ -39,10 +39,10 @@ class TopicAccessTest(unittest.TestCase):
                 rc, out = exc.code, ""
         return rc, out + err.getvalue()
 
-    def dispatch(self):
+    def dispatch(self, prs=()):
         def gh(*args):
             if args[:2] == ("pr", "list"):
-                return "[]"
+                return json.dumps(prs)
             if "graphql" in args:
                 return FakeGh({7: relation_issue(7, body="")})(*args)
             return json.dumps({"body": "", "labels": [], "comments": []})
@@ -68,9 +68,16 @@ class TopicAccessTest(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.launch.assert_called_once()
 
+    def test_other_issue_pr_still_requires_topic(self):
+        pr = {"number": 42, "state": "OPEN", "headRefName": "feat/99-other", "body": "Closes #99"}
+        rc, out = self.dispatch(prs=[pr])
+        self.assertNotEqual(rc, 0, out)
+        self.launch.assert_not_called()
+        self.assertIn("--issue 7", out)
+
 
 class DispatchLintTest(Env):
-    SEAMS= "## Test seams\n- 介面：app.py query｜抓得到：查詢失敗｜抓不到：畫面排版\n"
+    SEAMS = "## Test seams\n- 介面：app.py query｜抓得到：查詢失敗｜抓不到：畫面排版\n"
     NO_SEAMS = ("## 任務目標\n新增查詢\n## 內容\n修改 app.py\n"
                 "## 驗收標準\n- [ ] 可查詢\n## 相關\n上層：#1\n")
 
