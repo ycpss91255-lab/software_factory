@@ -82,13 +82,10 @@ class DispatchTest(Env):
                          (ws, ws, os.path.join(ws, ".box")))
 
     def test_exempt_issue_is_dispatched_with_current_topic_record(self):
-        from pathlib import Path
         from test_expand import FakeGh, issue
 
         body = "舊格式"
-        record = Path(self.tmp, ".box", "i7-single-topic.json")
-        record.parent.mkdir(exist_ok=True)
-        record.write_text(json.dumps({"single": True, "body": body, "comments": []}), encoding="utf-8")
+        topic_record(self.tmp, body=body)
         calls = []
 
         def launcher(issue, config_path, workspace, cwd, gh_user, **kw):

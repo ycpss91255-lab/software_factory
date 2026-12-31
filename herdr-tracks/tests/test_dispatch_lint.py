@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import _paths  # noqa: F401
-from init_helpers import fake_gh_login
+from init_helpers import fake_gh_login, topic_record
 from test_coordinator_cli import Env, cli
 from test_expand import FakeGh, issue as relation_issue
 
@@ -31,11 +31,8 @@ class DispatchLintTest(Env):
         path.write_text(json.dumps({"key": "issue_lint_since", "value": str(number)}))
 
     def topic_record(self, body, comments=(), single=True):
-        path = Path(self.tmp, ".box", "i7-single-topic.json")
-        path.parent.mkdir(exist_ok=True)
-        record = {"single": single, "body": body,
-                  "comments": [{"author": {"login": login}, "body": text} for login, text in comments]}
-        path.write_text(json.dumps(record), encoding="utf-8")
+        replies = [{"author": {"login": login}, "body": text} for login, text in comments]
+        topic_record(self.tmp, body=body, comments=replies, single=single)
 
     def dispatch(self, body, *extra, target=("--issue", "7", "--slug", "demo"), labels=(), comments=(),
                  record_current=True, readable=True, prs=()):
