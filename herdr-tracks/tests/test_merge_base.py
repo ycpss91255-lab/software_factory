@@ -246,6 +246,38 @@ class RedTestLockTest(Repo):
 
 
 class BuilderTestEditRestoreTest(ConflictRepo):
+    def local_state(self):
+        path = os.path.join(self.wt, "notes.txt")
+        self.assertTrue(os.path.isfile(path), "notes.txt 遺失")
+        with open(path, "rb") as f:
+            notes = f.read()
+        return (self.head(), self.git(self.wt, "status", "--porcelain", "-uall"),
+                self.git(self.wt, "diff", "HEAD"), notes)
+
+    def check_local_work(self, *action):
+        self.put(self.wt, "b.txt", "local\n")
+        self.put(self.wt, "notes.txt", "draft\n")
+        before = self.local_state()
+        rc, res, text = self.main()
+        self.assertEqual((rc, res.get("files")), (3, ["a.txt"]), text)
+        self.git(self.wt, *action)
+        self.put(self.wt, "tests/test_x.py", "x = 99\n")
+        self.git(self.wt, "add", "tests/test_x.py")
+        rc, res, text = self.main()
+        self.assertEqual((rc, res.get("status")), (2, "refused"), text)
+        self.assertRegex(res["reason"], "tester|test_writer|寫測試")
+        self.assertFalse(self.merging(), text)
+        self.assertEqual(self.local_state(), before)
+
+    def test_preserve_local_edit_removed_from_index(self):
+        self.check_local_work("rm", "--cached", "b.txt")
+
+    def test_preserve_local_edit_staged_during_merge(self):
+        self.check_local_work("add", "b.txt")
+
+    def test_preserve_untracked_file_staged_during_merge(self):
+        self.check_local_work("add", "notes.txt")
+
     def check_staged_deletion(self, removed, *options):
         red = "tests/test_x.py"
         self.put(self.wt, "b.txt", "local\n")
