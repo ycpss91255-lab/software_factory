@@ -156,6 +156,24 @@ def _protected_global(path, home):
     return False
 
 
+def _crosses_global_link(path, root, home):
+    pending = [path]
+    seen = set()
+    while pending:
+        current = pending.pop()
+        while current not in seen:
+            seen.add(current)
+            parent, name = os.path.split(current)
+            if os.path.islink(current):
+                directory = os.path.realpath(parent)
+                link = os.path.join(directory, name)
+                if not link.startswith(root + os.sep) and _protected_global(link, home):
+                    return True
+                pending.append(os.path.join(directory, os.readlink(current)))
+            current = parent
+    return False
+
+
 def _guard_write(event, args):
     active = _active_item.get()
     if active is None:
@@ -179,12 +197,16 @@ def _guard_write(event, args):
             if event in ("os.remove", "os.rmdir") and callback is getattr(sys.modules.get("init_sandbox_image"), "apply", None):
                 continue
             raise InitError(tr("init.direct_write", path=path))
+        root = os.path.realpath(ctx.ws)
+        home = os.path.realpath(ctx.home)
         if event in ("open", "os.truncate", "os.chmod"):
+            followed = path
             real = os.path.realpath(path)
         else:
-            parent, name = os.path.split(path.rstrip(os.sep) or os.sep)
-            real = os.path.join(os.path.realpath(parent), name)
-        root = os.path.realpath(ctx.ws)
+            followed, name = os.path.split(path.rstrip(os.sep) or os.sep)
+            real = os.path.join(os.path.realpath(followed), name)
+        if _crosses_global_link(followed, root, home):
+            raise InitError(tr("init.direct_write", path=path))
         if real.startswith(root + os.sep):
             if event in ("os.symlink", "os.remove") and callback is getattr(sys.modules.get("init_harness"), "apply", None):
                 continue
@@ -193,7 +215,7 @@ def _guard_write(event, args):
                 if len(parts) >= 2 and parts[0] == ".box" and (parts[1] == "sandbox-image" or parts[1].startswith("dl-")):
                     continue
             raise InitError(tr("init.direct_write", path=path))
-        if _protected_global(real, os.path.realpath(ctx.home)):
+        if _protected_global(real, home):
             raise InitError(tr("init.direct_write", path=path))
 
 
