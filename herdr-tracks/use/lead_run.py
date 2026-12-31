@@ -3204,7 +3204,7 @@ class Runner:
                 if (first and rec.get("stages", {}).get("code_review") == "pass"
                         and rec.get("pr") == self.ctx["pr"]
                         and round_restart.same_target(rec, self.ctx["pr"], head, pid, self.ctx.get("decision"))):
-                    results = [dict(reused_from=rnd, code_review="pass")]
+                    results = rec["stages"].get("review_results", [dict(reused_from=rnd, code_review="pass")])
                     o = dict(ok=True, feedback="", suggestions=first.get("suggestions") or [],
                              pre_existing=first.get("pre_existing") or [], problems=[], review_items=[])
             if o is None:
@@ -3221,6 +3221,8 @@ class Runner:
                             first_stage[key] = o[key]
                     round_restart.record_stage(self.box, self.n, rnd, "first_stage", first_stage)
                     round_restart.record_stage(self.box, self.n, rnd, "code_review", "pass" if o["ok"] else "return")
+                    if o["ok"]:
+                        round_restart.record_stage(self.box, self.n, rnd, "review_results", results)
             if o["ok"] and final:
                 suite_head = head if "head_sha" in snap or "full_suite_ci_check" in self.R else None
                 o = self._final_review(final, rnd, results, o, suite_head)
