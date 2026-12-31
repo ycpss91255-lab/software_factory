@@ -55,6 +55,27 @@ class HarnessUpgradeTest(WsCase):
     def new_agents(self):
         return self.read(ROOT / TEMPLATE)
 
+    def test_same_version_upgrades_changed_agents(self):
+        path = Path(init.marker_path(self.ws))
+        for fingerprint in ("a" * 64, None):
+            with self.subTest(fingerprint=fingerprint):
+                marker = json.loads(path.read_text())
+                item = marker["items"][NAME]
+                if fingerprint:
+                    item["fingerprint"] = fingerprint
+                else:
+                    item.pop("fingerprint", None)
+                path.write_text(json.dumps(marker))
+                content = self.new_agents() if fingerprint else OLD + "\n"
+                result = row(self.install_release(content))
+                self.assertEqual(result["state"], "done")
+                self.assertEqual(result["version"], item["version"])
+                self.assertEqual(self.read(self.agents), content)
+                saved = json.loads(path.read_text())["items"][NAME]
+                self.assertEqual(saved["version"], 1)
+                if fingerprint:
+                    self.assertNotEqual(saved.get("fingerprint"), fingerprint)
+
     def test_same_content_from_another_clone_needs_no_version_bump(self):
         self.release = Path(shutil.copytree(self.release, Path(self.tmp) / "other"))
         plan = self.install_release(OLD)
