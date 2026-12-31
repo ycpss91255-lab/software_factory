@@ -577,15 +577,16 @@ def select_role(ws, issue, key, current):
         order = rules["priority"].get(role)
         if not order:
             return prior
-        available = []
+        retained = [name for name in prior if quota[name] is None
+                    and stats[name].get("logged_in") is not False and stats[name].get("approval") is not False]
+        if retained:
+            unknown.add(role)
+            if role != "test_writers":
+                return retained
+        available = list(retained)
         for name in order:
             status = stats[name]
-            if quota[name] is None:
-                if not available:
-                    unknown.add(role)
-                    return prior
-                break
-            if (quota[name] > rules["reserve"][name] and status.get("logged_in") is True
+            if (quota[name] is not None and quota[name] > rules["reserve"][name] and status.get("logged_in") is True
                     and status.get("approval") is True):
                 available.append(name)
         return available
@@ -594,12 +595,14 @@ def select_role(ws, issue, key, current):
     if key in ("coding", "test_writers"):
         finals = options("final_review")
         writers = options("test_writers") if key == "test_writers" else current["test_writers"]
+        count = len(current["test_writers"])
         for builder in options("coding"):
             final = next((a for a in finals if a != builder), None)
-            if final and any(w != builder for w in writers):
+            team = [w for w in writers if count > 1 or w != builder][:count]
+            if final and len(team) == count and any(w != builder for w in team):
                 chosen = dict(coding=builder, final_review=final)
                 if key == "test_writers":
-                    chosen[key] = writers
+                    chosen[key] = team
                 break
     else:
         for name in options(key):
