@@ -69,6 +69,13 @@ class EnvPrefixTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                 self.assertIn(name, result.stderr)
 
+    def test_hook_names_unlisted_prefix_after_redirection(self):
+        (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
+        (self.wt / "cat").touch()
+        result = self.hook("<./cat LD_PRELOAD=/tmp/x.so cat AGENTS.md", "reviewer")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("LD_PRELOAD", result.stderr)
+
     def test_hook_blocks_and_names_unlisted_append_prefix(self):
         (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
         cases = (
