@@ -55,6 +55,22 @@ class SecretReads(unittest.TestCase):
                 result = self.check_command(command)
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
+    def test_raw_command_uses_policy_list(self):
+        custom = self.wt / "custom.toml"
+        defaults = (ROOT / "policy.default.toml").read_text()
+        custom.write_text(defaults.replace('"~/.aws"', '"~/.vault"'))
+        extra = ("--policy", custom)
+        result = self.check_command(r"grep ~/.a\ws/credentials notes", extra=extra)
+        self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        for command, options in (
+            (r"grep ~/.vau\lt/token notes", extra),
+            (r"grep ~/.a\ws/credentials notes", ()),
+            ("grep $HOME/.config/gh/hosts.yml notes", ()),
+            ("grep $HOME/.claude/.credentials.json notes", ()),
+        ):
+            with self.subTest(command=command):
+                self.assertDenied(command, extra=options)
+
     def test_git_literal_punctuation(self):
         for pattern in ("foo#bar", "結論："):
             for value in (pattern, f"'{pattern}'"):
