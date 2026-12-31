@@ -363,7 +363,7 @@ def _row(item, st):
 
 def _check_version(item, row, prev):
     old = prev["items"].get(item.name)
-    if item.manual_only or not old or item.version > old["version"]:
+    if item.name == "ws-harness" or item.manual_only or not old or item.version > old["version"]:
         return
     baseline = old.get("fingerprint")
     if not baseline and old["state"] == "done":
@@ -419,7 +419,8 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
             row["action"] = "declined"
             continue
         old = prev["items"].get(item.name)
-        if old and old.get("fingerprint") and not row["fingerprint"] and item.version == old["version"]:
+        if (item.name != "ws-harness" and old and old.get("fingerprint")
+                and not row["fingerprint"] and item.version == old["version"]):
             ctx._locked_version = item.version
         try:
             apply_item(item, ctx)
