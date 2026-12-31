@@ -181,11 +181,11 @@ COMPARE = f"repos/org/repo/compare/{SHA}...agent"
 MERGE_SHA = "c" * 40
 
 
-def removed(r, included, failures=0):
+def removed(r, included, failures=0, later=()):
     parent = "b" * 40
     commit = {"sha": MERGE_SHA, "parents": [{"sha": parent}, {"sha": SHA if included else "d" * 40}]}
-    comparison = {"status": "ahead" if included else "diverged", "ahead_by": 1,
-                  "behind_by": 0 if included else 1, "commits": [commit],
+    comparison = {"status": "ahead" if included else "diverged", "ahead_by": 1 + len(later),
+                  "behind_by": 0 if included else 1, "commits": [commit, *later],
                   "merge_base_commit": {"sha": SHA if included else parent}}
     r.on("gh", "api", COMPARE, seq=[(1, "HTTP 503")] * failures + [(0, json.dumps(comparison))])
 
@@ -230,6 +230,14 @@ class QueueRemovalTest(unittest.TestCase):
         self.assertEqual(result["head_sha"], SHA[:12])
         self.assertIn(MERGE_SHA, result.values())
         self.assertTrue(any(c[:4] == ["gh", "issue", "close", "7"] for c in r.cmds()))
+
+    def test_recorded_merge_is_the_commit_that_brought_the_head_not_the_newest_target_commit(self):
+        io, r, _ = with_graphql(io_for(OPEN_VIEWS), [status(), status(entry="QUEUED"), status(reason="already_merged")])
+        newest = {"sha": "e" * 40, "parents": [{"sha": MERGE_SHA}, {"sha": "f" * 40}]}
+        removed(r, True, later=[newest])
+        result = io.merge(7, BIND)
+        self.assertIn(MERGE_SHA, result.values())
+        self.assertNotIn(newest["sha"], result.values())
 
     def test_entry_that_disappears_while_the_pr_stays_open_is_reported_before_the_timeout(self):
         io, r, enq = with_graphql(io_for(OPEN_VIEWS), [status(), status(entry="QUEUED"), status(reason="checks_failed")])
