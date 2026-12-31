@@ -107,6 +107,15 @@ class InstallGuards(WsCase):
             with self.subTest(change=name):
                 self.assert_linked_skill_survives(name, change)
 
+    def test_linked_skill_write_is_refused_from_every_route(self):
+        linked = Path(self.ws, "linked")
+        linked.symlink_to(Path(self.home, ".claude/skills"), target_is_directory=True)
+        routes = {"codex": (lambda path: path, ".codex"), "gemini": (lambda path: path, ".gemini"),
+                  "workspace": (lambda path: linked / path.parent.name / path.name, ".claude")}
+        for name, (route, folder) in routes.items():
+            with self.subTest(route=name):
+                self.assert_linked_skill_survives(name, lambda path: route(path).write_bytes(b"changed"), folder)
+
     def test_linked_global_files_survive(self):
         dotfiles = Path(self.tmp, "dotfiles")
         (dotfiles / "skills").mkdir(parents=True)
