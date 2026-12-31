@@ -1036,6 +1036,11 @@ class Runner:
                     continue
             self._wait_for_swap(name, role, digest)
             rc, data = self.parse_drive(*self.drive(argv))
+            login = Path(self.box) / f"login-required-{kind}"
+            if rc == 3 and data.get("reason") == "login_required":
+                login.touch()
+            elif rc in (0, 5) and not data.get("cached"):
+                login.unlink(missing_ok=True)
             quota = rc == 3 and data.get("reason") == "quota"
             if not quota and (not record or rc not in (0, 5) or data.get("cached")):
                 return rc, data

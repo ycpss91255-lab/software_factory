@@ -600,7 +600,7 @@ def _local_weekly(box):
     import approvals
     now = time.time()
     return {kind: dict(remaining=_local_remaining(kind, box, now),
-                       logged_in=shutil.which(kind) is not None,
+                       logged_in=shutil.which(kind) is not None and not (box / f"login-required-{kind}").exists(),
                        approval=kind in approvals.APPROVE_KEY) for kind in AGENTS}
 
 
