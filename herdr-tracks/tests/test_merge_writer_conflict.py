@@ -1,3 +1,4 @@
+import os
 import unittest
 
 from test_merge_base import BLD, BLD_EMAIL, RED_MSG, Repo, commit_tdd
@@ -96,6 +97,35 @@ class WriterConflictTest(Repo):
         self.git(self.wt, "add", other)
         self.assertEqual(self.git(self.wt, "diff", "--name-only", "--diff-filter=U"), self.path)
         self.assert_builder_edit_rolled_back()
+
+    def check_local_work_kept(self, handed_over):
+        self.start(RED_MSG, self.common + self.theirs)
+        self.put(self.wt, "b.txt", "local\n")
+        self.put(self.wt, "notes.txt", "draft\n")
+        status = self.git(self.wt, "status", "--porcelain", "-uall")
+        diff = self.git(self.wt, "diff", "HEAD")
+        self.assert_builder_stopped(self.path, self.before)
+        if handed_over:
+            self.as_writer()
+            self.stage(self.common + self.ours + self.theirs)
+            self.expect(0, "resolved")
+            self.as_builder()
+        self.git(self.wt, "add", "b.txt", "notes.txt")
+        self.stage(self.common + self.ours)
+        reason = self.expect(2, "refused")["reason"]
+        self.assertRegex(reason, "tester|test_writer|寫測試")
+        self.assertEqual(self.head(), self.before)
+        self.assertFalse(self.merging(), reason)
+        self.assertEqual(self.git(self.wt, "status", "--porcelain", "-uall"), status)
+        self.assertEqual(self.git(self.wt, "diff", "HEAD"), diff)
+        with open(os.path.join(self.wt, "notes.txt"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "draft\n")
+
+    def test_builder_resolution_of_test_conflict_keeps_staged_local_work(self):
+        self.check_local_work_kept(handed_over=False)
+
+    def test_builder_edit_after_writer_handoff_keeps_staged_local_work(self):
+        self.check_local_work_kept(handed_over=True)
 
     def test_builder_staging_one_of_two_test_conflicts_rolls_back(self):
         self.start(RED_MSG, self.common + self.theirs)
