@@ -21,6 +21,32 @@ def run_hook(command, tool="Bash", raw=None, agent=False):
 
 
 class NoEditGuardTest(unittest.TestCase):
+    def test_only_simple_literal_label_removals_pass(self):
+        for cmd in ("gh issue edit 5 --remove-label bug",
+                    "GH_TOKEN=fixed gh pr edit 12 --remove-label type:bug,area/ui-2",
+                    "GH_TOKEN=$(gh auth token --user example) gh issue edit 5 --remove-label docs"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(run_hook(cmd)[0], 0)
+
+        for label in ("needs-decision", "bug"):
+            edit = f"gh issue edit 5 --remove-label {label}"
+            for cmd in (f"bash -euo pipefail -c '{edit}'",
+                        f"bash -ceuo pipefail '{edit}'",
+                        f"gh issue edit $(echo 5) --remove-label {label}",
+                        f"gh issue edit `echo 5` --remove-label {label}",
+                        f"gh issue edit 5 --remove-label $'{label}'",
+                        f"gh issue edit 5 --remove-label={{{label},{{bug,docs}}}}",
+                        f"bash <<<'{edit}'",
+                        f"bash -c $'{edit}'",
+                        f"gh api /graphql -f query='mutation {{ removeLabelsFromLabelable(input: "
+                        f'{{labelableId: "x", labelIds: ["{label}"]}}) {{ clientMutationId }} }}\''):
+                with self.subTest(cmd=cmd):
+                    rc, err = run_hook(cmd)
+                    self.assertEqual(rc, 2)
+                    self.assertIn("--remove-label", err)
+                    if label == "needs-decision":
+                        self.assertIn("coordinator.py decide", err)
+
     def test_graphql_endpoint_with_leading_slash_blocks_label_removal(self):
         query = 'mutation { removeLabelsFromLabelable(input: {labelableId: "x", labelIds: ["y"]}) { clientMutationId } }'
         rc, err = run_hook(f"gh api /graphql -f query='{query}'")
