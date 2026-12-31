@@ -877,7 +877,7 @@ class SharedReviewTest(unittest.TestCase):
                 self.restart()
                 io = LeadIO([])
                 io.verify = self.s.r.verify
-                lead.run_issue(7, io, max_failures=1)
+                lead.run_issue(7, io, max_failures=0)
                 self.assertEqual(len(io.comments), 1)
                 for text in ("缺輸入檢查", "重複開檔"):
                     self.assertIn(text, io.comments[0])
