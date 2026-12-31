@@ -939,6 +939,18 @@ class SecretReads(unittest.TestCase):
                     with self.subTest(role=role, command=command):
                         self.assertDenied(command, role)
 
+    def test_indirect_filename_list_option_forms(self):
+        for command in ("sort -f notes", "file -b notes", "grep -f notes notes"):
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        for command in ("sort --files0-from notes", "sort --files0=notes", "sort -n --files0-from=../../../.box/report",
+                        "wc --files0-from notes", "wc --files=notes", "file --files-from notes",
+                        "file --files-from=-", "file --files=notes", "file -fnotes", "file -bf notes",
+                        "file -bfnotes", "file -f - < notes"):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+
     def test_reader_file_option_forms(self):
         secret = self.home / ".ssh/config"
         secret.parent.mkdir()
