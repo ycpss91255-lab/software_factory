@@ -108,6 +108,13 @@ class SegmentTest(unittest.TestCase):
         self.check("echo ${x:- #}; unknown_demo_tool x", "uncovered")
         self.check("echo ${x:- #}; gh pr merge 1", "deny")
 
+    def test_non_bash_redirect_after_hash_in_parameter_expansion(self):
+        for shell in ("sh", "dash"):
+            self.check(f"{shell} -c 'echo ${{x:- #}}; echo a &>/dev/null unknown_demo_tool x'", "uncovered")
+            self.check(f"{shell} -c 'echo ${{x:- #}}; echo a &>/dev/null gh pr merge 1'", "uncovered", "deny")
+            self.check(f"{shell} -c 'echo ${{x:- #}}; echo a'", "allow")
+        self.check("bash -c 'echo ${x:- #}; echo a &>/dev/null'", "allow")
+
     def test_forbidden_command_after_ambiguous_segment(self):
         self.check("echo x\ngh pr merge 1", "deny")
         self.check("echo x # text\\\ngh pr merge 1", "uncovered", "deny")
