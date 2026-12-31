@@ -146,7 +146,7 @@ class DispatchLintTest(Env):
         self.assert_dispatched(self.NO_SEAMS + self.SEAMS, prs=[pr], record_current=False)
 
     def test_first_dispatch_with_topic_summary(self):
-        body = self.NO_SEAMS + self.SEAMS + "正文標記982"
+        body = "正文標記982\n" + self.NO_SEAMS + self.SEAMS
         replies = [("adm", "留言標記982")]
         data = {"body": body, "labels": [], "comments": [{"author": {"login": "adm"}, "body": replies[0][1]}]}
         with patch.dict(os.environ):
