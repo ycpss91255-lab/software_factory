@@ -340,6 +340,12 @@ class DelegatedUpgrade(WsCase):
         self.cli("--delegated-upgrade")
         self.assertEqual((self.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
 
+    def test_legacy_upgrade_treats_empty_config_as_omitted(self):
+        self.grant()
+        self.config = ""
+        self.cli("--delegated-upgrade")
+        self.assertEqual((self.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
+
     def test_record_without_config_field_rejects_other_config(self):
         self.grant()
         self.config = self.root / "base.toml"
