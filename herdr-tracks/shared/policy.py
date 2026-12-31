@@ -260,6 +260,8 @@ def _ambiguous_segments(cmd, shell):
                 q = None
         elif ch in "'\"":
             q = ch
+        elif cmd.startswith("$$", i):
+            i += 1
         elif cmd.startswith("${", i):
             parameter_depth += 1
         elif ch == "}" and parameter_depth:
