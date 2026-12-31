@@ -66,6 +66,11 @@ class SecretReads(unittest.TestCase):
                 result = self.check_command(command)
                 self.assertEqual(result.stdout.strip(), "allow", result.stderr)
 
+    def test_grep_brace_pattern(self):
+        result = self.check_command("grep a$ AGENTS.md")
+        self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        self.assertDenied("grep {x,~/.ssh/config}")
+
     def test_reader_line_continuations(self):
         join = "\\\n"
         for role in ("builder", "lead", "tester"):
