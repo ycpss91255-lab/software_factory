@@ -898,8 +898,12 @@ class LeadIO:
         if prs:
             ignored = ignored_prs(comments) | set(ignore)
             prs = [p for p in prs if p["state"] != "CLOSED" or p["number"] not in ignored]
-            if not prs and (known or created or not require_dispatch):
-                return
+            if not prs:
+                if known or created or not require_dispatch:
+                    return
+                for number in ignore:
+                    self.record_ignore_pr(issue, number)
+                return "請先使用 coordinator.py dispatch 派工"
             try:
                 current = self._current_pr(issue, prs)
             except MergeError:
