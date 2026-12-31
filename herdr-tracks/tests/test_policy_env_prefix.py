@@ -160,6 +160,26 @@ class EnvPrefixTest(unittest.TestCase):
                                   f"exit={result.returncode}: {result.stderr}")
                     self.assertEqual(result.returncode, 2)
 
+    def test_unlisted_prefix_is_named_around_ansi_c_quotes_in_every_position(self):
+        (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
+        prefixed = "UNLISTED_1111=x cat AGENTS.md"
+        value = rf"TMPDIR=$'\'' {prefixed} # '"
+        multiline = "echo $'a\\'\nb'\n" + f"{prefixed} # '"
+        cases = (
+            (self.cli, value),
+            (self.hook, value),
+            (self.cli, multiline),
+            (self.hook, multiline),
+            (self.cli, rf"<$'\'' {prefixed} # '"),
+            (self.cli, f"bash -c $'{prefixed}'"),
+        )
+        for check, command in cases:
+            with self.subTest(interface=check.__name__, command=command):
+                result = check(command, "reviewer")
+                self.assertIn("前置環境變數 UNLISTED_1111", result.stderr,
+                              f"exit={result.returncode}: {result.stderr}")
+                self.assertEqual(result.returncode, 2)
+
     def test_hook_names_unlisted_prefix_after_redirection(self):
         (self.wt / "AGENTS.md").write_text("sample", encoding="utf-8")
         (self.wt / "cat").touch()
