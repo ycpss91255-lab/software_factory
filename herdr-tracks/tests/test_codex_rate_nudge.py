@@ -93,6 +93,15 @@ class CodexRateNudgeTest(unittest.TestCase):
         self.assertEqual(events, [])
         self.assertEqual((code, data["status"], data["reason"]), (3, "blocked", "quota"))
 
+    def test_exhausted_quota_above_the_menu_still_blocks_without_restart(self):
+        exhausted = "You've hit your usage limit. Try again at 5:30 PM.\n\n" + MENU
+        for status in ("blocked", "idle"):
+            for extra in ((), REMOTE):
+                with self.subTest(status=status, remote=bool(extra)):
+                    code, data, events = self.dispatch(exhausted, extra, status=status)
+                    self.assertEqual(events, [], data)
+                    self.assertEqual((code, data["status"], data["reason"]), (3, "blocked", "quota"))
+
     def dispatch(self, initial, extra, status="blocked", after_prompt=None, poll="0", box=None):
         box = box or Path(_paths.tmpdir())
         task, schema = box / "task.md", box / "schema.json"
