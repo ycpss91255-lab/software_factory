@@ -118,6 +118,34 @@ class GitChangesTest(unittest.TestCase):
                         )
                         self.assertEqual((result.stdout.strip(), result.returncode), ("deny", 2), result.stderr)
 
+    def check_directory_commands(self, commands, expected):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp).resolve()
+            wt = ws / "worktree" / "1" / "demo"
+            (wt / "docs").mkdir(parents=True)
+            (wt / "tests" / "nested_cases").mkdir(parents=True)
+            (wt / "tests" / "test_demo.py").touch()
+            (wt / "tests" / "nested_cases" / "test_case.py").touch()
+            for role in ("lead", "supervisor", "builder", "test_writer"):
+                for command in commands:
+                    with self.subTest(role=role, command=command):
+                        result = subprocess.run(
+                            [sys.executable, "-I", str(POLICY), "check-command",
+                             "--role", role, "--cwd", wt, "--worktree", wt,
+                             "--ws", ws, "--box", ws / ".box", command.replace("<wt>", str(wt))],
+                            cwd=wt, capture_output=True, text=True,
+                        )
+                        self.assertEqual((result.stdout.strip(), result.returncode), expected, result.stderr)
+
+    def test_add_created_directory_across_separators_and_wrappers_denied(self):
+        self.check_directory_commands((
+            "cp -r tests copied; git add copied",
+            "cp -r tests copied\ngit add copied",
+            "sh -c 'cp -r tests copied && git add copied'",
+            "cp -r tests copied && sh -c 'git add copied'",
+            "sh -c 'cp -r tests copied' && git add copied",
+        ), ("deny", 2))
+
     def test_add_all_denied(self):
         self.check_commands((
             "git add -A",
