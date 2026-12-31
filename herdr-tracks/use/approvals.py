@@ -155,7 +155,7 @@ def classify_prompt(pol, role, prompt, ctx, cwd=None):
             if result[0] == "approve":
                 return "escalate", "政策允許，但 Claude Bash 沒有可用的單次批准鍵", "major", "unverifiable"
             return result
-        if "\n" in cmd and result[0] == "reject":
+        if "\n" in cmd and result[0] == "reject" and not prompt.get("confirmed_breaks"):
             joined = classify_command(pol, role, cmd.replace("\n", " "), ctx, cwd)
             if joined[0] == "escalate":
                 return joined
