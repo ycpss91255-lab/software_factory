@@ -408,7 +408,8 @@ def last_switch(ws, issue=None, *, latest=False):
                     for key, version in init_versions(ws).items():
                         if row["init_versions"].get(key) != version:
                             row["current"].pop(key, None)
-                            if key in row.get("previous", {}):
+                            row.get("pins", {}).pop(key, None)
+                            if key in (row.get("previous") or {}):
                                 row.pop("previous")
                 return row
     return {}
@@ -480,12 +481,20 @@ def switch(argv):
         if hits:
             raise ValueError(f"違反角色分工 {hits}")
         base = dict(load_chain(cfg, ws), coding=load_roles(cfg)['coding'])
+        metadata = {}
         if issue is None:
             current = {k: v for k, v in after.items() if base[k] != v}
+            pins = last_switch(ws).get("pins", {})
+            if argv[0] == "switch":
+                pins.update(changes)
+            else:
+                for key in changes:
+                    pins.pop(key, None)
+            metadata["pins"] = pins
         else:
             current = last["current"] | changes
         record_switch(ws, before, changes, args.reason, quota,
-                      current=current, previous={k: before[k] for k in changes}, issue=issue)
+                      current=current, previous={k: before[k] for k in changes}, issue=issue, **metadata)
     print(json.dumps(dict(roles=after, warnings=review_warning(after["coding"], after["code_review"])), ensure_ascii=False))
     return 0
 
@@ -629,6 +638,24 @@ def quota_recovered(previous, sample):
                for name, status in sample.items())
 
 
+def manual_choices(ws, rules, quota):
+    if not last_switch(ws).get("pins"):
+        return {}
+    with locked_journal(ws):
+        last = last_switch(ws)
+        pins = last.get("pins", {})
+        released = {}
+        for role, value in list(pins.items()):
+            names = value if isinstance(value, list) else [value]
+            if any(name not in rules["priority"].get(role, [])
+                   or (quota[name] is not None and quota[name] <= rules["reserve"][name]) for name in names):
+                released[role] = pins.pop(role)
+        if released:
+            record_switch(ws, released, released, "額度或授權範圍不符，解除手動指定", quota,
+                          current=last["current"], previous=last.get("previous"), pins=pins)
+        return pins
+
+
 def select_role(ws, issue, key, current, *, box=None, waiting=False):
     rules = policy(ws)
     if not rules or key not in rules["priority"]:
@@ -638,13 +665,24 @@ def select_role(ws, issue, key, current, *, box=None, waiting=False):
         current[key] = selected[key]
     stats = weekly(ws, box)
     quota = {k: s.get("remaining") if role_chain.percent(s.get("remaining")) else None for k, s in stats.items()}
+    pins = manual_choices(ws, rules, quota)
     unknown = set()
 
     def options(role):
+        if role in pins:
+            current[role] = pins[role]
         old = current[role]
         prior = old if isinstance(old, list) else [old]
         order = rules["priority"].get(role)
         if not order:
+            return prior
+        if role in pins:
+            if any(stats[n].get("logged_in") is False or stats[n].get("approval") is False for n in prior):
+                return []
+            if any(quota[n] is None for n in prior):
+                if waiting:
+                    return []
+                unknown.add(role)
             return prior
         retained = [name for name in prior if not waiting and quota[name] is None
                     and stats[name].get("logged_in") is not False and stats[name].get("approval") is not False]
