@@ -277,6 +277,13 @@ class RereadScreenTest(unittest.TestCase):
                                    "git status\ngit log --oneline -5 -- herdr-tracks/use\nsudo ls")
         self.assertIn((result["action"], keys), [("rejected", ["esc"]), ("escalate", [])])
 
+    def test_partial_unwrap_leaving_a_split_path_escalates_without_keys(self):
+        narrow = ("git status\nherdr-tracks/use && python3 -I herdr-tracks/\n"
+                  "gates/no_comment_lint.py --range origin/agent..HEAD --repo .")
+        wide = narrow.replace("\n", " ", 1)
+        result, keys = self.handle(narrow, wide)
+        self.assertEqual((result["action"], keys), ("escalate", []))
+
     def test_word_split_by_fold_is_restored_without_space(self):
         result, keys = self.handle("git log --oneline -5 --grep=cont\nains", "git log --oneline -5 --grep=contains")
         self.assertEqual((result["action"], result["target"], keys),
