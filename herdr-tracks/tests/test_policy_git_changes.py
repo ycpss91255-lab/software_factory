@@ -146,6 +146,15 @@ class GitChangesTest(unittest.TestCase):
             "sh -c 'cp -r tests copied' && git add copied",
         ), ("deny", 2))
 
+    def test_add_created_directory_target_forms_denied(self):
+        self.check_directory_commands((
+            "cp -r tests copied && git add <wt>/copied",
+            "cp -r tests copied && git add copied/nested_cases",
+            "cp -r tests copied && git status && git add copied",
+            "cd docs && cp -r ../tests copied && git add copied",
+            "mv tests/nested_cases docs/nested_cases && git add docs/nested_cases",
+        ), ("deny", 2))
+
     def test_add_all_denied(self):
         self.check_commands((
             "git add -A",
