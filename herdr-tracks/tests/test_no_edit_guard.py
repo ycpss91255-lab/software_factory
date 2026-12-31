@@ -75,6 +75,15 @@ class NoEditGuardTest(unittest.TestCase):
                 self.assertEqual(rc, 2)
                 self.assertIn("--remove-label", err)
 
+    def test_api_delete_on_any_labels_path_is_rejected(self):
+        for cmd in ("gh api -X DELETE repos/o/r/labels/needs-decision",
+                    "gh api --method delete repos/o/r/labels/bug",
+                    "bash <<<'gh api -X DELETE repos/o/r/issues/5/labels/needs-decision'"):
+            with self.subTest(cmd=cmd):
+                rc, err = run_hook(cmd)
+                self.assertEqual(rc, 2)
+                self.assertIn("--remove-label", err)
+
     def test_graphql_endpoint_with_leading_slash_blocks_label_removal(self):
         query = 'mutation { removeLabelsFromLabelable(input: {labelableId: "x", labelIds: ["y"]}) { clientMutationId } }'
         rc, err = run_hook(f"gh api /graphql -f query='{query}'")
