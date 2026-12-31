@@ -1,10 +1,15 @@
+import io
+import json
 import os
+import sys
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
 import _paths  # noqa: F401
 import herdr_drive as hd
+from idle_screens import COMPOSER
 from test_codex_update_menu import REMOTE, ROLES, configs, started_args
 
 MENU = """• DONE
@@ -42,3 +47,52 @@ class CodexRateNudgeTest(unittest.TestCase):
         reason = hd.classify_block(MENU, kind="codex")["reason"]
         self.assertEqual(result.get("waiting"), reason)
         self.assertRegex(reason, r"(?i)model|nudge|換模型")
+
+    def test_next_dispatch_restarts_before_prompting(self):
+        for extra in ((), REMOTE):
+            with self.subTest(remote=bool(extra)):
+                code, data, events = self.dispatch(MENU, extra)
+                self.assertEqual(events, ["close", "start", "prompt"], data)
+                self.assertEqual((code, data["status"]), (5, "running"))
+
+    def test_exhausted_quota_still_blocks_without_restart(self):
+        code, data, events = self.dispatch("You've hit your usage limit. Try again at 5:30 PM.", ())
+        self.assertEqual(events, [])
+        self.assertEqual((code, data["status"], data["reason"]), (3, "blocked", "quota"))
+
+    def dispatch(self, initial, extra):
+        box = Path(_paths.tmpdir())
+        task, schema = box / "task.md", box / "schema.json"
+        task.write_text("下一個任務")
+        schema.write_text("{}")
+        argv = ["herdr_drive.py", "--name", "sf-i7-builder", "--kind", "codex", "--tab", "i7",
+                "--gh-user", "u", "--cwd", str(box), "--box", str(box), "--poll-s", "0",
+                "--task-file", str(task), "--schema-file", str(schema), *extra]
+        events = []
+
+        def visible(*args):
+            return COMPOSER["codex"] if "start" in events else initial
+
+        def herdr(group, action, *args, **kwargs):
+            if action == "get":
+                return {"result": {"agent": {"pane_id": "old", "agent_status": "blocked"}}}
+            if action == "read":
+                return {"raw": visible()}
+            if action == "close":
+                self.assertEqual((group, args[0]), ("pane", "old"))
+            if action in ("close", "start", "prompt", "send", "send-keys", "run"):
+                events.append(action)
+            return {}
+
+        output = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(hd, "MACHINE", None), \
+                mock.patch.dict(hd.SSH), mock.patch.object(hd, "ssh_run"), mock.patch.object(hd, "scp_put"), \
+                mock.patch.object(hd, "scp_get", return_value=False), mock.patch.object(hd.time, "sleep"), \
+                mock.patch.object(hd, "dispatched_worker", return_value=True), \
+                mock.patch.object(hd, "agent_status", side_effect=lambda _: "working" if "prompt" in events else "blocked"), \
+                mock.patch.object(hd, "screen", side_effect=visible), mock.patch.object(hd, "herdr", side_effect=herdr), \
+                mock.patch.object(hd.team_layout, "rebalance"), mock.patch.object(hd, "wait_shell_ready"), \
+                mock.patch.object(hd.team_layout, "ensure_slot", return_value={"pane_id": "new", "created": True}), \
+                redirect_stdout(output), self.assertRaises(SystemExit) as exit_info:
+            hd.main()
+        return exit_info.exception.code, json.loads(output.getvalue()), events
