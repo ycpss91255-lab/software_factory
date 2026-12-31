@@ -841,6 +841,32 @@ def resume_lead(n, row, launcher):
                               cmd=row["lead_command"], box=box, coordinator=resolved["coordinator"])
 
 
+def pause_commands(state, rows, run):
+    import expand
+    issues = expand.load_queue(state)["issues"]
+    commands = []
+    for n, row in sorted(rows.items()):
+        box = row.get("box")
+        if not box or row.get("closed") or expand.paused(issues.get(n, {})):
+            continue
+        try:
+            if lead_running(box, n):
+                continue
+            layout, problem = team_layout.load_table(box, n)
+            if problem or (layout and layout.get("machine")):
+                continue
+            agents, _ = _live_team(n, run, None, box, herdr_space.box_code(box))
+            if layout:
+                h = team_layout.Herdr(run, None, layout.get("workspace"))
+                agents.extend(h.agents(layout["tab_id"]))
+            if agents and all(agent.get("agent_status") in ("idle", "done") for agent in agents):
+                commands.append(shlex.join(["python3", "-I", str(Path(__file__).resolve()), "pause",
+                                            "--state", str(state), "--issue", str(n), "--reason", "釋放記憶體"]))
+        except (team_layout.TeamLayoutError, OSError, RuntimeError, ValueError, KeyError):
+            continue
+    return commands
+
+
 def run_pause(a, run=None, launcher=None):
     import expand
     queue = expand.load_queue(a.state)
@@ -973,6 +999,9 @@ def run_expand(a, run, launcher, ts, gh, resources):
         return 1
     summary = {"ready": [n for n, _, _ in p["ready"]], "dispatched": [], "failed": [], "deferred": p["deferred"],
                "skipped": p["skipped"], "capacity": p["capacity"]}
+    if any(h.get("dispatch_host") and "swap" in h.get("reason", "")
+           for h in (p["capacity"] or {}).get("hosts", [])):
+        summary["pause_commands"] = pause_commands(a.state, StatusTable.load(a.state).rows, run or _herdr_run)
     if not getattr(a, "dry_run", False):
         for x in p["skipped"]:
             q["issues"][x["issue"]]["status"] = "closed" if x["reason"] == "closed" else "dispatched"
@@ -1137,6 +1166,13 @@ def _suite_elapsed(suites, box, n, reader):
     return None
 
 
+def _watch_suppressed(entry, box, issue):
+    import expand
+    import round_restart
+    return (expand.paused(entry) or entry.get("status") == "queued"
+            or (lead_running(box, issue) and bool(round_restart.read_state(box, issue).get("lead_active"))))
+
+
 def watch_all(a, run, now, git, forge, readers):
     import expand
     import full_suite
@@ -1160,7 +1196,7 @@ def watch_all(a, run, now, git, forge, readers):
                 if row["state"] != "完成":
                     release_idle(n, row, run, expand.paused(issues.get(n, {})), a.machine)
         active = {n: row for n, row in table.rows.items() if not row.get("closed")
-                  and row["state"] != "完成" and not expand.paused(issues.get(n, {}))}
+                  and row["state"] != "完成" and not _watch_suppressed(issues.get(n, {}), _team_box(a, row), n)}
         if forge is None:
             import watch_remote
             reports = watch_remote.poll(a.state, active, readers, sessions,
@@ -1446,14 +1482,16 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         if a.machine:
             _emit({"error": MACHINE_UNSUPPORTED})
             return 1
+        decision = {}
         if not from_queue:
             try:
-                reason = host_resources.swap_reason(host_resources.local_sample(cfg), cfg)
+                decision = host_resources.swap_decision(host_resources.local_sample(cfg), cfg)
             except host_resources.ConfigError as exc:
                 _emit({"blocked": a.issue, "error": str(exc)})
                 return 1
-            if reason:
-                _emit({"blocked": a.issue, "reason": reason})
+            if reason := decision.get("swap_block"):
+                _emit({"blocked": a.issue, "reason": reason,
+                       "pause_commands": pause_commands(a.state, t.rows, run or _herdr_run)})
                 return 1
         if test_host is None:
             try:
@@ -1548,7 +1586,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         else:
             t.rows[a.issue].pop("test_host", None)
         t.save(a.state)
-        _emit({"dispatched": a.issue, "agent": name})
+        _emit({"dispatched": a.issue, "agent": name, **decision})
         return 0
 
     if a.cmd == "sweep":
@@ -1578,12 +1616,14 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     if a.cmd == "watch":
         run = run or _herdr_run
         box = _team_box(a, t.rows.get(a.issue))
+        if _watch_suppressed(expand.load_queue(a.state)["issues"].get(a.issue, {}), box, a.issue):
+            return 0
         fg = forge_for(a.issue)
         if fg is not None and unresolved_team(a.issue, run, a.machine, box):
             _emit({"error": "無法辨識工作區，請指定 --ws 或 --box"})
             return 1
         rc, out = watch(a.issue, run, a.machine, a.timeout_ms, box)
-        if expand.paused(expand.load_queue(a.state)["issues"].get(a.issue, {})):
+        if _watch_suppressed(expand.load_queue(a.state)["issues"].get(a.issue, {}), box, a.issue):
             return 0
         try:
             status = json.loads(out)["result"]["agent"]["agent_status"] if rc == 0 else None

@@ -187,6 +187,12 @@ Dockerfile 的 devel stage 與 glibc 基底由 `tests/test_sf_devel_dockerfile.p
 
 一個 workflow 一個 issue、一個 worktree、一條 feature branch；佈局與用法見 `worktree.md`。`[workspace]` 只負責「預檢要不要檢查、檢查哪個 ws」；workflow 的 `ws`、`wtAdd`、`wtPrune` 由啟動時的 args 帶入（`wtDir` 固定為 `worktree`）。
 
+## 合併前的發布確認（#985）
+
+`[merge]` 的 `publish_paths` 可列出合併後會自動發布的檔案，例如 `publish_paths = [".github/workflows/publish-image.yml"]`。請填相對於 repo 根目錄的完整路徑，逐一精確比對。省略或填空陣列時不暫停。
+
+審查與完整測試通過後，若 PR 改到清單中的檔案，lead 會在合併前列出命中路徑。由 `[forge.accounts]` 的 `admin` 在該 PR 單獨留言 `/approve-publish <PR 編號> <40 碼 head SHA>` 後，lead 重跑原指令即可接續。head 改變時須重新同意。
+
 ## 合併前的基底檢查（#835）
 
 `[merge]` 的 `queue_runs_tests` 預設為 `false`，只接受 TOML 布林值。填入字串或數字會阻止合併。即使目標分支有 merge queue，預設仍會比較 PR head 與目標分支。落後時須先同步並重新驗收，無法取得有效比較結果時也會停止合併。
