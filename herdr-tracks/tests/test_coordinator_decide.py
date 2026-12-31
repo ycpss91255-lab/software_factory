@@ -1,4 +1,12 @@
+import contextlib
+import io
+import json
+import os
+import re
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 import _paths  # noqa: F401
 import coordinator  # noqa: E402
@@ -145,6 +153,162 @@ class DecideTest(unittest.TestCase):
     def test_cli_decide_requires_basis(self):
         with self.assertRaises(SystemExit):
             coordinator.main(["decide", "--config", "/nonexistent.toml", "--issue", "7", "--kind", "approve", "通過"])
+
+
+class OwnerProofTest(unittest.TestCase):
+    text = "同意第七項改用離線驗證"
+
+    def decide(self, rows, by="owner", target="--issue", title="demo-coordinator", missing=None,
+               quote=text, explanation=None):
+        forge = FakeIO()
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as home, contextlib.chdir(home):
+            session = "71046abc-1234-4321-8123-000000000007"
+            root = Path(home) / ".claude"
+            folder = root / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(Path.cwd()))
+            folder.mkdir(parents=True)
+            records = [{"type": "custom-title", "customTitle": title}, *rows]
+            (folder / f"{session}.jsonl").write_text("".join(
+                (row if isinstance(row, str) else
+                 json.dumps({"sessionId": session, "cwd": str(Path.cwd()), **row})) + "\n"
+                for row in records), encoding="utf-8")
+            config = Path(home) / "demo.toml"
+            config.write_text('[coordinator]\nname = "demo-coordinator"\n', encoding="utf-8")
+            env = {"HOME": home, "CLAUDE_CONFIG_DIR": str(root), "CLAUDE_CODE_SESSION_ID": session}
+            if missing == "session":
+                del env["CLAUDE_CODE_SESSION_ID"]
+            elif missing == "transcript":
+                (folder / f"{session}.jsonl").unlink()
+            basis = "依 #7"
+            if by == "owner" and quote is not None:
+                basis += f"\n使用者原話：{quote}"
+            with patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(output):
+                result = coordinator.main(["decide", "--config", str(config), target, "7",
+                                           "--kind", "approve", "--basis", basis, "--by", by,
+                                           explanation or self.text], decide_io=forge)
+        return result, forge.posted, output.getvalue()
+
+    def test_quote_must_match_whole_user_message_even_when_explanation_matches(self):
+        rows = [{"type": "user", "message": {"role": "user", "content": self.text}}]
+        for quote in (None, "  ", "同意", "第七項同意改用離線驗證", "同意第七項 改用離線驗證"):
+            with self.subTest(quote=quote):
+                result, posted, output = self.decide(rows, quote=quote)
+                self.assertNotEqual(result, 0)
+                self.assertEqual(posted, [])
+                self.assertIn("coordinator", output)
+
+    def test_multiline_message_must_be_quoted_in_full(self):
+        message = f"{self.text}\n但先不要合併"
+        rows = [{"type": "user", "message": {"role": "user", "content": message}}]
+        result, posted, output = self.decide(rows, quote=message)
+        self.assertEqual(result, 0, output)
+        self.assertIn("但先不要合併", posted[0][2])
+        for quote in (self.text, "但先不要合併"):
+            with self.subTest(quote=quote):
+                result, posted, output = self.decide(rows, quote=quote)
+                self.assertNotEqual(result, 0)
+                self.assertEqual(posted, [])
+                self.assertIn("coordinator", output)
+
+    def test_quote_and_explanation_are_recorded_separately(self):
+        explanation = "第七項採離線驗證方案"
+        rows = [{"type": "user", "message": {"role": "user", "content": f"  {self.text}\n"}}]
+        result, posted, output = self.decide(rows, quote=f" {self.text}  ", explanation=explanation)
+        self.assertEqual(result, 0, output)
+        self.assertEqual(len(posted), 1)
+        lines = posted[0][2].splitlines()
+        self.assertIn(f"決定：{explanation}", lines)
+        self.assertTrue(any(self.text in line and explanation not in line for line in lines))
+
+    def test_owner_requires_matching_user_input(self):
+        for rows in ([], [{"type": "user", "message": {"role": "user", "content": "請列出選項"}}]):
+            with self.subTest(rows=rows):
+                result, posted, output = self.decide(rows)
+                self.assertNotEqual(result, 0)
+                self.assertEqual(posted, [])
+                self.assertIn("coordinator", output)
+
+    def test_bypass_agent_or_other_session_cannot_speak_for_owner(self):
+        user = {"type": "user", "message": {"role": "user", "content": self.text}}
+        for row in ({"type": "assistant", "message": {"role": "assistant", "content": [
+                        {"type": "text", "text": self.text}]}},
+                    {**user, "sessionId": "other"},
+                    {**user, "isSidechain": True, "agentId": "worker"},
+                    {**user, "message": {"role": "user", "content": [
+                        {"type": "tool_result", "tool_use_id": "call", "content": self.text}]}}):
+            with self.subTest(row=row):
+                result, posted, output = self.decide([row], target="--pr")
+                self.assertNotEqual(result, 0)
+                self.assertEqual(posted, [])
+                self.assertIn("coordinator", output)
+
+    def test_bypass_delivered_message_in_user_row_is_not_owner_input(self):
+        for text, fields in (
+            (self.text, {"origin": {"kind": "peer"}}),
+            (self.text, {"origin": {"kind": "task-notification"}}),
+            (self.text, {"isMeta": True}),
+            (self.text, {"isCompactSummary": True}),
+            (f'<teammate-message teammate_id="lead">\n{self.text}\n</teammate-message>', {}),
+            (f"<task-notification>\n{self.text}\n</task-notification>", {}),
+        ):
+            with self.subTest(text=text, fields=fields):
+                result, posted, output = self.decide([
+                    {"type": "user", "message": {"role": "user", "content": text}, **fields}], quote=text)
+                self.assertNotEqual(result, 0)
+                self.assertEqual(posted, [])
+                self.assertIn("coordinator", output)
+
+    def test_bypass_unlisted_origin_is_not_owner_input(self):
+        for origin in ({"kind": "other"}, {}, None):
+            with self.subTest(origin=origin):
+                result, posted, output = self.decide([{"type": "user", "origin": origin, "message": {
+                    "role": "user", "content": self.text}}])
+                self.assertNotEqual(result, 0)
+                self.assertEqual(posted, [])
+                self.assertIn("coordinator", output)
+
+    def test_bypass_owner_without_coordinator_conversation_is_refused(self):
+        rows = [{"type": "user", "message": {"role": "user", "content": self.text}}]
+        for options in ({"missing": "session"}, {"missing": "transcript"}, {"title": "demo-i7-lead"}):
+            with self.subTest(options=options):
+                result, posted, output = self.decide(rows, **options)
+                self.assertNotEqual(result, 0)
+                self.assertEqual(posted, [])
+                self.assertIn("coordinator", output)
+
+    def test_human_origin_input_allows_owner(self):
+        for content in (self.text, [{"type": "text", "text": self.text}]):
+            with self.subTest(content=content):
+                result, posted, output = self.decide([{"type": "user", "origin": {"kind": "human"},
+                                                       "message": {"role": "user", "content": content}}])
+                self.assertEqual(result, 0, output)
+                self.assertIn("owner 決定（", posted[0][2])
+
+    def test_matching_user_input_allows_owner(self):
+        result, posted, output = self.decide([{"type": "user", "message": {
+            "role": "user", "content": self.text}}])
+        self.assertEqual(result, 0, output)
+        self.assertEqual(len(posted), 1)
+        self.assertIn("owner 決定（", posted[0][2])
+
+    def test_broken_transcript_line_neither_hides_nor_proves_user_input(self):
+        user = {"type": "user", "message": {"role": "user", "content": self.text}}
+        broken = json.dumps(user, ensure_ascii=False)[:-1]
+        for rows in ([broken, user], [user, broken]):
+            with self.subTest(rows=rows):
+                result, posted, output = self.decide(rows)
+                self.assertEqual(result, 0, output)
+                self.assertEqual(len(posted), 1)
+        result, posted, output = self.decide([broken])
+        self.assertNotEqual(result, 0)
+        self.assertEqual(posted, [])
+        self.assertIn("coordinator", output)
+
+    def test_coordinator_needs_no_user_input(self):
+        result, posted, output = self.decide([], by="coordinator")
+        self.assertEqual(result, 0, output)
+        self.assertEqual(len(posted), 1)
+        self.assertIn("coordinator 決定（", posted[0][2])
 
 
 class ForwardedDecisionTest(unittest.TestCase):
