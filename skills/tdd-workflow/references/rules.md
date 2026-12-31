@@ -64,8 +64,8 @@ GH_TOKEN=$GH_TOKEN gh api -X POST repos/<owner>/<repo>/issues/$pid/sub_issues -F
 
 1. **先記錄再做**：先開 issue（或在既有 issue 留言）寫清楚現象與目標，才開始改；先開 issue 再 push。
 2. **單一事件**：一個 issue、一個 PR 只處理一件事；順手發現的另開 issue。PR 以 `Closes #n` 引用 issue。
-3. **commit 最小單元**：一個行為、一次文件同步、一個清理步驟各一個 commit。訊息中文，結尾引用 issue，例如 `feat(herdr-tracks): ...（#90）`；不署名。
-4. **語言**：commit、PR、issue、留言以中文（zh-TW）為主；只有寫到 org 以外的 repo 才用英文。
+3. **commit 最小單元**：一個行為、一次文件同步、一個清理步驟各一個 commit。commit 訊息語言依下一條，結尾引用 issue，例如 `feat(herdr-tracks): ...（#90）`；不署名。
+4. **語言**：commit、PR、issue、留言依 `roles.resolve_all` 的 `language` 撰寫，預設中文（zh-TW）。組織外改用英文需設定 `internal_owners` 與 `external = "en"`（見 `config.md`）。撰寫者送出前對照預檢語言逐項核對，在 issue 交接留言記錄結果。
 5. **issue 與 PR 建立**：都必須帶 `--label` 與 `--body-file`（org #70、#703）。`open_pr.py` 依分支類型將 feat、fix、docs 分別對應到 enhancement、bug、documentation。其餘合法分支取對應 issue 的第一個非空標籤，沒有標籤就拒絕建立 PR。
 6. **建立後不編輯（#224）**：issue、PR、留言建立後**一律不編輯**。明文禁止：`gh issue edit`／`gh pr edit` 改內文或標題（`--title`、`--body`、`--body-file`）、`gh issue／pr comment` 的 `--edit-last`／`--delete-last`、`gh api` 以 PATCH／PUT／DELETE 改 issues／pulls／comments 的內容（含 graphql 的 update／delete mutation）、編輯或刪除任何留言。寫錯就關閉另開（關閉由 admin 執行，agent 不能 `gh pr close`／`gh issue close`），補充用新的留言。基底不算內容（#231）：`gh pr edit --base <分支>`（或 `-B`）只改目標分支，允許（疊 PR 時上一個合併後把基底改到預設分支用），但不得與 `--title`、`--body` 等內容旗標混用；`gh api` 改 PR 仍禁止。標籤、狀態、指派、里程碑不在此限（`--add-label`、`--remove-label`、`--add-assignee` 等仍允許，lead 需要）。強制方式：`policy.default.toml` 的 deny 規則與 `hooks/no_edit_guard.py`（見 `hooks.md`）。
 
@@ -128,7 +128,7 @@ issue 開立時先在「## Test seams」欄位約定要測的公開介面，buil
 
 合併前以 PR head 的 commit status 清單依建立者與固定 context 篩選，只採計最新一筆。必須為 `success`，描述格式為 `test --all (exit 0) tests=4250`，其中測試數換成實跑的正整數。查詢失敗、沒有符合的狀態、尚在執行或測試失敗均不得合併。留言、Check Run 與其他帳號的狀態均不能代替這筆紀錄。head 改變後須重新驗證。
 
-所有角色都不得用 `-W` 或 `PYTHONWARNINGS` 隱藏警告。過濾輸出時保留測試的退出碼。
+所有角色都不得用 `-W` 或 `PYTHONWARNINGS` 隱藏警告。過濾測試輸出時，執行者在同一次呼叫中先設 `set -o pipefail`，再執行測試管線。直接核對該次呼叫回傳的結束碼，並在 commit 證據或交接留言記錄完整指令與結束碼。
 
 ### 完成前的本機測試與紅綠證據（#118、#226）
 
@@ -197,7 +197,7 @@ reviewer 分成兩個面向，各用**全新的 context**（各自獨立的 agen
 
 - 每個 gh 呼叫以 `GH_TOKEN=$(gh auth token --user <帳號>)` 在該行程內指定；絕不 `gh auth switch`／`gh auth login`、不改 git 全域設定。
 - token 不寫進任何檔案、不傳到遠端機器。
-- git commit 作者：`git -c user.name=<name> -c user.email=<id>+<name>@users.noreply.github.com commit ...`；`<id>` 用 `gh api user --jq .id` 取得。不使用私人 email。
+- 提交身分沿用角色的 noreply 設定，禁止用 `git -c user.*` 改身分。builder 透過 `commit_tdd.py` 提交（見 `boundaries.md`）。
 - builder 的 commit 只用固定參數的腳本（#303）：先 `git add <paths>`，用 CLI 內建的編輯功能（codex 為 `apply_patch`）把訊息寫進 `<ws>/.box` 的檔案，再執行
 
 ```

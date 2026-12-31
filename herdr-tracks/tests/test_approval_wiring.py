@@ -34,7 +34,8 @@ class StartArgsTest(unittest.TestCase):
         self.assertEqual(herdr_drive.start_args("agy", "n"), [])
 
     def test_default_unchanged(self):
-        self.assertEqual(herdr_drive.start_args("codex", "n"), ["-s", "workspace-write", "-a", "on-request", "--no-daemon", "-c", "check_for_update_on_startup=false"])
+        self.assertEqual(herdr_drive.start_args("codex", "n"), ["-s", "workspace-write", "-a", "on-request", "--no-daemon", "-c", "check_for_update_on_startup=false",
+                         "-c", "notice.hide_rate_limit_model_nudge=true"])
         self.assertEqual(herdr_drive.start_args("claude", "n"), ["--permission-mode", "auto", "-n", "n", *herdr_drive.NO_SUGGEST_ARGS])
 
     def test_never_adds_bypass_flags(self):

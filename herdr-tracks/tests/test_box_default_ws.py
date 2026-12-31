@@ -8,7 +8,7 @@ from contextlib import redirect_stdout, redirect_stderr
 
 HERE = os.path.dirname(__file__)
 import _paths  # noqa: F401
-from init_helpers import complete_marker  # noqa: E402
+from init_helpers import complete_marker, topic_record  # noqa: E402
 import coordinator  # noqa: E402
 import herdr_drive  # noqa: E402
 import lead_run  # noqa: E402
@@ -89,6 +89,7 @@ class CoordinatorStateWarnTest(unittest.TestCase):
         err = io.StringIO()
         with redirect_stdout(io.StringIO()), redirect_stderr(err):
             complete_marker(os.path.join(tmp, "p_ws"))
+            topic_record(os.path.join(tmp, "p_ws"))
             coordinator.main(["dispatch", "--config", cfg, "--issue", "7", "--slug", "demo", "--ws", os.path.join(tmp, "p_ws"),
                               "--cwd", src, "--state", os.path.join(src, "s.json")],
                              launcher=lambda *a, **k: "i7-claude-lead", now=1)
@@ -102,6 +103,7 @@ class CoordinatorStateWarnTest(unittest.TestCase):
         err = io.StringIO()
         with redirect_stdout(io.StringIO()), redirect_stderr(err):
             complete_marker(os.path.join(tmp, "p_ws"))
+            topic_record(os.path.join(tmp, "p_ws"))
             coordinator.main(["dispatch", "--config", cfg, "--issue", "7", "--slug", "demo", "--ws", os.path.join(tmp, "p_ws"),
                               "--cwd", tmp, "--state", os.path.join(tmp, "s.json")],
                              launcher=lambda *a, **k: "i7-claude-lead", now=1)

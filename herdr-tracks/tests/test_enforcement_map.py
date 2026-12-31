@@ -202,6 +202,195 @@ def check(root):
 
 
 class RepoMapTest(unittest.TestCase):
+    def assert_classified(self, name, topic, obsolete=None):
+        docs = doc_paths(ROOT)
+        content = read(docs[name])
+        if obsolete:
+            for line in content.splitlines():
+                if re.search(obsolete, line, re.I):
+                    self.fail(f"{name} 仍有矛盾說法：{line[:60]}")
+        rows, _ = parse_map(read(os.path.join(ROOT, MAP_REL)))
+        anchors = {
+            anchor for row in rows if row["level"] in LEVELS
+            for doc, anchor in row["anchors"] if doc == name
+            and re.search(topic, row["rule"] + " " + anchor, re.I)
+        }
+        self.assertTrue(
+            any(re.search(topic, line, re.I) and any(a in line for a in anchors)
+                for line in content.splitlines()),
+            f"{name} 缺少對應分類錨點：{topic}",
+        )
+
+    def test_classified_background(self):
+        self.assert_classified(
+            "tdd-workflow/SKILL.md", "背景|subagent",
+        )
+
+    def test_classified_commit_language(self):
+        self.assert_classified(
+            "rules.md", "commit.*(?:語言|中文|zh-TW)",
+        )
+
+    def test_classified_forge_language(self):
+        self.assert_classified(
+            "rules.md", "(?:PR|留言).*(?:英文|語言|中文|zh-TW)",
+        )
+
+    def test_classified_exit_status(self):
+        self.assert_classified(
+            "rules.md", "pipefail|(?:退出|結束)碼.*測試|測試.*(?:退出|結束)碼",
+        )
+
+    def test_classified_forwarding(self):
+        self.assert_classified(
+            "coordinator.md", "轉傳|轉發",
+        )
+
+    def test_classified_decision_length(self):
+        self.assert_classified(
+            "decisions.md", "冗長|精簡|長篇|篇幅|簡短",
+        )
+
+    def test_classified_sandbox_report(self):
+        self.assert_classified(
+            "lead.md", "(?:7|沙箱).*report|report.*(?:7|沙箱)",
+        )
+
+    def test_classified_language_config(self):
+        self.assert_classified(
+            "config.md", "language|產出語言",
+        )
+
+    def test_classified_container_roles(self):
+        self.assert_classified(
+            "config.md", "(?:lead|coordinator).{0,20}容器|容器.{0,20}(?:lead|coordinator)",
+        )
+
+    def test_classified_worktree_layout(self):
+        self.assert_classified(
+            "preflight.md", "worktree.*(?:slug|目錄|路徑)",
+            "目錄名.*分支名一致|目錄名必須是分支名",
+        )
+
+    def test_classified_docker_tests(self):
+        self.assert_classified(
+            "preflight.md", "測試.*docker|假 docker",
+        )
+
+    def test_classified_trust_writer(self):
+        self.assert_classified(
+            "init-settings.md", "hook.*信任|trusted_hash",
+        )
+
+    def test_classified_trust_check(self):
+        self.assert_classified(
+            "preflight.md", "hook.*(?:擋|阻|失敗|結束碼 6|不放行)",
+            "^(?!.*(?:擋下|阻擋|不放行|結束碼 6)).*hook.*(?:仍放行|只警告)",
+        )
+
+    def test_classified_templates(self):
+        self.assert_classified(
+            "init-settings.md", "<ws>/[.]github",
+            "模板.*(?<!不)在[^，。；]*目標 repo[^，。；]*建立|模板經 PR 進 repo|init_templates.py.*--target <ws>/src",
+        )
+        self.assert_classified(
+            "install.md", "<ws>/[.]github",
+            "模板.*(?<!不)在[^，。；]*目標 repo[^，。；]*建立|模板經 PR 進 repo|init_templates.py.*--target <ws>/src",
+        )
+        self.assert_classified(
+            "templates.md", "<ws>/[.]github",
+            "模板.*(?<!不)在[^，。；]*目標 repo[^，。；]*建立|模板經 PR 進 repo|init_templates.py.*--target <ws>/src",
+        )
+
+    def test_classified_launch(self):
+        self.assert_classified(
+            "install.md", "(?:ws|工作區).*啟動",
+            "(?<!不)在 [^，。；（]*<ws>/src[^，。；]*啟動 Claude",
+        )
+
+    def test_classified_create_issue(self):
+        self.assert_classified(
+            "decisions.md", "開.*issue|建立.*issue|issue.*admin",
+            "^(?!.*admin).*沒有相關 issue 就新開",
+        )
+
+    def test_classified_escalation_order(self):
+        self.assert_classified(
+            "escalation.md", "留言.*(?:加|套用).*標籤",
+            "^1[.] (?!.*留言.*標籤).*加標籤",
+        )
+
+    def test_classified_leak(self):
+        self.assert_classified(
+            "privacy.md", "留言.*(?:刪|上報|通報)|(?:上報|通報|禁止刪除).*留言",
+            "^(?!.*(?:不得|禁止|不可|不能)).*(?:留言.*刪除|刪除.*留言)",
+        )
+
+    def test_classified_identity(self):
+        self.assert_classified(
+            "pitfalls.md", "commit_tdd|git -c user|提交身分",
+            "^(?!.*(?:不得|禁止|不可|不能)).*git -c user",
+        )
+
+    def test_classified_codex_guard(self):
+        self.assert_classified(
+            "boundaries.md", "codex.*(?:hook|PreToolUse|edit_scope_guard)",
+            "codex builder 沒有.*hook|在 codex 上未強制",
+        )
+
+    def test_classified_cleanup(self):
+        self.assert_classified(
+            "worktree.md", "自動.*(?:清理|執行|收尾)|close_team",
+            "目前沒有自動觸發|merge 後手動執行",
+        )
+
+    def assert_no_claim(self, claim):
+        docs = dict(doc_paths(ROOT))
+        docs["enforcement-map.md"] = os.path.join(ROOT, MAP_REL)
+        found = [
+            f"{name}:{no} {line.strip()[:60]}"
+            for name, path in docs.items()
+            for no, line in enumerate(read(path).splitlines(), 1)
+            if re.search(claim, line, re.I)
+        ]
+        self.assertEqual(found, [], "仍有矛盾說法：" + "；".join(found))
+
+    def test_single_claim_templates(self):
+        self.assert_no_claim("init 只寫到[^，。；]*目標 repo|init 建立到目標 repo|只有經 PR 進 repo|待以 PR 提交")
+
+    def test_single_claim_template_files(self):
+        skills = os.path.join(ROOT, "..", "skills")
+        found = [
+            f"{os.path.relpath(os.path.join(base, name), skills)}:{no}"
+            for skill in ("tdd-workflow", "tdd-workflow-init")
+            for base, _, names in os.walk(os.path.join(skills, skill, "templates"))
+            for name in sorted(names) if name.endswith(".md")
+            for no, line in enumerate(read(os.path.join(base, name)).splitlines(), 1)
+            if re.search("(?<!不)(?<!不會)(?<!不得)建立到[^，。；]*目標 repo", line)
+        ]
+        self.assertEqual(found, [], "仍有矛盾說法：" + "；".join(found))
+
+    def test_single_claim_identity(self):
+        self.assert_no_claim("^(?!.*(?:不得|禁止|不可|不能)).*git -c user")
+
+    def test_single_claim_cleanup(self):
+        self.assert_no_claim("實作後[^，。；]*自動")
+
+    def test_single_claim_create_issue(self):
+        self.assert_no_claim("^(?!.*admin).*(?:查無紀錄|沒有相關 issue)[^，。；]*(?:新開|另開)")
+
+    def test_single_claim_codex_guard(self):
+        self.assert_no_claim("codex.*沒有[^，。；]*hook 強制點")
+
+    def test_single_claim_trust_writer(self):
+        self.assert_no_claim("init 與 agent 都不寫")
+
+    def test_single_claim_trust_check(self):
+        self.assert_no_claim("(?<!資料夾)信任[^，。；|]*只[^，。；|]*警告")
+
+    def test_blocked_report_is_not_sent_via_sendmessage(self):
+        self.assert_no_claim("blocked #[^；。]*(?<!不)(?<!不得)(?<!禁止)以 SendMessage")
+
     def test_requires_receiver_docs(self):
         docs = doc_paths(ROOT)
         for name in ("coordinator.md", "lead.md"):
