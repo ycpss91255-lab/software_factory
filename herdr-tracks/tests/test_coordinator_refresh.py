@@ -7,6 +7,7 @@ from contextlib import redirect_stdout
 
 import _paths  # noqa: F401
 import coordinator  # noqa: E402
+from init_helpers import state_file  # noqa: E402
 
 URL = "https://example.invalid/o/r/issues/7#issuecomment-9"
 
@@ -110,7 +111,7 @@ class RefreshTest(unittest.TestCase):
 
 class CliTest(unittest.TestCase):
     def setUp(self):
-        self.state = os.path.join(_paths.tmpdir(), "s.json")
+        self.state = state_file(_paths.tmpdir())
         t = table_running()
         t.save(self.state)
 

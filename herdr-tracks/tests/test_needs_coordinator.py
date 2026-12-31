@@ -13,6 +13,7 @@ import lead_run  # noqa: E402
 import report  # noqa: E402
 import test_dashboard  # noqa: E402
 import uncovered  # noqa: E402
+from init_helpers import state_file  # noqa: E402
 from test_lead import BAD, FakeIO as LeadFakeIO  # noqa: E402
 from test_lead_io import FakeRun, REPO, mk  # noqa: E402
 from test_lead_run import FakeDrive, GOOD_BUILD, make, ok  # noqa: E402
@@ -238,7 +239,7 @@ class CoordinatorStateTest(unittest.TestCase):
     def test_status_refresh_records_the_coordinator_state_from_forge(self):
         import io as _io
         from contextlib import redirect_stdout
-        state = os.path.join(_paths.tmpdir(), "s.json")
+        state = state_file(_paths.tmpdir())
         t = coordinator.StatusTable()
         t.dispatched(7, 1)
         t.save(state)

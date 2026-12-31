@@ -13,6 +13,7 @@ import lead_run
 import round_restart
 import test_coordinator_watch as watch
 from fake_herdr import FakeHerdr
+from init_helpers import state_file
 from test_lead_io import FakeRun, mk
 from test_lead_run import GOOD_BUILD, GOOD_ISSUE, SNAP, ok
 from test_merge_conflict_queue import status
@@ -188,7 +189,7 @@ def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="
         io.box = str(Path(ws, ".box"))
         round_restart.update_state(io.box, n, created_branch=runner.branch)
         args = SimpleNamespace(ws=ws, issue=n, test_host=None, ignore_pr=[], decision=None,
-                               abandon=None, max_failures=1)
+                               abandon=None, max_failures=1, require_dispatch=False)
         code = lead_run.run_locked(runner, io, args, io.box, TWO,
                                    None, None, None, io.repo)
         return code, forge.events
@@ -411,7 +412,7 @@ class QueueTest(unittest.TestCase):
         second.poll(1)
         monitor = watch.WatchTest()
         monitor.ws = self.ws
-        monitor.state = str(Path(self.ws, "state.json"))
+        monitor.state = state_file(self.ws)
         watch.running().save(monitor.state)
         monitor.herdr = watch.FakeHerdr({"i7-claude-lead": watch.WORK})
         monitor.report = None

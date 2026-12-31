@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import _paths
 import coordinator
+from init_helpers import state_file
 from test_coordinator_stuck import FakeGit, FakeHerdr, WORK
 
 
@@ -82,7 +83,7 @@ class ConditionalWatch(unittest.TestCase):
         self.addCleanup(env.stop)
         cfg = self.root / "repo.toml"
         cfg.write_text('[forge]\nrepo="o/r"\n[forge.accounts]\nlead="lead"\n')
-        self.state = str(self.root / "state.json")
+        self.state = state_file(str(self.root))
         self.argv = ["watch", "--all", "--stuck", "--state", self.state, "--ws", str(self.root)]
         self.log = self.root / "calls"
         self.table = coordinator.StatusTable()

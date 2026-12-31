@@ -1,16 +1,16 @@
 import io
-import os
 import unittest
 from contextlib import redirect_stdout
 
 import _paths
 import coordinator
+from init_helpers import state_file
 from test_coordinator_refresh import FakeHerdr, forge, lead, table_running
 
 
 class BlockedLeadStatusTest(unittest.TestCase):
     def test_status_shows_pending_lead_command(self):
-        state = os.path.join(_paths.tmpdir(), "state.json")
+        state = state_file(_paths.tmpdir())
         table_running().save(state)
         command = "example-tool inspect 842"
         screen = ("  Would you like to run the following command?\n\n"

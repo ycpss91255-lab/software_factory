@@ -11,6 +11,7 @@ import coordinator  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_lead_run as tlr  # noqa: E402
+from init_helpers import state_file  # noqa: E402
 
 URL = "https://example.invalid/o/r/issues/7#issuecomment-9"
 
@@ -121,7 +122,7 @@ def forge_of(kinds):
 class ForgeDoneClosesTest(unittest.TestCase):
     def setUp(self):
         self.tmp = _paths.tmpdir()
-        self.state = os.path.join(self.tmp, "s.json")
+        self.state = state_file(self.tmp)
         t = coordinator.StatusTable()
         t.dispatched(7, 1)
         t.save(self.state)
@@ -167,7 +168,7 @@ class ForgeDoneClosesTest(unittest.TestCase):
 class StatusRefreshClosesDoneTest(unittest.TestCase):
     def setUp(self):
         self.tmp = _paths.tmpdir()
-        self.state = os.path.join(self.tmp, "s.json")
+        self.state = state_file(self.tmp)
 
     def test_done_row_not_yet_closed_is_closed_on_refresh(self):
         t = coordinator.StatusTable()
@@ -192,7 +193,7 @@ class StatusRefreshClosesDoneTest(unittest.TestCase):
 class SweepTest(unittest.TestCase):
     def setUp(self):
         self.tmp = _paths.tmpdir()
-        self.state = os.path.join(self.tmp, "s.json")
+        self.state = state_file(self.tmp)
         t = coordinator.StatusTable()
         t.dispatched(7, 1)
         t.on_forge(7, forge_of({7: "done"})(7), 2)

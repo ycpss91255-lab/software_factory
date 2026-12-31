@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import _paths
 import coordinator
+from init_helpers import state_file
 from test_coordinator_stuck import FakeGit, FakeHerdr, WORK
 
 
@@ -114,7 +115,7 @@ class RealGhWatch(unittest.TestCase):
         self.addCleanup(env.stop)
         self.cfg = self.root / "repo.toml"
         self.cfg.write_text('[forge]\nrepo="o/r"\n[forge.accounts]\nlead="lead"\n')
-        self.state = str(self.root / "state.json")
+        self.state = state_file(str(self.root))
         self.table = coordinator.StatusTable()
         self.herdr = FakeHerdr({})
         self.issues = {}
@@ -130,8 +131,8 @@ class RealGhWatch(unittest.TestCase):
             self.remote_issue(n, stamp)
         self.table.save(self.state)
 
-    def argv(self, state=None):
-        return ["watch", "--all", "--stuck", "--state", state or self.state, "--ws", str(self.root)]
+    def argv(self, state=None, ws=None):
+        return ["watch", "--all", "--stuck", "--state", state or self.state, "--ws", str(ws or self.root)]
 
     def publish(self):
         (self.root / "calls").write_text("")
@@ -302,10 +303,11 @@ class RealGhWatch(unittest.TestCase):
         self.track(7)
         self.comment(7, OLD)
         self.issues[7]["labels"] = LABEL
-        other_state = str(self.root / "other.json")
+        other_ws = self.root / "other_ws"
+        other_state = state_file(str(other_ws))
         self.table.save(other_state)
         (self.root / "sub").mkdir()
-        alias = str(self.root / "sub" / ".." / "state.json")
+        alias = str(self.root / "sub" / ".." / ".box" / "coord" / "state.json")
         self.publish()
         base = [sys.executable, "-I", coordinator.__file__]
 
@@ -319,7 +321,7 @@ class RealGhWatch(unittest.TestCase):
                 self.publish()
                 same = run(*self.argv(alias), "--once")
                 queries = (self.root / "calls").read_text() + (self.root / "auth").read_text()
-                other = run(*self.argv(other_state), "--once")
+                other = run(*self.argv(other_state, other_ws), "--once")
                 pause = run("pause", "--state", self.state, "--issue", "7", "--reason", "等待決定")
                 self.assertIsNone(first.poll())
             finally:

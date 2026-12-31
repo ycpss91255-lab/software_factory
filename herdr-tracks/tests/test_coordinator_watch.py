@@ -11,6 +11,7 @@ import forge_state
 import handoff
 import session_message
 import team_layout
+from init_helpers import state_file
 from test_close_agents import StatefulHerdr, world
 from test_ws_code_names import configure_code
 from test_coordinator_stuck import APPROVAL, WORK, FakeGit, FakeHerdr, running
@@ -19,7 +20,7 @@ from test_coordinator_stuck import APPROVAL, WORK, FakeGit, FakeHerdr, running
 class WatchTest(unittest.TestCase):
     def setUp(self):
         self.ws = _paths.tmpdir()
-        self.state = os.path.join(self.ws, "state.json")
+        self.state = state_file(self.ws)
         running().save(self.state)
         self.herdr = FakeHerdr({"i7-claude-lead": WORK, "i7-codex-builder": WORK})
         self.report = None
@@ -386,7 +387,7 @@ class WatchTest(unittest.TestCase):
         self.assertIn(newer, self.poll(102, forge=forge))
 
     def test_issue_pause_preserves_new_report_until_resume(self):
-        queue = os.path.join(self.ws, "state.queue.json")
+        queue = Path(self.state).with_name("state.queue.json")
         issue = {"status": "running", "slug": "demo"}
 
         def save():
@@ -407,7 +408,7 @@ class WatchTest(unittest.TestCase):
         issue = {"status": "running", "slug": "demo"}
         if pause:
             issue["pause"] = pause
-        with open(os.path.join(self.ws, "state.queue.json"), "w", encoding="utf-8") as stream:
+        with open(Path(self.state).with_name("state.queue.json"), "w", encoding="utf-8") as stream:
             json.dump({"issues": {"7": issue}, "options": {}}, stream)
 
     def test_only_reasoned_pause_silences_stall_until_resume(self):

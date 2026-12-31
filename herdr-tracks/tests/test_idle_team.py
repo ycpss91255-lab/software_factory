@@ -6,7 +6,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(__file__))
 from test_team_layout import Base, tl  # noqa: E402
 import coordinator  # noqa: E402
-from init_helpers import complete_marker, fake_gh_login  # noqa: E402
+from init_helpers import complete_marker, fake_gh_login, state_file  # noqa: E402
 from test_expand import CFG  # noqa: E402
 from test_ws_code_names import configure_code  # noqa: E402
 
@@ -24,7 +24,7 @@ class IdleTeam(Base):
         root.mkdir(parents=True)
         complete_marker(self.ws)
         self.launched = []
-        self.state = str(root / "state.json")
+        self.state = state_file(self.ws)
         work = Path(self.ws) / "worktree" / "7" / "demo"
         work.mkdir(parents=True)
         self.files = {

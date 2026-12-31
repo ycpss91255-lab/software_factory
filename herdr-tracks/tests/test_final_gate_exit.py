@@ -7,6 +7,7 @@ import unittest
 
 import _paths
 import test_final_gate_queue as queue
+from init_helpers import state_file
 
 
 def worker(ws, n, channel, running):
@@ -80,7 +81,7 @@ class ExitTest(unittest.TestCase):
         self.assertFalse(second.poll(), "前一個 PR 把關中就已派工")
         monitor = queue.watch.WatchTest()
         monitor.ws, monitor.report = self.ws, None
-        monitor.state = str(Path(self.ws, "state.json"))
+        monitor.state = state_file(self.ws)
         queue.watch.running().save(monitor.state)
         monitor.herdr = queue.watch.FakeHerdr({"i7-claude-lead": queue.watch.WORK})
         monitor.poll(100)
