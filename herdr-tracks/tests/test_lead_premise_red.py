@@ -244,6 +244,20 @@ class PremiseRed(unittest.TestCase):
                 self.assertNotIn("超出測試檔範圍", body)
                 self.assertRegex(body, r"迴圈|迭代|斷言.{0,12}(減|少|不足|無法)")
 
+    def test_same_failure_after_edit_keeping_loop_assertions_resumes_builder(self):
+        body = ("calc.add(a, 1)", "calc.add(1, a)")
+        for case, header, (before, after) in (
+            ("range", "for a in range(100, 103):", body),
+            ("dict", "for a in {100: 1, 101: 1, 102: 1}:", body),
+            ("while", "a = 99\n        while (a := a + 1) < 103:", body),
+            ("added_row", "for a in (100, 101):", ("(100, 101)", "(100, 101, 102)")),
+        ):
+            with self.subTest(case=case):
+                red = ("\n    def test_limit(self):\n"
+                       f"        {header}\n"
+                       "            self.assertEqual(calc.add(a, 1), 100)\n")
+                self.mixed_round(lambda source: source.replace(before, after), True, red_source=red)
+
     def test_stop_message_states_actual_reason(self):
         line = "        self.assertEqual(calc.add(99, 1), 100)\n"
         green = r"(?<!未)通過|轉綠|(未|不再|沒有)失敗"
