@@ -273,6 +273,19 @@ class IdleTeam(Base):
             for option in missing:
                 self.assertIn(option, message)
 
+    def test_resume_requires_options_after_pause_rejected_without_command(self):
+        self.start_team()
+        self.remove_command()
+        result, message = self.capture_action("pause", "--reason", "等待決定")
+        self.assertNotEqual(result, 0, message)
+        result, message = self.capture_action("resume")
+        self.assertFalse(self.launched)
+        self.assertEqual(self.table()["slots"], self.slots)
+        self.assertCountEqual(self.fh.rects(self.tid())[0], self.slots.values())
+        self.assertNotEqual(result, 0, message)
+        self.assertIn("--slug", message)
+        self.assertIn("--branch-type", message)
+
     def test_resume_without_lead_command(self):
         self.check_missing_launch_field("lead_command")
 
