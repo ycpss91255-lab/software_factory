@@ -25,11 +25,18 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import bounded_run  # noqa: E402
 import single_issue  # noqa: E402
 import target  # noqa: E402
+from go_runner import validate_go_test_args  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pr_gates import PRIVACY  # noqa: E402
 import red_message  # noqa: E402
 
+PYTEST_FILES = ("test_*.py", "*_test.py")
+PYTEST_VALUE_FLAGS = {"-k", "-m", "-c", "-p", "-o", "-W", "-n", "-r", "--config-file", "--override-ini", "--rootdir",
+                      "--confcutdir", "--basetemp", "--maxfail", "--tb", "--durations", "--durations-min", "--ignore",
+                      "--ignore-glob", "--deselect", "--junitxml", "--junit-xml", "--import-mode", "--capture", "--color",
+                      "--show-capture", "--log-level", "--log-cli-level", "--log-file", "--verbosity"}
+UNITTEST_VALUE_FLAGS = {"-k", "--durations"}
 COMMIT_LINT_SINCE_VERSION = 2
 FULL_SHA = re.compile(r"[0-9a-fA-F]{40}")
 SHA_LINE = r"[0-9a-f]{7,40}"
@@ -199,26 +206,86 @@ def check_before_push(message):
                    for line in single_issue.foreign_lines(text, own)]
 
 
-def root_errors(message, changed):
+def _positional(args, value_flags):
+    found, rest = [], iter(args)
+    for arg in rest:
+        if arg in value_flags:
+            next(rest, None)
+        elif not arg.startswith("-"):
+            found.append(arg)
+    return found
+
+
+def _named(path, *patterns):
+    return any(fnmatch.fnmatchcase(os.path.basename(path), pattern) for pattern in patterns)
+
+
+def _inside(path, start):
+    return start == "." or path.startswith(start + "/")
+
+
+def _in_discovery(spot, path):
+    start, pattern = os.path.split(spot)
+    return _inside(path, start) and _named(path, pattern)
+
+
+def _in_module(spot, path):
+    return path.endswith(".py") and (spot + "/").startswith(path[:-3] + "/")
+
+
+def _in_pytest(spot, path):
+    return path == spot or _inside(path, spot) and _named(path, *PYTEST_FILES)
+
+
+def _in_go_package(spot, path):
+    package = re.escape(spot).replace(r"/\.\.\.", "(?:/.*)?").replace(r"\.\.\.", ".*")
+    return _named(path, "*_test.go") and re.fullmatch(package, os.path.dirname(path) or ".") is not None
+
+
+def _command_scope(where, argv):
     from accept import hint_options
+
+    def at(path):
+        return os.path.normpath(os.path.join(where, path))
+
+    if red_message.is_bats(argv):
+        return "bats", argv[-1:], str.__eq__
+    if argv[:2] == ["go", "test"]:
+        return "go", [at(path) for path in validate_go_test_args(argv[2:]) or ["."]], _in_go_package
+    args = argv[4:]
+    if argv[3] == "pytest":
+        return "pytest", [at(path.split("::")[0]) for path in _positional(args, PYTEST_VALUE_FLAGS) or ["."]], _in_pytest
+    names = _positional(args, UNITTEST_VALUE_FLAGS)
+    if names and args[0] != "discover":
+        return "unittest", [at(name[:-3] if name.endswith(".py") else name.replace(".", "/")) for name in names], _in_module
+    found = hint_options(argv if names else [*argv[:4], "discover", *args])
+    spots = [os.path.join(at(found[0]["start"]), found[0].get("pattern", "test*.py"))] if found else []
+    return "unittest", spots, _in_discovery
+
+
+def _correct_command(runner, path):
+    folder, name = os.path.split(path)
+    if runner == "bats":
+        return ["just", "test", "bats-path", path] if name.endswith(".bats") else None
+    if runner == "go":
+        return ["go", "test", f"./{folder}" if folder else "."] if _named(path, "*_test.go") else None
+    if runner == "pytest":
+        return ["python3", "-I", "-m", "pytest", path] if _named(path, *PYTEST_FILES) else None
+    return ["python3", "-I", "-m", "unittest", "discover", "-s", folder or ".", "-p", name] if _named(path, "test*.py") else None
+
+
+def root_errors(message, changed):
     try:
         commands = red_message.replay_commands(_clean(message))
     except ValueError:
         return []
     errs = []
     for line, (where, _, argv) in commands:
-        found = hint_options(argv)
-        if not found:
+        runner, spots, matches = _command_scope(where, argv)
+        if any(matches(spot, path) for spot in spots for path in changed):
             continue
-        start = os.path.normpath(os.path.join(where, found[0]["start"]))
-        pattern = found[0].get("pattern", "test*.py")
-        if any((start == "." or path.startswith(start + "/")) and fnmatch.fnmatchcase(os.path.basename(path), pattern)
-               for path in changed):
-            continue
-        tests = [path for path in changed if fnmatch.fnmatchcase(os.path.basename(path), "test*.py")]
-        fixes = [shlex.join(["python3", "-I", "-m", "unittest", "discover", "-s", os.path.dirname(path) or ".",
-                             "-p", os.path.basename(path)]) for path in tests]
-        errs.append(f"從 repo 根目錄執行「{line}」，{start} 下找不到本次修改且符合 {pattern} 的測試檔。"
+        fixes = list(dict.fromkeys(shlex.join(fix) for path in changed if (fix := _correct_command(runner, path))))
+        errs.append(f"從 repo 根目錄執行「{line}」，在 {'、'.join(spots) or '指令的參數'} 找不到本次修改的測試檔。"
                     + (f"正確寫法：{'；'.join(fixes)}" if fixes else "請改為本次修改的測試檔所在目錄") + "（#798）")
     return errs
 

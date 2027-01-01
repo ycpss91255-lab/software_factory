@@ -2052,7 +2052,7 @@ class Runner:
                 "每個行為各一個紅燈 commit（test(<範圍>): red — <行為>（#n），本文寫指令、失敗輸出摘要、為何因預期原因失敗、對應 seam），"
                 "實際跑過、確認因預期行為缺失而失敗；不 push、不開 PR（builder 綠燈後推送）。\n"
                 "指令從 repo 根目錄執行，測試目錄寫相對根目錄的路徑，或以 cd <目錄> && 開頭。"
-                "每條 unittest discover 指令都要找得到本次修改的測試檔，否則 commit_tdd 拒絕提交（#798）。\n"
+                "每條測試指令都要找得到本次修改的測試檔，否則 commit_tdd 拒絕提交（#798）。\n"
                 f"提交一律：先 git add <測試檔>，訊息寫進 {msg}，再執行 {commit}"
                 "（身分固定為 test_writer 帳號的 noreply 信箱，只接受測試檔，主旨用 red 或 premise）。")
         backup = round_restart.read_state(self.box, self.n).get("writer_backup")
