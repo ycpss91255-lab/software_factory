@@ -60,6 +60,17 @@ class RestartWritersTest(Base):
     def test_working_writer_keeps_slot_despite_done_result(self):
         self.check_retained(json.dumps(WROTE), working=True)
 
+    def test_previous_cycle_writer_without_result_keeps_slot(self):
+        self.seed(("builder", "tester#2", "tester#5"))
+        pane = self.table()["slots"]["tester#2"]
+        self.save("tester#2", None)
+        self.save("tester#5", json.dumps(WROTE))
+        result = self.resume()
+        self.assertEqual(self.table()["slots"].get("tester#2"), pane)
+        self.assertIn(pane, self.live())
+        self.assertNotIn("tester#5", self.table()["slots"])
+        self.assertNotIn("blocker", result, result)
+
     def test_writer_awaiting_approval_keeps_slot_despite_done_result(self):
         self.seed(("builder", "tester#4", "tester#5"))
         pane = self.table()["slots"]["tester#4"]
