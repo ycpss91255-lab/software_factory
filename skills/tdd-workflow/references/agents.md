@@ -92,4 +92,4 @@ agy 的指令提示畫面取自 #932，按鍵欄列出 `approvals.py` 的設定�
 
 ## reviewer 與 tester 的結果格式（#306）
 
-結構化結果依 `use/lead_run.py` 的 `FIND_SCHEMA`：`axis`、`findings`、`checks`。每個 finding 有 `file`、`issue`、`fix`、`severity`（`blocker`／`major`／`minor`），`blocker` 與 `major` 另附 `repro`（`command`、`output`、`sha`，SHA 須是本 PR 的 commit），base 上也重現時填 `base`（`reproduces`、`command`、`output`、`sha`）。缺證據或 SHA 不屬本 PR 的一律降為建議、不擋；base 已重現的記為既有問題列入最終交接留言。判定規則與限制見 `gates.md`「審查發現的重現證據」。`repro`、`base` 在 schema 是選填，缺了不會讓 driver 判定結果格式錯誤，而是由閘門降級。
+結構化結果依 `use/lead_run.py` 的 `FIND_SCHEMA`：`axis`、`findings`、`checks`。每個 finding 有 `file`、`issue`、`fix`、`severity`（`blocker`／`major`／`minor`），`blocker` 與 `major` 另附 `repro`（`command`、`output`、`sha`，SHA 須是本 PR 的 commit），base 上也重現時填 `base`（`reproduces`、`command`、`output`、`sha`）。缺證據或 SHA 不屬本 PR 的一律降為建議、不擋；base 已重現的記為既有問題列入最終交接留言。判定規則與限制見 `gates.md`「審查發現的重現證據」。`repro`、`base` 在 schema 是選填，缺了不會讓 driver 判定結果格式錯誤，而是由閘門降級。驗收 tester 在 `checks` 填 `id` 為 `probe` 的一項，`probes` 逐次列出反例的 `command`、`exit_code`、`output`，缺少時驗收不通過（#1223）。

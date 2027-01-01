@@ -28,6 +28,25 @@ python3 -I <ws>/.herdr-tracks/app/tools/accept.py --replay --worktree <worktree>
 - 逐組印出 `紅 <SHA> 綠 <SHA>：通過／不通過`、指令（與實跑指令）、紅綠各自的退出碼、`結果：`（從完整輸出擷取 `Ran N tests`、`OK`／`FAILED (...)`）與非空的輸出末 20 行；結束碼 `0` 全部通過、`1` 有不通過。
 - 紅燈原因（#594）：紅 commit「失敗輸出摘要」列出 `test_*` 名稱時，在紅端完整輸出找 `FAIL:`／`ERROR: <名稱>`（pytest 為 `FAILED …::<名稱>`），至少一個出現印「符合」並列出未出現者，一個都沒出現印「不符」並判該組不通過；沒列名稱印「未比對」，不影響判定。指令含 `just test system` 或 `bats test/bats/system/<檔案>.bats` 時以 `[test] command` 逐檔執行，每個檔案在紅端都要失敗且出現摘要列出的名稱，任一檔不符就判該組不通過。沒有設定 `[test] command` 時印出原因並判不通過（#1029）。其他形狀的指令、`Red:` 不在本分支之前、範圍內沒有紅綠對都印出原因並判不通過；reviewer 照實回報「無法重跑」，不改用其他方式。
 
+## 執行反例（驗收 tester，#1223）
+
+驗收 tester 執行反例只用這個固定入口，lead_run 的任務文字已帶入工作樹與 head：
+
+```sh
+python3 -I <ws>/.herdr-tracks/app/tools/probe.py --worktree <worktree> --head <審查對象 40 位 SHA> --timeout <秒數> <<'PY'
+assert 1 + 1 == 2
+PY
+```
+
+- 反例是 Python 程式，從標準輸入提供。副本建在 `<box>/replay`，內容是 `--head` 的提交，不含 worktree 未提交的修改，目前目錄是副本根目錄。
+- box 取自 `HERDR_TRACKS_BOX`，沒有設定時用 `HERDR_TRACKS_WS` 下的 `.box`。
+- 環境變數只保留重跑紅綠的那份清單，另設副本內的 `TMPDIR`，帳號 token 不帶入。家目錄沿用原值，CLI 已存的登入不在清除範圍。
+- `--timeout` 為 1 到 600 秒。逾時或收到 SIGINT、SIGTERM、SIGHUP 時停止反例的程序群組。反例自行建立新 session 的程序不在群組內，不會一併停止。
+- 結束時刪除副本，末行印出結束碼。反例自己的結束碼照原值回傳，`124` 是逾時，`125` 是反例沒有執行或副本沒有刪除，參數錯誤是 `2`。
+- 副本只隔離目前目錄。反例以絕對路徑寫入其他位置時，這個入口不會阻擋。
+
+## 驗收 PR
+
 有權限的驗收者可明確指定 GitHub 帳號後驗收 PR。Builder 依操作政策執行本機測試。
 
 ```sh

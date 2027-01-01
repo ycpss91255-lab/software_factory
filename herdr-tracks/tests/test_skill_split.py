@@ -93,7 +93,7 @@ class SkillDirsTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(ROOT, "skill")))
         tools = os.path.join(ROOT, "tools")
         if os.path.isdir(tools):
-            self.assertLessEqual(set(os.listdir(tools)) - {"__pycache__"}, {"accept.py"})
+            self.assertLessEqual(set(os.listdir(tools)) - {"__pycache__"}, {"accept.py", "probe.py"})
 
 
 class NoDuplicateTest(unittest.TestCase):

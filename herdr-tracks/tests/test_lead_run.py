@@ -26,7 +26,8 @@ PASS_CHECKS = {
             "green": {"command": "python3 -I -m unittest", "exit_code": 0, "output": "OK"}}}],
     "standards": [{"id": i, "pass": True, "reason": "ok"} for i in
                   ("seam_only", "no_internal_mock", "independent_expected", "red_reason_match", "slice_pairs")],
-    "tester": [],
+    "tester": [{"id": "probe", "pass": True, "reason": "ok", "probes": [
+        {"command": "python3 -I /w/.herdr-tracks/app/tools/probe.py", "exit_code": 0, "output": "OK"}]}],
 }
 GOOD_EVIDENCE = {"local_tests": True, "behavior_change": True, "red": True, "green": True, "red_reason": "預期原因", "pairs": 1}
 GOOD_BUILD = {"status": "done", "summary": "做完", "pr": "https://github.com/o/r/pull/12", "blockers": [],
