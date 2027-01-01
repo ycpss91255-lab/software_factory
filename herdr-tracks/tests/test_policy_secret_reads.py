@@ -92,6 +92,17 @@ class SecretReads(unittest.TestCase):
         self.assertIn(result.returncode, (2, 3))
         self.assertTrue(result.stderr.strip())
 
+    def test_search_glob_literal_dollar(self):
+        for command in ("grep -E x.*$\\|y notes", "rg x.*$ notes", "rg x.*$\\|y notes"):
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        for expansion in ("$UNKNOWN", "${X}", "$1", "$_x", "$?", "$$", "$@", "$*", "$#", "$!", "$-"):
+            for program in ("grep", "rg"):
+                command = f"{program} x.*{expansion} notes"
+                with self.subTest(command=command):
+                    self.assertDenied(command)
+
     def test_raw_command_protected_paths(self):
         for command in (
             "cat notes # ~/.s's'h/config",
