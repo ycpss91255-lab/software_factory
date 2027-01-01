@@ -218,3 +218,17 @@ class NarrowTabTest(unittest.TestCase):
         self.assertEqual(result.get("review"), "pass", result)
         self.assert_disconnected()
         self.assertEqual(self.local.size(), (203, 60))
+
+    def user_files(self):
+        return {str(p.relative_to(self.home)): p.read_bytes() for p in self.home.rglob("*") if p.is_file()}
+
+    def test_background_leaves_user_state_and_input_untouched(self):
+        before = self.user_files()
+        self.dispatch()
+        self.runner.verify(7)
+        self.assertEqual([(c["local"], c["typed"]) for c in self.local.connections()], [(True, 0)])
+        self.assertEqual(self.user_files(), before)
+        self.assertEqual(self.local.texts, [])
+        touched = [c for c in self.local.calls if c[1:2] in (["focus"], ["send-keys"], ["send-text"])
+                   or c[0] in ("machine", "config", "server") and c[1:2] not in (["list"], ["status"])]
+        self.assertEqual(touched, [])
