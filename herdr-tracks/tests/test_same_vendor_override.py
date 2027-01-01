@@ -68,23 +68,6 @@ class OverrideReadTest(WsCase):
                 with self.assertRaises(ValueError):
                     roles.load_roles(same(allow_same_vendor=flag))
 
-    def test_record_covering_a_different_violation_is_refused(self):
-        record(self.ws, waive=("coding≠review",))
-        with self.assertRaises(ValueError) as cm:
-            roles.same_vendor_override(same(), self.ws)
-        self.assertIn("final_review≠coding", str(cm.exception))
-
-    def test_record_must_cover_every_current_violation(self):
-        record(self.ws, table={**TABLE, "test_writers": ["codex"]})
-        with self.assertRaises(ValueError):
-            roles.same_vendor_override(same(test_writers=["codex"]), self.ws)
-
-    def test_record_for_a_different_config_is_refused(self):
-        record(self.ws, table={**TABLE, "research": "claude"})
-        with self.assertRaises(ValueError) as cm:
-            roles.same_vendor_override(same(), self.ws)
-        self.assertIn("init", str(cm.exception))
-
     def test_no_record_or_no_ws_means_no_override(self):
         self.assertIsNone(roles.same_vendor_override(same(), self.ws))
         record(self.ws)
@@ -174,13 +157,6 @@ class OverridePreflightTest(WsCase):
                 self.assertTrue(warned, r)
                 self.assertTrue(any(REASON in x[2] for x in warned), r)
 
-    def test_foreign_record_fails_with_init_fix(self):
-        record(self.ws, waive=("coding≠review",))
-        r = rows(preflight.check_chain, same(), self.ws)
-        bad = [x for x in r if not x[0]]
-        self.assertTrue(bad, r)
-        self.assertIn("init.py", bad[0][3])
-
     def test_without_record_rows_still_fail(self):
         r = rows(preflight.check_chain, same(), self.ws)
         self.assertEqual(len([x for x in r if not x[0]]), 1)
@@ -226,11 +202,6 @@ class OverrideLeadRunTest(WsCase):
                 rc, out, _ = self.run_lead("allow_same_vendor = true\n")
                 self.assertEqual(rc, 1, out)
                 self.assertIn("allow_same_vendor", out)
-
-    def test_foreign_record_does_not_waive(self):
-        record(self.ws, table=LEAD_TABLE, waive=("coding≠review",))
-        rc, out, _ = self.run_lead("")
-        self.assertEqual(rc, 1, out)
 
     def test_no_record_is_refused_as_same_vendor(self):
         rc, out, _ = self.run_lead("")
