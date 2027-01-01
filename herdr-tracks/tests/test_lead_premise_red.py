@@ -72,7 +72,7 @@ class PremiseRed(unittest.TestCase):
             with self.subTest(name=name):
                 self.import_round(f"from os.path import join as combine, basename, split as {name}", False)
 
-    def mixed_round(self, adjust, resume, new_file=False):
+    def mixed_round(self, adjust, resume, new_file=False, red_source=None):
         flow = premise.LocalPremiseTest()
         self.addCleanup(flow.doCleanups)
         dispatch = flow.dispatch
@@ -85,7 +85,7 @@ class PremiseRed(unittest.TestCase):
                 if new_file:
                     path = path.with_name("test_limit.py")
                     original = original.split("    def test_add")[0]
-                red = ("\n    def test_limit(self):\n"
+                red = red_source or ("\n    def test_limit(self):\n"
                        "        self.assertEqual(calc.add(99, 1), 100)\n"
                        "        self.assertEqual(calc.add(100, 1), 100)\n")
                 path.write_text(original + red, encoding="utf-8")
@@ -109,6 +109,15 @@ class PremiseRed(unittest.TestCase):
         guard = ("\n    def test_zero(self):\n"
                  "        self.assertEqual(calc.add(0, 3), 3)\n")
         self.mixed_round(lambda source: source + guard, True)
+
+    def test_passing_guard_after_red_reporting_commit_sha_resumes_builder(self):
+        red = ("\n    def test_limit(self):\n"
+               "        import subprocess\n"
+               "        sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()\n"
+               "        self.assertEqual(calc.add(100, 1), 100, msg=f'commit {sha}')\n")
+        guard = ("\n    def test_zero(self):\n"
+                 "        self.assertEqual(calc.add(0, 3), 3)\n")
+        self.mixed_round(lambda source: source + guard, True, red_source=red)
 
     def test_passing_guard_before_red_resumes_builder(self):
         flow = premise.LocalPremiseTest()
