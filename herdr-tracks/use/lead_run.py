@@ -486,6 +486,11 @@ def decision_value(item):
 
 def blocked_reason(result):
     reason = "；".join(result["blockers"]) or result["summary"] or result["status"]
+    if result.get("reason_code") == REMOTE_DENIED:
+        reason = handoff._AGENT_NAME.sub("agent", " ".join(herdr_drive.redact(reason).split()))
+        for name, pattern in report.PRIVACY.items():
+            reason = pattern.sub(f"〈已遮蔽{name}〉", reason)
+        reason = f"遠端測試被自動核准拒絕，未重試也未換人。拒絕原文（轉述，未驗證）：{reason}"
     return f"{reason}（needs_decision={decision_value(result)}）"
 
 
@@ -2743,7 +2748,8 @@ class Runner:
                     round_restart.update_state(self.box, self.n, writer_progress=progress)
                 raise
             if r["status"] != "done":
-                self._hold(f"寫測試的 tester {st['name']} 無法完成：" + blocked_reason(r)
+                name = handoff._AGENT_NAME.sub("agent", st["name"])
+                self._hold(f"寫測試的 tester {name} 無法完成：" + blocked_reason(r)
                            + "。處理後須帶新的 --decision 重開一輪，直接重跑會沿用舊結果。",
                            "unrecoverable")
                 return
