@@ -20,9 +20,12 @@ CLEAR = ["agent", "send-keys", "i7-claude-lead", "ctrl+u"]
 
 
 def screen(argv, body):
-    if "--format" not in argv or argv[argv.index("--format") + 1] != "ansi":
-        body = re.sub(r"\x1b\[[0-9;]*m", "", body)
-    return f"● 已完成。\n\n{RULE}\n❯ {body}\n{RULE}\n"
+    rule = f"\x1b[0m\x1b[38;2;136;136;136m{RULE}"
+    prompt = f"\x1b[0m\x1b[38;2;168;168;168m❯\u00a0\x1b[0m{body}"
+    lines = ["● 已完成。", "", rule, prompt, rule]
+    if "--ansi" in argv or "--format ansi" in " ".join(argv):
+        return "\r\n".join(lines) + "\r\n"
+    return "\n".join(re.sub(r"\x1b\[[0-9;]*m", "", line).rstrip() for line in lines) + "\n"
 
 
 class DimSuggestionTest(unittest.TestCase):
@@ -62,30 +65,71 @@ class DimSuggestionTest(unittest.TestCase):
                 self.assertTrue(inputs)
                 self.assertEqual(inputs, [CLEAR] * len(inputs))
 
-    def test_existing_claude_accepts_task_with_suggestion(self):
-        box = Path(_paths.tmpdir())
-        task = box / "task.md"
-        schema = box / "schema.json"
-        task.write_text("task")
-        schema.write_text('{"type":"object"}')
+
+class ExistingClaudeTest(unittest.TestCase):
+    def herdr(self, argv, **kwargs):
+        cmd = argv[1:]
+        self.calls.append(cmd)
+        result = {}
+        if cmd[:2] == ["agent", "get"]:
+            if not self.agent:
+                return subprocess.CompletedProcess(argv, 1, "", "no such agent")
+            result = {"agent": self.agent}
+        elif cmd[:2] == ["agent", "read"]:
+            return subprocess.CompletedProcess(argv, 0, screen(cmd, self.body), "")
+        elif cmd[:2] == ["agent", "start"]:
+            self.agent = {"name": "n", "pane_id": "p", "agent_status": "idle"}
+        elif cmd[:2] == ["pane", "process-info"] and self.pid:
+            result = {"process_info": {"foreground_processes": [{"pid": self.pid, "name": "claude"}]}}
+        return subprocess.CompletedProcess(argv, 0, json.dumps({"result": result}), "")
+
+    def drive(self, task):
+        self.calls = []
+        (self.box / "task.md").write_text(task)
         argv = ["herdr_drive.py", "--name", "n", "--kind", "claude", "--use-pane", "p",
-                "--cwd", str(box), "--box", str(box), "--task-file", str(task),
-                "--schema-file", str(schema), "--poll-s", "0"]
-
-        def herdr(args, **kwargs):
-            output = ""
-            if args[1:3] == ["agent", "get"]:
-                output = json.dumps({"result": {"agent": {"agent_status": "idle", "pane_id": "p"}}})
-            elif args[1:3] == ["agent", "read"]:
-                output = screen(args, DIM)
-            return subprocess.CompletedProcess(args, 0, output, "")
-
+                "--gh-user", "acct", "--cwd", str(self.box), "--box", str(self.box),
+                "--task-file", str(self.box / "task.md"),
+                "--schema-file", str(self.box / "schema.json"), "--poll-s", "0"]
         out = io.StringIO()
         with mock.patch.object(sys, "argv", argv), \
-                mock.patch.object(drive, "dispatched_worker", return_value=True), \
-                mock.patch.object(drive.bounded_run, "run", side_effect=herdr), \
-                mock.patch.object(drive.time, "sleep"), \
+                mock.patch.object(drive.bounded_run, "run", side_effect=self.herdr), \
+                mock.patch.object(drive, "CLEAR_PAUSE_S", 0), \
                 redirect_stdout(out), self.assertRaises(SystemExit) as exit_info:
             drive.main()
-        data = json.loads(out.getvalue())
-        self.assertEqual((exit_info.exception.code, data["status"]), (5, "running"), data)
+        return exit_info.exception.code, json.loads(out.getvalue())
+
+    def dispatch_to_existing(self, body):
+        self.box = Path(_paths.tmpdir())
+        (self.box / "schema.json").write_text('{"type":"object"}')
+        self.agent = self.pid = None
+        self.body = ""
+        code, data = self.drive("第一份任務")
+        self.assertEqual((code, data["status"]), (5, "running"), data)
+        start = next(c for c in self.calls if c[:2] == ["agent", "start"])
+        self.body = body
+        with subprocess.Popen(["claude", "-c", "import sys; sys.stdin.read()", *start[start.index("--") + 1:]],
+                              executable=sys.executable, stdin=subprocess.PIPE, cwd=self.box,
+                              env={"GH_TOKEN": "dummy", "HERDR_TRACKS_AGENT": "1"}) as process:
+            self.pid = process.pid
+            code, data = self.drive("第二份任務")
+        self.assertFalse([c for c in self.calls if c[:2] in (["agent", "start"], ["pane", "close"])])
+        return code, data, [c for c in self.calls if c[:2] == ["agent", "prompt"]]
+
+    def test_existing_claude_accepts_task_with_empty_input(self):
+        code, data, prompts = self.dispatch_to_existing("")
+        self.assertEqual((code, data["status"]), (5, "running"), data)
+        self.assertEqual(len(prompts), 1)
+
+    def test_existing_claude_accepts_task_with_suggestion(self):
+        code, data, prompts = self.dispatch_to_existing(DIM)
+        self.assertEqual((code, data["status"]), (5, "running"), data)
+        self.assertEqual(len(prompts), 1)
+        self.assertNotIn("繼續處理下一個問題", " ".join(prompts[0]))
+
+    def test_existing_claude_with_stuck_draft_is_blocked(self):
+        for body in ("草稿", "草稿" + DIM, DIM + "草稿"):
+            with self.subTest(body=body):
+                code, data, prompts = self.dispatch_to_existing(body)
+                self.assertEqual((code, data["status"], data.get("reason")),
+                                 (3, "blocked", "input_not_cleared"), data)
+                self.assertEqual(prompts, [])
