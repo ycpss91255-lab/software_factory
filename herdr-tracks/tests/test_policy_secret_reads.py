@@ -480,6 +480,21 @@ class SecretReads(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertDenied(command)
 
+    def test_search_pattern_class_globs(self):
+        secret = self.home / ".ssh/config"
+        secret.parent.mkdir()
+        secret.touch()
+        (self.wt / "A.md").touch()
+        commands = ("grep [[:upper:]].md notes", "rg [[:upper:]].md notes", "grep [![:lower:]].md notes")
+        for command in commands:
+            with self.subTest(command=command, link=False):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        (self.wt / "B.md").symlink_to(secret)
+        for command in (*commands, "grep [[:upper:]].md"):
+            with self.subTest(command=command, link=True):
+                self.assertDenied(command)
+
     def test_git_grep_unmatched_path_globs(self):
         (self.home / ".ssh").mkdir()
         (self.wt / "tree/deep").mkdir(parents=True)
