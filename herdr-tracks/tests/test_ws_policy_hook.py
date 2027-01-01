@@ -71,6 +71,19 @@ class WorkspacePolicyTest(WsCase):
             with self.subTest(command=command):
                 self.assertIsNone(self.denial("Bash", command=command))
 
+    def test_find_with_grouped_filters_cannot_change_workspace_state(self):
+        target = ".herdr-tracks/identity/i762-builder.json"
+        for command in (
+            r"find .herdr-tracks \( -name '*.json' -o -name '*.md' \) -delete",
+            r"find .herdr-tracks \( -name '*.json' -delete \)",
+            r"find .herdr-tracks \( -name '*.json' \) -exec rm {} \;",
+            rf"find . \( -name '*.json' \) -fprint {target}",
+            rf"find . \( -name '*.json' \) > {target}",
+            f"(find . -name '*.json' > {target})",
+        ):
+            with self.subTest(command=command):
+                self.assert_protected(command)
+
     def test_git_log_without_pager_is_allowed(self):
         self.assertIsNone(self.denial("Bash", command="git --no-pager log -1"))
 
