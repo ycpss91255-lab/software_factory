@@ -147,6 +147,7 @@ reviewer（Spec、Standards 各一）與 tester **每一輪 review 都是全新 
 - **計算：** 每輪在 worktree 以 `git merge-base origin/<base> HEAD` 取 merge-base，算 `git diff <merge-base>..HEAD | git patch-id --verbatim`（`--verbatim` 隱含 `--stable`，另外不忽略空白：Python 縮排或行尾空白改了都算內容變更）。只計算：不 rebase、不 fetch、不改任何 ref。commit 訊息、commit 的切法、空 commit 與 merge-base 的移動都不影響結果；改一行空白、新增檔案、改二進位內容會改變結果。
 - **記錄：** 每輪審查結果收齊後，把 PR、`patch_id` 與 `verdict`（通過或退回與回饋）合併寫入 `<box>/lead-<n>.state.json` 該輪的 `rounds` 記錄。
 - **比對通過結果**　閘門通過後，只比對最近一輪有結果的記錄。PR、patch-id 與決定相同且來源可信時，可沿用通過結果。兩段審查仍須核對新 head 的最後把關交接與完整測試狀態，必要時重派最後把關。整輪沿用時記錄 `reused_from`，並在 issue 留交接留言（`phase=review`、`role=supervisor`），附機器標記 `<!-- herdr-tracks:review-reuse:<輪次> pr=<PR> from=<沿用輪次> patch=<patch-id> -->`。內容改過又改回原樣仍要重審。
+- **用過豁免的結果（#803）**　第一段有檢查項靠 `approve` 決定豁免時，該輪的 `first_stage` 以 `waived` 記下使用時的 head 與檢查項。head 改變後不沿用該輪，也不只重跑最後把關，一律從第一段重審。有決定但沒有用到豁免的結果照上一條沿用。
 - **退回後的重審（#857）**　同一 PR 換 head 後，只有決定與 patch-id 不變、第一段已通過、沒有審查發現，且最後把關的退回原因全是核實的 `behind_base` 或 `full_suite`，才沿用第一段，只重跑完整測試與最後把關，該次同步不計入 `fix_rounds`。其他退回從第一段重審並計次，包括有 `defect`、修改內容改變及舊紀錄缺少 `return_reasons`。PR 不同、patch-id 算不出來或狀態檔遺失時也重新派工。
 
 ## 審查結果綁定 head（#355）
@@ -166,7 +167,7 @@ reviewer（Spec、Standards 各一）與 tester **每一輪 review 都是全新 
   - 重跑時讀取最新可信的 owner 或 coordinator 決定。新決定須有唯一一行 `類型：return` 或 `類型：approve`。缺少、重複或其他類型都停止上報，不沿用舊決定的類型。
   - `return` 以派工前的 PR head 為準，先交給寫測試的 tester，再交給 builder。未啟用紅燈鏈路時直接派 builder。兩者都收到決定全文與最後回饋。中斷時接續未完成的修正。builder 回報完成後，head 未變就停止，同一決定不重派。之後推送新 head 可直接進入閘門與審查流程，另給新的 `return` 則再派一次修正。
   - 修正期間若寫測試受阻或兩次 `tests_wrong` 後上報，仍先檢查最新決定的類型。新的 `return` 會開一輪寫測試，解除 `tests_wrong_hold` 時一併交付 builder 指出的測試缺口。
-  - `approve` 取消待續的寫測試與修正工作，解除 `tests_wrong_hold`，直接檢查閘門。閘門通過後可重審同一個 head。
+  - `approve` 取消待續的寫測試與修正工作，解除 `tests_wrong_hold`，直接檢查閘門。閘門通過後可重審同一個 head。要讓某個未通過的檢查項不再退回，記錄決定時加上 `--waive-check`（#803，見 `decisions.md`）。
   - builder 證據不齊而再次上報時，保留修正前的 head，以證據缺口更新最後回饋。同一個 `return` 重跑時仍須確認 head 已變更才開審查。
 - **審查任務：** 有 owner 決定時附上決定全文與 PR 最新 5 則留言，讓 reviewer 判斷不改程式碼的處理；這份內容在開輪時記入狀態檔，重跑接續同一輪時沿用（任務 hash 不變）。
 

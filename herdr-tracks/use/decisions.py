@@ -95,7 +95,7 @@ def _heading(by, date, text, basis):
     return f"結論：{text.splitlines()[0]}\n\n{by} 決定（{date}）"
 
 
-def decision_comment(by, kind, basis, text, date, reason="", acceptance=""):
+def decision_comment(by, kind, basis, text, date, reason="", acceptance="", waiver=""):
     text, basis = str(text or "").strip(), str(basis or "").strip()
     if not basis:
         raise ValueError("決定必須寫依據（--basis）")
@@ -110,8 +110,36 @@ def decision_comment(by, kind, basis, text, date, reason="", acceptance=""):
     lines.append(f"驗收條件：{acceptance.strip() or '不變'}")
     if by == "owner":
         lines.append("記錄：coordinator 依使用者在對話中的決定記錄")
+    if waiver:
+        lines.append(waiver)
     lines += ["", marker(did)]
     return "\n".join(lines) + "\n"
+
+
+_WAIVER_LINE = re.compile(r"\n豁免檢查項：([a-z_]+(?:、[a-z_]+)*)（PR #([1-9]\d*) @ ([0-9a-f]{40})）\n\n\[decision:")
+
+
+def waiver_line(checks, pr):
+    if not pr or pr.get("state") != "OPEN" or not pr.get("headRefOid"):
+        raise ValueError("豁免檢查項須有開啟中的 PR 與 head")
+    return f"豁免檢查項：{'、'.join(dict.fromkeys(checks))}（{return_target(pr)}）"
+
+
+def waivers(found):
+    out = []
+    for _, did, body in found:
+        by = next((role for role, prefix in DECIDERS.values() if did.startswith(prefix)), None)
+        body = body.replace("\r\n", "\n")
+        hit = _WAIVER_LINE.search(body)
+        summary = re.search(r"(?m)^決定：[ \t]*(\S.*)$", body)
+        kinds = re.findall(r"(?m)^類型：(.+)$", body)
+        if not by or not hit or not summary or kinds != ["approve"]:
+            continue
+        record = {"id": did, "kind": "approve", "by": by, "summary": summary[1],
+                  "pr": int(hit[2]), "head": hit[3], "checks": hit[1].split("、")}
+        if _matches_comment(record, body):
+            out.append(record)
+    return out
 
 
 def return_target(pr):
