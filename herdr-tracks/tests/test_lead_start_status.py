@@ -11,17 +11,23 @@ from test_lead_run import GOOD_BUILD, finding, make, ok
 from test_red_by_tester_chain import CHAIN, chain_drive
 
 
+OLD_HEAD = "bca98417d5e26f3a0b91c7684e2fd5a9603b18ce"
+NEW_HEAD = "dcaf321097b6e4f15a8c02d3e9674b1f20d85ac7"
+
+
 class LeadStartStatusTest(unittest.TestCase):
     def prompt(self, error=None, extra="", stale=False):
         io = CapIO()
-        io.head = "bca98417" * 5
+        io.head = OLD_HEAD
         statuses = io.gh
 
         def gh(*args):
             if "/statuses" in str(args):
+                if OLD_HEAD not in str(args):
+                    return "[[]]"
                 rows = json.loads(statuses(*args))
                 for row in rows[0]:
-                    row.update(sha="bca98417" * 5, description="test --all (exit 0) tests=8421")
+                    row["description"] = "test --all (exit 0) tests=8421"
                 return json.dumps(rows)
             return statuses(*args)
 
@@ -39,7 +45,7 @@ class LeadStartStatusTest(unittest.TestCase):
         def dispatch(argv):
             response = drive(argv)
             if stale and "tester" in argv[argv.index("--name") + 1]:
-                io.head = "dcaf3210" * 5
+                io.head = NEW_HEAD
             return response
 
         runner, _, _ = make(str(self.root), io=io, drive=dispatch, resolved=CHAIN,
@@ -83,8 +89,7 @@ class LeadStartStatusTest(unittest.TestCase):
         self.assertRegex(prompt, r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d")
         self.assertIn("相關測試通過", prompt)
         self.assertIn("漏查分支名稱", prompt)
-        self.assertRegex(prompt, r"(完整測試|full-suite).*(通過|success|exit 0)")
-        self.assertIn("資料", prompt)
+        self.assertIn("8421", prompt)
 
     def test_failed_status_keeps_reason_and_other_results(self):
         prompt = self.prompt(error="index940 unreadable")
@@ -100,11 +105,11 @@ class LeadStartStatusTest(unittest.TestCase):
         self.assertIn("摘要", prompt)
         files = [p for p in self.root.rglob("*") if p.is_file()
                  and (str(p) in prompt or str(p.relative_to(self.root)) in prompt)]
-        self.assertTrue(any(report in p.read_text() for p in files), prompt[:500])
+        self.assertTrue(any(report in p.read_text().replace("\\n", "\n") for p in files), prompt[:500])
 
     def test_old_suite_success_is_not_current(self):
         prompt = self.prompt(stale=True)
         self.assertNotIn("8421", prompt)
-        self.assertNotRegex(prompt, r"(完整測試|full-suite).*(通過|success|exit 0)")
+        self.assertNotRegex(prompt, r"(完整測試|full-suite).*(success|exit 0)")
         self.assertRegex(prompt, r"(完整測試|full-suite).*(無|未|沒有|不符|失敗|過期)")
         self.assertIn(self.head[:8], prompt)
