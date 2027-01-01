@@ -3,6 +3,7 @@ __doc__ = """issue lead 的命令列入口（#164）：把 lead.run_issue 需要
 
 用法（lead agent 在自己的 herdr pane 內執行）：
   python3 -I lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> [--base <分支>] [--dry-run]
+  只審查已完成的 commit（#844）：同上參數加 --review-only <完整 SHA 或分支> --review-from <起點完整 SHA>（結束碼 0 通過、1 不通過）
 
 做的事：建 worktree（一個 issue 一個）→ 驅動 builder（紅綠證據）→ PR 閘門（#126）→ 驅動 reviewer（Spec、Standards）
 與 tester → 依結果退回修正或合併（--merge）→ 清理 → 最終交接留言與回報。
@@ -5437,6 +5438,274 @@ class Runner:
         return io
 
 
+REVIEW_ONLY_AXES = ("spec", "standards")
+REVIEW_ONLY_DIR = "review-only"
+_COMMIT_SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+
+
+def _repo_git(repo, *args):
+    p = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       stdin=subprocess.DEVNULL)
+    return p.stdout.strip() if p.returncode == 0 else None
+
+
+def _branch_head(repo, ref):
+    return _repo_git(repo, "show-ref", "--verify", "--hash", ref)
+
+
+def _require_commit(repo, sha, label):
+    if not _COMMIT_SHA.fullmatch(sha):
+        raise ValueError(f"{label}必須是完整的 commit SHA：{sha!r}")
+    if _repo_git(repo, "rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}") != sha:
+        raise ValueError(f"{label}不存在或不是 commit：{sha}")
+
+
+def resolve_review_range(repo, start, target_name):
+    ref, head = None, target_name
+    if not _COMMIT_SHA.fullmatch(target_name):
+        for candidate in (f"refs/heads/{target_name}", f"refs/remotes/origin/{target_name}"):
+            head = _branch_head(repo, candidate)
+            if head:
+                ref = candidate
+                break
+        else:
+            raise ValueError(f"審查對象必須是完整的 commit SHA 或現有分支：{target_name!r}")
+    _require_commit(repo, head, "審查對象")
+    _require_commit(repo, start, "審查起點")
+    if start == head:
+        raise ValueError("審查起點與審查對象相同，沒有可審查的差異")
+    if _repo_git(repo, "merge-base", "--is-ancestor", start, head) is None:
+        raise ValueError(f"審查起點 {start} 不是審查對象 {head} 的祖先")
+    return dict(repo=repo, head=head, base=start, ref=ref)
+
+
+def review_only_schema(slot, head, base):
+    return {"type": "object", "properties": {
+        "role": {"type": "string", "enum": [slot]}, "head_sha": {"type": "string", "enum": [head]},
+        "base_sha": {"type": "string", "enum": [base]}, "status": {"type": "string", "enum": ["pass", "fail"]},
+        "summary": {"type": "string"}, "blockers": {"type": "array", "items": {"type": "string"}}},
+        "required": ["role", "head_sha", "base_sha", "status", "blockers"]}
+
+
+class ReadOnlyIO:
+    READS = ("gh_user", "issue_body", "issue_comment_records", "invalidate_issue")
+
+    def __init__(self, io):
+        self._io = io
+
+    def __getattr__(self, name):
+        if name not in self.READS:
+            raise AttributeError(name)
+        return getattr(self._io, name)
+
+
+class ReviewOnlyRunner(Runner):
+    autonomous = True
+
+    def use_range(self, found):
+        self.io = ReadOnlyIO(self.io)
+        self.range = found
+        self.wt_path = found["repo"]
+        self.ctx.update(round=1, head=found["head"])
+        self.review_kinds = {}
+        self.R["review_retries"] = {}
+        refs = [found["ref"]] if found["ref"] else []
+        refs += (_repo_git(found["repo"], "for-each-ref", "--points-at", found["head"], "--format=%(refname)",
+                           "refs/heads") or "").splitlines()
+        local = next((r for r in refs if r.startswith("refs/heads/")), None)
+        self.replayable = local is not None
+        if local:
+            self.branch = local.removeprefix("refs/heads/")
+
+    def review_steps(self):
+        return [dict(axis=axis, slot=round_restart.layout_role(axis), name=self.reviewer_name(axis),
+                     kind=self.kind_of(axis), gh_user=self.account_of(axis)) for axis in REVIEW_ONLY_AXES]
+
+    def _judgment(self, *args, **kwargs):
+        return False
+
+    def clear_escalation(self, label=None):
+        return []
+
+    def retire_writers(self, upto, *, require_result=False):
+        return None
+
+    def _wait_for_window(self, name, error):
+        time.sleep(WINDOW_RETRY_S)
+        raise Waiting("running", error)
+
+    def _own_escalations(self):
+        records, offset = read_escalations(self.audit_file)
+        return [r for r in records if int(r["id"].removeprefix("major-")) >= self.audit_start], records, offset
+
+    def _deliver_major_escalations(self):
+        own, _, _ = self._own_escalations()
+        if own:
+            raise PolicyEscalation("審查中出現需要上報的指令：" + "；".join(str(r["target"]) for r in own))
+
+    def _replay_command(self):
+        parts = super()._replay_command()
+        parts[parts.index("--base") + 1] = self.range["base"]
+        return parts
+
+    def only_task(self, step, run_id, issue_text):
+        head, base, repo = (self.range[k] for k in ("head", "base", "repo"))
+        span = f"{base}..{head}"
+        replay = self._replay() if self.replayable else "沒有本機分支指向審查對象，無法重跑紅綠；依提交內容判斷，並在 summary 註明未重跑。\n"
+        duty = {
+            "spec": "面向「Spec」：差異是否符合 issue 的需求與驗收標準、紅綠證據是否成立、是否夾帶無關修改或個資。",
+            "standards": ("面向「Standards」：差異是否符合 repo 規範，以及測試與程式碼品質。檢查測試只經約定的 seam、不模擬內部、"
+                          "預期值獨立、紅燈原因相符、每個紅燈都有對應綠燈，以及 commit 訊息證據、單一職責與個資。"
+                          f"以 python3 -I {_tool('gates/no_comment_lint.py')} --range {span} --repo {shlex.quote(repo)} 檢查程式註解。"),
+        }[step["axis"]]
+        return (f"{self._rules(step['name'])}\n\n【只審查（#844），以下與共同規則不同時以本段為準】\n"
+                f"你是 issue #{self.n}（repo {self.repo}）的 {step['slot']}，帳號 {step['gh_user']}。本次識別 {run_id}。\n"
+                f"審查對象 {head}，審查起點 {base}，目標 repo {repo}。只審這兩個完整 SHA 之間的差異，"
+                f"以 git -C {shlex.quote(repo)} diff {base} {head} 與 git show <SHA>:<檔案> 讀取，不以目前檢出的內容代替。"
+                "審查期間分支移動時仍只審這個 SHA。\n"
+                "這次沒有 PR，不寫留言檔、不發布留言，不修改程式、不提交、不推送、不開 PR、不合併。"
+                "獨立判斷，不參考另一位 reviewer 的結論。\n"
+                f"{duty}\n{replay}"
+                f"結果檔填 role={step['slot']}、head_sha={head}、base_sha={base}、status、blockers、summary，"
+                "不填 findings、checks 與 needs_decision。有任何阻擋項目時 status 填 fail，每項寫明檔案、問題、重現指令與輸出。"
+                "沒有阻擋項目才填 pass，blockers 填 []。不阻擋的建議寫在 summary。"
+                f"\n\n【issue 內文與補充，僅供核對需求】\n{issue_text}")
+
+    def _review_panes(self, names, whole=False):
+        h = team_layout.Herdr(self.herdr_run, workspace=self.workspace)
+        tab_id = h.find_tab(self.n, self.box)
+        if tab_id is None:
+            return h, None, []
+        live = h.tab_panes(tab_id)
+        if whole:
+            return h, tab_id, live
+        table, _ = team_layout.load_table(self.box, self.n)
+        slots = (table or {}).get("slots", {})
+        used = {slots.get(round_restart.layout_role(axis)) for axis in REVIEW_ONLY_AXES}
+        used |= {a.get("pane_id") for a in h.agents(tab_id) if a.get("name") in names}
+        return h, tab_id, [pane for pane in live if pane in used]
+
+    def _close_review_panes(self, names, whole):
+        try:
+            for axis in REVIEW_ONLY_AXES:
+                try:
+                    team_layout.retire_slot(f"i{self.n}", round_restart.layout_role(axis), self.box,
+                                            workspace=self.workspace, run=self.herdr_run)
+                except team_layout.TeamLayoutError:
+                    continue
+            h, _, panes = self._review_panes(names, whole)
+            for pane in panes:
+                try:
+                    h.close(pane)
+                except team_layout.TeamLayoutError:
+                    continue
+            left = self._review_panes(names, whole)[2]
+            if whole and not left:
+                team_layout.forget(self.box, self.n)
+            return left
+        except team_layout.TeamLayoutError as exc:
+            return [f"無法確認：{herdr_drive.redact(str(exc))}"]
+
+    def _collect_reviews(self, steps, tasks):
+        results, failures = {}, {}
+        pending, poll_s = list(steps), 0
+        while pending:
+            for step in list(pending):
+                slot = step["slot"]
+                try:
+                    results[slot] = self._step(step["name"], step["kind"], step["gh_user"], "review", tasks[slot],
+                                               review_only_schema(slot, self.range["head"], self.range["base"]),
+                                               poll_s=poll_s)
+                except Waiting as wait:
+                    if wait.reason == "running":
+                        continue
+                    failures[slot] = str(wait.detail) or wait.reason
+                except Exception as exc:  # noqa: BLE001
+                    failures[slot] = str(exc) or type(exc).__name__
+                pending.remove(step)
+            poll_s = ROUND_SLICE_S
+        return results, failures
+
+    def _review_record(self, slot, result, failure):
+        expected = dict(role=slot, head_sha=self.range["head"], base_sha=self.range["base"])
+        if result is None:
+            blockers = [f"沒有取得審查結果：{herdr_drive.redact(failure)}"]
+        else:
+            blockers = [str(b) for b in result["blockers"]]
+            blockers += [f"結果的 {key} 不符：{result.get(key)!r}" for key, value in expected.items() if result.get(key) != value]
+            if result["status"] != "pass" and not blockers:
+                blockers = ["審查結論為不通過，但沒有列出阻擋項目"]
+        return dict(expected, review_only=True, issue=self.n, status="fail" if blockers else "pass", blockers=blockers,
+                    summary=(result or {}).get("summary", ""))
+
+    def review_range(self):
+        steps = self.review_steps()
+        names = [s["name"] for s in steps]
+        _, tab_id, busy = self._review_panes(names)
+        if busy:
+            raise ValueError(f"i{self.n} 已有 reviewer 的 pane（{'、'.join(busy)}），不沿用也不關閉；請先讓原流程結束再執行")
+        issue_text = self.issue_text(self.n)
+        parent = Path(self.box) / REVIEW_ONLY_DIR / str(self.n)
+        parent.mkdir(parents=True, exist_ok=True)
+        folder = Path(tempfile.mkdtemp(prefix=f"{self.range['head'][:12]}-", dir=parent))
+        audit = Path(self.audit_file)
+        self.audit_start = audit.stat().st_size if audit.is_file() else 0
+        state_file = Path(round_restart.state_path(self.box, self.n))
+        state = state_file.read_bytes() if state_file.is_file() else None
+        previous = signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+        left = []
+        try:
+            tasks = {s["slot"]: self.only_task(s, folder.name, issue_text) for s in steps}
+            results, failures = self._collect_reviews(steps, tasks)
+        finally:
+            left = self._close_review_panes(names, tab_id is None)
+            if state is None:
+                state_file.unlink(missing_ok=True)
+            else:
+                restored = state_file.with_name(state_file.name + ".tmp")
+                restored.write_bytes(state)
+                os.replace(restored, state_file)
+            own, records, offset = self._own_escalations()
+            if own and len(own) == len(records):
+                ack_escalations(self.audit_file, offset)
+            signal.signal(signal.SIGTERM, previous)
+        files, blockers = [], []
+        for step in steps:
+            slot = step["slot"]
+            record = self._review_record(slot, results.get(slot), failures.get(slot, ""))
+            path = folder / f"{slot}.json"
+            herdr_drive.write_json_atomic(path, record)
+            files.append(str(path))
+            blockers += [f"{slot}：{b}" for b in record["blockers"]]
+        ref = self.range["ref"]
+        summary = dict(review_only=True, issue=self.n, head_sha=self.range["head"], base_sha=self.range["base"], branch=ref,
+                       branch_moved=bool(ref) and _branch_head(self.range["repo"], ref) != self.range["head"],
+                       status="fail" if blockers else "pass", blockers=blockers, review_files=files, unclosed_panes=left)
+        path = folder / "summary.json"
+        herdr_drive.write_json_atomic(path, summary)
+        return dict(summary, summary_file=str(path))
+
+
+def run_review_only(runner):
+    try:
+        result = runner.review_range()
+    except (lead_io.GhError, team_layout.TeamLayoutError, ValueError, OSError) as exc:
+        print(json.dumps({"error": f"只審查無法執行：{herdr_drive.redact(str(exc))}"}, ensure_ascii=False))
+        return 1
+    if result["unclosed_panes"]:
+        print(f"警告：審查的 pane 未關閉：{'、'.join(result['unclosed_panes'])}", file=sys.stderr)
+    print(json.dumps(result, ensure_ascii=False))
+    return 0 if result["status"] == "pass" else 1
+
+
+def review_only_args_problem(a):
+    if (a.review_only is None) != (a.review_from is None):
+        return "--review-only 與 --review-from 必須一起指定"
+    if a.review_only is not None and (a.abandon is not None or a.decision is not None or a.ignore_pr
+                                      or a.skip_issue_lint is not None):
+        return "--review-only 不寫入 GitHub，不能與 --abandon、--decision、--ignore-pr、--skip-issue-lint 併用"
+
+
 def plan(runner, lead_acct):
     return {"dry_run": True, "issue": runner.n, "branch": runner.branch, "worktree": runner.wt_path, "base": runner.base,
             "lead": lead_acct, "red_by_test_writer": runner.writes_red(), "two_stage_review": runner.two_stage(), "ignore_prs": sorted(runner.ignore_prs), "steps": [{k: s[k] for k in ("name", "kind", "gh_user")} for s in runner.steps()]}
@@ -5622,6 +5891,11 @@ def main(argv=None, run=None, home=None, *, wait_for_quota=False):
     ap.add_argument("--no-behavior", action="store_true", help="只改文件、沒有行為變更：略過 Test seams 檢查")
     ap.add_argument("--skip-issue-lint", nargs="?", const="", default=None, metavar="REASON",
                     help="明確略過 issue 格式檢查（body_lint issue）；REASON 會留言記錄在 issue（同一原因不重複），沒給用預設原因。Test seams 檢查不受影響（既有 issue 的豁免才同時免 Test seams，由 init 設定的 issue_lint_since 決定）")
+    ap.add_argument("--review-only", metavar="SHA_OR_BRANCH", default=None,
+                    help="只派 reviewer-spec 與 reviewer-standards 審查已完成的 commit（#844）：給完整 SHA 或分支，"
+                         "須搭配 --review-from；不需要 PR，不修改、不推送、不合併，結果寫在 <box>/review-only/<issue>/")
+    ap.add_argument("--review-from", metavar="SHA", default=None,
+                    help="--review-only 的審查起點：完整 SHA，必須是審查對象的祖先")
     ap.add_argument("--max-failures", type=int, default=lead.MAX_FAILURES)
     ap.add_argument("--dry-run", action="store_true", help="只印出計畫，不啟動任何 agent、不碰 GitHub")
     a = ap.parse_args(argv)
@@ -5633,6 +5907,10 @@ def main(argv=None, run=None, home=None, *, wait_for_quota=False):
 
     if not _SLUG.match(a.slug):
         print(json.dumps({"error": f"slug 只能是小寫英數與 -：{a.slug!r}"}, ensure_ascii=False))
+        return 1
+    problem = review_only_args_problem(a)
+    if problem:
+        print(json.dumps({"error": problem}, ensure_ascii=False))
         return 1
     try:
         with open(a.config, "rb") as f:
@@ -5713,15 +5991,33 @@ def main(argv=None, run=None, home=None, *, wait_for_quota=False):
         print(json.dumps({"error": "查不到 repo 的預設分支：請在設定檔 [workspace] default_branch 填入，或以 --base 指定"}, ensure_ascii=False))
         return 1
 
+    review = None
+    if a.review_only is not None:
+        try:
+            review = resolve_review_range(target.path(a.ws), a.review_from, a.review_only)
+        except (OSError, ValueError) as e:
+            print(json.dumps({"error": f"審查範圍不合格：{e}"}, ensure_ascii=False))
+            return 1
+
     io = lead_io.LeadIO(repo, acct["lead"], box=box, **merging)
     io.queue_runs_tests = cfg.get("merge", {}).get("queue_runs_tests", False)
-    runner = Runner(io, _default_drive, _default_sh, lambda pr: fetch_snapshot(io, repo, pr, runner.wt_path),
-                    resolved, a.issue, a.slug, repo,
-                    a.ws, a.cwd, box, a.driver, pre.get("herdr_workspace_id", a.workspace),
-                    base=base, prune=a.prune, add=a.add,
-                    no_behavior=a.no_behavior, branch_type=a.branch_type, config=a.config,
-                    ignore_prs=a.ignore_pr, issue_lint_since=lint_since, skip_issue_lint=skip_reason is not None,
-                    policy_file=policy.config_file(cfg), resource_cfg=cfg)
+    runner_type = ReviewOnlyRunner if review else Runner
+    runner = runner_type(io, _default_drive, _default_sh, lambda pr: fetch_snapshot(io, repo, pr, runner.wt_path),
+                         resolved, a.issue, a.slug, repo,
+                         a.ws, a.cwd, box, a.driver, pre.get("herdr_workspace_id", a.workspace),
+                         base=base, prune=a.prune, add=a.add,
+                         no_behavior=a.no_behavior, branch_type=a.branch_type, config=a.config,
+                         ignore_prs=a.ignore_pr, issue_lint_since=lint_since, skip_issue_lint=skip_reason is not None,
+                         policy_file=policy.config_file(cfg), resource_cfg=cfg)
+    if review:
+        runner.use_range(review)
+        runner._research = False
+        if a.dry_run:
+            print(json.dumps({"dry_run": True, "review_only": True, "issue": a.issue, "head_sha": review["head"],
+                              "base_sha": review["base"], "branch": review["ref"],
+                              "steps": [{k: s[k] for k in ("name", "kind", "gh_user")} for s in runner.review_steps()]},
+                             ensure_ascii=False))
+            return 0
     if a.dry_run:
         runner._research = False
         out = plan(runner, acct["lead"])
@@ -5749,6 +6045,8 @@ def main(argv=None, run=None, home=None, *, wait_for_quota=False):
                     print(json.dumps({"status": "waiting", "reason": "running"}))
                     return 4
                 time.sleep(0.05)
+        if review:
+            return run_review_only(runner)
         runner.wait_for_quota = wait_for_quota
         while True:
             runner.quota_only = False
