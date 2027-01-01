@@ -10,6 +10,7 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 import _paths  # noqa: F401
+from fake_herdr import idle_pane
 import herdr_drive as hd  # noqa: E402
 import lead_run  # noqa: E402
 
@@ -42,6 +43,8 @@ class SlowShellHerdr:
 
     def __call__(self, *args, check=True):
         self.calls.append((self.now, args))
+        if args[:2] == ("pane", "process-info") and not self.typed:
+            return idle_pane()
         if args[:2] == ("pane", "run"):
             self.typed.append((self.now, args[3]))
             return {}

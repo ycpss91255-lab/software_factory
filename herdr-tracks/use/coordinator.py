@@ -23,6 +23,7 @@ import resources as host_resources  # noqa: E402
 import sandbox  # noqa: E402
 import use_check  # noqa: E402
 
+BRANCH_TYPES = ("feat", "fix", "docs", "chore", "test", "refactor")
 DECISION_KINDS = ("side_effect", "preference", "scope_change", "seam_change")
 RELAY_ASK = {"needs-decision": "決定", "needs-info": "補充資訊", "ready-for-human": "處理"}
 COORDINATOR_ASK = "需要 coordinator 依 contract 決定"
@@ -64,24 +65,23 @@ def dispatch(n, run, cwd, machine=None, kind="claude", workspace=None, box=None)
                                   machine=machine, cwd=cwd, run=run)
     pane = got["pane_id"]
     extra = ["--", *herdr_drive.NO_SUGGEST_ARGS] if kind == "claude" and not machine else []
-    def call(*args):
-        rc, out = run(_h(machine, args))
-        return {"error": out} if rc else {}
-    herdr_drive.wait_shell_ready(call, pane, lambda m: herdr_drive.shell_ready_cmd(m, bool(machine)))
-    def start():
-        rc, out = run(_h(machine, ["agent", "start", lead_name(n, box), "--kind", kind, "--pane", pane, "--timeout", "120000",
-                                   *extra]))
-        if rc:
-            raise RuntimeError(f"herdr agent start {lead_name(n, box)} 失敗：{out}")
+    team_box = box or herdr_drive.default_box(cwd)
     def read(*args):
         rc, out = run(_h(machine, args))
         try:
             return {"error": out} if rc else json.loads(out)
         except ValueError:
-            return {}
+            return {"raw": out}
+    herdr_drive.wait_shell_ready(read, pane, lambda m: herdr_drive.shell_ready_cmd(m, bool(machine)),
+                                 close=bool(got.get("created")), box=team_box)
+    def start():
+        rc, out = run(_h(machine, ["agent", "start", lead_name(n, box), "--kind", kind, "--pane", pane, "--timeout", "120000",
+                                   *extra]))
+        if rc:
+            raise RuntimeError(f"herdr agent start {lead_name(n, box)} 失敗：{out}")
     herdr_drive.start_with_retry(start, new_pane=bool(got.get("created")),
-                                 settle=lambda: herdr_drive.settle_shell(call, pane, remote=bool(machine),
-                                                                         close=bool(got.get("created"))),
+                                 settle=lambda: herdr_drive.settle_shell(read, pane, remote=bool(machine),
+                                                                         close=bool(got.get("created")), box=team_box),
                                  inspect_pane=lambda: herdr_drive.process_info(read, pane))
     import lead
     sent = _prompt_lead(n, f"你是 issue #{n} 的 lead，依設定檔執行該 issue 的 workflow。"
@@ -94,7 +94,7 @@ def _prompt_lead(n, text, run, machine=None, kind="claude", box=None):
     import herdr_drive
 
     def read():
-        rc, out = run(_h(machine, ["agent", "read", lead_name(n, box), "--source", "visible"]))
+        rc, out = run(_h(machine, ["agent", "read", lead_name(n, box), *herdr_drive.visible_args(kind)]))
         return out if rc == 0 else ""
     return herdr_drive.prompt_agent(lambda argv: run(_h(machine, argv)), read, lead_name(n, box), text, kind=kind)
 
@@ -804,7 +804,7 @@ def _dispatch_problems(a, cfg, accounts, gh):
     records = ({"author": (c.get("author") or {}).get("login"), "body": c["body"]} for c in data["comments"])
     body = lead_run.supplemented_issue(data["body"], records, trusted)
     return lead_run.issue_problems(body, a.branch_type == "fix", "research" in labels,
-                                   "bug" in labels, a.skip_issue_lint is None)
+                                   "bug" in labels, a.skip_issue_lint is None, a.ws)
 
 
 def _default_gh(cfg):
@@ -896,6 +896,36 @@ def save_builder_resume(n, box, ws, command, cfg):
     os.replace(stream.name, path)
 
 
+def resume_command(n, row, slug=None, branch_type=None):
+    if row.get("lead_command"):
+        return row["lead_command"]
+    missing = [flag for flag, value in (("--slug", slug), ("--branch-type", branch_type)) if not value]
+    if missing:
+        raise RuntimeError(f"#{n} 派工紀錄缺少 lead_command，請在 resume 補上 {'、'.join(missing)}")
+    import lead_run
+    if not lead_run._SLUG.match(slug):
+        raise RuntimeError(f"slug 只能是小寫英數與 -：{slug!r}")
+    for field in ("config", "box"):
+        if not row.get(field):
+            raise RuntimeError(f"#{n} 派工紀錄缺少 {field}")
+    ws = str(Path(row["box"]).resolve().parent)
+    return lead_run_command(row["config"], n, slug, ws, ws, branch_type=branch_type)
+
+
+def resume_problem(n, row, state):
+    if not row.get("box") or row.get("closed"):
+        return None
+    missing = [field for field in ("config", "lead_command") if not row.get(field)]
+    if not missing:
+        return None
+    problem = f"#{n} 派工紀錄缺少 {'、'.join(missing)}，暫停後無法接回，未暫停也未關閉隊伍"
+    if "config" in missing:
+        return f"{problem}。請先在狀態表補回 config（設定檔路徑）"
+    command = shlex.join(["python3", "-I", str(Path(__file__).resolve()), "resume", "--state", str(state),
+                          "--issue", str(n)])
+    return f"{problem}。請先執行 {command} --slug <slug> --branch-type <分支類型> 補上指令，再重新暫停"
+
+
 def resume_lead(n, row, launcher):
     import lead
     import roles
@@ -903,9 +933,9 @@ def resume_lead(n, row, launcher):
     box = row.get("box")
     if not box or row.get("closed") or lead_running(box, n):
         return
-    for field in ("lead_command", "config"):
-        if not row.get(field):
-            raise RuntimeError(f"#{n} 派工紀錄缺少 {field}")
+    command = resume_command(n, row)
+    if not row.get("config"):
+        raise RuntimeError(f"#{n} 派工紀錄缺少 config")
     _, problem = team_layout.load_table(box, n)
     if problem:
         raise RuntimeError(problem)
@@ -914,9 +944,9 @@ def resume_lead(n, row, launcher):
         cfg = tomllib.load(f)
         resolved = roles.resolve_all(cfg, ws)
     workspace = herdr_space.configured_id(Path(ws)) or os.environ.get("HERDR_WORKSPACE_ID", "w1")
-    save_builder_resume(n, box, ws, row["lead_command"], cfg)
+    save_builder_resume(n, box, ws, command, cfg)
     (launcher or lead.launch)(n, row["config"], workspace, ws, resolved["accounts"]["lead"],
-                              cmd=row["lead_command"], box=box, coordinator=resolved["coordinator"])
+                              cmd=command, box=box, coordinator=resolved["coordinator"])
 
 
 def pause_commands(state, rows, run):
@@ -974,13 +1004,26 @@ def run_pause(a, run=None, launcher=None):
         if not expand.paused(target, queue=a.queue):
             _emit({"error": "暫停須有原因，整個佇列暫停另須依據"})
             return 1
+        problem = resume_problem(a.issue, row, a.state)
+        if problem:
+            _emit({"error": problem})
+            return 1
     else:
-        if row and expand.paused(target):
-            try:
+        open_team = row.get("box") and not row.get("closed") and not expand.paused(target)
+        rebuild = bool(row) and not row.get("lead_command") and bool(a.slug or a.branch_type or open_team)
+        try:
+            if rebuild:
+                row["lead_command"] = resume_command(a.issue, row, a.slug, a.branch_type)
+            if row and expand.paused(target):
                 resume_lead(a.issue, row, launcher)
-            except (team_layout.TeamLayoutError, OSError, RuntimeError, ValueError, KeyError) as exc:
-                _emit({"error": f"重建 lead 失敗，保留暫停：{exc}"})
-                return 1
+        except (team_layout.TeamLayoutError, OSError, RuntimeError, ValueError, KeyError) as exc:
+            problem = "重建 lead 失敗，保留暫停" if expand.paused(target) else "無法補上啟動指令"
+            _emit({"error": f"{problem}：{exc}"})
+            return 1
+        if rebuild:
+            table = StatusTable.load(a.state)
+            table.rows[a.issue]["lead_command"] = row["lead_command"]
+            table.save(a.state)
         target.pop("pause", None)
         if not a.queue and not target:
             del issues[a.issue]
@@ -1373,6 +1416,10 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         if action == "pause":
             parser.add_argument("--reason", default="")
             parser.add_argument("--basis", default="")
+        if action == "resume":
+            parser.add_argument("--slug", help="派工紀錄缺少啟動指令時必填，已有指令時不採用")
+            parser.add_argument("--branch-type", choices=BRANCH_TYPES,
+                                help="派工紀錄缺少啟動指令時必填，已有指令時不採用")
     topic = sub.add_parser("topic", help="記錄首次派工的單一事件判斷")
     topic.add_argument("--config", required=True)
     topic.add_argument("--ws", type=os.path.expanduser, required=True)
@@ -1390,7 +1437,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     d.add_argument("--ws", type=os.path.expanduser, required=True)
     d.add_argument("--cwd", required=True)
     d.add_argument("--base", default=None, help="明確指定 base 分支；沒給就由 lead_run.py 解析 repo 預設分支")
-    d.add_argument("--branch-type", choices=("feat", "fix", "docs", "chore", "test", "refactor"),
+    d.add_argument("--branch-type", choices=BRANCH_TYPES,
                    help="分支類型，轉給 lead_run.py；沒給就用它的預設")
     d.add_argument("--no-behavior", action="store_true", help="只改文件、沒有行為變更：轉給 lead_run.py 略過 Test seams 檢查")
     d.add_argument("--skip-issue-lint", nargs="?", const="", default=None, metavar="REASON",
@@ -1532,7 +1579,11 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         return forge if forge is not None else readers(t.rows.get(n))
 
     if a.cmd == "dispatch":
+        import herdr_drive
         import roles
+        if lead_running(_team_box(a), a.issue):
+            _emit({"running": a.issue, "message": "lead 已在執行，不重複啟動"})
+            return 0
         try:
             import tomllib
             with open(a.config, "rb") as f:
@@ -1643,6 +1694,9 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             name = launcher(a.issue, a.config, workspace, a.ws, gh_user, cmd=cmd, box=_team_box(a),
                             coordinator=coord, **({"test_host": test_host} if test_host else {}))
         except Exception as e:  # noqa: BLE001
+            if isinstance(e, herdr_drive.PaneBusy) and lead_running(_team_box(a), a.issue):
+                _emit({"running": a.issue, "message": "lead 已在執行，不重複啟動"})
+                return 0
             reason, hint = classify_failure(str(e))
             try:
                 reason, hint = refine_reason(a.issue, run or _herdr_run, a.machine, reason, hint, _team_box(a))

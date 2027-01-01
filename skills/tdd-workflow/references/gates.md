@@ -14,7 +14,7 @@
 
 | 名稱 | 判準 | 備註 |
 |---|---|---|
-| `closes_exactly_one` | PR 描述恰好 `Closes` 一個 issue（同一個重複出現算一個） | 「單一事件」的客觀代理，不等於真的單一事件 |
+| `closes_exactly_one` | PR 描述恰好 `Closes` 一個 issue（同一個重複出現算一個），提交訊息不得關閉其他 issue。因提交訊息拒絕時，列出違規提交的編號與該行文字（#1166） | 「單一事件」的客觀代理，不等於真的單一事件。`commit_lint.py` 與 `commit_tdd.py` 在提交時用同一套判斷先擋下，本題編號取自主旨的「（#n）」，帶 `owner/repo` 或網址的關閉寫法一律拒絕 |
 | `pr_description_format` | 描述有 `## 事件`、`## Commit 對照表`、`## Test seams`、`## 未涵蓋`、`## 檢查結果` 五段且非空 | 範本見 `.agents/skills/tdd-workflow/templates/pr.md`；描述建立後不編輯 |
 | `commit_chain` | 改到行為的 PR：每個紅 commit 都有綠 commit 以 `Red: <SHA>` 引用、引用的 SHA 存在於此 PR 歷史且是紅 commit、順序是先紅後綠；一個綠 commit 可帶多行 `Red:`，每一行都照此核對（#555）；REFACTOR 以 `Green: <SHA>` 引用存在且在前的綠 commit | 證據在 commit 訊息（#226）；只改白名單文件的 PR 略過：`README.md`、`LICENSE`、`.gitignore`、`skills/<名稱>/SKILL.md`、`skills/<名稱>/references/*.md`（#315）。其他路徑一律要紅綠鏈，包括 `docs/` 下的檔案、`.txt`、模板、i18n、政策檔，因為執行期可能讀取 |
 | `description_shas` | 描述中的 SHA（7 到 40 位十六進位，含 commit 連結）都存在於此 PR 歷史 | 只看描述；純數字的短字串不當成 SHA |
@@ -30,6 +30,7 @@
 
 - lead 在審查與合併前核對 issue 和 PR 的決策留言，只採信 lead、admin 帳號。離線快照用 `decision_authors`，未設定時沿用 `trusted_authors`。
 - 最新交接的 `decisions` 與 `blockers` 逐項填寫決策原文，可在末尾加空格與來源網址或檔案行號。物件形式還須符合決策編號、角色與權限。
+- `blockers` 也接受 coordinator 或 owner 在該交接之後做出的 `approve`、`return` 決定，不必抄寫原因（#1186）。依據須含該交接的留言網址，或列出同一阻擋文字、且不早於該交接的 lead 上報網址。引用上報時，涵蓋其中列出的各項阻擋。阻擋原文須是上報中的一項，位於開頭、lead 上報的固定前綴或「；」之後，只在句中提到不算。交接、上報或決定缺少需要的時間或網址時不採計，訊息會列出缺少的欄位，仍須逐項填寫原文。
 - 派審查前，reviewer 與 tester 對本 PR 舊提交列出的阻擋不影響重送。當前提交的縮寫仍算當前版本。決策一律核對，合併前也會重檢各角色最新交接的阻擋。
 - 修改或連續改名政策檔時，決策本文須列出政策檔名，例如 `policy.default.toml`。有類型時須為 `approve`。
 

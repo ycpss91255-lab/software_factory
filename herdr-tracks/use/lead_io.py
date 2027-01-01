@@ -577,10 +577,25 @@ class LeadIO:
     def _comment(self, kind, n, body):
         return self._record(kind, n, body)
 
-    def worker_record(self, issue, pr, body, head, author=None, source=None):
+    @staticmethod
+    def _worker_key(issue, pr, head, author, source):
         action = "review" if head else "pr" if pr else "issue"
         key = hashlib.sha256(json.dumps([issue, pr, action, author, source]).encode()).hexdigest() if source else None
+        return action, key
+
+    def worker_record(self, issue, pr, body, head, author=None, source=None):
+        action, key = self._worker_key(issue, pr, head, author, source)
         return self._record(action, pr or issue, body, head, issue, author, key)
+
+    def worker_published(self, issue, pr, head, author, source):
+        action, key = self._worker_key(issue, pr, head, author, source)
+        marker = f"<!-- outbox:{key} -->"
+        target = pr or issue
+        bodies = [self._review_bodies(target)] if action == "review" else self.issue_comments(target, fresh=True)
+        return any(marker in body for body in bodies)
+
+    def _review_bodies(self, pr):
+        return self._gh("api", f"repos/{self.repo}/pulls/{pr}/reviews", "--paginate", "--jq", ".[].body")[1]
 
     def _record(self, action, n, body, head=None, issue=None, author=None, key=None):
         item = dict(action=action, target=n, issue=issue or n, body=body, head=head,
@@ -707,8 +722,7 @@ class LeadIO:
         marker = f"<!-- outbox:{row['key']} -->"
         if replay:
             if kind == "review":
-                existing = self._gh("api", f"repos/{self.repo}/pulls/{n}/reviews", "--paginate",
-                                    "--jq", ".[].body")[1]
+                existing = self._review_bodies(n)
             elif kind == "issue" and (block := handoff.parse(body)) and not handoff.validate(block) and (
                     block["phase"] == "report" and block["status"] == "blocked" and block["issue"] == n):
                 records = self.issue_comment_records(n, fresh=True)
@@ -878,7 +892,7 @@ class LeadIO:
 
     def issue_comment_records(self, issue, fresh=False):
         return [{"author": str((c.get("author") or {}).get("login") or ""), "body": str(c.get("body") or ""),
-                 **({"url": str(c["url"])} if c.get("url") else {})}
+                 **{key: str(c[key]) for key in ("url", "createdAt") if c.get(key)}}
                 for c in self._issue(issue, fresh)["comments"]]
 
     def _issue_prs(self, issue):
@@ -1127,17 +1141,27 @@ class LeadIO:
             st = self._merge_status(n, base)
         return st
 
-    @staticmethod
-    def _conflict(n, base, st):
+    def _queue_tests(self, st):
+        return bool(st and st["queue"]) and getattr(self, "queue_runs_tests", False) is True
+
+    def _behind_allowed(self, n, base, sha):
+        if getattr(self, "queue_runs_tests", False) is not True:
+            return False
+        st = self._settled_status(n, base)
+        return (self._queue_tests(st) and st["state"] == "OPEN" and st["head"] == sha
+                and st["mergeable"] == "MERGEABLE" and not self._conflict(n, base, st))
+
+    def _conflict(self, n, base, st):
         if not st or st["state"] != "OPEN":
             return None
-        if st["mergeable"] in NEEDS_UPDATE_MERGEABLE or st["merge_state"] in NEEDS_UPDATE_STATES:
+        behind_only = st["merge_state"] == "BEHIND" and self._queue_tests(st)
+        if st["mergeable"] in NEEDS_UPDATE_MERGEABLE or (st["merge_state"] in NEEDS_UPDATE_STATES and not behind_only):
             return MergeConflictError(n, base, f"PR #{n} 與 {base} 衝突或落後（mergeable={st['mergeable'] or '未知'}、"
                                                f"mergeStateStatus={st['merge_state'] or '未知'}），不合併、不等待；"
                                                f"需要以 merge commit 合併 origin/{base}、解衝突後 push，再重新驗收")
         return None
 
-    def require_current_base(self, n, base, sha, queue=False, *, retry_transient=False):
+    def require_current_base(self, n, base, sha, queue=None, *, retry_transient=False):
         reason = "merge queue 未宣告會執行測試，須先同步並重新驗收" if queue else "須先同步並重新驗收"
         path = f"repos/{self.repo}/compare/{quote(base, safe='')}...{sha}"
         try:
@@ -1149,7 +1173,7 @@ class LeadIO:
         behind = comparison.get("behind_by") if isinstance(comparison, dict) else None
         if type(behind) is not int or behind < 0:
             raise MergeError(f"PR #{n} 與目標分支 {base} 的比較缺少有效的 behind_by，不合併。{reason}")
-        if behind:
+        if behind and not (queue is None and self._behind_allowed(n, base, sha)):
             raise StaleBaseError(n, base, f"PR #{n} 落後目標分支 {base} 共 {behind} 筆提交，{reason}")
 
     def update_branch(self, stale, head):
@@ -1200,6 +1224,13 @@ class LeadIO:
             self._enqueue(n, base, st["id"], sha)
             return True, 1
         return False, 0
+
+    @staticmethod
+    def _release_when_queued(st, release):
+        if release and st and st["state"] == "OPEN" and st["entry"] and st["entry"] != "UNMERGEABLE":
+            release()
+            return None
+        return release
 
     def _watch_queue(self, n, base, st, queued, grace, sha):
         if not st or st["state"] != "OPEN":
@@ -1294,6 +1325,8 @@ class LeadIO:
                 raise conflict
             raise MergeError(f"PR #{n} 合併指令被拒：{self._brief(out)}")
         queued, grace = self._confirm_queued(n, binding["base"], sha, st)
+        release = getattr(self, "release_final", None) if queue_runs_tests else None
+        release = self._release_when_queued(st, release)
         deadline = self._clock() + self.merge_timeout
         while True:
             info = self._pr_view(n, check=False)
@@ -1322,6 +1355,9 @@ class LeadIO:
                 if merged:
                     self._ensure_issue_closed(issue, n)
                     return {"pr": n, "head_sha": sha[:12], "merge_sha": merged}
+                if st and st["state"] == "OPEN" and st["entry"]:
+                    deadline = self._clock() + self.merge_timeout
+                release = self._release_when_queued(st, release)
             if self._clock() >= deadline:
                 raise MergeError(f"PR #{n} 等待合併逾時（{self.merge_timeout} 秒仍為 {state or '未知'}）")
             self._sleep(self.poll_s)

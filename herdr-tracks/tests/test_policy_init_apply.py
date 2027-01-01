@@ -171,8 +171,17 @@ class UpgradePolicyTest(unittest.TestCase):
             script = f"echo a &>/dev/null {entry} {self.workspace} {option}"
             for role in policy.ROLES:
                 self.assert_decision(role, f"sh -c {shlex.quote(script)}", "deny")
+
+    def test_sh_ampersand_redirect_is_ambiguous_for_read_only_init(self):
+        cmd = f"sh -c '{self.entry} {self.workspace} &>/dev/null'"
         for role in policy.ROLES:
-            self.assert_decision(role, f"sh -c '{self.entry} {self.workspace} &>/dev/null'", "allow")
+            with self.subTest(role=role):
+                result = subprocess.run(
+                    [sys.executable, "-I", TOOL, "check-command", cmd, "--role", role,
+                     "--cwd", CWD, "--ws", CTX["ws"], "--worktree", CTX["worktree"]],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual((result.stdout.strip(), result.returncode), ("uncovered", 3), result.stderr)
 
     def sh_quoted_parameter_command(self, command):
         script = f"""echo "${{x:-'}}"; {command}; echo "'}}" """
@@ -206,7 +215,7 @@ class UpgradePolicyTest(unittest.TestCase):
                     self.assert_decision(role, cmd, "deny")
             for role in policy.ROLES:
                 self.assert_decision(role, f'grep -n -- "{option}" herdr-tracks/init/init.py', "allow")
-            self.assert_decision("lead", f'git commit -m "docs: init.py 的 {option} 說明"', "allow")
+            self.assert_decision("admin", f'git commit -m "docs: init.py 的 {option} 說明"', "allow")
 
     def test_parameter_hash_preserves_upgrade_denial(self):
         self.assert_upgrade_context_denied("echo ${{x:- #}} ; {}", ("sh", "bash"))
@@ -216,7 +225,7 @@ class UpgradePolicyTest(unittest.TestCase):
                          "echo ${{x:- #}} && {}", "echo ${{x:- #}} | {}"):
             self.assert_upgrade_context_denied(template, ("sh", "bash"))
         for option in ("--delegated-upgrade", "--grant-upgrade"):
-            self.assert_decision("lead", f"git commit -m 'docs: init.py 的 {option} 用法 # ${{x:- #}}'", "allow")
+            self.assert_decision("admin", f"git commit -m 'docs: init.py 的 {option} 用法 # ${{x:- #}}'", "allow")
 
     def test_continued_comment_preserves_upgrade_denial(self):
         self.assert_upgrade_context_denied("ls \\\n# it's\n{} #'", ("sh", "bash"))
@@ -425,7 +434,7 @@ class UpgradePolicyTest(unittest.TestCase):
         for option in ("--delegated-upgrade", "--grant-upgrade"):
             for role in policy.ROLES:
                 self.assert_decision(role, f"grep -n -- {option} herdr-tracks/init/init.py", "allow")
-            self.assert_decision("lead", f"git commit -m 'docs: init.py 的 {option} 說明'", "allow")
+            self.assert_decision("admin", f"git commit -m 'docs: init.py 的 {option} 說明'", "allow")
 
     def test_delegation_management_is_denied_from_any_entry(self):
         for cmd in (
@@ -459,7 +468,7 @@ class DenyTest(unittest.TestCase):
         for cmd in ALLOWED:
             for role in ("builder", "admin"):
                 if role == "builder" and cmd.startswith("git commit"):
-                    role = "lead"
+                    role = "admin"
                 v, why = policy.decide_command(self.pol, role, cmd, CTX, CWD)
                 self.assertEqual(v, "allow", f"{role}: {cmd}: {why}")
 

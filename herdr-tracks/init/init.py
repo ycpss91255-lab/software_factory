@@ -43,6 +43,7 @@ class Status:
     diff: str = ""
     fingerprint: str = ""
     paths: tuple = ()
+    plain: str = ""
 
 
 @dataclasses.dataclass
@@ -269,7 +270,7 @@ def _action(item, st):
 def _row(item, st):
     return {"name": item.name, "version": item.version, "state": st.state, "detail": st.detail, "diff": st.diff,
             "question": item.question, "action": _action(item, st), "fingerprint": st.fingerprint,
-            "paths": list(st.paths)}
+            "paths": list(st.paths), "plain": st.plain}
 
 
 def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, only=None, now=None, apply_only=None):
@@ -354,8 +355,8 @@ def render(plan, footer=True):
     lines = [tr("init.workspace", ws=plan['ws'], version=plan['skill_version'])]
     for r in plan["items"]:
         lines.append(f"{ICON[r['state']]} {r['name']} v{r['version']}  {tr(LABEL_KEY[r['state']])}  → {tr(ACTION_KEY[r['action']])}")
-        if one_line(r["detail"]):
-            lines.append(f"    {one_line(r['detail'])}")
+        if text := one_line(r["plain"] or r["detail"]):
+            lines.append(f"    {text}")
     m = plan["marker"]
     if m["status"] == "corrupt":
         lines.append(tr("init.marker_corrupt", path=m['path'], reason=m['reason']))
@@ -399,12 +400,12 @@ def _choose(item, inp, out):
         out.write(f"  {retry}; {tr('init.choose_help', enter=enter)}\n")
 
 
-def _final_trust(plan, home, approved, answers):
+def _final_trust(plan, home, approved, answers, accepted=None):
     import target
     item = next((i for i in approved if i.name == "trust"), None)
     if item is None:
         return
-    options = {"plan_harness": any(i.name == "ws-harness" for i in approved)}
+    options = {"plan_harness": any(i.name == "ws-harness" for i in approved), "accepted": accepted}
     for q, value in answers:
         if q.key == target.KEY:
             options["preview_target"] = value
@@ -423,7 +424,7 @@ def _preview(out, plan, items, answers, ws):
         r = by[it.name]
         out.write(f"  [{it.name}] {one_line(r['detail'])}\n")
     for q, v in answers:
-        out.write(f"  {guided.settings_path(ws, q.key)}  ←  {v}\n")
+        out.write(guided.answer_line(ws, q, v, "←"))
     out.write(f"  {marker_path(ws)}  <-  {tr('init.preview_marker')}\n")
 
 
@@ -499,8 +500,13 @@ def _plan_once(out, plan, ws, bulk, values, risky, excluded, done):
     if writes:
         out.write("\n" + tr("init.once_plan") + "\n")
     for it in bulk + risky + values:
-        tag = tr("init.once_risky") if it in risky else ""
-        out.write(f"  [{it.name}] {by[it.name]['detail']}{tag}\n")
+        tag = ""
+        if it in risky:
+            tag = tr("init.once_risky")
+        elif it in bulk and it.explicit_consent:
+            tag = tr("init.once_risky_combined")
+        row = by[it.name]
+        out.write(f"  {row['plain']}\n" if row["plain"] else f"  [{it.name}] {row['detail']}{tag}\n")
     if writes:
         out.write(f"  {marker_path(ws)}  <-  {tr('init.preview_marker')}\n")
     if excluded:
@@ -523,13 +529,15 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
     bulk, values, risky, excluded, done = [], [], [], [], 0
     for row in plan["items"]:
         item = by_name[row["name"]]
-        if row["state"] == "done":
+        if only and item.name in only and item.name in ("role-switch", "role-chain") and row["state"] == "done":
+            values.append(item)
+        elif row["state"] == "done":
             done += 1
         elif row["state"] == "conflict" or item.manual_only:
             excluded.append(row)
         elif item.questions:
             values.append(item)
-        elif item.explicit_consent:
+        elif item.explicit_consent and not grant_prompt:
             risky.append(item)
         else:
             bulk.append(item)
@@ -542,13 +550,23 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
         raise InitError(tr("upgrade.preview_failed" if row["name"] == "trust" else "upgrade.install_failed",
                            error=row["detail"]))
     approved, answers, skipped = list(bulk), [], []
-    if values or risky:
+    drafted = None
+    if risky or any(not guided.draft_for(q, ws, env) for item in values for q in item.questions):
         out.write("\n" + tr("init.once_answers", hint=guided.skip_once()) + "\n")
     for item in values:
         for q in item.questions:
-            if guided._load(ws, q)[0] != "absent":
+            state, old = guided._load(ws, q)
+            editing = only and item.name in only and item.name in ("role-switch", "role-chain")
+            if state != "absent" and not editing:
                 continue
-            v = guided._ask_one(q, inp, out, None if item.explicit_consent else guided.default_for(q, ws), ws, env)
+            if draft := guided.draft_for(q, ws, env):
+                out.write("\n")
+                guided.show_draft(q, draft, ws, out)
+                answers.append((q, draft))
+                drafted = item, q
+                continue
+            default = old if editing and state == "ok" else guided.default_for(q, ws)
+            v = guided._ask_one(q, inp, out, None if item.explicit_consent else default, ws, env)
             if v is guided.SKIPPED:
                 skipped.append(item.name)
             else:
@@ -565,21 +583,31 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
         raise InitError(tr("upgrade.install_failed", error=", ".join(skipped)))
     if approved or answers or marker_only or grant_prompt:
         if deferred:
-            _final_trust(plan, home, approved, answers)
+            _final_trust(plan, home, approved, answers, (options or {}).get("accepted"))
             _preview(out, plan, deferred, answers, ws)
         elif answers:
             out.write("\n" + tr("init.will_write") + "\n")
             for q, v in answers:
-                out.write(f"  {guided.settings_path(ws, q.key)}  ←  {v}\n")
+                out.write(guided.answer_line(ws, q, v, "←"))
         if grant_prompt:
             for row in plan["items"]:
                 if row["state"] == "missing":
                     for path in row["paths"]:
                         out.write(f"  {path}\n")
-        out.write("\n" + (grant_prompt or tr("init.once_confirm")))
-        out.flush()
-        answer = inp.readline().strip().lower()
-        out.write("\n")
+        prompt, answer = grant_prompt or tr("init.once_confirm"), None
+        if drafted:
+            item, q = drafted
+            answer = guided.confirm_draft(q, ws, inp, out, prompt, "yes" if grant_prompt else "y", answers)
+            if answer == guided.SKIP and not grant_prompt:
+                answers = [(a, v) for a, v in answers if a is not q]
+                res["answered"].remove(q.id)
+                res["skipped"] = sorted({*skipped, item.name})
+                answer = None if approved or answers else ""
+        if answer is None:
+            out.write("\n" + prompt)
+            out.flush()
+            answer = inp.readline().strip().lower()
+            out.write("\n")
         if grant_prompt and answer != "yes":
             raise InitError(tr("upgrade.cancel"))
         if answer == "e":
@@ -592,7 +620,7 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
                 options["grant"] = True
             ctx = Context(ws, home, True, options)
             if answers:
-                guided.write_answers(ctx, answers)
+                guided.write_answers(ctx, answers, edit_roles=bool(only))
             res["plan"] = run(ws, dry_run=False, consent=True, registry=registry, home=home, options=options, only=only,
                               now=now, apply_only={i.name for i in approved})
             res["written"] = True

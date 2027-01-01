@@ -15,6 +15,8 @@
 | `self._local_stop:handoff` | lead | 同一版本補件後交接仍不合格，需確認補件再驗收 |
 | `_local_stop:self._judgment` | lead | 單題判斷先看分類與原驗收條件 |
 | `_step:self._judgment` | lead | 停滯依固定代碼與分類分流 |
+| `_quota_wait:Waiting` | coordinator | 沒有合格人選或固定廠牌額度用完，lead 依角色記錄等待，恢復後重試 |
+| `_select:Waiting` | coordinator | 自動選派遇到資料或讀寫錯誤，需確認額度與使用者設定 |
 | `_drive_step:Waiting` | coordinator | 連續核准達上限 |
 | `_drive_step:Waiting` | coordinator | 等待手動核准 |
 | `_drive_step:self._judgment` | lead | 可辨識的工作中斷可重試 |
@@ -90,6 +92,7 @@
 | `lead.py:judge:escalate` | coordinator | 超出單題權限 |
 | `lead.py:judge:escalate` | coordinator | 連續失敗達上限 |
 | `lead.py:_run_issue:_escalate` | coordinator | 無法續跑 PR |
+| `lead.py:_run_issue:_escalate` | coordinator | 重跑已合併 PR，收尾前確認 issue 關閉失敗 |
 | `lead.py:_run_issue:_escalate` | coordinator | 同步次數已用完 |
 | `lead.py:_run_issue:_escalate` | coordinator | 驗收發生例外 |
 | `lead.py:_run_issue:escalate` | coordinator | 合併閘門拒絕 |
@@ -110,7 +113,7 @@
 | 停止點 | 處理與原因 |
 |---|---|
 | 審查或閘門達上限 | 依 [達上限後的續派與上報表](lead.md#達上限後的續派與上報852) 判定；單一交接格式失敗由原角色補交，多閘門失敗不可當成格式補件 |
-| 合併前或驗收時同步達上限 | 新 head 的 patch-id 不變依 [達上限後的續派與上報表](lead.md#達上限後的續派與上報852) 續派最多 1 次，夾帶修改或無法證明相同則上報 |
+| 合併前或驗收時同步達上限 | 只計對同一個目標分支 head 連續同步失敗的次數，目標前進後從零計算（#1174）。新 head 的 patch-id 不變依 [達上限後的續派與上報表](lead.md#達上限後的續派與上報852) 續派最多 1 次，夾帶修改或無法證明相同則上報 |
 | 紅燈衝突交接期間目標更新 | 還原舊合併，由 builder 重跑固定入口，再衝突交原 tester |
 | tests_wrong、審查要求調整前提 | 依 [達上限後的續派與上報表](lead.md#達上限後的續派與上報852) 檢查 `needs_decision` 與次數；前提驗證以寫測試前 HEAD 為基準，斷言或重播驗證失敗停止上報 |
 | cap 類型不明、缺新決定、缺 head、修後 head 未變、無法辨認 PR | 無法確認授權或修正對象，上報 |
