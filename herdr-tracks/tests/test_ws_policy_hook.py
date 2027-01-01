@@ -16,27 +16,47 @@ class WorkspacePolicyTest(WsCase):
         settings = self.root / ".claude/settings.json"
         self.groups = json.loads(settings.read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
 
-    def denial(self, tool, *, cwd=None, session=None, **args):
+    def denial(self, tool, **args):
+        reason, = self.hook_results(tool, workspace_only=True, **args)
+        return reason
+
+    def hook_results(self, tool, *, workspace_only=False, cwd=None, session=None, **args):
         cwd = str(cwd or self.ws)
         event = dict(hook_event_name="PreToolUse", cwd=cwd, tool_name=tool, tool_input=args)
         env = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_TRACKS_")}
         env.update(session or {})
         commands = [
-            hook["command"] for group in self.groups
+            shlex.split(hook["command"]) for group in self.groups
             if group.get("matcher", "") in ("", "*") or re.fullmatch(group["matcher"], tool)
             for hook in group["hooks"] if hook["type"] == "command"
         ]
+        if workspace_only:
+            guard = self.root / ".herdr-tracks/app/hooks/ws_policy_guard.py"
+            commands = [argv for argv in commands if str(guard) in argv]
         self.assertTrue(commands, tool)
+        results = []
         for command in commands:
-            result = subprocess.run(shlex.split(command), cwd=cwd, env=env,
+            result = subprocess.run(command, cwd=cwd, env=env,
                                     input=json.dumps(event), text=True, capture_output=True)
             self.assertIn(result.returncode, (0, 2), result.stderr)
             if result.returncode == 2:
-                return result.stderr.strip()
+                results.append(result.stderr.strip())
+                continue
             reply = json.loads(result.stdout or "{}").get("hookSpecificOutput", {})
-            if reply.get("permissionDecision") == "deny":
-                return reply.get("permissionDecisionReason", "")
-        return None
+            results.append(reply.get("permissionDecisionReason", "")
+                           if reply.get("permissionDecision") == "deny" else None)
+        return results
+
+    def test_registered_hooks_block_protected_writes(self):
+        target = ".herdr-tracks/identity/i762-builder.json"
+        for tool, args in (
+            ("Bash", {"command": f"cp a.json {target}"}),
+            ("Bash", {"command": f"echo x > {target}"}),
+            ("Write", {"file_path": str(self.root / target), "content": "x"}),
+        ):
+            with self.subTest(tool=tool, args=args):
+                results = self.hook_results(tool, **args)
+                self.assertTrue(any(reason is not None for reason in results))
 
     def test_system_cat_by_absolute_path_can_read_workspace_state(self):
         self.assertIsNone(self.denial("Bash", command="/usr/bin/cat .herdr-tracks/app/use/lead_run.py"))
