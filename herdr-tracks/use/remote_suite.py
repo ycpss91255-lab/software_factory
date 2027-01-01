@@ -28,6 +28,8 @@ POSITIVE_INT_KEYS = ("min_parallel", "max_parallel", "tmpfs_mb", "memory_mb", "m
 REQUIRED_TOOLS = ("sh", "unshare", "mount", "tar", "timeout", "python3", "git", "cat",
                   "mkdir", "rmdir", "sleep", "id", "awk", "cut", "nice")
 RUN_PREFIX = "ht-remote-"
+RECONNECT_DELAY = 1
+CONFIRM_ATTEMPTS = 3
 SAFE_ENV_KEYS = {"HOME", "PATH", "LANG", "USER", "TZ", "SYSTEMROOT", "TEMP", "TMP", "SSH_AUTH_SOCK"}
 
 SHARED_LINK_SCRIPT = r"""
@@ -423,6 +425,7 @@ class ConnectionPool:
         self.limit = rcfg["max_connections"]
         self.links = []
         self.error = None
+        self.unverified = set()
         self.opened = 0
         self.lock = threading.Lock()
         base = tempfile.gettempdir()
@@ -499,6 +502,11 @@ class ConnectionPool:
             link.users -= 1
             if returncode is None or returncode == 255 or returncode < 0:
                 link.suspect = True
+
+    def resume(self):
+        time.sleep(RECONNECT_DELAY)
+        with self.lock:
+            self.error = None
 
     def close(self):
         with self.lock:
@@ -697,6 +705,20 @@ def verify_clean(rcfg, run_dir, timeout=20):
         lost = proc.returncode == 255 or proc.returncode < 0
         kind = RemoteCleanupDisconnectError if lost else RemoteCleanupError
         raise kind(f"遠端清除失敗或仍有殘留（{run_dir}）：{detail}")
+
+
+def confirm_clean(shared):
+    pool = shared["connections"]
+    for run_dir in sorted(pool.unverified):
+        for remaining in reversed(range(CONFIRM_ATTEMPTS)):
+            try:
+                verify_clean(shared, run_dir)
+                break
+            except RemoteCleanupDisconnectError:
+                if not remaining:
+                    raise
+                pool.resume()
+        pool.unverified.discard(run_dir)
 
 
 def _terminate_group(proc):
@@ -921,6 +943,8 @@ def _run_remote(worktree, command, rcfg, timeout, run_dir, on_line=None, untrack
                     stderr=main_error.stderr,
                     signum=main_error.signum,
                 )
+            if "connections" in rcfg and isinstance(main_error, RemoteCleanupDisconnectError):
+                rcfg["connections"].unverified.add(run_dir)
     stdout = b"".join(out_chunks).decode("utf-8", errors="replace")
     stderr = b"".join(err_chunks).decode("utf-8", errors="replace")
     if main_error is not None:

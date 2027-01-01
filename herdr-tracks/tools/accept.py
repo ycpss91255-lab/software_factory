@@ -3,7 +3,8 @@ __doc__ = """檢出目標提交並執行驗收。"""
 
 import argparse
 import ast
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from collections import deque
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import fnmatch
 from functools import partial
 import json
@@ -49,6 +50,7 @@ CASE_LINE = re.compile(
 RED_LINE = re.compile(r"^Red:\s*([0-9a-f]{7,40})\s*$", re.M)
 REPLAY_DIR = "replay"
 REPLAY_TIMEOUT = 1800
+REPLAY_RETRIES = 2
 REPLAY_TAIL = 20
 RESULT_LINE = re.compile(r"^(Ran \d+ tests? in .*|OK\b.*|FAILED\b.*|NO TESTS RAN\b.*|=+ .*\d+ (?:passed|failed|error).* =+)$",
                          re.M)
@@ -754,31 +756,59 @@ def judge_local(pairs, repo, snapshot, judge):
         yield judge(pair, execute, print)
 
 
-def judge_remote(pairs, repo, snapshot, judge, rcfg):
-    reports = [[] for _ in pairs]
+def run_with_retry(work, count, shared):
+    limit = min(shared["parallel"], count)
+    waiting, running, finished = deque(range(count)), {}, {}
+    failures = [0] * count
+    cuts = 0
+    pool = ThreadPoolExecutor(limit)
+    try:
+        while waiting or running:
+            while waiting and len(running) < limit:
+                index = waiting.popleft()
+                running[pool.submit(work, index, shared)] = index, limit, cuts
+            crowd = len(running)
+            lowered = False
+            for job in wait(running, return_when=FIRST_COMPLETED).done:
+                index, started_limit, started_cuts = running.pop(job)
+                error = job.exception()
+                if not isinstance(error, ReplayEnvironmentError):
+                    finished[index] = job
+                    continue
+                failures[index] += 1
+                if (error.exit_code != remote_suite.RemoteUnavailableError.exit_code
+                        or started_limit == 1 and failures[index] > REPLAY_RETRIES):
+                    raise error
+                waiting.appendleft(index)
+                lowered = lowered or started_cuts == cuts
+            if lowered:
+                cuts += 1
+                limit = max(1, min(limit, crowd) // 2)
+                shared["connections"].resume()
+    finally:
+        pool.shutdown(cancel_futures=True)
+    return [finished[index] for index in range(count)]
 
-    def work(pair, report, shared):
+
+def judge_remote(pairs, repo, snapshot, judge, rcfg):
+    def work(index, shared):
+        report = []
         with tempfile.TemporaryDirectory(dir=snapshot, ignore_cleanup_errors=True) as directory:
             with shared["prepare"]:
                 clone, tmp = create_clone(repo, directory)
-            return judge(pair, partial(run_remote_at, clone, tmp, shared), report.append)
+            return judge(pairs[index], partial(run_remote_at, clone, tmp, shared), report.append), report
 
     try:
         with remote_suite.shared_connections(rcfg, REPLAY_TIMEOUT + 60) as shared:
-            pool = ThreadPoolExecutor(min(shared["parallel"], len(pairs)))
-            try:
-                jobs = [pool.submit(work, pair, report, shared) for pair, report in zip(pairs, reports)]
-                for job in as_completed(jobs):
-                    if isinstance(job.exception(), ReplayEnvironmentError):
-                        raise job.exception()
-            finally:
-                pool.shutdown(cancel_futures=True)
+            jobs = run_with_retry(work, len(pairs), shared)
+            remote_suite.confirm_clean(shared)
     except remote_suite.RemoteTestError as exc:
         raise ReplayEnvironmentError(exc) from exc
-    for job, report in zip(jobs, reports):
+    for job in jobs:
+        verdict, report = job.result()
         for line in report:
             print(line)
-        yield job.result()
+        yield verdict
 
 
 def replay(args):
