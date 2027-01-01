@@ -1,4 +1,6 @@
+import json
 import os
+import shlex
 from pathlib import Path
 import shutil
 import subprocess
@@ -91,6 +93,58 @@ class RemoteRoleTest(unittest.TestCase):
             cwd=self.tree, capture_output=True, text=True, timeout=15, env=env)
         self.assertFalse((self.tree / "local-execution").exists())
         return result
+
+    def test_tester_redirect_from_other_repo(self):
+        ws = self.base
+        tree = ws / "worktree/1227/example"
+        tree.parent.mkdir(parents=True)
+        self.tree.rename(tree)
+        src = ws / "src"
+        (src / "tests").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q"], cwd=src, check=True)
+        sample = "tests/test_sample.py"
+        (src / sample).write_text("origin = 'src'\n")
+        (ws / "mode").write_text("pass")
+        box = ws / ".box"
+        box.mkdir()
+        app = ws / ".herdr-tracks/app"
+        app.parent.mkdir()
+        app.symlink_to(ENTRY.parents[1], target_is_directory=True)
+        agent = "sf-i1227-tester"
+        scope = ["python3", "-I", str(app / "hooks/edit_scope_guard.py"), "--role", "tester",
+                 "--worktree", str(tree), "--box", str(box), "--ws", str(ws), "--agent", agent]
+        command = f"cd {tree} && python3 -I -m unittest discover -s tests -p test_sample.py"
+        for vendor in ("claude", "agy"):
+            with self.subTest(vendor=vendor):
+                (tree / sample).write_text(f"origin = 'issue-{vendor}'\n")
+                env = {"PATH": str(ws) + os.pathsep + os.defpath, "HERDR_TRACKS_AGENT": "1",
+                       "HERDR_TRACKS_ISSUE": "1227", "HERDR_TRACKS_AGENT_NAME": agent,
+                       "HERDR_TRACKS_WS": str(ws), "HERDR_TRACKS_CONFIG": str(self.config)}
+                if vendor == "agy":
+                    env["HERDR_TRACKS_EDIT_GUARD"] = shlex.join(scope)
+                    hook = ["python3", "-I", app / "hooks/gh_explicit_account.py", "--agy"]
+                    payload = {"hookEventName": "PreToolUse", "cwd": str(src),
+                               "toolCall": {"name": "run_command", "args": {"CommandLine": command}}}
+                else:
+                    hook = scope
+                    payload = {"hook_event_name": "PreToolUse", "cwd": str(src),
+                               "tool_name": "Bash", "tool_input": {"command": command}}
+                result = subprocess.run(hook, cwd=src, env=env, input=json.dumps(payload),
+                                        capture_output=True, text=True, timeout=15)
+                if vendor == "agy":
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    response = json.loads(result.stdout)
+                    self.assertEqual(response["decision"], "deny")
+                    reason = response["reason"]
+                else:
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    reason = result.stderr
+                replacement = reason.split("請改用：", 1)[-1].split("（#1227）")[0].strip()
+                self.assertIn("role_remote.py", replacement)
+                run = subprocess.run(["sh", "-c", replacement], cwd=src, env=env,
+                                     capture_output=True, text=True, timeout=15)
+                self.assertEqual(run.returncode, 0, (replacement, run.stderr))
+                self.assertEqual((ws / "test_sample.py").read_text(), (tree / sample).read_text())
 
     def test_remote_success(self):
         result = self.invoke("pass")
