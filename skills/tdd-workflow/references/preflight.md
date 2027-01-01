@@ -117,6 +117,7 @@ issue team（一個 issue 開啟的所有 herdr agent）啟動前的輕量預檢
 | 目標 repo 內仍有 harness（#626）：`.agents/skills/tdd-workflow*`、`.claude/skills` 連到它、`.claude/settings.json` 註冊 herdr-tracks hook；software_factory 本身也一樣檢查，不豁免（#648，SF 的 skill 原始碼在 `skills/`，不算 harness） | 擋下：harness 改在 `<ws>` 層（#620），請使用者從 repo 移除 |
 | 資料夾信任缺漏 | 標準錯誤顯示警告 |
 | codex hook 未信任或雜湊變更 | 角色或新鏈路（含測試作者）使用 codex 時擋下（結束碼 6），請使用者重跑 init 確認信任。沒有使用 codex 時列為警告 |
+| 產品 hook 標示「待 #N」尚未啟用（#868） | #N 開啟時警告並列出名稱與編號。#N 已關閉仍未啟用時擋下（結束碼 6）。讀不到 #N 的狀態時只警告 |
 | 其他（ws 不存在、註冊表載入失敗、版本字串無法比較、讀檔失敗、預檢本身例外） | 擋下（fail-closed：讀不到或解析不了一律視為未完成） |
 
 - **結束碼 6** 固定代表 use 預檢未過（`lead_run.py` 與 `coordinator.py dispatch` 相同；派工失敗是 5，blocked 是 2）；`[init]` 設定值非法是設定錯誤，結束碼 1。放行時結束碼不變（版本落後的警告只印標準錯誤，stdout 仍是單純的 JSON）。
