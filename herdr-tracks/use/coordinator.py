@@ -1089,12 +1089,47 @@ def check_dependencies(gh, repo, n, reason):
     return True
 
 
-def _unrecorded_leads(q, rows):
+def _lead_ran_since(box, n, since):
+    import round_restart
+    for path in (round_restart.state_path(box, n), os.path.join(box, f"lead-{n}.lock")):
+        try:
+            if os.stat(path).st_mtime >= since:
+                return True
+        except FileNotFoundError:
+            continue
+    return False
+
+
+def _lead_command_running(box, n, run):
+    import herdr_drive
+    herdr = team_layout.Herdr(run)
+    if any(x.get("name") == lead_name(n, box) for x in herdr.call("agent", "list").get("agents", [])):
+        return True
+    table, problem = team_layout.load_table(box, n)
+    if problem:
+        raise RuntimeError(f"#{n} {problem}")
+    pane = ((table or {}).get("slots") or {}).get("lead")
+    if not pane or all(x.get("pane_id") != pane for x in herdr.call("pane", "list").get("panes", [])):
+        return False
+    info = herdr.call("pane", "process-info", "--pane", pane)
+    for process in herdr_drive._foreground({"result": info}):
+        argv = process.get("argv") or (process.get("cmdline") or "").split()
+        if any(os.path.basename(x) == "lead_run.py" for x in argv) and ("--issue", str(n)) in zip(argv, argv[1:]):
+            return True
+    return False
+
+
+def _lead_started(launch, n, run):
+    box = launch["box"]
+    return lead_running(box, n) or _lead_ran_since(box, n, launch["at"]) or _lead_command_running(box, n, run)
+
+
+def _unrecorded_leads(q, rows, run):
     import expand
     return {n for n, entry in q["issues"].items()
             if entry.get("status") == "queued" and not expand.paused(entry) and entry.get("launch")
             and (n not in rows or entry.get("retry")) and not _is_live(rows.get(n))
-            and lead_running(entry["launch"]["box"], n)}
+            and _lead_started(entry["launch"], n, run)}
 
 
 def _record_started(state, q, skipped):
@@ -1115,7 +1150,7 @@ def _record_started(state, q, skipped):
         table.save(state)
 
 
-def expand_plan(state, gh=None, resources=None):
+def expand_plan(state, gh=None, resources=None, run=None):
     import expand
     q = expand.load_queue(state)
     if expand.paused(q, queue=True) or not any(e.get("status") == "queued" for e in q["issues"].values()):
@@ -1125,7 +1160,7 @@ def expand_plan(state, gh=None, resources=None):
         cfg = tomllib.load(f)
     gh = gh or _default_gh(cfg)
     rows = StatusTable.load(state).rows
-    started = _unrecorded_leads(q, rows)
+    started = _unrecorded_leads(q, rows, run or _herdr_run)
     live = {n for n, r in rows.items() if _is_live(r)} | started
     cap = (resources or expand.capacity)(cfg, running=len(live), machine=q["options"].get("machine"))
     held = {n: "done" if r.get("state") == "完成" or _cleanly_closed(r)
@@ -1150,7 +1185,7 @@ def run_expand(a, run, launcher, ts, gh, resources):
         expand.enqueue(q, specs, {k: getattr(a, k, None) for k in BATCH_OPTIONS})
         expand.save_queue(a.state, q)
     try:
-        p, q = expand_plan(a.state, gh, resources)
+        p, q = expand_plan(a.state, gh, resources, run)
     except Exception as e:  # noqa: BLE001
         _emit({"error": f"無法計算可展開的 issue：{str(e)[:200]}"})
         return 1
@@ -1163,6 +1198,7 @@ def run_expand(a, run, launcher, ts, gh, resources):
         _record_started(a.state, q, p["skipped"])
         for x in p["skipped"]:
             q["issues"][x["issue"]]["status"] = "closed" if x["reason"] == "closed" else "dispatched"
+            q["issues"][x["issue"]].pop("launch", None)
         if p["skipped"]:
             expand.save_queue(a.state, q)
         o = q["options"]
@@ -1186,6 +1222,7 @@ def run_expand(a, run, launcher, ts, gh, resources):
                 _emit({"error": str(e)[:300], "blocked": n})
                 rc = 1
             q["issues"][n].update(status="dispatched" if rc == 0 else "failed", files=files, retry=False)
+            q["issues"][n].pop("launch")
             expand.save_queue(a.state, q)
             summary["dispatched" if rc == 0 else "failed"].append(n)
     _emit({"expand": summary})
