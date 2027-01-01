@@ -13,6 +13,26 @@ MARKER = "強制"
 LINE_MARKERS = ("強制", "政策 deny")
 TABLE_MARKERS = ("強制", "禁止")
 NONE = ("", "—", "-")
+LAST_SERIAL = 140
+RESERVED_SERIALS = {
+    "R141": ("cmd 拒絕分號（#1049）",),
+    "R142": ("遠端暫存須在 cwd 下層（#1049）",),
+    "R143": ("遠端暫存須在 Git 工作樹外（#1049）",),
+    "R160": ("目標 repo 含 harness 的 hook 時 init 預檢提出警告（#1053）",),
+    "R161": ("init 只把模板寫進工作區，目標 repo 含隨附模板時預檢提出警告（#1053）",),
+    "R162": ("init 不修改全域設定、全域 hook 與其他 skill（#1053）",),
+    "R163": ("未設定 model 與 effort 時，init 互動模式主動詢問並提供建議（#1053）",),
+    "R164": ("項目內容改變而未升版時 init 失敗，`ws-harness` 除外（#1053）",),
+    "R165": ("項目寫入工作區檔案須用 `ctx.write_text`（#1053）",),
+    "R104801": ("派工與重跑須通過預檢（#1048）",),
+    "R104802": ("新團隊只能由 dispatch 啟動（#1048）",),
+    "R104803": ("先顯示同參數計畫（#1048）",),
+    "R104804": ("共用狀態檔（#1048）",),
+    "R104805": ("放棄前須有記錄（#1048）",),
+    "R104806": ("重跑沿用原派工參數（#1048）",),
+    "R104807": ("拒絕無關的同名舊 PR（#1048）",),
+}
+ID_FORMAT = "R<issue 編號>-<序號>"
 
 
 def read(p):
@@ -105,8 +125,11 @@ def check_rows(rows, root, docs):
     errors, seen = [], set()
     for r in rows:
         where = f"{r['id'] or '?'}（第 {r['line']} 行）"
-        if not re.fullmatch(r"R\d+", r["id"]):
-            errors.append(f"{where}：ID 應為 R<數字>")
+        serial = re.fullmatch(r"R([1-9][0-9]*)", r["id"])
+        by_issue = re.fullmatch(r"R[1-9][0-9]*-[1-9][0-9]*", r["id"])
+        reserved = r["rule"] in RESERVED_SERIALS.get(r["id"], ())
+        if not by_issue and not reserved and not (serial and int(serial[1]) <= LAST_SERIAL):
+            errors.append(f"{where}：新增規則的 ID 應為 {ID_FORMAT}，例如 R1050-1")
         if r["id"] in seen:
             errors.append(f"{where}：ID 重複")
         seen.add(r["id"])
@@ -405,6 +428,19 @@ class RepoMapTest(unittest.TestCase):
         errors = check(ROOT)
         self.assertEqual(errors, [], "\n".join(errors))
 
+    def test_map_states_how_new_rules_are_numbered(self):
+        intro, _, _ = read(os.path.join(ROOT, MAP_REL)).partition("\n## 對照表\n")
+        for needle in ("R<issue 編號>-<序號>", "R140"):
+            with self.subTest(needle=needle):
+                self.assertTrue(needle in intro, f"對照表的欄位說明缺少取號規則：{needle}")
+
+    def test_map_states_that_open_branches_may_keep_taken_serials(self):
+        intro, _, _ = read(os.path.join(ROOT, MAP_REL)).partition("\n## 對照表\n")
+        self.assertTrue(
+            re.search(r"進行中的分支[^。；|\n]*沿用[^。；|\n]*流水號", intro),
+            "對照表的欄位說明缺少過渡規則：進行中的分支可以沿用已取的流水號",
+        )
+
     def test_unenforced_rules_are_listed_with_follow_up_issues(self):
         path = os.path.join(ROOT, MAP_REL)
         self.assertTrue(os.path.isfile(path), f"對照表不存在：{MAP_REL}")
@@ -474,6 +510,77 @@ class CheckerBypassTest(unittest.TestCase):
 
     def test_fixture_passes(self):
         self.assertEqual(check(self.root), [])
+
+    def test_merged_issue_rule_ids(self):
+        row = FIXTURE_MAP.splitlines()[-1]
+        for ids, expected in (
+            (("R1050-1", "R1044-1", "R1050-2"), None),
+            (("R1050-1", "R1050-1"), "ID 重複"),
+            (("R0-1",), "R0-1"),
+            (("Rabc-1",), "Rabc-1"),
+            (("R1050-0",), "R1050-0"),
+        ):
+            with self.subTest(ids=ids):
+                additions = "".join(row.replace("| R2 |", f"| {rid} |") + "\n" for rid in ids)
+                self.write(MAP_REL, FIXTURE_MAP.replace("| R2 |", "| R140 |") + additions)
+                if expected is None:
+                    self.assertEqual(check(self.root), [])
+                else:
+                    self.assertFails(expected)
+
+    def test_in_progress_serial_is_reserved_for_its_original_rule(self):
+        rules = (
+            "目標 repo 含 harness 的 hook 時 init 預檢提出警告（#1053）",
+            "init 只把模板寫進工作區，目標 repo 含隨附模板時預檢提出警告（#1053）",
+            "init 不修改全域設定、全域 hook 與其他 skill（#1053）",
+            "未設定 model 與 effort 時，init 互動模式主動詢問並提供建議（#1053）",
+            "項目內容改變而未升版時 init 失敗，`ws-harness` 除外（#1053）",
+            "項目寫入工作區檔案須用 `ctx.write_text`（#1053）",
+        )
+        row = FIXTURE_MAP.splitlines()[-1] + "\n"
+        for number, rule in enumerate(rules, 160):
+            with self.subTest(number=number):
+                reserved = row.replace("| R2 | 禁止 force push |", f"| R{number} | {rule} |")
+                self.write(MAP_REL, FIXTURE_MAP + reserved)
+                self.assertEqual(check(self.root), [])
+                self.write(MAP_REL, FIXTURE_MAP + reserved * 2)
+                self.assertFails("ID 重複")
+                self.write(MAP_REL, FIXTURE_MAP + reserved.replace(rule, "另一條規則（#1053）"))
+                self.assertFails(f"R{number}")
+        for number, rule in enumerate(rules[2:], 141):
+            with self.subTest(retired=number):
+                retired = row.replace("| R2 | 禁止 force push |", f"| R{number} | {rule} |")
+                self.write(MAP_REL, FIXTURE_MAP + retired)
+                self.assertFails(f"R{number}")
+
+    def test_serials_taken_by_other_open_branches_are_kept(self):
+        taken = (
+            ("R141", "cmd 拒絕分號（#1049）"),
+            ("R142", "遠端暫存須在 cwd 下層（#1049）"),
+            ("R143", "遠端暫存須在 Git 工作樹外（#1049）"),
+            ("R104801", "派工與重跑須通過預檢（#1048）"),
+            ("R104802", "新團隊只能由 dispatch 啟動（#1048）"),
+            ("R104803", "先顯示同參數計畫（#1048）"),
+            ("R104804", "共用狀態檔（#1048）"),
+            ("R104805", "放棄前須有記錄（#1048）"),
+            ("R104806", "重跑沿用原派工參數（#1048）"),
+            ("R104807", "拒絕無關的同名舊 PR（#1048）"),
+        )
+        row = FIXTURE_MAP.splitlines()[-1] + "\n"
+        for rid, rule in taken:
+            with self.subTest(rid=rid):
+                kept = row.replace("| R2 | 禁止 force push |", f"| {rid} | {rule} |")
+                self.write(MAP_REL, FIXTURE_MAP + kept)
+                self.assertEqual(check(self.root), [])
+                self.write(MAP_REL, FIXTURE_MAP + kept.replace(rule, "另一條規則（#1049）"))
+                self.assertFails("R1050-1")
+
+    def test_new_serial_requires_issue_format(self):
+        for rid in ("R141", "R1050"):
+            with self.subTest(rid=rid):
+                self.write(MAP_REL, FIXTURE_MAP.replace("| R2 |", f"| {rid} |"))
+                errors = check(self.root)
+                self.assertRegex("\n".join(errors), r"R(?:<[^>]+>|[1-9][0-9]*)-(?:<[^>]+>|[1-9][0-9]*)")
 
     def test_reworded_rule_fails(self):
         self.edit("../skills/tdd-workflow/references/rules.md", "不得直接推送 main", "請勿直接推送 main")
