@@ -509,6 +509,19 @@ class WatchTest(unittest.TestCase):
         for part in ("sf-coordinator", "保留舊格式嗎", "保留兩版", "只留新版", url):
             self.assertEqual(first.count(part), 1, first)
 
+    def test_dispatcher_receives_lead_split_request_without_main(self):
+        from unittest.mock import patch
+
+        forge, _, message = self.lead_thread()
+        url = message(91, "needs-coordinator", "sf-coordinator", "[split_issue] 匯入與匯出需拆分")
+        with patch.dict(os.environ, HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ROLE="dispatcher"):
+            task = self.poll(100, forge=forge)
+            self.assertEqual(self.poll(101, forge=forge), "")
+        self.assertIn(url, task)
+        self.assertIn("[split_issue]", task)
+        self.assertIn("匯入與匯出需拆分", task)
+        self.assertNotIn("sf-coordinator", task)
+
     def test_same_escalation_after_retry_without_decision(self):
         forge, handoff_comment, message = self.lead_thread()
         for number in (80, 82):
