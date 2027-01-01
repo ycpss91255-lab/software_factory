@@ -533,7 +533,7 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
             excluded.append(row)
         elif item.questions:
             values.append(item)
-        elif item.explicit_consent:
+        elif item.explicit_consent and not grant_prompt:
             risky.append(item)
         else:
             bulk.append(item)
@@ -546,13 +546,20 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
         raise InitError(tr("upgrade.preview_failed" if row["name"] == "trust" else "upgrade.install_failed",
                            error=row["detail"]))
     approved, answers, skipped = list(bulk), [], []
-    if values or risky:
+    drafted = None
+    if risky or any(not guided.draft_for(q, ws, env) for item in values for q in item.questions):
         out.write("\n" + tr("init.once_answers", hint=guided.skip_once()) + "\n")
     for item in values:
         for q in item.questions:
             state, old = guided._load(ws, q)
             editing = only and item.name in only and item.name in ("role-switch", "role-chain")
             if state != "absent" and not editing:
+                continue
+            if draft := guided.draft_for(q, ws, env):
+                out.write("\n")
+                guided.show_draft(q, draft, ws, out)
+                answers.append((q, draft))
+                drafted = item, q
                 continue
             default = old if editing and state == "ok" else guided.default_for(q, ws)
             v = guided._ask_one(q, inp, out, None if item.explicit_consent else default, ws, env)
@@ -583,10 +590,20 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
                 if row["state"] == "missing":
                     for path in row["paths"]:
                         out.write(f"  {path}\n")
-        out.write("\n" + (grant_prompt or tr("init.once_confirm")))
-        out.flush()
-        answer = inp.readline().strip().lower()
-        out.write("\n")
+        prompt, answer = grant_prompt or tr("init.once_confirm"), None
+        if drafted:
+            item, q = drafted
+            answer = guided.confirm_draft(q, ws, inp, out, prompt, "yes" if grant_prompt else "y", answers)
+            if answer == guided.SKIP and not grant_prompt:
+                answers = [(a, v) for a, v in answers if a is not q]
+                res["answered"].remove(q.id)
+                res["skipped"] = sorted({*skipped, item.name})
+                answer = None if approved or answers else ""
+        if answer is None:
+            out.write("\n" + prompt)
+            out.flush()
+            answer = inp.readline().strip().lower()
+            out.write("\n")
         if grant_prompt and answer != "yes":
             raise InitError(tr("upgrade.cancel"))
         if answer == "e":

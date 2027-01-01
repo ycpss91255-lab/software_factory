@@ -12,6 +12,7 @@ from init_i18n import tr  # noqa: E402
 
 CHAIN = "role-chain"
 OVERRIDE = "same-vendor-override"
+DRAFT_ENV = "HERDR_TRACKS_SAME_VENDOR_REASON_DRAFT"
 TOOL_NAMES = {"claude": "Claude", "codex": "Codex", "agy": "Antigravity"}
 
 
@@ -174,7 +175,7 @@ def role_items():
                              tr("roles_item.switch_help"), role_chain.switch_policy, explicit_consent=True)
     reason = guided.Question("same-vendor-reason", role_chain.OVERRIDE_SETTING, tr("override_item.prompt"),
                              tr("override_item.help", n=role_chain.MIN_REASON), _validate_reason, explicit_consent=True,
-                             explain=_explain, show=_reason_line, more=_more)
+                             explain=_explain, show=_reason_line, more=_more, draft_env=DRAFT_ENV)
     return [
         init.Item("role-switch", init_contract.REQUIRED_ITEMS["role-switch"],
                   lambda ctx: init.Status("done", switch.prompt), switch.prompt, _no_apply,
