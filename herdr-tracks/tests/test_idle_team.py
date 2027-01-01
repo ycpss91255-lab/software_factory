@@ -286,6 +286,26 @@ class IdleTeam(Base):
         self.assertIn("--slug", message)
         self.assertIn("--branch-type", message)
 
+    def test_resume_rejects_invalid_slug_then_accepts_correction(self):
+        self.start_team()
+        self.remove_command()
+        self.capture_action("pause", "--reason", "等待決定")
+        result, message = self.capture_action("resume", "--slug", "Bad_Slug", "--branch-type", "fix")
+        self.assertNotEqual(result, 0, message)
+        self.assertIn("slug", message)
+        self.assertFalse(coordinator.StatusTable.load(self.state).rows[7].get("lead_command"))
+        result, message = self.capture_action("resume", "--slug", "demo", "--branch-type", "fix")
+        self.assertEqual(result, 0, message)
+        self.assertFalse(self.launched)
+        self.assertEqual(self.table()["slots"], self.slots)
+        command = coordinator.StatusTable.load(self.state).rows[7]["lead_command"]
+        tokens = shlex.split(command)
+        self.assertEqual(tokens[tokens.index("--slug") + 1], "demo")
+        self.pause()
+        self.released()
+        self.cli("resume", "--issue", "7")
+        self.assertEqual([entry[4] for entry in self.launched], [command])
+
     def test_resume_without_lead_command(self):
         self.check_missing_launch_field("lead_command")
 
