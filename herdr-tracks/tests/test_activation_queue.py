@@ -59,6 +59,25 @@ class ActivationQueue(Env):
         self.assertEqual(rc, 0, out + err)
         self.assertEqual(self.summary(out)["ready"], [801])
 
+    def test_status_keeps_waiting_after_final_handoff_until_closed(self):
+        self.gh = FakeGh({790: issue(790)})
+        rc, out, err = self.batch("790")
+        self.assertEqual(rc, 0, out + err)
+        block = {"phase": "report", "role": "supervisor", "issue": 790, "pr": 800, "head_sha": "a" * 40,
+                 "status": "ok", "decisions": [], "blockers": [], "next": "", "task_hash": "abcdef0123456789"}
+        data = waiting()
+        data["comments"].append({"author": {"login": "lead-acct"},
+                                 "body": "結論：PR #800 已合併。\n\n```json\n" + json.dumps(block) + "\n```"})
+        for now in (101, 102):
+            with self.subTest(now=now):
+                out = self.refreshed(data, now)
+                self.assertIn("等待啟用", out)
+                self.assertIn("#801", out)
+        data.update(state="CLOSED", labels=[])
+        out = self.refreshed(data, 103)
+        self.assertIn("| #790 | 完成 |", out)
+        self.assertNotIn("等待啟用", out)
+
     def test_status_lists_waiting_feature_and_blocker(self):
         self.gh = FakeGh({790: issue(790)})
         rc, out, err = self.batch("790")
