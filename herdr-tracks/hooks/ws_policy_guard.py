@@ -125,6 +125,8 @@ def output_allowed(prog, args, cwd, writable):
             args = args[2:]
         if args and args[0].startswith("-") and args[0] not in ("--version", "--help"):
             return False
+        if args[:1] == ["apply"]:
+            return False
         if args[:1] == ["grep"] and any(
                 arg.startswith("-O") or arg.partition("=")[0] == "--open-files-in-pager" for arg in args[1:]):
             return False
