@@ -15,6 +15,7 @@ class LocalHerdr(FakeHerdr):
         super().__init__(width=120, height=40)
         self.clients = []
         self.background = None
+        self.narrow_reads = 0
 
     def start_background(self, width, height):
         if self.clients:
@@ -27,6 +28,11 @@ class LocalHerdr(FakeHerdr):
         self.w, self.h = self.clients[0] if self.clients else (120, 40)
 
     def __call__(self, argv):
+        if argv[:2] == ["pane", "layout"] and self.clients == [(120, 40)]:
+            self.narrow_reads += 1
+            if self.narrow_reads == 5:
+                self.clients = [(203, 60)]
+                self.w, self.h = self.clients[0]
         if argv[:2] == ["agent", "start"]:
             self.add_agent(argv[2], argv[argv.index("--pane") + 1])
             return 0, "{}"
@@ -69,3 +75,22 @@ class NarrowTabTest(unittest.TestCase):
         self.assertIn("i7-claude-review-spec", self.drive.started)
         self.assertIn("i7-claude-review-standards", self.drive.started)
         self.assertEqual(self.local.texts, [])
+
+    def test_narrow_window_reports_once_and_resumes_review(self):
+        self.local.clients = [(203, 60)]
+        self.local.w, self.local.h = self.local.clients[0]
+        self.dispatch()
+
+        def shrink(name):
+            if name == "i7-codex-builder":
+                self.local.clients = [(120, 40)]
+                self.local.w, self.local.h = self.local.clients[0]
+
+        self.drive.after_start = shrink
+        result = self.runner.verify(7)
+        self.assertEqual(result.get("review"), "pass", result)
+        self.assertEqual(self.local.narrow_reads, 5)
+        self.assertEqual(self.drive.started.count("i7-codex-builder"), 1)
+        reports = [body for body in self.io.posted if "124" in body and "寬" in body]
+        self.assertEqual(len(reports), 1, self.io.posted)
+        self.assertNotIn("start_failed", "".join(self.io.posted))
