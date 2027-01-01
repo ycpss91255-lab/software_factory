@@ -82,6 +82,20 @@ class RoleDuties(unittest.TestCase):
                              capture_output=True, text=True)
         return hook, cli
 
+    def test_only_coordinator_dispatches(self):
+        for role in ("lead", "supervisor", "admin"):
+            for command in (DISPATCH, f"{USE}/coordinator.py dispatch --issues 1:a,2:b",
+                            f"{USE}/coordinator.py expand --state /w/.box/coord/state.json"):
+                with self.subTest(role=role, command=command):
+                    hook, cli = self.decisions(role, command, "/w")
+                    self.assertEqual((hook.returncode, cli.returncode), (2, 2), hook.stderr + cli.stderr)
+        for role, command in (("lead", f"{USE}/lead_run.py --help"), ("supervisor", f"{USE}/lead_run.py --help"),
+                              ("admin", f"{GH} issue close 1"),
+                              ("coordinator", f"{USE}/coordinator.py expand --state /w/.box/coord/state.json")):
+            with self.subTest(role=role, allowed=True):
+                hook, cli = self.decisions(role, command, "/w")
+                self.assertEqual((hook.returncode, cli.returncode), (0, 0), hook.stderr + cli.stderr)
+
     def test_coordinator_cannot_investigate_started_issue(self):
         with tempfile.TemporaryDirectory() as ws:
             box = Path(ws, ".box")
