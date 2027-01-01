@@ -290,6 +290,13 @@ class CliTest(unittest.TestCase):
                 self.assertNotEqual(other.returncode, 0)
                 self.assertIn("測試輸出 Closes #8", other.stdout + other.stderr)
 
+    def test_closing_forms_refused_by_the_gate(self):
+        for form, text in (("小寫", "fix #8"), ("大寫加冒號", "CLOSED: #8"),
+                           ("第三人稱", "resolves #8"), ("跨行", "Closes\n  #8")):
+            with self.subTest(form=form):
+                result = self.run_cli(f"docs(policy): 補充說明（#7）\n\n測試輸出 {text}\n")
+                self.assertNotEqual(result.returncode, 0)
+
     def run_cli(self, text):
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as f:
             f.write(text)
