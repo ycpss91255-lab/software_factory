@@ -9,8 +9,8 @@ import test_approve_in_process as harness
 from test_drive_login_screen import AGY_IDLE
 from test_quota_drive import CODEX_IDLE, QuotaDrive, sent_result_path
 from test_quota_screen import AGY
-from test_lead_quota import QuotaScreens
-from test_lead_restart import ScriptedCase, ScriptedScreens
+from test_lead_quota import FixedQuotaCase, QuotaScreens
+from test_lead_restart import ScriptedScreens
 
 NOW = 1700000000
 
@@ -102,7 +102,7 @@ class CachedPeerScreens(ScriptedScreens):
         return code, json.dumps(reply)
 
 
-class LeadQuotaBuilderTest(ScriptedCase):
+class LeadQuotaBuilderTest(FixedQuotaCase):
     def test_cached_peer_result_does_not_block_review_after_recovery(self):
         self.screen = CachedPeerScreens()
         tmp = _paths.tmpdir()

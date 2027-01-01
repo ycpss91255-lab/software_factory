@@ -199,11 +199,26 @@ def confirm_fresh(issue, tab, box, rnd, axis, name, run, workspace=None, machine
     return agents[axis]
 
 
+def record_author(issue, tab, box, role, name, run, workspace=None):
+    h = team_layout.Herdr(run, None, workspace)
+    tab_id = h.find_tab(issue, box)
+    agent = next((x for x in h.agents(tab_id) if x.get("name") == name), None) if tab_id is not None else None
+    if not agent or not agent.get("agent_session"):
+        return
+    session = json.dumps(agent["agent_session"], sort_keys=True, ensure_ascii=False)
+    update_state(box, issue, author_sessions={**read_state(box, issue).get("author_sessions", {}), session: role})
+
+
 def confirm_distinct(box, issue, rnd, axis, others):
-    agents = _agent_records(round_record(read_state(box, issue), rnd))
+    state = read_state(box, issue)
+    agents = _agent_records(round_record(state, rnd))
     mine = (agents.get(axis) or {}).get("session")
     if not mine:
         return
+    author = state.get("author_sessions", {}).get(mine)
+    if author:
+        raise RestartFailed(f"{identity(axis, rnd)} 的 session 與本 PR 的 {author} 相同，"
+                            "沿用了參與本 PR 的 agent；最後把關必須是全新的 agent，不採用這個結果")
     for other in others:
         if other != axis and (agents.get(other) or {}).get("session") == mine:
             raise RestartFailed(f"{identity(axis, rnd)} 的 session 與本輪的 {identity(other, rnd)} 相同，"

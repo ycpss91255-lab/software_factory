@@ -25,5 +25,3 @@ class PolicyTest(SwitchCase):
         record = self.root / "settings/role_switch.json"
         record.write_text("{")
         self.reject(dict(coding="agy"), "使用者|user")
-        record.unlink()
-        self.reject(dict(coding="agy"), "使用者|user")

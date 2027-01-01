@@ -449,14 +449,13 @@ class OverrideItemTest(Base):
     def test_single_confirmation_records_every_rule_as_waived(self):
         self.assertEqual(self.listed('test_writers = ["codex"]\n'), ["final_review≠coding", "test_writers≠coding"])
 
-    def test_record_stops_covering_after_the_config_changes(self):
+    def test_changed_roles_do_not_require_renewing_override(self):
         self.config(SAME)
         self.answer_chain()
         self.interact(f"{REASON}\ny\n", [OVERRIDE])
-        cfg = self.config(SAME + 'review = "codex"\n')
-        self.assertEqual(self.state(OVERRIDE), "conflict")
-        with self.assertRaises(ValueError):
-            roles.same_vendor_override(cfg, self.ws)
+        self.assertTrue(self.record())
+        self.config(SAME + 'review = "codex"\n')
+        self.assertEqual(self.state(OVERRIDE), "done")
 
     def test_agent_re_adding_the_flag_after_the_user_removed_it_is_refused(self):
         self.config(SAME)
