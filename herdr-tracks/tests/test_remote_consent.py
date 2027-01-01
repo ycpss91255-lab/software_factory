@@ -222,7 +222,7 @@ class LeadConsent(ScriptedCase):
             self.assertIn(rc, (2, 3), result)
         return result
 
-    def test_denial_has_a_reportable_code(self):
+    def test_denial_result_matches_schema_and_task_names_its_code(self):
         for role in ("test-writer", "builder"):
             with self.subTest(role=role):
                 self.denied(role, "stalled")
