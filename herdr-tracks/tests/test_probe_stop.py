@@ -54,3 +54,11 @@ class ProbeStop(unittest.TestCase):
         output = self.finish(proc)
         self.assertNotEqual(proc.returncode, 0, output)
         self.assertEqual(list(self.box.iterdir()), [])
+
+    def test_timeout_stops_started_programs(self):
+        proc = self.start("import subprocess, sys, time\n"
+                          "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(20)'])\n"
+                          "time.sleep(20)\n", "1")
+        output = self.finish(proc)
+        self.assertNotEqual(proc.returncode, 0, output)
+        self.assertEqual(list(self.box.iterdir()), [])
