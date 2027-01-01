@@ -11,6 +11,9 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
 import policy  # noqa: E402
 import single_issue  # noqa: E402
+from policy import MAX_SHELL_DEPTH, SHELL_PREFIXES, _unwrap
+from policy import EXPANSION, _substitutions
+from policy import HERDR_MANUAL, manual_herdr, mentions_manual_machine
 from policy import SPACE_CONSENT, _canon_tokens, _mask_data, _split, creates_space, mentions_space_creation, shell_command
 
 GIT_VALUE_OPTIONS = {
@@ -21,24 +24,7 @@ PUSH_VALUE_OPTIONS = {"--repo", "--receive-pack", "--exec", "--push-option", "-o
 PUSH_FORCE_OPTIONS = {"--force", "--force-with-lease", "--force-if-includes"}
 PUSH_BATCH_OPTIONS = {"--all", "--branches", "--mirror"}
 SHELL_REDIRECTION = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|([<>])""")
-WRAPPER_OPTIONS = {
-    "command": set(),
-    "env": {"-a", "--argv0", "-C", "--chdir", "-u", "--unset"},
-    "exec": {"-a"},
-    "nice": {"-n", "--adjustment"},
-    "nohup": set(),
-    "setsid": set(),
-    "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
-    "time": {"-f", "--format", "-o", "--output"},
-    "timeout": {"-k", "-s", "--kill-after", "--signal"},
-    "sudo": {"-u", "--user", "-g", "--group", "-C", "--close-from", "-D", "--chdir",
-             "-h", "--host", "-p", "--prompt", "-R", "--chroot", "-T", "--command-timeout"},
-    "xargs": {"-a", "--arg-file", "-d", "--delimiter", "-E", "-I", "-L", "--max-lines",
-              "-n", "--max-args", "-P", "--max-procs", "-s", "--max-chars", "--replace"},
-}
-MAX_SHELL_DEPTH = 12
 ROLE_MISSING = "缺少角色設定 HERDR_TRACKS_ROLE，無法確認身分。"
-SHELL_PREFIXES = {"then", "do", "else", "elif", "if", "while", "until", "!"}
 API_VALUE_OPTIONS = {
     "-H", "--header", "-q", "--jq", "-t", "--template",
     "--cache", "--hostname", "-p", "--preview",
@@ -129,91 +115,7 @@ def _check_api(args):
     return "allow", ""
 
 
-ENV_SPLIT = re.compile(r"(?:-[i0v]*S|--split-string(?:=|$))(.*)", re.S)
-ENV_VALUE_CLUSTER = re.compile(r"-[i0v]+[aCu]")
-
-
-def _split_words(text):
-    try:
-        return shlex.split(text)
-    except ValueError:
-        return text.split()
-
-
-def _unwrap(words):
-    while words and (words[0].startswith("-") or os.path.basename(words[0]) in WRAPPER_OPTIONS):
-        bare_env = words[0].startswith("-")
-        wrapper = "env" if bare_env else os.path.basename(words[0])
-        i = 0 if bare_env else 1
-        while i < len(words) and words[i].startswith("-") and (words[i] != "-" or wrapper == "env"):
-            flag = words[i]
-            i += 1
-            if flag == "--":
-                break
-            if wrapper == "command" and flag in {"-v", "-V"}:
-                return []
-            split = ENV_SPLIT.fullmatch(flag) if wrapper == "env" else None
-            if split:
-                value = split[1]
-                if not value:
-                    value = words[i] if i < len(words) else ""
-                    i += 1
-                words = [*_split_words(value), *words[i:]]
-                i = 0
-                continue
-            if flag in WRAPPER_OPTIONS[wrapper] or (wrapper == "env" and ENV_VALUE_CLUSTER.fullmatch(flag)):
-                i += 1
-        if wrapper == "timeout":
-            i += 1
-        words = _canon_tokens(shlex.join(words[i:]))
-    return words
-
-
-EXPANSION = "__substitution__"
 BODY_RULE = single_issue.RULE + "請用 --body-file 指定固定路徑。"
-
-
-def _substitutions(command, start=0, end=None, depth=0, *, split_groups=False, mark_vars=False):
-    if depth > MAX_SHELL_DEPTH:
-        raise ValueError("命令替換層數超過檢查上限")
-    quote = None
-    outer, nested = [], []
-    i = start
-    while i < len(command):
-        char = command[i]
-        if char == "\\" and quote != "'":
-            outer.append(command[i:i + 2])
-            i += 2
-            continue
-        if quote is None and char == end:
-            return "".join(outer), nested, i + 1
-        if quote != "'" and (char == "`" or command.startswith("$(", i)):
-            closer = "`" if char == "`" else ")"
-            offset = 1 if char == "`" else 2
-            body, children, i = _substitutions(command, i + offset, closer, depth + 1,
-                                               split_groups=split_groups, mark_vars=mark_vars)
-            nested.extend(children)
-            nested.append(body)
-            outer.append(EXPANSION)
-            continue
-        if mark_vars and quote != "'" and char == "$" and re.match(r"[\w{@*#?$!-]", command[i+1:i+2]):
-            char = EXPANSION
-        if quote is None:
-            if char in "'\"":
-                quote = char
-            elif char in "(){}" and (
-                char in "()" or (i == 0 or command[i - 1] in " \t\n;|&")
-            ):
-                if not split_groups:
-                    raise ValueError("含不支援的 Shell 群組語法")
-                char = ";"
-        elif char == quote:
-            quote = None
-        outer.append(char)
-        i += 1
-    if end is not None:
-        raise ValueError("無法解析命令替換")
-    return "".join(outer), nested, i
 
 
 def _pr_args(args):
@@ -433,6 +335,10 @@ def pr_denial(command, cwd=None, depth=0):
 
 def _decide(command, depth, role=None, *, space_only=False, role_uncertain=False):
     role_uncertain = role_uncertain or policy.may_change_role(command)
+    if mentions_manual_machine(command):
+        return "deny", HERDR_MANUAL
+    if "herdr" in command.lower() and any(manual_herdr(_canon_tokens(part, keep_env=True)) for part in _split(command)):
+        return "deny", HERDR_MANUAL
     if mentions_space_creation(command):
         return "deny", SPACE_CONSENT
     if depth > MAX_SHELL_DEPTH:
@@ -443,7 +349,7 @@ def _decide(command, depth, role=None, *, space_only=False, role_uncertain=False
         return "deny", str(error)
     for body in nested:
         verdict, reason = _decide(body, depth + 1, role, space_only=space_only, role_uncertain=role_uncertain)
-        if verdict == "deny" and (not space_only or reason == SPACE_CONSENT):
+        if verdict == "deny" and (not space_only or reason in (SPACE_CONSENT, HERDR_MANUAL)):
             return verdict, reason
     for segment in _split(outer):
         words = _canon_tokens(segment)
@@ -458,10 +364,12 @@ def _decide(command, depth, role=None, *, space_only=False, role_uncertain=False
             return "deny", "無法解析指令名稱的 Shell 展開"
         if creates_space(words):
             return "deny", SPACE_CONSENT
+        if manual_herdr(words):
+            return "deny", HERDR_MANUAL
         inner = " ".join(words[1:]) if words[0] == "eval" else shell_command(words)
         if inner:
             verdict, reason = _decide(inner, depth + 1, role, space_only=space_only, role_uncertain=role_uncertain)
-            if verdict == "deny" and (not space_only or reason == SPACE_CONSENT):
+            if verdict == "deny" and (not space_only or reason in (SPACE_CONSENT, HERDR_MANUAL)):
                 return verdict, reason
         if space_only:
             continue
@@ -491,8 +399,9 @@ def decide(command, role=None):
 
 
 def space_denial(command):
-    if _decide(command, 0, space_only=True) == ("deny", SPACE_CONSENT):
-        return SPACE_CONSENT
+    verdict, reason = _decide(command, 0, space_only=True)
+    if verdict == "deny" and reason in (SPACE_CONSENT, HERDR_MANUAL):
+        return reason
     return None
 
 

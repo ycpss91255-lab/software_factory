@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import ntpath
 import os
 import shlex
 import re
@@ -12,7 +13,7 @@ import tempfile
 import time
 import tomllib
 from datetime import datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -20,6 +21,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import bounded_run  # noqa: E402
 import pr_gates  # noqa: E402
+from policy import HERDR_MANUAL, manual_herdr  # noqa: E402
 from approval_prompt import parse_prompt  # noqa: E402
 import team_layout  # noqa: E402
 import tool_paths  # noqa: E402
@@ -66,7 +68,10 @@ def hbase():
 
 
 def herdr(*args, check=True):
-    p = bounded_run.run([*hbase(), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    argv = [*hbase(), *args]
+    if manual_herdr(argv):
+        raise ValueError(HERDR_MANUAL)
+    p = bounded_run.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if check and p.returncode != 0:
         raise RuntimeError(f"herdr {' '.join(args)} 失敗：{p.stderr.strip() or p.stdout.strip()}")
     if p.returncode != 0:
@@ -288,11 +293,46 @@ def scp_get(name, local):
 
 
 def ssh_run(cmd, stdin=None, timeout=None):
+    if ";" in cmd:
+        raise ValueError("遠端 cmd 不接受分號")
     argv = ["ssh", *_ssh_opts(), SSH["target"], cmd]
     if timeout is None:
         return bounded_run.run(argv, input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace")
     return subprocess.run(argv, input=stdin, timeout=timeout,
                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+
+
+def check_remote_box(a):
+    home = PureWindowsPath(a.remote_home)
+    relative = PureWindowsPath(a.remote_box)
+    cwd = PureWindowsPath(ntpath.normpath(home / a.cwd))
+    box = home / relative
+    if (not home.is_absolute() or relative.anchor or cwd not in box.parents
+            or any(part.endswith((" ", ".")) or re.search(r'[<>:"|?*%!&^\x00-\x1f]', part)
+                   for part in box.parts[1:])):
+        sys.exit("--remote-box 必須是遠端 cwd 底下的專用相對路徑")
+    def probe_git(path):
+        return ssh_run(f'if /I "%CD%"=="{home}" git -C "{path}" rev-parse --is-inside-work-tree', timeout=15)
+
+    path = relative
+    probe = probe_git(path)
+    while (home / path != cwd and probe.returncode == 128
+           and probe.stderr.startswith("fatal: cannot change to ") and probe.stderr.strip().endswith("No such file or directory")):
+        path = path.parent
+        probe = probe_git(path)
+    require_outside_git(probe)
+    if path != relative:
+        created = ssh_run(f'if /I "%CD%"=="{home}" mkdir "{relative}"', timeout=15)
+        if created.returncode:
+            sys.exit("無法建立 --remote-box")
+        require_outside_git(probe_git(relative))
+    a.remote_box = relative.as_posix()
+
+
+def require_outside_git(probe):
+    if probe.returncode != 128 or not re.fullmatch(
+            r"fatal: not a git repository(?: \(or any of the parent directories\): \.git)?", probe.stderr.strip()):
+        sys.exit("--remote-box 位於 Git 工作樹內或無法確認遠端目錄狀態")
 
 
 _TYPES = {"object": dict, "array": list, "string": str, "boolean": bool}
@@ -764,6 +804,8 @@ def remote_hook_selfcheck(edit_guard, shell_guard):
         for event, want, what in HOOK_PROBES:
             try:
                 r = ssh_run(cmd, stdin=json.dumps(event), timeout=HOOK_PROBE_TIMEOUT_S)
+            except ValueError as exc:
+                raise RuntimeError(f"遠端 hook 自我檢查失敗，{exc}，不啟動（#437）") from exc
             except subprocess.TimeoutExpired:
                 raise RuntimeError(f"遠端 hook 自我檢查逾時（{HOOK_PROBE_TIMEOUT_S} 秒）：{what}沒有回應；"
                                    f"無法確認 hook 會擋下工具呼叫，不啟動（#437）") from None
@@ -793,7 +835,7 @@ def upload_guard_settings(a, edit_guard, shell_guard):
     with open(local, "w", encoding="utf-8") as f:
         f.write(guard_settings(edit_guard, shell_guard))
     rb = a.remote_box.replace("/", "\\")
-    ssh_run(f"if not exist {rb} mkdir {rb}")
+    ssh_run(f'if not exist "{rb}" mkdir "{rb}"')
     scp_put(local, name)
     return f"{a.remote_home}/{a.remote_box}/{name}"
 
@@ -1433,7 +1475,9 @@ def run():
         if not (a.ssh_target and a.remote_home):
             sys.exit("--machine 需搭配 --ssh-target 與 --remote-home")
         MACHINE = a.machine
-        SSH.update(target=a.ssh_target, key=a.ssh_key, box=a.remote_box)
+        SSH.update(target=a.ssh_target, key=a.ssh_key)
+        check_remote_box(a)
+        SSH["box"] = a.remote_box
     if not a.box:
         sys.exit("需要 --box <ws>/.box：暫存一律放在工作區內，不放家目錄或系統暫存區（#390）")
     if box_in_worktree(a.box):
@@ -1537,7 +1581,7 @@ def run():
     def submit(extra="", unsent=lambda: None):
         if MACHINE:
             rb = a.remote_box.replace("/", "\\")
-            ssh_run(f"if not exist {rb} mkdir {rb}")
+            ssh_run(f'if not exist "{rb}" mkdir "{rb}"')
             scp_put(a.task_file, os.path.basename(a.task_file))
             scp_put(a.schema_file, os.path.basename(a.schema_file))
         msg = submit_message(task_ref, schema_ref, result_ref, extra, "conclusion" in schema.get("required", []))

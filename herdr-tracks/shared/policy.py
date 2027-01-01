@@ -421,13 +421,13 @@ def strip_pipefail(cmd):
 _GH_GLOBAL = re.compile(r"^(?:-R|--repo)$|^(?:-R|--repo)=")
 
 
-def _canon_tokens(seg, env_names=None):
+def _canon_tokens(seg, env_names=None, *, keep_env=False):
     try:
         toks = shlex.split(seg)
     except ValueError:
         return None
     i = 0
-    while i < len(toks) and (toks[i] == "env" or _ASSIGN_PREFIX.match(toks[i])):
+    while i < len(toks) and ((not keep_env and toks[i] == "env") or _ASSIGN_PREFIX.match(toks[i])):
         if env_names is not None and toks[i] != "env":
             env_names.append(_ASSIGN_PREFIX.match(toks[i])[1])
         i += 1
@@ -629,6 +629,247 @@ def mentions_space_creation(command):
         if "herdr" in candidate and re.search(r"\bworkspace\s+create\b", candidate):
             return True
     return False
+
+
+HERDR_MANUAL = "herdr 需指定子命令，machine add 與 machine reconnect 由使用者執行"
+
+
+def mentions_manual_machine(command):
+    text = re.sub(r"\\\r?\n", "", command).lower()
+    text = re.sub(r"""['"\\]""", "", text)
+    if "herdr" not in text:
+        return False
+    return bool(re.search(r"\bmachine\s+(?:add|reconnect)\b", text)
+                or re.search(r"\bmachine\s+(?:add|reconnect)\b", " ".join(_herdr_arguments(text.split()))))
+
+
+_HERDR_REDIRECT = re.compile(r"(?:^\d+|&)?(?:>>?|<)[&|]?")
+
+
+def _herdr_arguments(args):
+    tokens = iter(args)
+    for token in tokens:
+        redirect = _HERDR_REDIRECT.search(token)
+        if redirect:
+            if redirect.end() == len(token):
+                next(tokens, None)
+            token = token[:redirect.start()]
+            if not token:
+                continue
+        yield token
+
+
+WRAPPER_OPTIONS = {
+    "command": set(),
+    "env": {"-a", "--argv0", "-C", "--chdir", "-u", "--unset"},
+    "exec": {"-a"},
+    "nice": {"-n", "--adjustment"},
+    "nohup": set(),
+    "setsid": set(),
+    "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
+    "time": {"-f", "--format", "-o", "--output"},
+    "timeout": {"-k", "-s", "--kill-after", "--signal"},
+    "sudo": {"-u", "--user", "-g", "--group", "-C", "--close-from", "-D", "--chdir",
+             "-h", "--host", "-p", "--prompt", "-R", "--chroot", "-T", "--command-timeout"},
+    "xargs": {"-a", "--arg-file", "-d", "--delimiter", "-E", "-I", "-L", "--max-lines",
+              "-n", "--max-args", "-P", "--max-procs", "-s", "--max-chars", "--replace"},
+}
+MAX_SHELL_DEPTH = 12
+SHELL_PREFIXES = {"then", "do", "else", "elif", "if", "while", "until", "!"}
+
+
+ENV_SPLIT = re.compile(r"(?:-[i0v]*S|--split-string(?:=|$))(.*)", re.S)
+ENV_VALUE_CLUSTER = re.compile(r"-[i0v]+[aCu]")
+
+
+def _split_words(text):
+    try:
+        return shlex.split(text)
+    except ValueError:
+        return text.split()
+
+
+def _unwrap(words):
+    while words and (words[0].startswith("-") or os.path.basename(words[0]) in WRAPPER_OPTIONS):
+        bare_env = words[0].startswith("-")
+        wrapper = "env" if bare_env else os.path.basename(words[0])
+        i = 0 if bare_env else 1
+        while i < len(words) and words[i].startswith("-") and (words[i] != "-" or wrapper == "env"):
+            flag = words[i]
+            i += 1
+            if flag == "--":
+                break
+            if wrapper == "command" and flag in {"-v", "-V"}:
+                return []
+            split = ENV_SPLIT.fullmatch(flag) if wrapper == "env" else None
+            if split:
+                value = split[1]
+                if not value:
+                    value = words[i] if i < len(words) else ""
+                    i += 1
+                words = [*_split_words(value), *words[i:]]
+                i = 0
+                continue
+            if flag in WRAPPER_OPTIONS[wrapper] or (wrapper == "env" and ENV_VALUE_CLUSTER.fullmatch(flag)):
+                i += 1
+        if wrapper == "timeout":
+            i += 1
+        words = _canon_tokens(shlex.join(words[i:]))
+    return words
+
+
+EXPANSION = "__substitution__"
+
+
+def _substitutions(command, start=0, end=None, depth=0, *, split_groups=False, mark_vars=False,
+                   preserve_braces=False):
+    if depth > MAX_SHELL_DEPTH:
+        raise ValueError("命令替換層數超過檢查上限")
+    quote = None
+    outer, nested = [], []
+    i = start
+    while i < len(command):
+        char = command[i]
+        if char == "\\" and quote != "'":
+            outer.append(command[i:i + 2])
+            i += 2
+            continue
+        if quote is None and char == end:
+            return "".join(outer), nested, i + 1
+        if quote != "'" and (char == "`" or command.startswith("$(", i)):
+            closer = "`" if char == "`" else ")"
+            offset = 1 if char == "`" else 2
+            body, children, i = _substitutions(command, i + offset, closer, depth + 1,
+                                               split_groups=split_groups, mark_vars=mark_vars,
+                                               preserve_braces=preserve_braces)
+            nested.extend(children)
+            nested.append(body)
+            outer.append(EXPANSION)
+            continue
+        if mark_vars and quote != "'" and char == "$" and re.match(r"[\w{@*#?$!-]", command[i+1:i+2]):
+            char = EXPANSION
+        if quote is None:
+            if char in "'\"":
+                quote = char
+            elif char in ("()" if preserve_braces else "(){}") and (
+                char in "()" or (i == 0 or command[i - 1] in " \t\n;|&")
+            ):
+                if not split_groups:
+                    raise ValueError("含不支援的 Shell 群組語法")
+                char = ";"
+        elif char == quote:
+            quote = None
+        outer.append(char)
+        i += 1
+    if end is not None:
+        raise ValueError("無法解析命令替換")
+    return "".join(outer), nested, i
+
+
+def _manual_shell(command, depth):
+    if "herdr" not in re.sub(r"""['"\\]""", "", command.lower()):
+        return False
+    if depth > MAX_SHELL_DEPTH:
+        return True
+    try:
+        outer, nested, _ = _substitutions(command, split_groups=True, preserve_braces=True)
+    except ValueError:
+        return True
+    for part in [*nested, outer]:
+        for segment in _split(part):
+            words = _canon_tokens(segment, keep_env=True)
+            if words is None or manual_herdr(words, depth):
+                return True
+    return False
+
+
+_HERDR_WORD = re.compile(r"herdr(?![\w-])", re.I)
+_FIXED_ARGUMENT = re.compile(r"""(?:[\w./:@%+=,-]+|'[^'\r\n]*'|"[^"\\$`\r\n]*")(?=[ \t]|\Z)""")
+_HERDR_QUERIES = {
+    ("machine", "list"), ("agent", "list"), ("agent", "get"), ("agent", "read"),
+    ("pane", "list"), ("pane", "read"), ("tab", "list"), ("workspace", "list"),
+}
+_SEARCH_FLAGS = {
+    "-n", "-i", "-F", "-w", "-v", "-l", "-c", "-H", "-h", "-o", "-e",
+    "--line-number", "--ignore-case", "--fixed-strings", "--word-regexp",
+    "--invert-match", "--files-with-matches", "--count", "--with-filename", "--only-matching",
+}
+_QUERY_FLAGS = {
+    "grep": _SEARCH_FLAGS | {"-E", "-r", "-R", "--recursive", "--extended-regexp"},
+    "rg": _SEARCH_FLAGS | {"-S", "--smart-case", "--hidden", "--no-heading", "--files"},
+    "git": {"--oneline", "--grep", "--all", "--no-merges", "--first-parent", "--no-patch",
+            "--name-only", "--name-status", "--stat", "--short", "--porcelain", "--cached",
+            "-n", "-i", "-F", "-w", "-l", "-e", "-s"},
+}
+
+
+def _unsafe_forward(args):
+    content = " ".join(args).strip(" \t")
+    normalized = re.sub(r"\\\r?\n", "", content)
+    normalized = re.sub(r"[\r\n]", " ", normalized)
+    normalized = re.sub(r"""['"\\]""", "", normalized)
+    if not _HERDR_WORD.search(normalized):
+        return False
+    words = []
+    pos = 0
+    while pos < len(content):
+        match = _FIXED_ARGUMENT.match(content, pos)
+        if not match:
+            return True
+        token = match.group()
+        words.append(token[1:-1] if token[0] in "'\"" else token)
+        pos = match.end()
+        while pos < len(content) and content[pos] in " \t":
+            pos += 1
+    if words == ["command", "-v", "herdr"]:
+        return False
+    if words[0] == "herdr":
+        return words[1:] not in (["--help"], ["--version"]) and tuple(words[1:3]) not in _HERDR_QUERIES
+    if words[0] in {"which", "echo"}:
+        return False
+    flags = _QUERY_FLAGS.get(words[0])
+    if flags is None:
+        return True
+    if words[0] == "git":
+        if len(words) < 2 or words[1] not in {"log", "grep", "show", "diff", "status", "ls-files"}:
+            return True
+    return any(arg.startswith("-") and arg != "--" and arg not in flags for arg in words[1:])
+
+
+def manual_herdr(words, depth=0):
+    if not words:
+        return False
+    while words and (words[0] in SHELL_PREFIXES or words[0] == "{"):
+        words = words[1:]
+    words = _unwrap(words)
+    inner = shell_command(words)
+    if inner:
+        return _manual_shell(inner, depth + 1)
+    if not words:
+        return False
+    raw = iter(words)
+    tokens = _herdr_arguments(raw)
+    executable = next(tokens, "")
+    if depth and EXPANSION in executable:
+        return True
+    if os.path.basename(executable).lower() not in ("herdr", "herdr.exe"):
+        return False
+    command = []
+    for token in tokens:
+        if token in ("--help", "--version"):
+            return False
+        if token in ("--machine", "--session", "--remote", "--remote-keybindings"):
+            next(tokens, None)
+        elif not token.startswith("-"):
+            if re.search(r"[$`{}*?\[\]]", token) or EXPANSION in token:
+                return True
+            command.append(token)
+            if len(command) == 2:
+                break
+    if command == ["pane", "run"]:
+        next(raw, None)
+        return _unsafe_forward(raw)
+    return not command or not command[0] or command in (["machine", "add"], ["machine", "reconnect"])
 
 
 def creates_space(words, depth=0):
@@ -1594,6 +1835,12 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
         return "deny", "只允許 git remote -v 列出遠端"
     if creates_space(htoks):
         return "deny", SPACE_CONSENT
+    if manual_herdr(_canon_tokens(body, keep_env=True)):
+        if htoks and htoks[:3] == ["herdr", "pane", "run"]:
+            scoped = _herdr(pol, role, htoks, ctx)
+            if scoped:
+                return scoped
+        return "deny", HERDR_MANUAL
     if htoks and os.path.basename(htoks[0]) == "git":
         worktree = ctx.get("worktree")
         restriction = _git_restriction(body, ctx.get("go_cwd", cwd or worktree), worktree,
@@ -1960,6 +2207,8 @@ def _hash_continuations(cmd):
 def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_error=None):
     if role not in ROLES:
         raise ValueError(f"未知角色：{role!r}（可用：{', '.join(ROLES)}）")
+    if mentions_manual_machine(cmd):
+        return "deny", HERDR_MANUAL
     remote = remote_test_denial(cmd, ctx, cwd) if role in REMOTE_TEST_ROLES else None
     if remote:
         return "deny", remote
