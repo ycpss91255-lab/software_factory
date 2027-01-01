@@ -30,11 +30,6 @@ import resources  # noqa: E402
 resources.local_sample = lambda cfg: dict(reachable=True, recommended_parallel=2, running_teams=0,
                                           swap_total_mb=0, swap_free_mb=0)
 
-import roles  # noqa: E402
-
-local_weekly = roles._local_weekly
-roles._local_weekly = lambda box: {kind: dict(remaining=None, logged_in=True, approval=True) for kind in roles.AGENTS}
-
 
 def code_files():
     out = []
