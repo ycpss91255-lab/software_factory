@@ -174,6 +174,8 @@ reviewer 分成兩個面向，各用**全新的 context**（各自獨立的 agen
 
 各角色的職責與界線以下表為準，其他文件引用本表（#1149）。指令細節見 `boundaries.md`，決策權限見 `decisions.md`。派工 sub agent 由 #1152 新增，完成前由 coordinator 負責該列的工作。admin 是 owner 帳號，不是 agent 角色。
 
+lead 派出的各角色都不自行發布留言與 review，只寫入派工訊息指定的本機留言檔與結果檔，由 lead 排入佇列送出。其他段落要求這些角色留言時，也依此方式。
+
 | 角色 | 負責什麼 | 可以做什麼 | 不可以做什麼 | 範圍外的事交給誰 |
 | --- | --- | --- | --- | --- |
 | 主 session（coordinator） | 與使用者對話、分派與拆分 issue、監控進度、轉述上報與決定 | 派工時讀取 issue 內文與留言，確認單一事件、相依關係與預估改動檔案；讀取上報留言，依 contract 批准、拒絕或退回 | 派工以外不讀 issue 內文；不讀 PR diff；不實作、測試或審查；不開 PR、不合併、不開關 issue；不自行變更範圍或 seam | 單一 issue 的實作、測試、審查與合併交給 lead；查根因、長時間指令與批次 gh 操作交給背景程序或 subagent；開關 issue 交給 admin；變更範圍、seam 與不可逆操作交給使用者決定 |
