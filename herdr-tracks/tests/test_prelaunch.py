@@ -92,6 +92,24 @@ class Prelaunch(unittest.TestCase):
                 self.assertIn(".box/coord/state.json", out)
                 self.assertFalse(self.state.exists())
 
+    def test_status_with_dot_ws_only_accepts_workspace_root(self):
+        tree = self.team.ws / "worktree/7/demo"
+        for cwd in (self.team.ws, self.team.src, tree):
+            with self.subTest(directory=str(cwd.relative_to(self.team.ws))):
+                (cwd / ".box/coord").mkdir(parents=True, exist_ok=True)
+                result = subprocess.run(
+                    [sys.executable, "-I", coordinator.__file__, "status",
+                     "--ws", ".", "--state", ".box/coord/state.json"],
+                    cwd=cwd, capture_output=True, text=True,
+                )
+                output = result.stdout + result.stderr
+                if cwd == self.team.ws:
+                    self.assertEqual(result.returncode, 0, output)
+                else:
+                    self.assertNotEqual(result.returncode, 0, output)
+                    self.assertIn(".box/coord/state.json", output)
+                    self.assertFalse((cwd / ".box/coord/state.json").exists())
+
     def test_sweep_requires_abandonment_record(self):
         self.dispatch()
         rc, out = self.call("sweep", "--done", "7", "--close", "--ws", str(self.team.ws))
