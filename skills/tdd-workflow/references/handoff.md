@@ -9,6 +9,59 @@
 - 隱私與佔位依 #95；留言通過隱私掃描。
 - #24：不署名 AI。各角色以各自的 GitHub 帳號發言，作者欄已標明是誰，內文不寫 agent 名稱、版本或 session 編號。
 
+## 各角色填寫的欄位（#856）
+
+寫測試的 tester、builder、驗收 tester、Spec reviewer、Standards reviewer 與最後把關只在結果檔填欄位，不寫留言檔，也不組 JSON 區塊。`use/handoff_fields.py` 依同一份範本產生留言，檢查後才送出。
+
+| 欄位 | 誰填 | 內容 | 上限 |
+|---|---|---|---|
+| `conclusion` | 全部，必填 | 一句結論與下一步，不寫「結論：」 | 500 字 |
+| `notes` | 全部，必填 | 需要說明的事項，至少一項，每項附 HTTPS 連結、庫內的 `檔案路徑:行號` 或 40 碼 SHA | 合計 4000 字 |
+| `findings` | 驗收 tester、Spec、Standards | 問題清單，`file` 寫位置、`issue` 寫說明、`fix` 寫修正方式、`severity` 寫嚴重程度 | 合計 20000 字 |
+| `checks` | Spec、Standards | 檢查項，只有未通過的項目寫進留言 | 合計 8000 字 |
+| `fixes` | 最後把關 | 退回項目，`issue` 寫明位置與說明，原因填在 `return_reasons` | 合計 20000 字 |
+| `blockers` | 寫測試的 tester、builder | 卡住的原因，每項附根據，`red_conflict` 時填檔案清單 | 合計 4000 字 |
+
+超過上限就退回該欄位，數值定義在 `use/handoff_fields.py` 的 `LIMITS`。
+
+由程式填入，agent 不重抄：PR 編號、head、角色、輪次識別、任務 hash、紅綠提交對照、測試結果、`status`、`decisions` 與 `next`。結果檔夾帶同名欄位也不採用。
+
+欄位含模型或工具名稱、個資、程式碼圍欄、JSON 物件、未標「未驗證」的推測，或缺少內容與根據時，留言不送出。程式只列出不合格的欄位與原因，交回同一個 agent 修正，不另開一輪，也不計入審查失敗次數。連續修正仍不合格就上報。`findings` 的 `file` 是位置，不檢查模型名稱。
+
+researcher 的研究結果由 lead 補進 issue，沿用結果檔的 `summary`，不使用這些欄位。
+
+寫測試的 tester：
+
+```json
+{"conclusion": "三個行為的紅燈已提交，下一步由 builder 實作", "notes": ["失敗原因見 `herdr-tracks/use/lead_run.py:1765`"]}
+```
+
+builder：
+
+```json
+{"conclusion": "紅燈全部轉綠並已開 PR，下一步由 reviewer 審查", "notes": ["需求見 https://github.com/org/repo/issues/7"]}
+```
+
+驗收 tester：
+
+```json
+{"conclusion": "重播與三個反例都通過，下一步由最後把關審查", "notes": ["反例涵蓋空輸入，見 `src/demo.py:12`"], "findings": []}
+```
+
+Spec 與 Standards reviewer：
+
+```json
+{"conclusion": "有一項需要修正，下一步由 builder 處理", "notes": ["驗收標準見 https://github.com/org/repo/issues/7"], "findings": [{"file": "src/demo.py:12", "issue": "空輸入沒有檢查", "fix": "補上輸入檢查", "severity": "major", "needs_decision": "none"}]}
+```
+
+最後把關：
+
+```json
+{"conclusion": "整份 PR 可合併，下一步由 lead 合併", "notes": ["審查依據 https://github.com/org/repo/issues/7"], "verdict": "pass", "fixes": [], "return_reasons": []}
+```
+
+以上範例只列留言用到的欄位，其餘必填欄位見派工附上的 JSON Schema。
+
 ## 格式
 留言 = 人看的敘述 + 結尾一段 fenced JSON。
 
@@ -35,7 +88,7 @@ agent 回報完成時與 lead 送出留言前，程式都以 PR 閘門 `handoff_
 
 區塊內不寫工具、產品與模型名稱（`next`、`decisions`、`blockers` 內也不寫），只寫角色；驗證會擋下。需要指出產品限制時寫在留言正文。
 
-一般交接區塊恰為上表 10 個欄位，不得新增或刪除（#364）。本輪識別（如 `tester-r3`）寫在留言內文，不寫成 `id` 之類的欄位。lead 派給 builder、tester、reviewer 的任務結尾附區塊骨架（`handoff.skeleton`），含本任務 `task_hash` 的實際值，照抄後只改值。
+一般交接區塊恰為上表 10 個欄位，不得新增或刪除（#364）。本輪識別（如 `tester-r3`）寫在留言內文，不寫成 `id` 之類的欄位。lead 派給 builder、tester、reviewer 的任務結尾附區塊骨架（`handoff.skeleton`），含本任務 `task_hash` 的實際值，由程式據此填入留言，agent 不抄寫（#856）。
 
 只有 lead 產生的 `phase=report`、`role=supervisor`、`status=blocked` 上報會另寫 `cause`（#874）。審查退回達上限且有審查項目時用 `review_cap`，同步達上限用 `sync_cap`，其餘情況包含純閘門失敗都用 `other`。舊上報缺少此欄位時按 `other` 處理，詳見 [coordinator 指令](coordinator.md)。
 
