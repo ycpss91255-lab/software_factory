@@ -1599,7 +1599,7 @@ class Runner:
         if identity and identity.startswith("final-"):
             stage = "final"
         scope = [self.repo, self.branch, self.n, sorted(self.trusted_authors())]
-        key = [stage, pr, head, self.ctx["round"], self.ctx.get("writer_cycle", 1), self.fix_rounds() + self.sync_rounds()]
+        key = [stage, pr, head, self.ctx["round"], self.ctx.get("writer_cycle", 1), self.fix_rounds() + self.sync_total()]
         folder = Path(self.box) / "task-context" / hashlib.sha256(json.dumps(scope).encode()).hexdigest()
         path = folder / hashlib.sha256(json.dumps(key).encode()).hexdigest()
         if path.exists():
@@ -1659,7 +1659,7 @@ class Runner:
         head =(f"你是 issue #{self.n}（repo {self.repo}）的 builder。需求與驗收標準在 issue 內文與 lead、admin 的補充留言，請讀取本機附錄。\n"
                 f"worktree：{self.wt_path}（已建立；分支 {self.branch}；只在這裡修改與 commit，不動 src）。\n"
                 f"開一個 PR 到 {self.base}，描述含 Closes #{self.n}。{self._open_pr()}")
-        body = (f"\n\n第 {self.fix_rounds() + self.sync_rounds() + int(new_sync)} 次退回修正。本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在留言檔回覆理由；修正完 push 新 commit）：\n{feedback}\n"
+        body = (f"\n\n第 {self.fix_rounds() + self.sync_total() + int(new_sync)} 次退回修正。本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在留言檔回覆理由；修正完 push 新 commit）：\n{feedback}\n"
                 "修正一律以新增 commit 完成：不得改寫、重排、刪除或合併既有 commit（含既有的紅綠 commit 對），不 force push；"
                 "新的行為仍各自先紅後綠；新增的 commit 對照以留言補充，不編輯 PR 描述。"
                 if feedback else "")
@@ -2684,6 +2684,8 @@ class Runner:
             cap = None
         if key and (not cap or key != cap["decision"]):
             if not changed and kinds in (["return"], ["approve"]) and self._resume_review(state, pr, key):
+                if cap and cap.get("sync"):
+                    self._reset_syncs()
                 return
             if not cap:
                 if kinds != ["return"]:
@@ -2691,9 +2693,10 @@ class Runner:
                 cap = {"pr": pr["number"], "feedback": latest}
             if kinds == ["approve"]:
                 approved = {"pr": cap["pr"], "feedback": cap["feedback"], "decision": key}
-                changes = {"sync_rounds": 0} if cap.get("sync") else {}
+                if cap.get("sync"):
+                    self._reset_syncs()
                 round_restart.update_state(self.box, self.n, remove=("premise_pending", "premise_base"),
-                                           cap=approved, tests_wrong_hold=None, **changes,
+                                           cap=approved, tests_wrong_hold=None,
                                            writer_feedback=None, writers_done=None, writer_base=state.get("writer_cycle", 1))
                 return
             if kinds != ["return"]:
@@ -2708,7 +2711,7 @@ class Runner:
             cap.update(decision=key, head=head, done=False)
             cap.pop("sync_start", None)
             cap.pop("sync_cycle", None)
-            changes = {"sync_rounds": 1} if cap.get("sync") else {}
+            changes = dict(sync_rounds=0, sync_total=self.sync_total()) if cap.get("sync") else {}
             if self.writes_red():
                 cycle = state.get("writer_cycle", 1) + 1
                 if self._sync_request(latest) and self._worktree_head() == head:
@@ -4180,8 +4183,36 @@ class Runner:
     def _state_path(self):
         return os.path.join(self.box, f"lead-{self.n}.state.json")
 
-    def sync_rounds(self, issue=None):
-        return self._round_count("sync_rounds")
+    def sync_total(self):
+        return self._round_count("sync_total") or self._round_count("sync_rounds")
+
+    def _base_head(self):
+        if not Path(self.wt_path).exists():
+            return ""
+        git = ["git", "-C", self.wt_path, "--git-dir=.git"]
+        ref = f"refs/remotes/origin/{self.base}"
+        try:
+            if self._fetch(git, f"refs/heads/{self.base}:{ref}"):
+                return ""
+        except FetchFailed:
+            return ""
+        rc, out = self.sh(git + ["rev-parse", "--verify", ref])
+        return out.strip() if not rc and re.fullmatch(r"[0-9a-f]{40,64}", out.strip()) else ""
+
+    def sync_failures(self, issue=None):
+        target = self._base_head()
+        state = round_restart.read_state(self.box, self.n)
+        count = self._round_count("sync_rounds")
+        if "sync_target" in state:
+            count = 0 if target and target != state["sync_target"] else count + 1
+        elif target:
+            count = 0
+        self.ctx["sync_attempt"] = dict(sync_rounds=count, sync_target=target or state.get("sync_target", ""))
+        return count
+
+    def _reset_syncs(self):
+        round_restart.update_state(self.box, self.n, remove=("sync_target",), sync_rounds=0,
+                                   sync_total=self.sync_total())
 
     def fix_rounds(self, issue=None):
         return self._round_count("fix_rounds")
@@ -4294,7 +4325,7 @@ class Runner:
             return {"stage": "wrapup", "pr": n, "head_sha": (pr.get("headRefOid") or "")[:12], "reported": reported}
         if not built and not self.ctx.get("cap") and (state.get("cap") or {}).get("pr") != n:
             return {"stage": "start"}
-        self.ctx.update(pr=n, built=True, round=self.fix_rounds() + self.sync_rounds())
+        self.ctx.update(pr=n, built=True, round=self.fix_rounds() + self.sync_total())
         return {"stage": "verify"}
 
     def sync_base(self, issue, feedback):
@@ -4309,9 +4340,16 @@ class Runner:
                         writer_cycle=self.ctx.get("writer_cycle", 1),
                         decision=round_restart.decision_key(self.dispatch_decisions(found)),
                         task=self.build_task(feedback, new_sync=True, found=found))
+            if "sync_attempt" not in self.ctx:
+                self.sync_failures()
+            changes = self.ctx.pop("sync_attempt")
+            cap = round_restart.read_state(self.box, self.n).get("cap") or {}
+            resumed = self.ctx.get("resume_review")
+            if resumed and cap.get("sync") and cap["pr"] == self.ctx["pr"]:
+                changes["cap"] = {"pr": cap["pr"], "feedback": cap["feedback"], "decision": resumed[1]}
             round_restart.update_state(self.box, self.n, sync_patch=self.ctx.get("patch_id"),
                                        sync_head=self.ctx.get("head"), pending_sync=sync,
-                                       sync_rounds=self.sync_rounds() + 1)
+                                       sync_total=self.sync_total() + 1, **changes)
         if not sync.get("reported"):
             try:
                 self._run_sync(sync)
@@ -4482,7 +4520,7 @@ class Runner:
         io.record_cap = self.record_cap
         io.local_fix = self.local_fix
         io.remember_return = self.remember_return
-        io.sync_rounds, io.sync_base = self.sync_rounds, self.sync_base
+        io.sync_failures, io.sync_base = self.sync_failures, self.sync_base
         io.begin_close, io.close_agents = self.begin_close, self.close_agents
         io.clear_escalation = self.clear_escalation
         io.audit_section = lambda issue: approvals.audit_section(self.audit_file)
