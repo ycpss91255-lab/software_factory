@@ -95,6 +95,18 @@ class NarrowTabTest(unittest.TestCase):
         self.assertEqual(len(reports), 1, self.io.posted)
         self.assertNotIn("start_failed", "".join(self.io.posted))
 
+    def test_last_team_releases_background(self):
+        self.local.start_background(240, 72)
+        self.dispatch()
+        coordinator.dispatch(8, self.local, cwd="/w_ws", workspace="w1", box=self.box)
+        first = coordinator.close_verified(7, self.local, box=self.box)
+        self.assertEqual(first["residual"], [])
+        self.assertIsNotNone(self.local.background)
+        last = coordinator.close_verified(8, self.local, box=self.box)
+        self.assertEqual(last["residual"], [])
+        self.assertFalse(self.local.tabs)
+        self.assertIsNone(self.local.background)
+
     def test_reconnected_window_controls_layout(self):
         self.local.start_background(240, 72)
         self.dispatch()
