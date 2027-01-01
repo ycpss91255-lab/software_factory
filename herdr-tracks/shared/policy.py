@@ -1335,18 +1335,21 @@ _GIT_DIFF_TEXT = frozenset((
 def _git_checked_operands(verb, args):
     blocked, required, optional = _GIT_READ_OPTIONS[verb]
     targets = []
+    positions = set()
     pattern = verb == "grep"
-    tokens = iter(args)
-    for arg in tokens:
+    tokens = enumerate(args)
+    for position, arg in tokens:
         if arg == "--":
             if pattern:
                 next(tokens, None)
-            targets.extend(tokens)
+            for position, arg in tokens:
+                positions.add(position)
+                targets.append(arg)
             break
         if arg.startswith("--"):
             name, equal, value = arg.partition("=")
             if any(option.startswith(name) for option in _GIT_BLOCKED_LONG):
-                return None
+                return None, positions
             if verb == "diff" and name in _GIT_DIFF_TEXT:
                 if not equal:
                     next(tokens, None)
@@ -1354,18 +1357,18 @@ def _git_checked_operands(verb, args):
             if equal:
                 targets.append(value)
             elif verb == "grep" and name in _GIT_GREP_VALUES:
-                targets.append(next(tokens, ""))
+                targets.append(next(tokens, (0, ""))[1])
         elif arg.startswith("-") and arg != "-":
             for index, flag in enumerate(arg[1:], 2):
                 if flag in blocked:
-                    return None
+                    return None, positions
                 if flag in required or flag in optional:
                     if (verb == "diff" and flag in "GSI") or (verb == "grep" and flag == "e"):
                         pattern = False
                         if index == len(arg):
                             next(tokens, None)
                     else:
-                        targets.append(arg[index:] or (next(tokens, "") if flag in required else ""))
+                        targets.append(arg[index:] or (next(tokens, (0, ""))[1] if flag in required else ""))
                     break
                 if verb == "diff" and arg[index:index + 1] in ("/", ".", "~"):
                     targets.append(arg[index:])
@@ -1373,11 +1376,14 @@ def _git_checked_operands(verb, args):
         elif pattern:
             pattern = False
             continue
+        else:
+            positions.add(position)
         targets.append(arg)
-    return targets
+    return targets, positions
 
 
 def _git_read_guard(pol, args, ctx, cwd, words):
+    shell_cwd = cwd
     while args[:1] == ["-C"] and len(args) >= 2:
         cwd = os.path.join(cwd or "", args[1])
         args = args[2:]
@@ -1385,24 +1391,27 @@ def _git_read_guard(pol, args, ctx, cwd, words):
         return None
     verb, *operands = args
     roots = _roots(pol["paths"]["deny"], ctx)
-    paths_only = False
     expanded = []
-    for word, raw in words:
-        if paths_only and re.fullmatch(r"[\w./-]+/[\w.*?-]+", raw) and glob.has_magic(raw):
-            directory = _real(os.path.join(cwd or "", os.path.dirname(word)))
+    targets, positions = _git_checked_operands(verb, operands)
+    for position, (word, _) in enumerate(words, len(operands) - len(words)):
+        fixed_refs = re.sub(r"[@^]\{(?![^}]*\.\.)[\w./:+-]*\}", "", word)
+        magic = glob.has_magic(word)
+        if re.search(r"[$\x60{}]", fixed_refs) or magic and position not in positions:
+            return "deny", "Git 讀取參數含無法確認的展開"
+        if not magic:
+            continue
+        prefix = os.path.dirname(re.split(r"[*?\[]", word, maxsplit=1)[0]).translate(_READ_RESTORE)
+        if not shell_cwd and not os.path.isabs(prefix):
+            return "deny", "無法判定讀取目標的工作目錄"
+        pattern = re.sub(r"\[[!^]?\]?(?:\[[:.=][^\[\]/]*[:.=]\]|[^\]/])*\]", "?", word).translate(_READ_GLOB)
+        for base in {shell_cwd, cwd}:
+            directory = _real(os.path.join(base or "", prefix))
             if any(_under(directory, root) or _under(root, directory) for root in roots):
                 return "deny", "Git 萬用字元的搜尋目錄含禁止存取的位置"
-            matches = glob.glob(word, root_dir=cwd)
-            if not matches:
-                return "deny", "萬用字元未匹配可確認的讀取目標"
+            matches = glob.glob(pattern, root_dir=base)
+            if "--" not in operands[:position] and any(match.startswith("-") for match in matches):
+                return "deny", "萬用字元匹配的檔名會被當成 Git 選項"
             expanded.extend(matches)
-        else:
-            fixed_refs = re.sub(r"[@^]\{(?![^}]*\.\.)[\w./:+-]*\}", "", word)
-            if re.search(r"[$\x60{}*?\[]", fixed_refs):
-                return "deny", "Git 讀取參數含無法確認的展開"
-        if word == "--":
-            paths_only = True
-    targets = _git_checked_operands(verb, operands)
     if targets is None:
         return "deny", "Git 選項可存取外部檔案或執行外部程式"
     for target in targets + expanded:
