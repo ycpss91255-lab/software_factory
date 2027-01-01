@@ -3,6 +3,8 @@ import multiprocessing
 import os
 from pathlib import Path
 import signal
+import subprocess
+import sys
 import time
 import unittest
 from unittest.mock import patch
@@ -147,6 +149,30 @@ class AutoQueue(unittest.TestCase):
 
         self.wait_for(tested, "把關期間未自動測試兩個等待中的 PR")
         self.assertFalse(any(channel.poll() for channel in (first, second, third)))
+
+    def contents(self):
+        return [set(json.loads(path.read_text())[2])
+                for path in (self.root / "events").iterdir() if path.stat().st_size]
+
+    def predict_waiting(self):
+        env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"],
+                   HOME=str(self.root), TMPDIR=str(self.root), GH_TOKEN="fixture")
+        subprocess.run([sys.executable, "-I", str(pretest.CLI), "--config", str(self.repo.config),
+                        "--max-parallel", "2"], cwd=self.repo.src, env=env, capture_output=True, timeout=45)
+        self.wait_for(lambda: any({"item1", "item2"} <= files for files in self.contents()),
+                      "更新前沒有兩個等待者的預測")
+
+    def test_base_update_recomputes(self):
+        self.prepare()
+        self.queue()
+        self.predict_waiting()
+        (self.repo.src / "item4").write_text("base")
+        self.repo.git("add", "item4")
+        self.repo.git("commit", "-m", "advance")
+        self.repo.git("push", "-q", "origin", "agent")
+        (self.root / "base").write_text(self.repo.git("rev-parse", "HEAD"))
+        self.wait_for(lambda: any({"item1", "item2", "item4"} <= files for files in self.contents()),
+                      "目標分支更新後未以最新內容重新預測")
 
     def finish(self, channel):
         channel.send("continue")
