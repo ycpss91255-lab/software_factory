@@ -73,3 +73,31 @@ class GeneratedHandoff(unittest.TestCase):
                 self.assertRegex(block["task_hash"], r"^[0-9a-f]{16}$")
                 if slot.startswith("review-") or slot == "tester":
                     self.assertEqual(block["head_sha"], io.head)
+
+    def test_only_corrected_fields_publish_with_one_failure_budget(self):
+        for label, field, value in (
+            ("模型", "conclusion", "使用 Codex 核對"),
+            ("個資", "conclusion", "聯絡 person@example.org"),
+            ("無依據", "notes", ["已核對"]),
+            ("圍欄", "conclusion", "核對\n```python\npass\n```"),
+            ("物件", "conclusion", '{"role":"builder"}'),
+            ("附加區塊", "conclusion", '核對\n```json\n{"phase":"build"}\n```'),
+            ("超長", "conclusion", "長" * 70000),
+            ("缺欄", "conclusion", None),
+        ):
+            with self.subTest(label=label):
+                def change(result):
+                    if value is None:
+                        result.pop(field)
+                    else:
+                        result[field] = value
+
+                io, attempts, code = self.run_fields(change)
+                self.assertEqual(len(attempts), 2)
+                self.assertIn(field, attempts[-1])
+                self.assertEqual(code, 0)
+                self.assertEqual(len(io.sent), len(ROLES))
+                corrected = [body for body in io.sent if "核對完成（review-spec）" in body]
+                self.assertEqual(len(corrected), 1)
+                self.assertIn(SOURCE, corrected[0])
+                self.assertFalse(pr_gates.draft_handoff_errors(corrected[0], True))
