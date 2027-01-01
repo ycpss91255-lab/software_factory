@@ -878,7 +878,7 @@ class LeadIO:
 
     def issue_comment_records(self, issue, fresh=False):
         return [{"author": str((c.get("author") or {}).get("login") or ""), "body": str(c.get("body") or ""),
-                 **({"url": str(c["url"])} if c.get("url") else {})}
+                 **{key: str(c[key]) for key in ("url", "createdAt") if c.get(key)}}
                 for c in self._issue(issue, fresh)["comments"]]
 
     def _issue_prs(self, issue):
@@ -1341,6 +1341,8 @@ class LeadIO:
                 if merged:
                     self._ensure_issue_closed(issue, n)
                     return {"pr": n, "head_sha": sha[:12], "merge_sha": merged}
+                if st and st["state"] == "OPEN" and st["entry"]:
+                    deadline = self._clock() + self.merge_timeout
                 release = self._release_when_queued(st, release)
             if self._clock() >= deadline:
                 raise MergeError(f"PR #{n} 等待合併逾時（{self.merge_timeout} 秒仍為 {state or '未知'}）")

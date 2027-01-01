@@ -72,6 +72,28 @@ class DryRunOfflineTest(unittest.TestCase):
         self.assertIsNone(plan["base"])
         self.assertEqual(sorted(plan["unchecked"]), ["base", "research"])
 
+    def assert_merge_timeout(self, expected):
+        timeouts = []
+        constructor = lead_run.lead_io.LeadIO
+
+        def capture(*args, **kwargs):
+            instance = constructor(*args, **kwargs)
+            timeouts.append(instance.merge_timeout)
+            return instance
+
+        with mock.patch.object(lead_run.lead_io, "LeadIO", side_effect=capture):
+            rc, out = self.dry_run()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(timeouts, [expected])
+
+    def test_main_passes_configured_merge_timeout(self):
+        with open(self.cfg, "a", encoding="utf-8") as f:
+            f.write("[merge]\nmerge_timeout = 1350\n")
+        self.assert_merge_timeout(1350)
+
+    def test_main_defaults_to_900_seconds_without_merge_config(self):
+        self.assert_merge_timeout(900)
+
     def test_dry_run_uses_configured_default_branch_without_gh(self):
         with open(self.cfg, "a", encoding="utf-8") as f:
             f.write('[workspace]\ndefault_branch = "agent"\n')
