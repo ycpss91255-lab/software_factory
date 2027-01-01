@@ -1,0 +1,90 @@
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+
+USE = Path(__file__).resolve().parents[1] / "use"
+PROBE = """
+import os
+from pathlib import Path
+import time
+
+Path('started').write_text(str(os.getpid()))
+while Path('hold').exists():
+    time.sleep(0.02)
+"""
+
+
+class LocalRoleLimitTest(unittest.TestCase):
+    def launch(self, tree, timeout):
+        tree.mkdir(exist_ok=True)
+        config = tree / "config.toml"
+        config.write_text('[local_test]\nmax_parallel=1\n[test]\ncommand=["python3", "-I"]\n')
+        (tree / "test_probe.py").write_text(PROBE)
+        log = tree / "output"
+        with log.open("w") as stream:
+            process = subprocess.Popen(
+                [sys.executable, "-I", "-c",
+                 "import sys; sys.path.insert(0, sys.argv.pop(1)); import role_remote; "
+                 "role_remote.TIMEOUT = int(sys.argv.pop(1)); sys.exit(role_remote.main())",
+                 str(USE), str(timeout), "--file", "test_probe.py"],
+                cwd=tree, start_new_session=True, stdout=stream, stderr=subprocess.STDOUT,
+                env=dict(os.environ, HERDR_TRACKS_WORKTREE=str(tree),
+                         HERDR_TRACKS_CONFIG=str(config), HOME=str(tree.parent)))
+        self.addCleanup(self.stop, process)
+        return process
+
+    def stop(self, process):
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait(timeout=5)
+
+    def wait_for(self, process, tree, ready):
+        deadline = time.monotonic() + 6
+        while process.poll() is None and time.monotonic() < deadline:
+            if ready():
+                return
+            time.sleep(0.02)
+        self.fail((tree / "output").read_text() or "未觀察到預期進度")
+
+    def test_workspaces_share_slot_until_exit_kill_or_timeout(self):
+        for end in ("kill", "exit", "timeout"):
+            with self.subTest(end=end):
+                temp = tempfile.TemporaryDirectory()
+                self.addCleanup(temp.cleanup)
+                first = Path(temp.name) / "first"
+                second = Path(temp.name) / "second"
+                first.mkdir()
+                (first / "hold").touch()
+                holder = self.launch(first, 4 if end == "timeout" else 20)
+                pid = first / "started"
+                self.wait_for(holder, first, lambda: pid.exists() and pid.read_text())
+                waiter = self.launch(second, 1)
+                log = second / "output"
+                self.wait_for(waiter, second, lambda: log.stat().st_size)
+                self.assertRegex(log.read_text(), r"等待|排隊|waiting")
+                self.assertRegex(log.read_text(), r"名額|上限|並行|slot|limit")
+                time.sleep(1.3)
+                self.assertIsNone(holder.poll())
+                self.assertIsNone(waiter.poll())
+                self.assertFalse((second / "started").exists())
+                if end == "kill":
+                    os.kill(int(pid.read_text()), signal.SIGKILL)
+                elif end == "exit":
+                    (first / "hold").unlink()
+                code = holder.wait(timeout=6)
+                if end == "timeout":
+                    self.assertEqual(code, 124)
+                elif end == "exit":
+                    self.assertEqual(code, 0)
+                else:
+                    self.assertNotEqual(code, 0)
+                self.assertEqual(waiter.wait(timeout=3), 0, log.read_text())
+                self.assertTrue((second / "started").exists())
