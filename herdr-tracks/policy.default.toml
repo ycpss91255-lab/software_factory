@@ -242,6 +242,10 @@ pattern = '^(?:\S*/)?git(?:\s+(?:-C\s*\S+|-c\s*\S+|--?[\w-]+(?:=\S+)?))*?\s+comm
 reason = "lead 不提交產品程式，請交由 builder 提交：把要改的內容寫進退回意見或任務，由流程派給 builder 修改與提交（#1150）。規則見政策檔 herdr-tracks/policy.default.toml"
 roles = ["lead", "supervisor"]
 [[commands.deny]]
+pattern = '^(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*merge_pretest\.py\b.*\s--queue(?:=|\s|$)'
+reason = "coordinator 不排合併順序，請交由 lead 處理：PR 通過閘門後由 lead 排入 merge queue；預合併測試不帶 --queue，沿用現有的等待順序（#1150）。規則見政策檔 herdr-tracks/policy.default.toml"
+roles = ["coordinator"]
+[[commands.deny]]
 pattern = '^(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*commit_tdd\.py\b(?=.*\s-(?!-worktree(?:=|\s|$)|-message-file(?:=|\s|$))\S*)|^(?:env\s+(?:-\S+\s+)*)?(?:[A-Za-z_]\w*=\S*\s+)+(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*commit_tdd\.py\b'
 reason = "commit_tdd.py 只收 --worktree 與 --message-file（政策檔 herdr-tracks/policy.default.toml，#303）：沒有 --amend、--no-verify、-a、--allow-empty、-m 或指定作者的參數，也不得以環境變數前綴改身分"
 [[commands.deny]]
