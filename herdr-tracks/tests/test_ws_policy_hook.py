@@ -63,6 +63,25 @@ class WorkspacePolicyTest(WsCase):
                 self.assertIsNotNone(self.denial("Bash", command=command))
         self.assertIsNone(self.denial("Bash", command="sed -n 1,5p src/README.md"))
 
+    def test_sed_reads_workspace_state_but_cannot_change_it(self):
+        target = ".herdr-tracks/settings/target_dir.json"
+        for command in (
+            f"sed -ni 1,5p {target}",
+            f"sed -n --in-place 1,5p {target}",
+            f"sed -n --in-place=.bak 1,5p {target}",
+            f"sed -n 1,5p -i {target}",
+            f"sed -n 1,5p {target} -i",
+            f"sed -n 1,5p -e '1w {target}' src/README.md",
+            f"sed -n 1,5p --expression='1w {target}' src/README.md",
+            "sed -n 1,5p --file=.box/script src/README.md",
+            f"sed -n '1,5p\nw {target}' src/README.md",
+            f"sed -n '1,5w {target}' src/README.md",
+            f"sed -n 's/a/b/w {target}' src/README.md",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNotNone(self.denial("Bash", command=command))
+        self.assertIsNone(self.denial("Bash", command=f"sed -n 1,5p {target}"))
+
     def test_status_queries_allow_only_unprotected_output(self):
         for command in ("uptime", "pgrep -af worker"):
             with self.subTest(command=command):
