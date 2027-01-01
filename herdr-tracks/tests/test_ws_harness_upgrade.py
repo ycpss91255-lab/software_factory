@@ -123,6 +123,16 @@ class HarnessUpgradeTest(WsCase):
         self.assertEqual(row(self.install_release(OLD))["state"], "done")
         self.assertTrue((physical / ".claude/skills").is_symlink())
 
+    def test_first_install_through_workspace_link_under_project_skills(self):
+        physical = Path(self.tmp, "physical_ws")
+        physical.mkdir()
+        alias = Path(self.home, "projects", "skills", "alias_ws")
+        alias.parent.mkdir(parents=True)
+        alias.symlink_to(physical, target_is_directory=True)
+        self.ws = str(alias)
+        self.assertEqual(row(self.install_release(OLD))["state"], "done")
+        self.assertTrue((physical / ".claude/skills").is_symlink())
+
     def test_first_install_under_linked_home(self):
         alias = Path(self.tmp, "linked_home")
         alias.symlink_to(self.home, target_is_directory=True)
