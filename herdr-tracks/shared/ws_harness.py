@@ -146,14 +146,51 @@ def workspace_claude_settings(ws):
     return settings
 
 
+def hook_settings(ws, *, include_personal=False):
+    claude = workspace_claude_settings(ws) if include_personal else claude_settings(ws)
+    return {CLAUDE_SETTINGS: claude, CODEX_HOOKS: codex_hooks(ws), AGY_HOOKS: agy_hooks(ws)}
+
+
+def _installed_roots(ws, names):
+    yield ws
+    for rel in names:
+        try:
+            settings = json.loads(_read(os.path.join(ws, rel)))
+            events = settings.get("hooks", settings.get(AGY_HOOK_NAME))
+            command = events["PreToolUse"][0]["hooks"][0]["command"]
+            if not isinstance(command, str):
+                continue
+            script = shlex.split(command)[2]
+        except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+            continue
+        root, separator, _ = script.rpartition(os.sep + APP_REL + os.sep)
+        if separator:
+            yield root
+
+
+def release_hashes(ws, ents):
+    source = os.path.join(APP_REL, tool_paths.SOURCE_FILE)
+    hashes = {rel: digest(text) for rel, kind, text in ents if kind in RECORDED and rel != source}
+    installed = {rel: rec.get("sha256") for rel, rec in load_manifest(ws).items()
+                 if isinstance(rec, dict) and rel != source}
+    canonical = {rel: digest(json_text(settings)) for rel, settings in hook_settings("<ws>").items()}
+    hashes.update(canonical)
+    for root in _installed_roots(ws, canonical.keys() & installed.keys()):
+        for name, rendered in hook_settings(root).items():
+            if installed.get(name) == digest(json_text(rendered)):
+                installed[name] = canonical[name]
+        if all(installed.get(name, value) == value for name, value in canonical.items()):
+            break
+    return hashes, installed
+
+
 def entries(ws, src=None):
     app_src, skills_src, template = _sources(src)
     out = [("AGENTS.md", "file", _read(template)),
            ("CLAUDE.md", "link", "AGENTS.md"),
-           (os.path.join(".claude", "skills"), "link", os.path.join("..", ".agents", "skills")),
-           (CLAUDE_SETTINGS, "file", json_text(workspace_claude_settings(ws))),
-           (CODEX_HOOKS, "file", json_text(codex_hooks(ws))),
-           (AGY_HOOKS, "file", json_text(agy_hooks(ws)))]
+           (os.path.join(".claude", "skills"), "link", os.path.join("..", ".agents", "skills"))]
+    settings = hook_settings(ws, include_personal=True)
+    out.extend((rel, "file", json_text(value)) for rel, value in settings.items())
     for n in SKILLS:
         sdir = os.path.join(skills_src, n)
         dest = os.path.join(".agents", "skills", n)
@@ -374,12 +411,13 @@ def _hook_changes(ws, rel, want):
     return sorted("- " + h for h in old - new) + sorted("+ " + h for h in new - old)
 
 
-def inspect(ws, with_diff=False, accepted=None, skipped=None):
+def inspect(ws, with_diff=False, accepted=None, skipped=None, *, ents=None):
     if accepted is None:
         accepted = accepted_files(ws)
     man = load_manifest(ws)
     conflicts, todo, diffs = [], [], []
-    ents = entries(ws)
+    if ents is None:
+        ents = entries(ws)
     for rel, kind, standard in ents:
         if kind == "file" and rel in accepted and rel not in HOOK_FILES:
             if not matches(ws, rel, accepted[rel]):
