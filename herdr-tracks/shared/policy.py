@@ -418,7 +418,15 @@ def strip_pipefail(cmd):
     return rest
 
 
-_GH_GLOBAL = re.compile(r"^(?:-R|--repo)$|^(?:-R|--repo)=")
+def _skip_repo(toks, i):
+    while i < len(toks):
+        if toks[i] in ("-R", "--repo"):
+            i += 2
+        elif toks[i].startswith(("-R", "--repo=")):
+            i += 1
+        else:
+            break
+    return i
 
 
 def _canon_tokens(seg, env_names=None):
@@ -433,10 +441,11 @@ def _canon_tokens(seg, env_names=None):
         i += 1
     toks = toks[i:]
     if toks and os.path.basename(toks[0]) == "gh":
-        out, j = ["gh"], 1
-        while j < len(toks) and _GH_GLOBAL.match(toks[j]):
-            j += 1 if "=" in toks[j] else 2
-        toks = out + toks[j:]
+        j = _skip_repo(toks, 1)
+        if j < len(toks) and toks[j] in ("issue", "pr"):
+            toks = ["gh", toks[j]] + toks[_skip_repo(toks, j + 1):]
+        else:
+            toks = ["gh"] + toks[j:]
     return toks
 
 
@@ -1545,6 +1554,11 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
             if result[0] == "deny":
                 return result
         return "uncovered", "環境變數請使用固定文字或完整單引號"
+    if (htoks and len(htoks) >= 3 and htoks[0] == "gh" and htoks[1] in ("issue", "pr")
+            and re.match(r"^gh\s", body)):
+        raw = [word for _, word in _git_words(body)]
+        argument_count = len(htoks) - 2
+        body = " ".join(htoks[:2] + raw[-argument_count:])
     if _GH_RESOURCE.match(body) and not has_token:
         return "deny", "gh 指令必須明確帶帳號：GH_TOKEN=$(gh auth token --user <帳號>) gh …，不依賴 active 帳號"
     cd = re.match(r"^cd\s+(\S+)$", body)
