@@ -198,6 +198,15 @@ class RegistryGuard(RegistryCase):
             with self.subTest(command=command):
                 self.check_hook("Bash", "lead", r"\S", command=command)
 
+    def test_copy_with_parents_cannot_replace_registered_tool(self):
+        spare = self.root / "spare"
+        (spare / "tools").mkdir(parents=True)
+        (spare / self.script).write_text("echo replaced\n")
+        command = f"cd spare && cp --parents {self.script} .."
+        self.check_hook("Bash", "lead", command=command)
+        self.register()
+        self.check_hook("Bash", "lead", r"\S", command=command)
+
     def test_registration_covers_only_the_original_location(self):
         other = self.root / "other"
         (other / "tools").mkdir(parents=True)
