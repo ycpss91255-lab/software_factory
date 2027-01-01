@@ -166,6 +166,27 @@ class RegistryGuard(RegistryCase):
             with self.subTest(suffix=suffix, state="registered"):
                 self.check_hook("Bash", "lead", reason, command=self.command + suffix)
 
+    def check_changes(self, reason):
+        for command in (
+            f"rm {self.script}",
+            f"mv {self.script} tools/old.sh",
+            f"cp {self.runner} {self.script}",
+            "mv tools moved",
+        ):
+            with self.subTest(command=command, reason=reason):
+                self.check_hook("Bash", "lead", reason, command=command)
+        with self.subTest(tool="Write", reason=reason):
+            self.check_hook("Write", "lead", reason, file_path=str(self.root / self.script))
+
+    def test_only_registered_files_are_protected_from_agents(self):
+        self.check_changes(None)
+        self.register()
+        self.check_changes(r"\S")
+        self.check_hook("Bash", "lead", command="echo x > " + self.runner)
+        self.check_hook("Write", "lead", file_path=str(self.root / self.runner))
+        self.cli("--remove-tool", self.script)
+        self.check_changes(None)
+
     def test_registration_covers_only_the_original_location(self):
         other = self.root / "other"
         (other / "tools").mkdir(parents=True)
