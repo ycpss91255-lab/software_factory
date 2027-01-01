@@ -528,6 +528,38 @@ def matches_draft(scr, message):
     return not message
 
 
+def reported_status(reply):
+    if isinstance(reply, (list, tuple)):
+        try:
+            reply = json.loads(reply[1]) if reply[0] == 0 else {}
+        except ValueError:
+            reply = {}
+    return ((reply.get("result") or {}).get("agent") or {}).get("agent_status")
+
+
+def confirm_start(call, read, target, text, send_enter, kind, sleep, include_screen):
+    sent, polls = False, 0
+    while True:
+        reply = call(["agent", "get", target])
+        status = reported_status(reply)
+        scr = without_suggestion(read() or "")
+        if status == "blocked" or parse_prompt(strip_input_box(scr), kind):
+            waiting = classify_block(scr, kind=kind)["reason"]
+            break
+        if status == "working":
+            return {"result": reply}
+        pending = status in ("idle", "done") and matches_draft(scr, text)
+        if pending and not sent:
+            send_enter()
+            sent, polls = True, 0
+        elif polls >= RETRY_POLLS * (1 if pending else PROMPT_RETRIES):
+            waiting = "agent_prompt_stalled"
+            break
+        sleep(RETRY_INTERVAL_S)
+        polls += 1
+    return {"waiting": waiting, "screen": scr} if include_screen else {"waiting": waiting}
+
+
 def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_stall=None,
                  include_screen=False, partial_draft=None, resending=False):
     def send_key(value):
@@ -575,7 +607,10 @@ def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_
             n += 1
             sleep(CLEAR_PAUSE_S)
     result = call(["agent", "prompt", target, text, *opts])
-    if on_stall and "agent_prompt_stalled" in json.dumps(result):
+    if "agent_prompt_stalled" in json.dumps(result):
+        if not on_stall:
+            return confirm_start(call, read, target, text, lambda: send_key("enter"), kind, sleep or time.sleep,
+                                 include_screen)
         if on_stall(lambda: send_key("enter"), resending):
             return prompt_agent(call, read, target, text, *opts, kind=kind, sleep=sleep,
                                 on_stall=on_stall, include_screen=include_screen,
