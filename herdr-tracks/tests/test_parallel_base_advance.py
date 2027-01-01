@@ -18,7 +18,38 @@ class AdvancedForge(queue.Forge):
         return rc, out
 
 
+class FailedForge(AdvancedForge):
+    def reply(self, cmd, env=None):
+        rc, out = super().reply(cmd, env)
+        return rc, out.replace("test --all (exit 1) tests=0", "test --all (exit 1) tests=42").replace(
+            '"state": "error"', '"state": "failure"')
+
+
 class ParallelBaseTest(unittest.TestCase):
+    def test_failed_suite_while_behind_still_returns_to_builder(self):
+        forge = FailedForge(7, 12, 1)
+
+        def suite(argv):
+            forge.suited = queue.val(argv, "--head")
+            forge.events.append("suite-" + forge.suited[0])
+            code = int(forge.suited == "a" * 40)
+            return code, f"test --all (exit {code}) tests=42"
+
+        code, result = queue.execute(_paths.tmpdir(), forge, run_suite=suite)
+        events = [e for e in forge.events if e != "compare"]
+        self.assertEqual(events, ["suite-a", "builder", "suite-b", "final-b", "merge"], result)
+        self.assertEqual(code, 0, result)
+
+    def test_defect_with_behind_base_still_returns_to_builder(self):
+        ws = _paths.tmpdir()
+        forge = queue.GitForge(ws)
+        fixes = dict(verdict="fixes", summary="落後且有缺陷", fixes=["分支落後 agent", "未檢查空字串"],
+                     return_reasons=["behind_base", "defect"])
+        code, result = queue.execute(ws, forge, verdict=(fixes, queue.FINAL_PASS))
+        events = [e.partition("-")[0] for e in forge.events if e != "compare"]
+        self.assertEqual(events, ["suite", "final", "builder", "suite", "final", "merge"], result)
+        self.assertEqual(code, 0, result)
+
     def test_base_advance_during_suite_retries_without_builder(self):
         forge = AdvancedForge(7, 12, 0)
 
