@@ -1779,7 +1779,7 @@ _CD_FIXED = re.compile(r"""(?:~(?=/|$))?(?![-~#])[^\s'"\\$\x60{*?\[;&|<>()]*|(['
 
 
 def _cd_target(body):
-    match = re.match(r"^cd\s+(\S+)$", body)
+    match = re.match(r"^cd\s+(?:(?:-P|--)\s+(?!-))?(\S+)$", body)
     if not match:
         return None, False
     return os.path.expanduser(match[1].strip("'\"")), _CD_FIXED.fullmatch(match[1]) is not None
@@ -2199,7 +2199,7 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
             else:
                 ctx = dict(ctx, go_cwd=None)
                 ctx["add_prefix"]["blocked"] = True
-            cd = re.fullmatch(r"cd\s+(/[\w./-]+)", seg)
+            cd = re.fullmatch(r"cd\s+(?:(?:-P|--)\s+)?(/[\w./-]+)", seg)
             if chained and cd:
                 cwd = cd[1]
             else:
