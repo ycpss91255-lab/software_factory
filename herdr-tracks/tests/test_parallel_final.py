@@ -11,9 +11,9 @@ class ParallelFinal(unittest.TestCase):
         self.entries = []
         acquire = final_queue.acquire
 
-        def enter(lock, key, box, issue, pr, head):
+        def enter(lock, key, box, issue, pr, head, while_waiting=None):
             self.entries.append(pr)
-            return acquire(lock, key, box, issue, pr, head)
+            return acquire(lock, key, box, issue, pr, head, while_waiting)
 
         self.enterContext(patch.object(final_queue, "acquire", enter))
         self.first = self.candidate(12)
