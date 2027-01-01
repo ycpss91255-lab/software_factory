@@ -123,6 +123,51 @@ fi
         self.assertEqual(self.uploads.read_text().splitlines(), ["2"])
         self.assertEqual(self.review.events.count("replay"), 1)
 
+    def test_remote_restart_skips_saved_batch_only_on_same_head(self):
+        for changed in (False, True):
+            with self.subTest(changed=changed):
+                self.setUp()
+                self.remote()
+                review = self.review
+                trace = Path(review.s.tmp) / "executed"
+                for name in self.names:
+                    path = Path(self.runner.wt_path) / name
+                    with path.open("a") as script:
+                        script.write(f"with open({str(trace)!r}, 'a') as log:\n    print({name!r}, file=log)\n")
+                config = self.runner.config
+                save = self.runner._save_packet
+                saved = []
+
+                def interrupt(data, stage):
+                    save(data, stage)
+                    batch = [c for c in data["checks"] if c["kind"] == "related"]
+                    if 0 < len(batch) < len(self.names):
+                        saved.extend(c["command"][-1] for c in batch)
+                        raise KeyboardInterrupt
+
+                with patch.object(self.runner, "_save_packet", interrupt):
+                    with self.assertRaises(KeyboardInterrupt):
+                        self.runner.verify(7)
+                self.assertTrue(saved)
+                self.assertFalse(self.base.exists() and any(self.base.iterdir()))
+                trace.write_text("")
+                review.restart()
+                review.s.r.config = config
+                if changed:
+                    review.head = "d" * 40
+                    snap = review.s.io.snap
+                    snap.update(head_sha=review.head, body=snap["body"].replace(shared.G, review.head),
+                                commits=[shared.red(), shared.green("bld", sha=review.head)])
+                result = review.verify_with_restarts()
+                self.assertEqual(result.get("review"), "pass", result)
+                expected = [n for n in self.names if changed or Path(n).name not in saved]
+                self.assertCountEqual(trace.read_text().splitlines(), expected)
+                self.assertNotIn("related", review.events)
+                packet = json.loads(review.packet().read_text())
+                self.assertEqual(packet["head"], review.head)
+                self.assertCountEqual([c["command"][-1] for c in packet["checks"] if c["kind"] == "related"],
+                                      [Path(n).name for n in self.names])
+
     def test_interrupted_local_review_reuses_only_same_head(self):
         for changed in (False, True):
             with self.subTest(changed=changed):
