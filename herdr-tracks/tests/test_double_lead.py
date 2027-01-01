@@ -174,6 +174,24 @@ class Launch(unittest.TestCase):
         self.assertIn("fish", saved)
         self.assertNotIn("fixtureSensitiveValue123", saved)
 
+    def test_timeout_scene_hides_token_in_other_notations(self):
+        value = "fixtureSensitiveValue456"
+        for line in (f"set -gx GH_TOKEN {value}", f'{{"token": "{value}"}}', f"Authorization: Bearer {value}"):
+            class Screen(Pane):
+                def __call__(self, *args, **kwargs):
+                    if args[:2] == ("pane", "read"):
+                        return {"result": {"text": f"screen-trace {line}"}}
+                    return super().__call__(*args, **kwargs)
+
+            with self.subTest(line=line):
+                self.setUp()
+                pane = Screen(self.box)
+                with self.assertRaises(hd.ShellNotReady):
+                    self.launch(pane)
+                saved = "\n".join(pane.closed["p0"].values())
+                self.assertIn("screen-trace", saved)
+                self.assertNotIn(value, saved)
+
     def test_retry_runs_lead_once_on_second_ready_pane(self):
         pane = Pane(self.box, ready_on=2)
         try:
