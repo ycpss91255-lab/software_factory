@@ -55,6 +55,39 @@ class CoordinatorIssueCreate(unittest.TestCase):
                     result = self.guard(prefix + self.command, role)
                     self.assertEqual(result.returncode, 2, result.stderr)
 
+    def test_repo_position_preserves_close_read_and_create_checks(self):
+        for option in ("-R o/r", "--repo o/r", "--repo=o/r"):
+            for kind in ("issue", "pr"):
+                for command in (f"gh {kind} {option} close 5", f"gh {option} {kind} close 5",
+                                f"gh {kind} close 5 {option}"):
+                    with self.subTest(command=command):
+                        result = self.guard(command)
+                        self.assertEqual(result.returncode, 2, result.stderr)
+                        self.assertIn("關閉", result.stderr)
+                for action in ("view 5", "list", "status"):
+                    with self.subTest(kind=kind, option=option, action=action):
+                        result = self.guard(f"gh {kind} {option} {action}")
+                        self.assertEqual(result.returncode, 0, result.stderr)
+            with self.subTest(option=option):
+                command = f"gh issue {option} create --title t --label bug {self.file_arg}"
+                self.write_body()
+                result = self.guard(command)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.write_body(missing=["驗收標準"])
+                result = self.guard(command)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("驗收標準", result.stderr)
+
+    def test_repo_before_action_preserves_content_restrictions(self):
+        for kind in ("issue", "pr"):
+            for option in ("", "-R o/r ", "--repo o/r ", "--repo=o/r "):
+                for action in ("edit 5 --title changed", f"comment 5 --edit-last {self.file_arg}",
+                               "comment 5 --delete-last --yes"):
+                    with self.subTest(kind=kind, option=option, action=action):
+                        result = self.guard(f"gh {kind} {option}{action}")
+                        self.assertEqual(result.returncode, 2, result.stderr)
+                        self.assertIn("不得編輯", result.stderr)
+
     def test_coordinator_cannot_close_or_merge(self):
         for command in ("gh issue close 5", "gh pr close 5", "gh pr merge 5 --merge"):
             with self.subTest(command=command):
