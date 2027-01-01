@@ -295,7 +295,8 @@ def _targets(toks, prog, strict=True, redirects=frozenset(), *, explicit_redirec
     while i < len(toks):
         t = toks[i]
         nxt = toks[i + 1] if i + 1 < len(toks) else None
-        if t in ("(", ")", "<(", ">(") or t.endswith("(") or t.startswith(")"):
+        if not explicit_redirects and (
+                t in ("(", ")", "<(", ">(") or t.endswith("(") or t.startswith(")")):
             return reads, writes, "子 shell 或行程替換"
         if prog == "find" and i not in redirects:
             raw_args.append(t)
