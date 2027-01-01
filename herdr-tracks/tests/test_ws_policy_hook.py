@@ -78,6 +78,12 @@ class WorkspacePolicyTest(WsCase):
             with self.subTest(separator=separator):
                 self.assert_protected(f"cd missing{separator}cp a.json {target}")
 
+    def test_write_after_failed_cd_chain_is_denied(self):
+        target = ".herdr-tracks/identity/i762-builder.json"
+        for separator in ("; ", "\n", " || "):
+            with self.subTest(separator=separator):
+                self.assert_protected(f"cd missing && ls{separator}cp a.json {target}")
+
     def test_read_after_cd_chain_is_allowed(self):
         self.assertIsNone(self.denial("Bash", command="cd .herdr-tracks && ls; cat settings.json"))
 
