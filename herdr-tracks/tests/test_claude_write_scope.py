@@ -86,3 +86,10 @@ class ClaudeScopeTest(unittest.TestCase):
             ):
                 with self.subTest(tool=tool, path=path.relative_to(path.parents[1])):
                     self.check(cmd, tool, path, rc)
+
+    def test_unknown_role_never_starts(self):
+        try:
+            self.start("new_role", "i7-claude-new-role")
+        except (ValueError, RuntimeError):
+            pass
+        self.assertFalse(self.drive.calls, "unguarded role reached drive")
