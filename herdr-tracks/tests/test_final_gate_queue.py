@@ -350,9 +350,12 @@ class QueueTest(unittest.TestCase):
     def test_serial_until_merge(self):
         _, first, second = self.pair()
         self.assertFalse(second.poll(1), "前一個 PR 尚未合併，第二個 PR 就進入合併")
-        self.finish(first)
+        first_events = self.finish(first)
+        self.assertEqual([e for e in first_events if e.startswith("final-")], ["final-a"])
         self.reach(second, "merging")
-        self.assertIn("sync", self.finish(second))
+        second_events = self.finish(second)
+        self.assertIn("sync", second_events)
+        self.assertEqual([e for e in second_events if e.startswith("final-")], ["final-a", "final-b"])
 
     def test_killed_owner_releases_waiter(self):
         owner, _, second = self.pair()

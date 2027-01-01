@@ -94,8 +94,8 @@ class ReleaseTest(unittest.TestCase):
                 forge.behind = 2
 
         code, result = queue.execute(self.ws, forge, observe, patch_id_fn=lambda: "same")
-        self.assertEqual([e for e in forge.events if e.startswith("suite-") or e == "merge"][-2:],
-                         ["suite-c", "merge"], result)
+        stages = [e for e in forge.events if e.startswith(("suite-", "final-")) or e == "merge"]
+        self.assertEqual(stages, ["suite-a", "final-a", "suite-c", "merge"], result)
         self.assertIn("sync", forge.events)
         self.assertEqual(code, 0, result)
 
