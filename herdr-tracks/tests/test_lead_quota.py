@@ -30,7 +30,16 @@ class QuotaScreens(ScriptedScreens):
         return super().drive(argv)
 
 
-class LeadQuotaTest(ScriptedCase):
+class FixedQuotaCase(ScriptedCase):
+    def cli(self, tmp, **kwargs):
+        settings = Path(tmp, "p_ws", ".herdr-tracks", "settings")
+        settings.mkdir(parents=True, exist_ok=True)
+        (settings / "role_switch.json").write_text(json.dumps(
+            dict(key="role_switch", value=dict(enabled=False))))
+        return super().cli(tmp, **kwargs)
+
+
+class LeadQuotaTest(FixedQuotaCase):
     def test_resume_same_review_after_quota_reset(self):
         self.screen = QuotaScreens(120)
         with patch("time.time", lambda: 1700000000 + self.screen.waited):
