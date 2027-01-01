@@ -135,6 +135,15 @@ class WorkspacePolicyTest(WsCase):
         with self.subTest(command="redirect"):
             self.assert_protected(f"grep '>' a.json > {path}")
 
+    def test_sorting_workspace_state_is_a_read(self):
+        path = ".herdr-tracks/identity/i762-builder.json"
+        for command in (f"sort {path}", f"cat {path} | sort | uniq -c"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.denial("Bash", command=command))
+        for command in (f"sort -o {path} a.json", f"sort a.json > {path}", f"uniq a.json {path}"):
+            with self.subTest(command=command):
+                self.assert_protected(command)
+
     def test_output_arguments_count_as_write_targets(self):
         folder = ".herdr-tracks/identity"
         for command in (
