@@ -269,7 +269,7 @@ def _test_items(change, section, source, premises, head):
 def relaxations(pr, cfg, premises=()):
     sections = _sections(pr.get("diff"))
     sources = pr.get("sources") or {}
-    head = pr.get("head_sha") or "未知"
+    head = pr.get("head_sha") or next((c["sha"] for c in reversed(pr.get("commits", [])) if c.get("sha")), "未知")
     out = []
     for change in pr.get("files", []):
         path = change["path"]

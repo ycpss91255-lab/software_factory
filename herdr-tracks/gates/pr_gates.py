@@ -718,8 +718,6 @@ def gate_decision_records(pr, cfg):
 
 
 def gate_whitelist(pr, cfg):
-    if not any(key in pr for key in ("head_sha", "diff", "sources")):
-        return _res("whitelist_approval", "gate", "skip", "快照沒有 head 與差異，無法比對白名單")
     premises = {p for c in _own_commits(pr) if _commit_lint().kind(_full(c)) == "premise"
                 for p in _paths(c.get("files", []))}
     missing, found = whitelist_approval.pending(pr, cfg, premises)
