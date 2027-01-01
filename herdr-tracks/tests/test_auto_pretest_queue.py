@@ -26,8 +26,16 @@ def run_lead(root, number, head, channel):
 
     forge = Forge(number + 6, number, 0)
     forge.head = head
+    forge.running = (root / f"running-{number}").exists()
+    reported = False
 
     def observe(event):
+        nonlocal reported
+        if forge.running and event in ("final", "running"):
+            if event == "running" and not reported:
+                channel.send(event)
+                reported = True
+            return
         channel.send(event)
         if event == "final":
             channel.recv()
@@ -144,3 +152,17 @@ class AutoQueue(unittest.TestCase):
         self.assertNotEqual(outcome, "final")
         if isinstance(outcome, tuple):
             self.assertNotIn("merge", outcome[2])
+
+    def test_owner_timeout(self):
+        self.prepare()
+        config = self.repo.config
+        config.write_text(config.read_text().replace("[forge]", "[forge]\nfinal_timeout_s = 3"))
+        (self.root / "running-3").touch()
+        owner = self.start(3)
+        self.expect(owner, "running")
+        following = self.start(1)
+        self.assertFalse(following.poll(0.3), "期限前已讓位")
+        self.expect(following, "final")
+        self.finish(following)
+        self.wait_for(lambda: any(self.notice(3, reason) for reason in ("timeout", "超時", "逾時")),
+                      "未通知 issue 9 持有順位逾時")
