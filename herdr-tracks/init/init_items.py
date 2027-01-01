@@ -5,23 +5,23 @@ import subprocess
 import sys
 import tomllib
 
-import guided
-import herdr_space
-import init
-import init_agents_md
-import init_contract
-import init_harness
-import init_roles
-import init_sandbox
-import init_sandbox_image
-import init_templates
-import policy
-import target
-import trust
-import ws_harness
-
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gates"))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+import guided  # noqa: E402
+import herdr_space  # noqa: E402
+import init  # noqa: E402
+import init_agents_md  # noqa: E402
+import init_contract  # noqa: E402
+import init_harness  # noqa: E402
+import init_roles  # noqa: E402
+import init_sandbox  # noqa: E402
+import init_sandbox_image  # noqa: E402
+import init_templates  # noqa: E402
+import policy  # noqa: E402
+import target  # noqa: E402
+import trust  # noqa: E402
+import ws_harness  # noqa: E402
 import body_lint  # noqa: E402
 import commit_lint  # noqa: E402
 from init_i18n import tr  # noqa: E402
