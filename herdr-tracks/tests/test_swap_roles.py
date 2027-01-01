@@ -11,7 +11,7 @@ import lead_run
 import resources
 from init_helpers import complete_marker
 from test_approve_in_process import ApprovalCase, Screens
-from test_lead_run import ok
+from test_lead_run import ok, unknown_quota
 from test_red_by_tester_chain import WROTE
 from test_session_message import BASE_CFG
 from test_swap_admission import sample
@@ -97,6 +97,7 @@ class SwapRolesTest(ApprovalCase):
         config.write_text(settings.replace('repo="o/r"', f'repo="{self.screen.repo}"')
                           + resources_config)
         complete_marker(str(ws), home=str(home))
+        unknown_quota(str(ws))
         out = io.StringIO()
         with patch("subprocess.run", self.screen.run), patch("time.sleep", self.wait), redirect_stdout(out):
             rc = lead_run.main(["--config", str(config), "--issue", "7", "--slug", "demo",
