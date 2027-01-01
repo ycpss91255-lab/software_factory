@@ -6,6 +6,7 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 import _paths  # noqa: F401
+import fake_herdr  # noqa: E402
 import herdr_drive as hd  # noqa: E402
 from test_state_before_submit import STALLED, SentDrive  # noqa: E402
 
@@ -49,6 +50,8 @@ class TurnFailDrive(SentDrive):
         self.turn_screen, self.turn_status = screen_text, status
 
     def herdr(self, *a, check=True):
+        if a[:2] == ("pane", "process-info"):
+            return fake_herdr.idle_pane()
         if a[:2] == ("agent", "start"):
             self.started = True
         return super().herdr(*a, check=check)

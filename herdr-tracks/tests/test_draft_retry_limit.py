@@ -7,11 +7,14 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 from test_unsent_task import ClaudeDrive
+import fake_herdr
 import herdr_drive as hd
 
 
 class EmptyPaneDrive(ClaudeDrive):
     def herdr(self, *a, check=True):
+        if a[:2] == ("pane", "process-info"):
+            return fake_herdr.idle_pane()
         if a[:2] == ("agent", "start"):
             self.started = True
         return super().herdr(*a, check=check)
