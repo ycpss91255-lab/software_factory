@@ -70,6 +70,17 @@ class ClaudePolicyGuardTest(WsCase):
                 if code:
                     self.assertRegex(result.stderr, "coordinator.*verify")
 
+    def test_uncovered_commands_are_recorded_in_box(self):
+        box = Path(self.ws, ".box")
+        for role, agent in (("lead", True), ("coordinator", True), ("admin", True), (None, False)):
+            for program in ("demo-report", "docker image inspect"):
+                command = f"{program} demo-{role or 'main'}"
+                with self.subTest(role=role, command=command):
+                    result = self.check_command(role, command, agent)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    records = [path.read_text(encoding="utf-8") for path in box.rglob("*") if path.is_file()]
+                    self.assertTrue(any(command in text for text in records), records)
+
     def test_daily_coordinator_commands(self):
         ws = "/work/demo_ws"
         coordinator = f"python3 -I {ws}/.herdr-tracks/app/use/coordinator.py"
