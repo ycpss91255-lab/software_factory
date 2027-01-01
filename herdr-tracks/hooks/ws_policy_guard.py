@@ -7,14 +7,16 @@ import sys
 
 APP = Path(__file__).resolve().parents[1]
 WS = APP.parents[1]
-sys.path.insert(0, str(APP / "shared"))
+sys.path[:0] = [str(APP / "shared"), str(APP / "hooks")]
 
 import path_rules
 import policy
+from policy_guard import session_role
 import target
 import tool_paths
 import uncovered
 import ws_harness
+import ws_tools
 
 CONFIG_VERBS = {"list", "get", "set", "unset", "rename-section", "remove-section", "edit"}
 CONFIG_READS = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--get-color", "--get-colorbool",
@@ -44,6 +46,38 @@ SORT_OPTIONS = {
         "unique", "zero-terminated", "check-chars=", "help", "version",
     ]),
 }
+
+
+class ToolDenied(Exception):
+    pass
+
+
+def registered_tools():
+    try:
+        return ws_tools.load(WS)
+    except (OSError, ValueError):
+        raise ToolDenied(f"工具登錄記錄 {ws_tools.REGISTRY} 無法讀取或格式不符，請使用者檢查或移除後重新登錄。") from None
+
+
+def registered(words, cwd, tools):
+    args = words[2:] if words[1:2] == ["-I"] else words[1:]
+    if not args or args[0].startswith("-"):
+        return False
+    rel = os.path.normpath(args[0])
+    entry = tools.get(rel)
+    if entry is None:
+        raise ToolDenied(f"工具未登錄：{args[0]}。請使用者在終端機以 init 的 --register-tool 登錄，再從工作區根目錄以登錄的相對路徑執行。")
+    fixed = [*entry["interpreter"].split(), rel]
+    if words[:len(fixed)] != fixed or not cwd or cwd.resolve() != WS:
+        raise ToolDenied(f"已登錄的工具只能從工作區根目錄以固定寫法執行：{' '.join(fixed)}")
+    if ws_tools.linked(WS, rel):
+        raise ToolDenied(f"工具路徑經符號連結改變：{rel}。請還原檔案，或請使用者重新登錄。")
+    role = session_role()
+    if role not in entry["roles"]:
+        raise ToolDenied(f"角色不符：{rel} 只登錄給 {'、'.join(entry['roles'])}，目前角色是 {role or '未知'}。")
+    if ws_tools.digest(WS, rel) != entry["sha256"]:
+        raise ToolDenied(f"工具內容的雜湊與登錄不符：{rel}。請使用者確認內容後重新登錄。")
+    return True
 
 
 def worker_tests(args, cwd):
@@ -242,7 +276,7 @@ def cd_target(words, cwd):
     return Path(paths[0]) if paths and len(paths) == 1 else None
 
 
-def segment_allowed(segment, cwd, writable):
+def segment_allowed(segment, cwd, writable, tools):
     denied = False, cwd
     names, body = policy._assignments(segment.strip())
     if set(names) - {"GH_TOKEN", "GH_REPO", "GH_HOST", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "NO_COLOR"}:
@@ -275,8 +309,12 @@ def segment_allowed(segment, cwd, writable):
         return denied
     if prog == "cd":
         return True, cd_target(without_redirects(args, redirects), cwd)
+    command = [words[0], *without_redirects(args, redirects)]
     if prog in ("python", "python3"):
-        if not worker_tests(args, cwd) and not installed(args, cwd):
+        if not worker_tests(args, cwd) and not installed(args, cwd) and not registered(command, cwd, tools):
+            return denied
+    elif prog == "bash":
+        if not registered(command, cwd, tools):
             return denied
     elif prog in ("git", "gh", "herdr", "tree"):
         if not output_allowed(prog, without_redirects(args, redirects), cwd, writable):
@@ -304,7 +342,7 @@ def segment_allowed(segment, cwd, writable):
     return True, cwd
 
 
-def shell_allowed(command, cwd, writable):
+def shell_allowed(command, cwd, writable, tools):
     command = policy._TOKEN_SUBST.sub("<tok>", without_heredoc(command))
     command = policy.strip_pipefail(without_comments(command))
     segments, separators, balanced = policy._scan_seps(command)
@@ -327,7 +365,7 @@ def shell_allowed(command, cwd, writable):
             skipped = states - running
         states = set(skipped)
         for base in {base for base, _ in running}:
-            allowed_here, moved = segment_allowed(segment, base, writable)
+            allowed_here, moved = segment_allowed(segment, base, writable, tools)
             if not allowed_here:
                 return False
             states |= {(moved, True), (base, False)}
@@ -344,7 +382,8 @@ def allowed(event):
         return False
     pol = policy.load(policy.config_file(path_rules.configured_paths()))
     ctx = dict(ws=str(WS), target=target.path(str(WS)), box=str(WS / ".box"))
-    roots = policy._roots(pol["paths"]["deny_write"], ctx)
+    tools = registered_tools()
+    roots = policy._roots(pol["paths"]["deny_write"], ctx) + [str((WS / rel).resolve()) for rel in tools]
 
     def writable(path, base, *, tree=False):
         paths = uncovered._resolve(path, str(base or "")) if path else None
@@ -354,7 +393,7 @@ def allowed(event):
 
     tool, data = event["tool_name"], event["tool_input"]
     if tool in ("Bash", "Monitor"):
-        return shell_allowed(data["command"], cwd, writable)
+        return shell_allowed(data["command"], cwd, writable, tools)
     path = data.get("notebook_path" if tool == "NotebookEdit" else "file_path")
     return bool(path) and writable(path, cwd) and not uncovered._in(str((cwd / path).resolve()), roots)
 
@@ -363,6 +402,9 @@ if __name__ == "__main__":
     try:
         if allowed(json.load(sys.stdin)):
             sys.exit(0)
+    except ToolDenied as reason:
+        print(reason, file=sys.stderr)
+        sys.exit(2)
     except (OSError, ValueError, TypeError, AttributeError, KeyError, RuntimeError):
         pass
     print("禁止直接寫入 .herdr-tracks 等政策保護路徑，或無法確認寫入目標。請用 init、引導式設定或固定入口，其他寫入請明列路徑。", file=sys.stderr)
