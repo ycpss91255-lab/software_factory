@@ -31,7 +31,9 @@ elif args[:2] == ["api", "user"]:
 elif args[:2] == ["api", "graphql"]:
     if mode == "unavailable":
         sys.exit(1)
-    print(queue)
+    target = {*repo.split("/"), "agent"}
+    found = target <= {a.partition("=")[2] for a in args}
+    print(queue if found else json.dumps({"data": {"repository": {"mergeQueue": None}}}))
 elif any(a.endswith(("/branches/agent", "/branches/release")) for a in args):
     if mode == ("unreadable-after" if changed else "unreadable-before"):
         sys.exit(1)
