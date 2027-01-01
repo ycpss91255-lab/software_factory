@@ -116,7 +116,7 @@ class FullSuiteTest(unittest.TestCase):
     def test_mentions_are_not_denied(self):
         for cmd in MENTIONS:
             with self.subTest(cmd=cmd):
-                self.assertNotEqual(self.d(cmd, "lead" if cmd.startswith("git commit") else "builder")[0], "deny")
+                self.assertNotEqual(self.d(cmd, "admin" if cmd.startswith("git commit") else "builder")[0], "deny")
 
 
 class PipefailTest(unittest.TestCase):
