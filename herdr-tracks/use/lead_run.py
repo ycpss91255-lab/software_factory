@@ -3231,13 +3231,9 @@ class Runner:
             self._baseline()
         while True:
             try:
-                result = self._poll_while_locked(self._verify, issue)
-                self.ctx.pop("final_running", None)
-                if result.get("review") == "pass":
-                    head = (result.get("binding") or {}).get("head_sha")
-                    self._poll_while_locked(self._enter_final, head)
-                    if self._diff_changed(head):
-                        continue
+                result = self._poll_while_locked(self._verify_in_turn, issue)
+                if result.get("review") == "pass" and self._diff_changed((result.get("binding") or {}).get("head_sha")):
+                    continue
                 return result
             except lead_io.StaleBaseError as stale:
                 self._poll_while_locked(self.io.update_branch, stale, self.ctx["head"])
@@ -3250,6 +3246,13 @@ class Runner:
             except FetchFailed as exc:
                 detail, reason = exc.args
                 return self._stop(detail, reason)
+
+    def _verify_in_turn(self, issue):
+        result = self._verify(issue)
+        self.ctx.pop("final_running", None)
+        if result.get("review") == "pass":
+            self._enter_final((result.get("binding") or {}).get("head_sha"))
+        return result
 
     def _clear_head_waits(self, new_head):
         old_head = self.ctx.get("seen_head") or self.ctx.get("head")
