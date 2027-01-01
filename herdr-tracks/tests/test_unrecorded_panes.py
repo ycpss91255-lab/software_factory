@@ -9,6 +9,7 @@ import team_layout
 import test_coordinator_watch
 from test_coordinator_stuck import running
 from test_close_agents import StatefulHerdr
+from test_cleanup_team_close import FakeEnv
 from test_ws_code_names import configure_code
 
 
@@ -75,3 +76,21 @@ class WatchUnrecorded(unittest.TestCase):
         self.assertCountEqual(self.herdr.agents, agents[1:])
         self.assertIn("#7", notices[0])
         self.assertNotIn("#7", notices[1])
+
+
+class CleanupUnrecorded(unittest.TestCase):
+    def setUp(self):
+        self.env = FakeEnv(_paths.tmpdir())
+        configure_code(self.env.ws, "sf")
+        self.env.box = str(Path(self.env.ws, ".box"))
+        lead, tester = self.env.h.agents
+        lead["name"] = "sf-i7-lead"
+        tester["name"] = "sf-i7-tester-r15"
+        table = team_layout.new_table(7, lead["tab_id"], "w1", None, False, 0.5)
+        table["slots"]["lead"] = lead["pane_id"]
+        team_layout.save_table(self.env.box, 7, table)
+
+    def test_cleanup_closes_unrecorded_worker_only(self):
+        rc, out = self.env.main("--closed-unmerged", "--phase", "agents")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.env.names(), ["sf-i7-lead"])
