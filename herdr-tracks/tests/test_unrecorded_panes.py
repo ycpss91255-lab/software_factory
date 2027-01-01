@@ -179,6 +179,19 @@ class CleanupUnrecorded(unittest.TestCase):
         self.assertRegex(str(json.loads(out)["residual"]), identity)
         self.assertIn(self.env.builder, self.env.h.rects("t1")[0])
 
+    def test_cleanup_closes_own_tester_in_shared_tab(self):
+        foreign = add_foreign_agent(self.env.h, self.env.builder)
+        comment = Path(self.env.ws, "cleanup.md")
+        _, out = self.env.main("--closed-unmerged", "--comment-out", str(comment))
+        identity = rf"{foreign}|sf-i8-tester"
+        body = comment.read_text(encoding="utf-8")
+        self.assertNotIn("無殘留", body)
+        self.assertRegex(body, identity)
+        self.assertRegex(str(json.loads(out)["residual"]), identity)
+        self.assertIn(foreign, self.env.h.rects("t1")[0])
+        self.assertNotIn(self.env.builder, self.env.h.rects("t1")[0])
+        self.assertCountEqual(self.env.names(), ["sf-i7-lead", "sf-i8-tester"])
+
     def test_cleanup_reports_failed_tester_close(self):
         self.env.h.fail.add("pane close")
         self.check_residual(r"sf-i7-tester-r15|p2")
