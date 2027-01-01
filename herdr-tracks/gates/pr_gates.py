@@ -566,7 +566,7 @@ def _records(pr, cfg):
             continue
         by = {"owner": "admin", "lead": "supervisor"}.get(title[1], title[1])
         record = dict(id=key, by=by, summary=summary[1].strip(), basis=basis[1],
-                      created=_handoff_time(comments[index].get("createdAt"), "決策時間")[0])
+                      created=comments[index].get("createdAt"))
         if not decisions._matches_comment(record, body) or evidence.check_decision(record["summary"], basis[1]):
             continue
         kind = re.search(r"(?m)^類型：(.+)$", body)
@@ -608,16 +608,26 @@ def _reports(pr, cfg):
             yield comment.get("url"), [b for b in block["blockers"] if isinstance(b, str)]
 
 
-def _blocker_decided(item, comment, records, reports):
-    stopped = _handoff_time(comment.get("createdAt"), "交接時間")[0]
-    if not stopped or not isinstance(item, str) or not item.strip():
-        return False
-    urls = [comment.get("url"), *(url for url, blockers in reports if any(item.strip() in b for b in blockers))]
+def _check_blocker(item, comment, records, reports):
+    if not isinstance(item, str) or not item.strip():
+        return False, []
+    stopped, reason = _handoff_time(comment.get("createdAt"), "交接時間")
+    gaps = [] if comment.get("url") else ["缺少交接網址"]
+    gaps += [reason] if reason else []
+    found = [url for url, blockers in reports if any(item.strip() in b for b in blockers)]
+    gaps += [] if all(found) else ["缺少上報網址"]
+    urls = [url for url in (comment.get("url"), *found) if url]
     deciders = {by for by, _ in decisions.DECIDERS.values()}
-    return any(r["by"] in deciders and r.get("kind") in ("approve", "return")
-               and r["created"] and r["created"] > stopped
-               and any(url and re.search(re.escape(url) + r"(?![0-9A-Za-z])", r["basis"]) for url in urls)
-               for r in records)
+    for record in records:
+        if record["by"] not in deciders or record.get("kind") not in ("approve", "return"):
+            continue
+        if not any(re.search(re.escape(url) + r"(?![0-9A-Za-z])", record["basis"]) for url in urls):
+            continue
+        created, reason = _handoff_time(record["created"], "決定時間")
+        if created and stopped and created > stopped:
+            return True, []
+        gaps += [reason] if reason else []
+    return False, list(dict.fromkeys(gaps))
 
 
 def _defer_review_blockers(block, pr, cfg):
@@ -671,9 +681,10 @@ def gate_decision_records(pr, cfg):
             if field == "blockers" and _defer_review_blockers(block, pr, cfg):
                 continue
             for index, item in enumerate(block[field]):
-                decided = field == "blockers" and _blocker_decided(item, comment, records, reports)
+                decided, gaps = _check_blocker(item, comment, records, reports) if field == "blockers" else (False, [])
                 if not decided and not any(_matches_item(item, r) for r in records):
-                    missing.append(f"{block['role']} {field}[{index}]")
+                    note = f"（{'、'.join(gaps)}）" if gaps else ""
+                    missing.append(f"{block['role']} {field}[{index}]{note}")
     return _res("decision_records", "gate", "fail" if missing else "pass",
                 "缺少對應決策留言：" + "、".join(missing) if missing else "決策留言齊全")
 
