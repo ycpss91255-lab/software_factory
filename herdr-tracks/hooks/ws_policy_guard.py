@@ -30,6 +30,7 @@ CONFIG_OPTIONS = [name[2:] for name in CONFIG_READS | CONFIG_WRITES if name.star
 GIT_SHORT_OUTPUT = {"archive", "bugreport", "diagnose", "format-patch", "index-pack", "mailsplit"}
 UNCLEAR = re.compile(r"`|\$['{\[(]")
 MAX_STATES = 32
+STATUS_QUERIES = {"uptime", "pgrep"}
 SED_PRINT = re.compile(r"[0-9]+(?:,[0-9]+)?p")
 SED_FILE = re.compile(r"[^-*?\[$`{][^$`{]*")
 SORT_OPTIONS = {
@@ -294,7 +295,7 @@ def segment_allowed(segment, cwd, writable):
     elif prog == "sed":
         if not sed_allowed(without_redirects(args, redirects)):
             return denied
-    elif prog not in uncovered.READ_ONLY | uncovered.LOCAL_WRITE:
+    elif prog not in uncovered.READ_ONLY | uncovered.LOCAL_WRITE | STATUS_QUERIES:
         return denied
     elif prog == "rg":
         if any(arg.partition("=")[0] in ("--pre", "--hostname-bin") for arg in args):
