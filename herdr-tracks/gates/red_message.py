@@ -21,6 +21,7 @@ PYTHON_FAILURE = re.compile(
 )
 BATS_FAILURE = re.compile(r"^[ \t]*not ok[ \t]+\d+[ \t]+(\S.*)$", re.M)
 BATS_TIMING = re.compile(r" in \d+ms(?: # timeout after \d+s)?$")
+BATS_NOTE = re.compile(r"[ \t]*(?:（[^（）]*）|\([^()]*\))$")
 BATS_TEST = re.compile(r"[ \t]*@test[ \t]+(.*[^ \t])[ \t]+\{")
 BATS_FUNCTION_TEST = re.compile(r"([^ \t()]+)[ \t]*\(?\)?[ \t]+\{[ \t]+#[ \t]*@test[ \t]*$")
 BATS_PATH = re.compile(r"test/bats/(?:[\w-][\w.-]*/)*[\w-][\w.-]*\.bats")
@@ -131,6 +132,13 @@ def bats_paths(message):
 def unknown_bats_names(names, declared):
     known = {BATS_TIMING.sub("", name) for name in declared}
     return [name for name in names if name not in known]
+
+
+def without_bats_note(name, declared):
+    bare = BATS_TIMING.sub("", BATS_NOTE.sub("", name))
+    if unknown_bats_names([name], declared) and not unknown_bats_names([bare], declared):
+        return bare
+    return name
 
 
 def has_legacy_python_name(message):

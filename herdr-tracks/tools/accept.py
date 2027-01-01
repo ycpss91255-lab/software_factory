@@ -24,7 +24,8 @@ from path_rules import configured_paths, is_test_path  # noqa: E402
 from replay_config import checked_config, dispatched_config  # noqa: E402
 from pr_gates import CODE_RX, PRIVACY  # noqa: E402
 from red_message import (  # noqa: E402
-    bats_failure_names, has_legacy_python_name, python_failure_names, replay_commands, summary_failure_details,
+    bats_failure_names, bats_paths, bats_test_names, has_legacy_python_name, python_failure_names, replay_commands,
+    summary_failure_details, without_bats_note,
 )
 import tool_paths  # noqa: E402
 
@@ -535,7 +536,14 @@ def red_reason(message, output, repo, red, runs):
         return True, "未比對（失敗輸出摘要沒有列出測試名稱）"
     if kind == "bats":
         failed = set(bats_failure_names(output))
-        seen = [name for name in names if name in failed]
+        declared = []
+        if not failed.issuperset(names):
+            for path in bats_paths(message):
+                try:
+                    declared += bats_test_names(git_in(repo, "show", f"{red}:{path}"))
+                except ValueError:
+                    continue
+        seen = [name for name in names if name in failed or without_bats_note(name, declared) in failed]
     elif kind == "go":
         failed = set(go_red_markers(output))
         seen = [name for name in names if name in failed]
