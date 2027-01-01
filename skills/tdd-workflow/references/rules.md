@@ -46,7 +46,7 @@ coordinator、lead 與各角色每次陳述、判斷或決定時，都要附 iss
 - 夠小（單一事件、單一 PR、最小單元 commit）就直接執行。
 - 大型 issue：先拆成 parent／sub-issue，每個 sub-issue 各一個 workflow、各一個 PR。判斷標準與例子見 `issue-scope.md`。
 - 用詞：一個 issue 開啟的所有 herdr agent（lead、builder、tester、reviewer、researcher，在同一個 `i<n>` tab）合稱「issue team」；herdr 指令只限自己的 issue team（見 `boundaries.md`）。
-- 開 issue 由 coordinator 或 admin 處理（政策只對這兩個角色放行 `gh issue create`）。coordinator 必須帶 `--label` 與 `--body-file`，建立前由 `policy_guard.py` 以 `body_lint` 檢查內文，不合格就擋下並列出缺少的項目（#1210）。triage 角色在政策角色裡沒有對應（設定檔的 triage 只是 agent 分配），對應待確認，確認前不放行。builder、lead、supervisor、tester、test_writer、reviewer、researcher 不開 issue（政策 deny），發現問題在自己的 issue 留言並上報。parent／sub 連結只由 owner 帳號（admin）處理。所有 agent 帳號都不能連結 sub-issue、不能 `gh pr close`／`gh issue close`（關閉由 admin 執行，政策 deny），也不自己下 `gh pr merge`（見「合併規則」）。
+- 開 issue 由 coordinator 或 admin 處理（政策只對這兩個角色放行 `gh issue create`）。coordinator 必須帶 `--label` 與 `--body-file`，建立前由 `policy_guard.py` 以 `body_lint` 檢查內文，不合格就擋下並列出缺少的項目（#1210）。triage 角色在政策角色裡沒有對應（設定檔的 triage 只是 agent 分配），對應待確認，確認前不放行。builder、lead、tester、test_writer、reviewer、researcher 不開 issue（政策 deny），發現問題在自己的 issue 留言並上報。parent／sub 連結只由 owner 帳號（admin）處理。所有 agent 帳號都不能連結 sub-issue、不能 `gh pr close`／`gh issue close`（關閉由 admin 執行，政策 deny），也不自己下 `gh pr merge`（見「合併規則」）。
 
 連結 sub-issue（owner 帳號，REST）：
 
