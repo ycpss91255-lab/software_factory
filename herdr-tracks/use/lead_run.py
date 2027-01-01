@@ -5529,7 +5529,8 @@ class ReviewOnlyRunner(Runner):
             "spec": "面向「Spec」：差異是否符合 issue 的需求與驗收標準、紅綠證據是否成立、是否夾帶無關修改或個資。",
             "standards": ("面向「Standards」：差異是否符合 repo 規範，以及測試與程式碼品質。檢查測試只經約定的 seam、不模擬內部、"
                           "預期值獨立、紅燈原因相符、每個紅燈都有對應綠燈，以及 commit 訊息證據、單一職責與個資。"
-                          f"以 python3 -I {_tool('gates/no_comment_lint.py')} --range {span} --repo {shlex.quote(repo)} 檢查程式註解。"),
+                          f"以 python3 -I {_tool('gates/no_comment_lint.py')} --range {span} --repo {shlex.quote(repo)} 檢查程式註解。"
+                          f"\n{FREE_TEXT_CHECK}"),
         }[step["axis"]]
         return (f"{self._rules(step['name'])}\n\n【只審查（#844），以下與共同規則不同時以本段為準】\n"
                 f"你是 issue #{self.n}（repo {self.repo}）的 {step['slot']}，帳號 {step['gh_user']}。本次識別 {run_id}。\n"
