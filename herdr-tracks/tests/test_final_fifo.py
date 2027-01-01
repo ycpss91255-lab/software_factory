@@ -13,6 +13,7 @@ from unittest.mock import patch
 import _paths
 import coordinator
 import test_final_gate_queue as gate
+from init_helpers import state_file
 
 
 class Aligned:
@@ -144,7 +145,7 @@ class FinalFIFO(unittest.TestCase):
                     record.write_bytes(updated)
 
     def status(self, *issues):
-        state = str(Path(self.ws, "status.json"))
+        state = state_file(self.ws)
         box = str(Path(self.ws, ".box"))
         table = coordinator.StatusTable()
         for n in issues:
@@ -319,7 +320,7 @@ class FinalFIFO(unittest.TestCase):
         self.hold()
         front, _ = self.enqueue(62)
         self.enqueue(61)
-        state = str(Path(self.ws, "status.json"))
+        state = state_file(self.ws)
         box = str(Path(self.ws, ".box"))
         table = coordinator.StatusTable()
         for n in (90, 62, 61):

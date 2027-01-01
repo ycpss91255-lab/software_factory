@@ -27,14 +27,16 @@ class HostTest(dispatch.Env):
         screen = ScriptedScreens([FORMAT])
         screen.repo = f"o/r-{Path(self.tmp).name}"
         config = BASE_CFG % 'code_review="codex"\n[coordinator]\nname="coord-main"\n[workspace]\ndefault_branch="agent"\n'
-        Path(self.cfg).write_text(config.replace('repo="o/r"', f'repo="{screen.repo}"'))
-        calls = self.dispatch_program(test_host="lab-seven")
+        import launch_env
+        config = config.replace('repo="o/r"', f'repo="{screen.repo}"')
+        Path(self.cfg).write_text(launch_env.prepare(self, config, self.tmp + "/p_ws"))
+        calls = self.dispatch_program("--no-behavior", test_host="lab-seven")
         command, = [c[-1] for c in calls if c[:2] == ("pane", "run") and "lead_run.py" in c[-1]]
         args = shlex.split(command)
         start = next(i for i, word in enumerate(args) if word.endswith("/lead_run.py"))
-        with mock.patch("subprocess.run", side_effect=screen.run) as run, mock.patch("time.sleep"), redirect_stdout(io.StringIO()):
-            rc = lead_run.main(args[start + 1:] + ["--no-behavior"], home=home)
-        self.assertEqual(rc, 0)
+        with mock.patch("subprocess.run", side_effect=screen.run) as run, mock.patch("time.sleep"), redirect_stdout(io.StringIO()) as out:
+            rc = lead_run.main(args[start + 1:], home=home)
+        self.assertEqual(rc, 0, out.getvalue() + "\n".join(screen.comments))
         prompt, = [call.args[0][-1] for call in run.call_args_list if Path(call.args[0][0]).name == "claude"]
         self.assertIn("lab-seven", prompt)
         self.assertIn("lab-seven", command)

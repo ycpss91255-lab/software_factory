@@ -22,6 +22,7 @@ import team_layout  # noqa: E402
 import report  # noqa: E402
 import resources as host_resources  # noqa: E402
 import sandbox  # noqa: E402
+import target as target_repo  # noqa: E402
 import use_check  # noqa: E402
 
 BRANCH_TYPES = ("feat", "fix", "docs", "chore", "test", "refactor")
@@ -453,7 +454,8 @@ def warn_missing_config(rows, cfg_path=None):
 
 
 def lead_run_command(config, issue, slug, ws, cwd, base=None, branch_type=None, no_behavior=False,
-                     skip_issue_lint=None, abandon=None, decision=None, decided_by="coordinator", test_host=None):
+                     skip_issue_lint=None, abandon=None, decision=None, decided_by="coordinator", test_host=None,
+                     box=None):
     q = shlex.quote
     parts = ["HERDR_TRACKS_CONFIG=" + q(config), "python3", "-I", q(os.path.join(HERE, "lead_run.py")), "--config", q(config), "--issue", str(issue),
              "--slug", q(slug), "--ws", q(ws), "--cwd", q(cwd)]
@@ -475,6 +477,8 @@ def lead_run_command(config, issue, slug, ws, cwd, base=None, branch_type=None, 
             parts += ["--decided-by", "owner"]
     if test_host:
         parts.append("--test-host=" + q(test_host))
+    if box:
+        parts.append("--box=" + q(box))
     return " ".join(parts)
 
 
@@ -710,11 +714,30 @@ def _flush_notifications(t):
         out.append(m)
 
 
-def _warn_state_in_worktree(state):
-    import herdr_drive
-    if herdr_drive.box_in_worktree(os.path.dirname(os.path.abspath(state))):
-        print("警告：狀態表存檔位置在 git 工作樹內（src 或 worktree 會被弄髒）；"
-              "請改放 <ws>/.box 之類的非 git 資料夾（--state <ws>/.box/coord/state.json）", file=sys.stderr)
+def shared_state(a):
+    path = Path(a.state).absolute()
+    ws = (Path(a.ws) if getattr(a, "ws", None) else path.parent.parent.parent).resolve()
+    expected = ws / ".box/coord/state.json"
+    if path.resolve() != expected or ws.name == "src" or "worktree" in ws.parts:
+        return False
+    if any((p / ".git").exists() and p.name == target_repo.name(p.parent) for p in (ws, *ws.parents)):
+        return False
+    if not getattr(a, "ws", None):
+        rows = StatusTable.load(path).rows.values()
+        return all(Path(row["launch_options"]["ws"]).resolve() == ws
+                   for row in rows if row.get("launch_options"))
+    return True
+
+
+def recorded_done(n, row):
+    import lead_io
+    import tomllib
+    if row.get("state") == "完成":
+        return True
+    with open(row["config"], "rb") as f:
+        forge = tomllib.load(f)["forge"]
+    lead = forge["accounts"]["lead"]
+    return lead_io.LeadIO(forge["repo"], lead, box=row.get("box")).completion_record(n, lead)
 
 
 def _team_box(a, row=None):
@@ -1207,6 +1230,11 @@ def _lead_started(launch, n, run):
     return lead_running(box, n) or _lead_ran_since(box, n, launch["at"]) or _lead_command_running(box, n, run)
 
 
+def _confirmed_rows(q, rows):
+    return {n: row for n, row in rows.items()
+            if not (row.get("launching") and q["issues"].get(n, {}).get("launch"))}
+
+
 def _unrecorded_leads(q, rows, run):
     import expand
     return {n for n, entry in q["issues"].items()
@@ -1217,14 +1245,16 @@ def _unrecorded_leads(q, rows, run):
 
 def _record_started(state, q, skipped):
     table = StatusTable.load(state)
+    rows = _confirmed_rows(q, table.rows)
     started = [n for n in (x["issue"] for x in skipped if x["reason"] == "in_progress")
-               if q["issues"][n].get("launch") and (n not in table.rows or q["issues"][n].get("retry"))
-               and not _is_live(table.rows.get(n))]
+               if q["issues"][n].get("launch") and (n not in rows or q["issues"][n].get("retry"))
+               and not _is_live(rows.get(n))]
     for n in started:
         launch = q["issues"][n]["launch"]
         table.dispatched(n, launch["at"], config=launch["config"], box=launch["box"])
         row = table.rows[n]
         row["lead_command"] = launch["lead_command"]
+        row.pop("launching", None)
         if launch["test_host"]:
             row["test_host"] = launch["test_host"]
         else:
@@ -1242,7 +1272,7 @@ def expand_plan(state, gh=None, resources=None, run=None):
     with open(q["options"]["config"], "rb") as f:
         cfg = tomllib.load(f)
     gh = gh or _default_gh(cfg)
-    rows = StatusTable.load(state).rows
+    rows = _confirmed_rows(q, StatusTable.load(state).rows)
     started = _unrecorded_leads(q, rows, run or _herdr_run)
     live = {n for n, r in rows.items() if _is_live(r)} | started
     cap = (resources or expand.capacity)(cfg, running=len(live), machine=q["options"].get("machine"))
@@ -1297,7 +1327,7 @@ def run_expand(a, run, launcher, ts, gh, resources):
             q["issues"][n].update(files=files, launch={
                 "at": ts, "config": o["config"], "box": _team_box(argparse.Namespace(**o)), "test_host": test_host,
                 "lead_command": lead_run_command(o["config"], n, slug, o["ws"], o["cwd"], o.get("base"),
-                                                 o.get("branch_type"), test_host=test_host)})
+                                                 o.get("branch_type"), test_host=test_host, box=o.get("box"))})
             expand.save_queue(a.state, q)
             try:
                 rc = main(argv, run=run, launcher=launcher, now=ts, gh=gh, test_host=test_host, from_queue=True)
@@ -1746,6 +1776,9 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     import dashboard
     dashboard.add_args(sub.add_parser("dashboard", help="長時間運行的只讀看板：定期刷新、狀態變化主動通知、效能指標（#324）"))
     a = ap.parse_args(argv)
+    if a.cmd in ("dispatch", "expand", "watch", "status", "sweep") and not shared_state(a):
+        _emit({"error": "請共用 --state <ws>/.box/coord/state.json"})
+        return 1
     if a.cmd == "topic":
         return run_topic(a, gh)
     if a.cmd in ("brief", "resolve"):
@@ -1856,6 +1889,8 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         rc, sbx = sandbox.gate(cfg, a.ws)
         if rc:
             t.blocked(a.issue, ts)
+            t.rows[a.issue].setdefault("config", a.config)
+            t.rows[a.issue].setdefault("box", _team_box(a))
             notes = _flush_notifications(t)
             t.save(a.state)
             _emit(sandbox.blocked_payload(sbx, a.issue))
@@ -1904,11 +1939,22 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             import lead
             use_check.warn_space_fallback(pre)
             launcher = lead.launch
-        _warn_state_in_worktree(a.state)
+        import lead_run
+        from contextlib import redirect_stdout
+        a.test_host = test_host
+        row = t.rows.get(a.issue, {})
+        if from_queue and row.get("launching"):
+            row = {}
+        error = lead_run.prelaunch_error(a, cfg, row)
+        if error:
+            _emit({"blocked": a.issue, "error": error})
+            return 1
         cmd = lead_run_command(a.config, a.issue, a.slug, a.ws, a.cwd, a.base,
-                               a.branch_type, a.no_behavior, skip_issue_lint=a.skip_issue_lint, test_host=test_host)
+                               a.branch_type, a.no_behavior, skip_issue_lint=a.skip_issue_lint, test_host=test_host,
+                               box=a.box)
         snapshot = None
         snapshot_error = "尚未啟動 lead"
+        previous = t.rows.get(a.issue, {}).copy()
         try:
             workspace = pre.get("herdr_workspace_id", a.workspace)
             code = herdr_space.code_for(a.ws)
@@ -1930,16 +1976,31 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             if error:
                 _emit({"blocked": a.issue, "error": error})
                 return 1
+            with redirect_stdout(sys.stderr):
+                rc = lead_run.run_cli([*shlex.split(cmd)[4:], "--dry-run"], dispatch_preview=True)
+            if rc:
+                _emit({"blocked": a.issue, "error": "請檢查 lead_run.py --dry-run"})
+                return rc
+            sys.stderr.flush()
             try:
                 snapshot = _dispatch_snapshot(run or _herdr_run, a.machine, workspace if code else None)
             except Exception as exc:  # noqa: BLE001
                 snapshot_error = f"無法確認派工前的分頁與 pane，保留資源：{exc}"
+            t.dispatched(a.issue, ts, config=a.config, box=_team_box(a))
+            t.rows[a.issue]["launch_options"] = lead_run.launch_options(a)
+            t.rows[a.issue]["launching"] = True
+            t.save(a.state)
             name = launcher(a.issue, a.config, workspace, a.ws, gh_user, cmd=cmd, box=_team_box(a),
                             coordinator=coord, **({"test_host": test_host} if test_host else {}))
         except Exception as e:  # noqa: BLE001
             if isinstance(e, herdr_drive.PaneBusy) and lead_running(_team_box(a), a.issue):
                 _emit({"running": a.issue, "message": "lead 已在執行，不重複啟動"})
                 return 0
+            previous.pop("launching", None)
+            if previous:
+                t.rows[a.issue] = previous
+            else:
+                t.rows.pop(a.issue, None)
             reason, hint = classify_failure(str(e))
             try:
                 reason, hint = refine_reason(a.issue, run or _herdr_run, a.machine, reason, hint, _team_box(a))
@@ -1955,16 +2016,18 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
                 result["closed"] = []
                 result["cleanup_error"] = str(ce)[:200]
             t.blocked(a.issue, ts)
+            t.rows[a.issue].setdefault("config", a.config)
+            t.rows[a.issue].setdefault("box", _team_box(a))
             notes = _flush_notifications(t)
             t.save(a.state)
             _emit(result)
             for m in notes:
                 print(m)
             return BLOCKED_EXIT
-        t.dispatched(a.issue, ts, config=a.config, box=_team_box(a))
         if a.reason:
             t.rows[a.issue].setdefault("dependency_overrides", []).append({"at": ts, "reason": a.reason})
         t.rows[a.issue]["lead_command"] = cmd
+        t.rows[a.issue].pop("launching", None)
         if test_host:
             t.rows[a.issue]["test_host"] = test_host
         else:
@@ -1977,6 +2040,15 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         run = run or _herdr_run
         extra = list(dict.fromkeys(int(x) for x in a.done.split(",") if x.strip().isdigit()))
         done_set = set(extra)
+        if a.close:
+            for n in extra:
+                try:
+                    if n in t.rows and not recorded_done(n, t.rows[n]):
+                        _emit({"error": f"請先在 issue #{n} 留下完成交接或用 --abandon 記錄放棄原因"})
+                        return 1
+                except Exception as exc:
+                    _emit({"error": f"無法確認 #{n} 的結案記錄：{exc}"})
+                    return 1
         found = sweep(t, run, a.machine, extra, _team_box(a))
         _emit({"orphans": found})
         if a.close:

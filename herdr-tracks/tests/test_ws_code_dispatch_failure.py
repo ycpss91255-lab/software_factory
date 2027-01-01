@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from fake_herdr import FakeHerdr
-from init_helpers import fake_gh_login
+from init_helpers import fake_gh_login, state_file
 from test_herdr_space import DispatchCase
 from test_ws_code_names import configure_code
 import coordinator
@@ -34,7 +34,7 @@ class DispatchFailureWithCode(DispatchCase):
         team_layout.save_table(self.box, 7, table)
 
     def fail_dispatch(self, launcher):
-        rc = coordinator.main(["dispatch", *self.args, "--state", str(Path(self.tmp, "state.json"))],
+        rc = coordinator.main(["dispatch", *self.args, "--state", state_file(self.ws)],
                               run=self.herdr, launcher=launcher, now=100)
         self.assertEqual(rc, 5, self.out.getvalue() + self.err.getvalue())
         return json.loads(self.out.getvalue().splitlines()[0])

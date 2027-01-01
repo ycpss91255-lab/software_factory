@@ -1,10 +1,11 @@
 import os
+import shutil
 
 import _paths  # noqa: F401
 import coordinator
 import expand
 import test_expand
-from init_helpers import fake_gh_login
+from init_helpers import fake_gh_login, state_file
 
 
 def setUpModule():
@@ -49,7 +50,8 @@ class RemoteUnavailableTest(test_expand.Env):
             with self.subTest(sample=sample):
                 self.samples = {"build-a": sample, "build-b": dict(reachable=True, recommended_parallel=1)}
                 self.briefs = {}
-                self.state = os.path.join(self.tmp, f"s{sample['reachable']}.json")
+                shutil.rmtree(os.path.join(self.ws, ".box"))
+                self.state = state_file(self.ws)
                 rc, out, err = self.batch("1:a")
                 self.assertEqual(rc, 0, out + err)
                 row = coordinator.StatusTable.load(self.state).rows[1]

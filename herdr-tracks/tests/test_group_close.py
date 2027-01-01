@@ -7,6 +7,7 @@ sys.path.insert(0, HERE)
 import _paths  # noqa: F401
 import cleanup  # noqa: E402
 import coordinator  # noqa: E402
+from init_helpers import state_file  # noqa: E402
 from test_cleanup import agent, cmds, mkplan, tab  # noqa: E402
 from test_close_agents import URL, StatefulHerdr, cli, world  # noqa: E402
 
@@ -122,7 +123,7 @@ class SweepAndCloseFollowTheRuleTest(unittest.TestCase):
         self.assertEqual([t["tab_id"] for t in h.tabs], ["t31"])
 
     def test_done_report_still_closes_lead_and_tab_after_the_group(self):
-        state = os.path.join(_paths.tmpdir(), "s.json")
+        state = state_file(_paths.tmpdir())
         t = coordinator.StatusTable()
         t.dispatched(7, 1)
         t.save(state)

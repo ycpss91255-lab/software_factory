@@ -5882,6 +5882,32 @@ def resolve_retries(cfg, ws, state):
     return resolved
 
 
+def launch_options(a):
+    return dict(config=os.path.abspath(a.config), issue=a.issue, slug=a.slug, ws=os.path.abspath(a.ws),
+                cwd=os.path.abspath(a.cwd), base=a.base, branch_type=a.branch_type or "feat",
+                box=os.path.abspath(a.box or herdr_drive.default_box(a.ws)), test_host=a.test_host,
+                no_behavior=a.no_behavior, skip_issue_lint=None if a.no_behavior else a.skip_issue_lint)
+
+
+def prelaunch_error(a, cfg, row):
+    saved = row.get("launch_options")
+    if saved and not (row.get("state") == "完成" and getattr(a, "cmd", None) == "dispatch"):
+        options = launch_options(a)
+        if not saved["box"]:
+            saved = dict(saved, box=os.path.abspath(herdr_drive.default_box(saved["ws"])))
+        if "test_host" not in saved:
+            saved = dict(saved, test_host=row.get("test_host"))
+        changed = [k for k, v in options.items() if saved.get(k) != v]
+        if changed:
+            return "請沿用原派工參數：" + "、".join(changed)
+    try:
+        failures = [f"{name} {detail} → {fix}" for ok, name, detail, fix in preflight.collect(cfg) if not ok]
+    except Exception as exc:
+        return f"預檢失敗：{exc}"
+    if failures:
+        return "預檢失敗：" + "；".join(failures)
+
+
 def merge_options(cfg):
     merge = cfg.get("merge", {})
     if "merge_timeout" not in merge:
@@ -5893,6 +5919,10 @@ def merge_options(cfg):
 
 
 def main(argv=None, run=None, home=None, *, wait_for_quota=False):
+    return run_cli(argv, run, home, wait_for_quota=wait_for_quota)
+
+
+def run_cli(argv, run=None, home=None, dispatch_preview=False, *, wait_for_quota=False):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", required=True)
     ap.add_argument("--issue", type=int, required=True)
@@ -6010,6 +6040,14 @@ def main(argv=None, run=None, home=None, *, wait_for_quota=False):
             return sandbox_blocked(sbx, a, repo, cfg)
 
     if not a.dry_run and a.abandon is None:
+        if a.review_only is None:
+            from coordinator import StatusTable
+            row = StatusTable.load(Path(a.ws) / ".box/coord/state.json").rows.get(a.issue, {})
+            error = prelaunch_error(a, cfg, row)
+            if error:
+                print(json.dumps({"error": error}, ensure_ascii=False))
+                return 1
+            a.require_dispatch = not row.get("launch_options") or row.get("state") == "完成"
         use_check.warn_space_fallback(pre)
         blocked = src_trust_block(resolved, a.ws, home or os.path.expanduser("~"))
         if blocked:
@@ -6058,6 +6096,8 @@ def main(argv=None, run=None, home=None, *, wait_for_quota=False):
         exempt = body_lint.is_exempt(a.issue, lint_since)
         out["issue_lint"] = {"since": lint_since, "applies": not exempt, "exempt": exempt, "skipped": skip_reason is not None,
                              "warning": lint_warning}
+        if dispatch_preview and not lint_warning:
+            del out["issue_lint"]["warning"]
         if resolved["vendor_warnings"]:
             out["same_vendor"] = {"reason": resolved["same_vendor_override"], "warnings": resolved["vendor_warnings"]}
         if a.abandon is not None:
@@ -6163,7 +6203,8 @@ def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reas
                 if starting:
                     io.require_delivery = True
                     try:
-                        err = None if a.abandon is not None else io.first_dispatch_error(a.ws, a.issue)
+                        err = None if a.abandon is not None else io.first_dispatch_error(
+                            a.ws, a.issue, require_dispatch=a.require_dispatch, ignore=a.ignore_pr)
                         if not err:
                             err = startup_records(io, a, resolved, lint_since, skip_reason)
                         if not err and hasattr(io, "_pending_comments") and any(io._pending_comments(a.issue)):

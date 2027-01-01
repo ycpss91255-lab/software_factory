@@ -9,7 +9,7 @@ import _paths  # noqa: F401
 import lead
 import lead_run
 from handoff import check_comment
-from init_helpers import complete_marker
+from init_helpers import complete_marker, dispatched
 from test_approve_in_process import ApprovalCase, Screens
 from test_lead import FakeIO as LeadFakeIO
 from test_lead_exit_codes import exit_rows, read
@@ -377,6 +377,7 @@ class LeadCommandStartFailureTest(ApprovalCase):
         before, out = len(self.calls), io.StringIO()
         args = ["--config", str(cfg), "--issue", "7", "--slug", "demo", "--ws", str(Path(self.tmp, "p_ws")),
                 "--cwd", self.tmp, "--box", str(Path(self.tmp, "box")), *self.flags]
+        dispatched(self, args, home=str(Path(self.tmp, "home")))
         with mock.patch("subprocess.run", self.screen.run), mock.patch("time.sleep", self.wait), redirect_stdout(out):
             rc = lead_run.main(args, home=str(Path(self.tmp, "home")))
         return rc, out.getvalue(), self.calls[before:]

@@ -8,6 +8,7 @@ from contextlib import redirect_stderr, redirect_stdout
 import _paths  # noqa: F401
 import coordinator  # noqa: E402
 import forge_state  # noqa: E402
+from init_helpers import state_file  # noqa: E402
 from test_forge_source import LEAD, FakeHerdr, _block, comment, lead_agent, running, snap  # noqa: E402
 
 OLD, NEW = "feat/7-demo", "feat/7-demo-r2"
@@ -101,7 +102,7 @@ class RefreshTest(unittest.TestCase):
 
     def test_status_refresh_does_not_close_the_new_round(self):
         self.seed(NEW)
-        state = os.path.join(self.box, "state.json")
+        state = state_file(self.box)
         running().save(state)
         f, seen = self.forge()
         h = FakeHerdr([lead_agent("working")], [{"tab_id": "t1", "label": "i7"}])
@@ -134,7 +135,7 @@ class DispatchedAtTest(unittest.TestCase):
     def test_status_refresh_keeps_a_freshly_dispatched_team(self):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
-        state = os.path.join(d.name, "state.json")
+        state = state_file(d.name)
         t = running()
         t.rows[7]["dispatched_at"] = 2000
         t.save(state)

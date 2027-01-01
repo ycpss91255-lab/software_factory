@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 from unittest.mock import patch
 
-from init_helpers import WsCase
+from init_helpers import WsCase, state_file
 from test_close_agents import StatefulHerdr, cli
 from test_ws_code_names import configure_code
 
@@ -12,7 +12,7 @@ class StaleTabsStateRows(WsCase):
     def setUp(self):
         super().setUp()
         configure_code(self.ws, "sf")
-        self.state = Path(self.tmp, "state.json")
+        self.state = Path(state_file(self.ws))
         self.herdr = StatefulHerdr()
         for tab, label, name in (("w1:t1", "i395", "sf-i395-lead"), ("w2:t2", "i395", "sf-i395-lead"),
                                  ("w1:t3", "i39", "sf-i39-lead"), ("w1:t4", "i3950", "sf-i3950-lead"),

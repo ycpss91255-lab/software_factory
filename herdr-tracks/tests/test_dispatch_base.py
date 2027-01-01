@@ -5,12 +5,11 @@ import unittest
 sys.path.insert(0, os.path.dirname(__file__))
 import _paths  # noqa: F401
 import coordinator  # noqa: E402
-from init_helpers import topic_record  # noqa: E402
+from init_helpers import fake_gh_login, state_file, topic_record  # noqa: E402
 from test_coordinator_cli import Env, cli  # noqa: E402
 
 
 def setUpModule():
-    from init_helpers import fake_gh_login
     fake_gh_login()
 
 
@@ -25,6 +24,8 @@ class LeadCommandBaseTest(unittest.TestCase):
 
 
 class DispatchBaseTest(Env):
+    workspace_suffix = ""
+
     def _dispatch(self, *extra):
         seen = {}
 
@@ -33,7 +34,7 @@ class DispatchBaseTest(Env):
             return f"i{issue}-claude-lead"
         topic_record(self.tmp)
         rc, _ = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo", "--ws", self.tmp,
-                     "--cwd", self.tmp, "--state", self.state, *extra], launcher=launcher, now=1)
+                     "--cwd", self.tmp, "--state", state_file(self.tmp), *extra], launcher=launcher, now=1)
         self.assertEqual(rc, 0)
         return seen["cmd"]
 

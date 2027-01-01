@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import os
@@ -13,8 +14,9 @@ sys.path.insert(0, os.path.dirname(__file__))
 import _paths  # noqa: F401
 import coordinator  # noqa: E402
 import expand  # noqa: E402
+import launch_env  # noqa: E402
 from fake_herdr import FakeHerdr  # noqa: E402
-from init_helpers import complete_marker, topic_record  # noqa: E402
+from init_helpers import complete_marker, state_file, topic_record  # noqa: E402
 
 CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
        '[coordinator]\nname="coord-main"\n[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nacceptance="acc"\nfinal_reviewer="fin"\nreviewer="rev"\n')
@@ -26,9 +28,17 @@ def issue(n, state="OPEN", body="", blocked_by=(), parent=None, subs=()):
             "subIssues": nodes(subs), "parent": None if parent is None else {"number": parent[0], "subIssues": nodes(parent[1])}}
 
 
+def abandon_notice(n, reason="改由其他 issue 處理"):
+    digest = hashlib.sha256(reason.encode()).hexdigest()[:12]
+    return (f"結論：lead 放棄 issue #{n}（尚無 PR）\n\n原因：{reason}\n\n"
+            "接著整組關閉 issue team：關閉非 lead 的 agent 與 pane、清理 worktree、信任記錄與位置表；遠端分支與舊 PR 不動。\n\n"
+            f"<!-- herdr-tracks:abandon:{digest} -->\n\n依據：https://github.com/o/r/issues/{n}\n\n"
+            f"<!-- outbox:{digest:0<32} -->\n")
+
+
 def setUpModule():
-    from init_helpers import fake_gh_login
-    fake_gh_login()
+    from init_helpers import fake_gh_cli
+    fake_gh_cli()
 
 
 class FakeGh:
@@ -57,8 +67,8 @@ class Env(unittest.TestCase):
         complete_marker(self.ws)
         self.cfg = os.path.join(self.tmp, "c.toml")
         with open(self.cfg, "w", encoding="utf-8") as f:
-            f.write(CFG)
-        self.state = os.path.join(self.tmp, "s.json")
+            f.write(launch_env.prepare(self, CFG, self.ws))
+        self.state = state_file(self.ws)
         self.launched = []
         self.fail_launch = set()
         self.gh = FakeGh({})
@@ -93,6 +103,10 @@ class Env(unittest.TestCase):
     def summary(out):
         lines = [json.loads(x) for x in out.splitlines() if x.startswith("{")]
         return next(x["expand"] for x in lines if "expand" in x)
+
+    def abandoned(self, *issues):
+        comments = json.dumps([{"author": {"login": "lead-acct"}, "body": abandon_notice(n)} for n in issues])
+        self.enterContext(mock.patch.dict(os.environ, FAKE_ISSUE_COMMENTS=comments))
 
     def states(self):
         return {n: r["state"] for n, r in coordinator.StatusTable.load(self.state).rows.items()}
@@ -482,6 +496,7 @@ class OverlapAndCapacityTest(Env):
         self.assertEqual(rc, 0, out + err)
         self.assertEqual(self.summary(out)["deferred"][0]["blockers"], [7])
         self.herdr = StatefulHerdr(*world(), never={"t8", "p8a"})
+        self.abandoned(7, 8)
         rc, out, err = self.call("sweep", "--state", self.state, "--done", "7,8", "--close")
         self.assertEqual(rc, 0, out + err)
         with open(self.state, encoding="utf-8") as f:
@@ -502,6 +517,7 @@ class OverlapAndCapacityTest(Env):
         rc, out, err = self.batch("7,10")
         self.assertEqual(rc, 0, out + err)
         self.herdr = StatefulHerdr(*world())
+        self.abandoned(7)
         rc, out, err = self.call("sweep", "--state", self.state, "--done", "7", "--close")
         self.assertEqual(rc, 0, out + err)
         with open(self.state, encoding="utf-8") as f:
@@ -524,6 +540,7 @@ class OverlapAndCapacityTest(Env):
         rc, out, err = self.batch("7,9,10")
         self.assertEqual(rc, 0, out + err)
         self.assertEqual(self.summary(out)["deferred"][0]["blockers"], [7])
+        self.abandoned(7)
         rc, out, err = self.call("sweep", "--state", self.state, "--done", "7", "--close")
         self.assertEqual(rc, 0, out + err)
         with open(self.state, encoding="utf-8") as f:

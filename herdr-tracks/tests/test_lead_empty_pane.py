@@ -13,6 +13,7 @@ from test_use_check_coordinator import CFG
 from test_ws_code_names import configure_code
 import round_restart
 import team_layout
+import launch_env
 
 
 def command():
@@ -23,6 +24,17 @@ def command():
         pr = json.loads((root / "pr").read_text())
         if key == "auth token":
             print(args[args.index("--user") + 1])
+        elif key == "repo view":
+            if "defaultBranchRef" in args:
+                print("main")
+            else:
+                print(json.dumps(dict(viewerPermission="MAINTAIN" if os.environ["GH_TOKEN"] == "adm" else "WRITE")))
+        elif key == "api repos/o/r":
+            print('{"allow_merge_commit":true}')
+        elif key == "api repos/o/r/rules/branches/main":
+            print('[{"type":"pull_request"},{"type":"non_fast_forward"},{"type":"merge_queue","parameters":{"merge_method":"MERGE"}}]')
+        elif key == "api repos/o/r/rulesets":
+            print("[]")
         elif key == "api user":
             print(os.environ["GH_TOKEN"])
         elif key == "issue view":
@@ -112,6 +124,7 @@ class LeadEmptyPane(WsCase):
             return subprocess.check_output(["git", *args], cwd=src, env=self.env, text=True).strip()
 
         git("init", "-q", "-b", "main")
+        git("remote", "add", "origin", "https://github.com/o/r.git")
         git("config", "user.name", "test")
         git("config", "user.email", "test@example.invalid")
         git("commit", "--allow-empty", "-qm", "base")
@@ -123,9 +136,10 @@ class LeadEmptyPane(WsCase):
                                                 headRefName="feat/7-demo", body=body, title="文件", files=[])))
         complete_marker(self.ws, home=self.home)
         config = root / "config.toml"
-        config.write_text(CFG)
-        self.argv = [sys.executable, "-I", str(Path(__file__).resolve().parents[1] / "use/lead_run.py"),
-                     "--config", str(config), "--issue", "7", "--slug", "demo", "--ws", self.ws,
+        launch_env.tools(root)
+        config.write_text(launch_env.configured(CFG, self.ws, self.home))
+        entry = Path(__file__).resolve().parents[1] / "use" / "lead_run.py"
+        self.argv = [sys.executable, "-I", str(entry), "--config", str(config), "--issue", "7", "--slug", "demo", "--ws", self.ws,
                      "--cwd", str(src), "--base", "main", "--no-behavior"]
         box = str(Path(self.ws, ".box"))
         round_restart.update_state(box, 7, rounds={"2": dict(pr=9, head=head, restarted=True)})

@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import _paths  # noqa: F401
 import coordinator  # noqa: E402
 import use_check  # noqa: E402
-from init_helpers import complete_marker, topic_record  # noqa: E402
+from init_helpers import complete_marker, state_file, topic_record  # noqa: E402
 
 CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
        '[coordinator]\nname="coord-main"\n[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nacceptance="acc"\nfinal_reviewer="fin"\nreviewer="rev"\n')
@@ -33,8 +33,10 @@ class Env(unittest.TestCase):
         topic_record(self.ws)
         self.cfg = os.path.join(self.tmp, "c.toml")
         with open(self.cfg, "w", encoding="utf-8") as f:
-            f.write(CFG)
-        self.state = os.path.join(self.tmp, "s.json")
+            import launch_env
+            self.config_text = launch_env.prepare(self, CFG, self.ws)
+            f.write(self.config_text)
+        self.state = state_file(self.ws)
         self.calls = []
         self.launcher = mock.Mock(return_value="i7-claude-lead")
 
@@ -62,7 +64,7 @@ class WorkspaceNameTest(Env):
             json.dump({"key": "workspace_code", "value": "sf"}, f)
         section = '[coordinator]\nname="coord-main"\n'
         with open(self.cfg, "w", encoding="utf-8") as f:
-            f.write(CFG.replace(section, section.replace("coord-main", name) if name else ""))
+            f.write(self.config_text.replace(section, section.replace("coord-main", name) if name else ""))
 
     def precheck(self):
         out, err = io.StringIO(), io.StringIO()

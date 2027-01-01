@@ -1,10 +1,9 @@
 import json
 import os
-from pathlib import Path
 from unittest.mock import patch
 
 from fake_herdr import FakeHerdr
-from init_helpers import fake_gh_login
+from init_helpers import fake_gh_login, state_file
 from test_herdr_space import DispatchCase
 from test_ws_code_names import configure_code
 import coordinator
@@ -18,7 +17,7 @@ class WorkspaceWatchState(DispatchCase):
     def setUp(self):
         super().setUp()
         self.enterContext(patch.dict(os.environ, HERDR_PANE_ID=""))
-        self.state = str(Path(self.tmp, "state.json"))
+        self.state = state_file(self.ws)
         self.herdr = FakeHerdr()
         self.waits = []
 

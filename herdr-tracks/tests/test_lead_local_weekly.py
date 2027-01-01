@@ -17,7 +17,7 @@ class LocalCase(LogCase):
         self.box.mkdir(exist_ok=True)
         self.bin = Path(self.tmp, "bin")
         self.bin.mkdir()
-        for name in ("codex", "agy", "claude"):
+        for name in ("codex", "agy", "claude", "gh", "herdr"):
             exe = self.bin / name
             exe.touch(mode=0o755)
         env = patch.dict(os.environ, HOME=str(self.home), PATH=str(self.bin))
@@ -26,6 +26,9 @@ class LocalCase(LogCase):
         os.environ.pop("HERDR_TRACKS_WEEKLY_QUOTA_COMMAND", None)
         self.now = int(time.time())
         self.policy()
+
+    def before_lead(self):
+        os.environ["PATH"] = str(self.bin)
 
     def policy(self, **extra):
         value = dict(priority=dict(code_review=["codex", "agy", "claude"]),

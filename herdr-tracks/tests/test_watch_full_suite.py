@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import _paths
 import coordinator
+from init_helpers import state_file
 from test_coordinator_stuck import APPROVAL, FakeHerdr, WORK, running
 
 
@@ -49,7 +50,7 @@ class WatchSuiteTest(unittest.TestCase):
         gh.write_text(GH)
         gh.chmod(0o755)
         self.enterContext(patch.dict(os.environ, PATH=str(ws) + os.pathsep + os.environ["PATH"]))
-        state = ws / "state.json"
+        state = state_file(str(ws))
         running().save(state)
         self.argv = ["watch", "--all", "--stuck", "--once", "--stuck-after", "review=420",
                      "--stuck-after", "lead=420", "--ws", str(ws), "--state", str(state),

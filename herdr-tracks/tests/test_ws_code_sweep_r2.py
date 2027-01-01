@@ -2,7 +2,7 @@ import io
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from init_helpers import WsCase
+from init_helpers import WsCase, state_file
 from fake_herdr import FakeHerdr
 from test_ws_code_names import configure_code
 import coordinator
@@ -26,7 +26,7 @@ class SharedTabSweep(WsCase):
         self.assertEqual(rc, 0)
         herdr.add_agent("sf-i680-tester-r2", "p3")
         with redirect_stdout(io.StringIO()):
-            rc = coordinator.main(["sweep", "--ws", self.ws, "--state", str(Path(self.tmp, "state.json")),
+            rc = coordinator.main(["sweep", "--ws", self.ws, "--state", state_file(self.ws),
                                    "--done", "680", "--close"], run=herdr)
         self.assertEqual(rc, 0)
         self.assertEqual([c for c in herdr.calls if c[1] == "close"], [["pane", "close", local]])

@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import _paths  # noqa: F401
 import coordinator  # noqa: E402
 import lead_run  # noqa: E402
-from init_helpers import complete_marker, fake_gh_login, topic_record  # noqa: E402
+from init_helpers import complete_marker, fake_gh_login, state_file, topic_record  # noqa: E402
 
 EXAMPLE = os.path.join(os.path.dirname(__file__), "..", "config.example.toml")
 PLACEHOLDER = re.compile(r"^example-[a-z0-9-]+$")
@@ -44,11 +44,22 @@ class ExampleUsableTest(unittest.TestCase):
                                 "--cwd", os.path.join(self.ws, "src"), "--base", "agent", "--dry-run"])
         self.assertEqual(rc, 0, out.getvalue())
 
-    def test_coordinator_dispatch_accepts_the_example_verbatim(self):
+    def test_coordinator_dispatch_requires_workspace_then_accepts_example(self):
+        import launch_env
+        configured = launch_env.prepare(self, example_text(), self.ws)
         launcher = mock.Mock(return_value="i7-claude-lead")
         out, err = io.StringIO(), io.StringIO()
         argv = ["dispatch", "--config", EXAMPLE, "--issue", "7", "--slug", "demo", "--ws", self.ws,
-                "--cwd", os.path.join(self.ws, "src"), "--state", os.path.join(self.tmp, "s.json")]
+                "--cwd", os.path.join(self.ws, "src"), "--state", state_file(self.ws)]
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = coordinator.main(argv, run=lambda argv: (0, '{"result": {"agents": []}}'), launcher=launcher, now=100)
+        self.assertNotEqual(rc, 0, out.getvalue())
+        self.assertIn("workspace.ws_dir", out.getvalue() + err.getvalue())
+        launcher.assert_not_called()
+        config = os.path.join(self.tmp, "configured.toml")
+        with open(config, "w", encoding="utf-8") as f:
+            f.write(configured)
+        argv[2] = config
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = coordinator.main(argv, run=lambda argv: (0, '{"result": {"agents": []}}'), launcher=launcher, now=100)
         self.assertEqual(rc, 0, out.getvalue() + err.getvalue())

@@ -1,3 +1,5 @@
+import subprocess
+
 from test_approve_in_process import ApprovalCase
 from test_merge_stale_base import QueryScreens
 
@@ -9,6 +11,8 @@ class MovingHead(QueryScreens):
         self.heads = []
 
     def run(self, argv, **kw):
+        if argv[0] == "git" and argv[-2:] == ["rev-parse", "HEAD"] and self.failed:
+            return subprocess.CompletedProcess(argv, 0, "b" * 40, "")
         if argv[:2] == ["gh", "api"] and "/compare/" in argv[2]:
             self.heads.append(argv[2].split("...")[-1])
         return super().run(argv, **kw)

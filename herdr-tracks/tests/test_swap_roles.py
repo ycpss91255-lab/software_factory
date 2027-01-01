@@ -9,7 +9,7 @@ from unittest.mock import patch
 import _paths
 import lead_run
 import resources
-from init_helpers import complete_marker
+from init_helpers import complete_marker, dispatched
 from test_approve_in_process import ApprovalCase, Screens
 from test_lead_run import ok, unknown_quota
 from test_red_by_tester_chain import WROTE
@@ -28,6 +28,8 @@ class SwapRolesTest(ApprovalCase):
         self.slow = None
         self.answer = self.screen.drive
         self.screen.drive = self.drive
+
+    def before_lead(self):
         self.enterContext(patch("resources.local_sample", self.probe))
         timed = partial(resources.wait_until_admit, sleep=self.sleep, clock=lambda: self.elapsed)
         self.enterContext(patch("resources.wait_until_admit", timed))
@@ -99,9 +101,12 @@ class SwapRolesTest(ApprovalCase):
         complete_marker(str(ws), home=str(home))
         unknown_quota(str(ws))
         out = io.StringIO()
+        args = ["--config", str(config), "--issue", "7", "--slug", "demo",
+                "--ws", str(ws), "--cwd", str(tmp), "--box", str(tmp / "box")]
+        dispatched(self, args, home=str(home))
+        self.before_lead()
         with patch("subprocess.run", self.screen.run), patch("time.sleep", self.wait), redirect_stdout(out):
-            rc = lead_run.main(["--config", str(config), "--issue", "7", "--slug", "demo",
-                                "--ws", str(ws), "--cwd", str(tmp), "--box", str(tmp / "box")], home=str(home))
+            rc = lead_run.main(args, home=str(home))
         return rc, out.getvalue() + "\n".join(self.screen.comments)
 
     def disable_role_switch(self, tmp):

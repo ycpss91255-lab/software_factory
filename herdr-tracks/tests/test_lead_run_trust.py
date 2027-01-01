@@ -15,14 +15,14 @@ CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="cl
        '[workspace]\ndefault_branch="agent"\n[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nacceptance="acc"\nfinal_reviewer="fin"\nreviewer="rev"\n')
 
 
-def go(home, extra=()):
+def go(home, extra=(), prepare=lambda text, ws: text):
     tmp = _paths.tmpdir()
     p = os.path.join(tmp, "c.toml")
-    open(p, "w", encoding="utf-8").write(CFG)
     ws = tmp + "/p_ws"
     buf = _io.StringIO()
     with redirect_stdout(buf):
         complete_marker(ws)
+        open(p, "w", encoding="utf-8").write(prepare(CFG, ws))
         rc = lead_run.main(["--config", p, "--issue", "7", "--slug", "demo", "--ws", ws, "--cwd", tmp, *extra], home=home)
     return rc, json.loads(buf.getvalue()), ws
 
@@ -34,8 +34,9 @@ def setUpModule():
 
 class SrcTrustGateTest(unittest.TestCase):
     def test_untrusted_src_blocks_before_anything_starts(self):
-        rc, out, ws = go(home_with())
-        self.assertEqual(rc, 2)
+        import launch_env
+        rc, out, ws = go(home_with(), prepare=lambda text, ws: launch_env.prepare(self, text, ws))
+        self.assertEqual(rc, 2, out)
         self.assertEqual(out["status"], "blocked")
         self.assertEqual(out["reason"], "trust_folder")
         self.assertIn(ws + "/src", out["hint"])

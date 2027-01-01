@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import shutil
 import unittest
 from contextlib import redirect_stderr
 from unittest.mock import patch
@@ -8,7 +9,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import _paths  # noqa: F401
-from init_helpers import complete_marker, fake_gh_login, topic_record
+from init_helpers import complete_marker, fake_gh_login, state_file, topic_record
 from test_coordinator_cli import CFG, Env, cli
 from test_expand import FakeGh, issue as relation_issue
 
@@ -21,8 +22,9 @@ class TopicAccessTest(unittest.TestCase):
     def setUp(self):
         self.tmp = _paths.tmpdir()
         self.cfg = str(Path(self.tmp, "c.toml"))
-        Path(self.cfg).write_text(CFG, encoding="utf-8")
+        import launch_env
         complete_marker(self.tmp)
+        Path(self.cfg).write_text(launch_env.prepare(self, CFG, self.tmp), encoding="utf-8")
         self.launch = Mock(return_value="i7-claude-lead")
 
     def topic(self, single, agent=None):
@@ -48,7 +50,7 @@ class TopicAccessTest(unittest.TestCase):
             return json.dumps({"body": "", "labels": [], "comments": []})
 
         return cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo", "--ws", self.tmp,
-                    "--cwd", self.tmp, "--state", str(Path(self.tmp, "s.json"))],
+                    "--cwd", self.tmp, "--state", state_file(self.tmp)],
                    gh=gh, launcher=self.launch, now=100)
 
     @patch.dict(os.environ, HERDR_TRACKS_ROLE="dispatcher")
@@ -91,13 +93,15 @@ class TopicAccessTest(unittest.TestCase):
 
 
 class DispatchLintTest(Env):
+    workspace_suffix = ""
     SEAMS = "## Test seams\n- 介面：app.py query｜抓得到：查詢失敗｜抓不到：畫面排版\n"
     NO_SEAMS = ("## 任務目標\n新增查詢\n## 內容\n修改 app.py\n"
                 "## 驗收標準\n- [ ] 可查詢\n## 相關\n上層：#1\n")
 
     def setUp(self):
         super().setUp()
-        self.launch = Mock(return_value="i7-claude-lead")
+        self.state = state_file(self.tmp)
+        self.launch =Mock(return_value="i7-claude-lead")
         self.run = Mock(return_value=(0, "{}"))
         self.since(7)
 
@@ -292,4 +296,6 @@ class DispatchLintTest(Env):
         skip = ("--skip-issue-lint", "舊格式")
         self.assert_blocked("沒有段落的內文", "Test seams", extra=skip)
         self.assert_dispatched(self.SEAMS, *skip)
+        shutil.rmtree(Path(self.tmp, ".box"))
+        state_file(self.tmp)
         self.assert_dispatched("沒有段落的內文", "--no-behavior")

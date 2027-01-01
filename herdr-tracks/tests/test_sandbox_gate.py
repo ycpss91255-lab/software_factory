@@ -16,7 +16,7 @@ import lead_run  # noqa: E402
 import report  # noqa: E402
 import sandbox  # noqa: E402
 from fake_docker import FakeDocker, NoRealProcess  # noqa: E402
-from init_helpers import complete_marker, snapshot, topic_record  # noqa: E402
+from init_helpers import complete_marker, snapshot, state_file, topic_record  # noqa: E402
 from sandbox_helpers import DOCKERFILE  # noqa: E402
 
 CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
@@ -63,7 +63,7 @@ class Env(NoRealProcess, unittest.TestCase):
 
     def write_cfg(self, extra):
         with open(self.cfg, "w", encoding="utf-8") as f:
-            f.write(CFG + extra)
+            f.write(getattr(self, "base_config", CFG) + extra)
 
     def use(self, fake):
         dockerfile = os.path.join(self.ws, "src", "Dockerfile")
@@ -188,8 +188,11 @@ class LeadRunTest(Env):
 class CoordinatorTest(Env):
     def setUp(self):
         super().setUp()
+        import launch_env
+        self.base_config = launch_env.prepare(self, CFG, self.ws)
+        self.write_cfg(self.EXTRA_CFG)
+        self.state = state_file(self.ws)
         topic_record(self.ws)
-        self.state = os.path.join(self.tmp, "s.json")
         self.herdr_calls = []
         self.launcher = mock.Mock(return_value="i7-claude-lead")
 

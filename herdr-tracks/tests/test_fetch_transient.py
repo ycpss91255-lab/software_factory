@@ -6,7 +6,7 @@ from contextlib import redirect_stderr
 from pathlib import Path
 
 import _paths
-from test_approve_in_process import ApprovalCase, Screens
+from test_approve_in_process import ApprovalCase, OtherTeamCase, Screens
 from test_lead_fetch_wait import RecoveredFetchScreens
 from test_lead_run import ok
 from test_lead_sync_escalation import SyncLogin
@@ -246,6 +246,7 @@ class FetchTransientTest(ApprovalCase):
 class BaseFetchFailure(GitFailures):
     def __init__(self):
         super().__init__("fatal: The requested URL returned error: 503", 1)
+        self.head = "a" * 40
         self.steps = []
 
     def drive(self, argv):
@@ -307,6 +308,8 @@ class SyncedHeadFailure(Screens):
         if self.updates and self.head_failures and argv[:3] == ["gh", "pr", "view"]:
             self.head_failures -= 1
             return subprocess.CompletedProcess(argv, 1, "", "HTTP 503")
+        if self.updates and argv[0] == "git" and argv[-2:] == ["rev-parse", "HEAD"]:
+            return subprocess.CompletedProcess(argv, 0, "b" * 40, "")
         return super().run(argv, **kw)
 
     def gh(self, args, env):
@@ -338,7 +341,7 @@ class GateWaiting(BaseException):
     pass
 
 
-class Contender(ApprovalCase):
+class Contender(OtherTeamCase):
     def wait(self, seconds):
         if seconds == 0.2:
             raise GateWaiting

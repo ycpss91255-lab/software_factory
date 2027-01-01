@@ -3,7 +3,7 @@ import json
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
-from init_helpers import WsCase
+from init_helpers import WsCase, state_file
 from test_ws_code_names import configure_code
 import coordinator
 
@@ -21,7 +21,8 @@ class WorkspaceWatch(WsCase):
                         return 0, json.dumps({"result": {"agent": {"agent_status": "working"}}})
                     return 0, json.dumps({"result": {"agents": [{"name": "sf-i7-lead", "agent_status": "working"}]}})
 
-                state = str(Path(self.tmp, flag + ".json"))
+                state = state_file(self.ws)
+                Path(state).unlink(missing_ok=True)
                 with redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
                     try:
                         rc = coordinator.main(["watch", "--issue", "7", "--state", state, flag, path],

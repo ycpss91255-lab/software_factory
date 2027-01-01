@@ -8,7 +8,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from init_helpers import WsCase, complete_marker, fake_gh_login, topic_record
+from init_helpers import WsCase, complete_marker, fake_gh_login, state_file, topic_record
 from fake_herdr import idle_pane
 from test_use_check_coordinator import CFG
 from test_swap_admission import sample
@@ -68,14 +68,15 @@ class DispatchCase(SpaceCase):
         complete_marker(self.ws, home=self.home)
         topic_record(self.ws)
         cfg = Path(self.tmp, "config.toml")
-        cfg.write_text(CFG, encoding="utf-8")
+        import launch_env
+        cfg.write_text(launch_env.prepare(self, CFG, self.ws, self.home), encoding="utf-8")
         self.args = ["--config", str(cfg), "--issue", "7", "--slug", "demo", "--ws", self.ws, "--cwd", self.tmp]
         self.err = self.enterContext(redirect_stderr(io.StringIO()))
         self.out = self.enterContext(redirect_stdout(io.StringIO()))
         self.enterContext(patch.dict(os.environ, HOME=self.home, HERDR_WORKSPACE_ID="w1"))
 
     def dispatch(self):
-        return coordinator.main(["dispatch", *self.args, "--state", os.path.join(self.tmp, "state.json")], now=100)
+        return coordinator.main(["dispatch", *self.args, "--state", state_file(self.ws)], now=100)
 
     def assert_workspace(self, workspace):
         self.assertEqual(len(self.tabs), 1)

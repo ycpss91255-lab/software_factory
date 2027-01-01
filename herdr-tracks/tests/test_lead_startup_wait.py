@@ -31,6 +31,8 @@ class StartupWaitTest(ApprovalCase):
         main = lead_run.main
 
         def with_flags(argv, home=None, *, wait_for_quota=False):
+            if "--dry-run" in argv:
+                return main(argv, home=home, wait_for_quota=wait_for_quota)
             if self.same_vendor:
                 config = Path(argv[argv.index("--config") + 1])
                 config.write_text(config.read_text().replace("[workspace]", 'final_review="codex"\n[workspace]', 1))

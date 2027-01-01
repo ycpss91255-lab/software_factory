@@ -6,6 +6,8 @@ import sys
 import unittest
 
 import _paths
+import init_helpers
+import launch_env
 from init_helpers import INDEPENDENT_ISSUE_GH, complete_marker, trust_home
 import test_lead_run
 
@@ -163,6 +165,24 @@ class ReviewOnlyTest(unittest.TestCase):
             exe.write_text(text)
             exe.chmod(0o755)
 
+    def prepare_normal_flow(self):
+        launch_env.tools(self.ws)
+        self.config.write_text(launch_env.configured(self.config.read_text(), self.ws, str(self.home)))
+        self.git("remote", "set-url", "--push", "origin", "https://github.com/o/r.git")
+        gh = self.ws / ("gh-base" if (self.ws / "gh-base").exists() else "gh")
+        gh.write_text(gh.read_text().replace('case "$1 $2" in', '''case "$1 $2" in
+"auth status"|"api -i"|"api repos/o/r/rulesets") echo '[]'; exit 0 ;;
+"repo view")
+    case "$*" in
+        *defaultBranchRef*) echo topic; exit 0 ;;
+        *) if [ "$GH_TOKEN" = fake-adm ]; then echo '{"viewerPermission":"MAINTAIN"}'
+           else echo '{"viewerPermission":"WRITE"}'; fi; exit 0 ;;
+    esac; exit 0 ;;
+"api repos/o/r") echo '{"allow_merge_commit":true,"delete_branch_on_merge":true}'; exit 0 ;;
+"api repos/o/r/rules/branches/topic")
+    echo '[{"type":"pull_request"},{"type":"non_fast_forward"},{"type":"merge_queue","parameters":{"merge_method":"MERGE"}}]'; exit 0 ;;
+'''))
+
     def git(self, *args):
         return subprocess.check_output(["git", *args], cwd=self.repo, text=True).strip()
 
@@ -185,6 +205,12 @@ class ReviewOnlyTest(unittest.TestCase):
 
     def cli(self, start, target, **options):
         return self.run_cli("--review-only", target, "--review-from", start, **options)
+
+    def normal_flow(self):
+        args = ["--config", str(self.config), "--issue", "7", "--slug", "demo",
+                "--ws", str(self.ws), "--cwd", str(self.repo), "--no-behavior"]
+        init_helpers.dispatched(self, args, home=str(self.home))
+        return self.run_cli("--no-behavior")
 
     def dispatched(self):
         log = self.ws / "driver.log"
@@ -214,6 +240,15 @@ class ReviewOnlyTest(unittest.TestCase):
         self.assertIs(summary["review_only"], True)
         self.assertEqual([p.name for p in (self.ws / "panes").iterdir()], ["p-lead"])
         return summary
+
+    def test_failed_dispatch_preflight_allows_review_only(self):
+        normal = self.run_cli()
+        self.assertNotEqual(normal.returncode, 0, normal.stdout)
+        self.assertIn("預檢失敗", json.loads(normal.stdout)["error"])
+        self.assertEqual(self.dispatched(), [])
+        summary = self.summary(self.review(self.head), 0)
+        self.assertEqual(summary["status"], "pass")
+        self.assertCountEqual([c["role"] for c in self.dispatched()], ["reviewer-spec", "reviewer-standards"])
 
     def test_two_read_only_reviews_without_pr(self):
         summary = self.summary(self.review(self.head), 0)
@@ -304,10 +339,11 @@ class ReviewOnlyTest(unittest.TestCase):
 
     def test_review_only_cannot_supply_normal_merge_evidence(self):
         self.open_pr()
+        self.prepare_normal_flow()
         summary = self.summary(self.review(self.head), 0)
         self.assertEqual(summary["status"], "pass")
         reviewed = len(self.dispatched())
-        result = self.run_cli("--no-behavior")
+        result = self.normal_flow()
         self.assertIn("reviewer-spec", [c["role"] for c in self.dispatched()[reviewed:]], result.stdout + result.stderr)
         self.assertNotEqual(json.loads(result.stdout)["status"], "done")
         self.assertNotRegex(self.gh_log.read_text(), r"(?m)^pr merge\b|^api .*/pulls/17/merge\b|\bmutation\b")
@@ -333,9 +369,10 @@ class ReviewOnlyTest(unittest.TestCase):
                 self.assertTrue(summary["blockers"])
 
     def test_normal_flow_still_starts_from_builder_after_review_only(self):
+        self.prepare_normal_flow()
         self.summary(self.review(self.head), 0)
         reviewed = len(self.dispatched())
-        result = self.run_cli("--no-behavior")
+        result = self.normal_flow()
         self.assertNotEqual(json.loads(result.stdout)["status"], "done")
         self.assertEqual([c["role"] for c in self.dispatched()[reviewed:]][:1], ["builder"])
         self.assertNotRegex(self.gh_log.read_text(), r"(?m)^pr merge\b")

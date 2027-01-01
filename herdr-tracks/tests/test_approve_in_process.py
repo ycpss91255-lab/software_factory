@@ -9,12 +9,15 @@ from unittest import mock
 import _paths
 import lead_run
 import test_lead_run as tlr
+from init_helpers import dispatched
 from _snapshot_gh import snapshot_reply
 from test_approvals import CLAUDE_READ_SCREEN
 from test_approve_policy import write_custom_policy
 from test_resources import probe_out
 from test_session_message import BASE_CFG
 from test_tester_approvals import RUN_SCREEN
+
+REAL_RUN = subprocess.run
 
 
 class Screens(tlr.FakeHerdr):
@@ -95,6 +98,10 @@ class Screens(tlr.FakeHerdr):
         raise AssertionError(args)
 
     def run(self, argv, **kw):
+        import launch_env
+        return launch_env.commands(self.external, "agent", self.repo)(argv, **kw)
+
+    def external(self, argv, **kw):
         rc = 0
         if argv[0] == "gh":
             if argv[1:3] == ["issue", "comment"]:
@@ -108,6 +115,8 @@ class Screens(tlr.FakeHerdr):
             out = ""
         elif "--task-file" in argv:
             rc, out = self.drive(argv)
+        elif argv[0] == "git" and argv[-2:] == ["rev-parse", "HEAD"]:
+            out = "a" * 40
         elif argv[0] == "git" or any(str(arg).endswith(("/worktree-add.sh", "/cleanup.py", "/accept.py",
                                                         "/full_suite.py")) for arg in argv):
             out = ""
@@ -152,11 +161,18 @@ class ApprovalCase(unittest.TestCase):
                      for kind in ("codex", "claude", "agy")}
             snapshot.write_text(json.dumps(stats))
         out = io.StringIO()
-        with mock.patch("subprocess.run", self.screen.run), mock.patch("time.sleep", side_effect=self.wait), redirect_stdout(out):
-            rc = lead_run.main(["--config", str(cfg), "--issue", "7", "--slug", "demo",
-                                "--ws", ws, "--cwd", tmp, "--box", str(Path(tmp, "box")), *flags],
-                               home=home, wait_for_quota=wait_for_quota)
+        args = ["--config", str(cfg), "--issue", "7", "--slug", "demo",
+                "--ws", ws, "--cwd", tmp, "--box", str(Path(tmp, "box")), *flags]
+        dispatched(self, args, home=home)
+        self.before_lead()
+        import launch_env
+        run = launch_env.commands(self.screen.run, "agent", self.screen.repo)
+        with mock.patch("subprocess.run", run), mock.patch("time.sleep", side_effect=self.wait), redirect_stdout(out):
+            rc = lead_run.main(args, home=home, wait_for_quota=wait_for_quota)
         return rc, json.loads(out.getvalue().splitlines()[0])
+
+    def before_lead(self):
+        pass
 
     def wait(self, seconds):
         self.screen.waited = getattr(self.screen, "waited", 0) + seconds
@@ -172,6 +188,12 @@ class ApprovalCase(unittest.TestCase):
         self.assertEqual(rc, expected_rc, result)
         self.assertEqual(result["status"], expected_status)
         return json.dumps(result, ensure_ascii=False) + "\n".join(self.screen.comments)
+
+
+class OtherTeamCase(ApprovalCase):
+    def cli(self, tmp):
+        with mock.patch("subprocess.run", REAL_RUN):
+            return super().cli(tmp)
 
 
 class ApprovalTest(ApprovalCase):

@@ -5,6 +5,7 @@ import unittest
 
 import _paths
 import test_final_gate_queue as queue
+from init_helpers import state_file
 
 
 class TargetForge(queue.Forge):
@@ -103,7 +104,7 @@ class ReleaseTest(unittest.TestCase):
         premature = second.poll(1)
         monitor = queue.watch.WatchTest()
         monitor.ws, monitor.report = self.ws, None
-        monitor.state = str(Path(self.ws, "state.json"))
+        monitor.state = state_file(self.ws)
         queue.watch.running().save(monitor.state)
         monitor.herdr = queue.watch.FakeHerdr({"i7-claude-lead": queue.watch.WORK})
         monitor.poll(100)

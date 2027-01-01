@@ -8,9 +8,10 @@ from contextlib import redirect_stdout, redirect_stderr
 
 HERE = os.path.dirname(__file__)
 import _paths  # noqa: F401
-from init_helpers import complete_marker, topic_record  # noqa: E402
+from init_helpers import complete_marker, state_file, topic_record  # noqa: E402
 import coordinator  # noqa: E402
 import herdr_drive  # noqa: E402
+import launch_env  # noqa: E402
 import lead_run  # noqa: E402
 
 CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
@@ -78,7 +79,7 @@ class LeadRunBoxTest(unittest.TestCase):
 
 
 class CoordinatorStateWarnTest(unittest.TestCase):
-    def test_state_inside_worktree_warns(self):
+    def test_state_inside_worktree_is_rejected(self):
         tmp = _paths.tmpdir()
         cfg = os.path.join(tmp, "c.toml")
         with open(cfg, "w", encoding="utf-8") as f:
@@ -86,27 +87,31 @@ class CoordinatorStateWarnTest(unittest.TestCase):
         src = os.path.join(tmp, "p_ws", "src")
         os.makedirs(src)
         git("init", "-q", cwd=src)
-        err = io.StringIO()
-        with redirect_stdout(io.StringIO()), redirect_stderr(err):
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(out):
             complete_marker(os.path.join(tmp, "p_ws"))
             topic_record(os.path.join(tmp, "p_ws"))
-            coordinator.main(["dispatch", "--config", cfg, "--issue", "7", "--slug", "demo", "--ws", os.path.join(tmp, "p_ws"),
+            rc = coordinator.main(["dispatch", "--config", cfg, "--issue", "7", "--slug", "demo", "--ws", os.path.join(tmp, "p_ws"),
                               "--cwd", src, "--state", os.path.join(src, "s.json")],
                              launcher=lambda *a, **k: "i7-claude-lead", now=1)
-        self.assertIn("git 工作樹", err.getvalue())
+        self.assertNotEqual(rc, 0, out.getvalue())
+        self.assertIn(".box/coord/state.json", out.getvalue())
+        self.assertFalse(os.path.exists(os.path.join(src, "s.json")))
 
     def test_state_outside_worktree_no_warning(self):
         tmp = _paths.tmpdir()
         cfg = os.path.join(tmp, "c.toml")
+        ws = os.path.join(tmp, "p_ws")
         with open(cfg, "w", encoding="utf-8") as f:
-            f.write(CFG)
-        err = io.StringIO()
-        with redirect_stdout(io.StringIO()), redirect_stderr(err):
-            complete_marker(os.path.join(tmp, "p_ws"))
-            topic_record(os.path.join(tmp, "p_ws"))
-            coordinator.main(["dispatch", "--config", cfg, "--issue", "7", "--slug", "demo", "--ws", os.path.join(tmp, "p_ws"),
-                              "--cwd", tmp, "--state", os.path.join(tmp, "s.json")],
-                             launcher=lambda *a, **k: "i7-claude-lead", now=1)
+            f.write(launch_env.prepare(self, CFG, ws))
+        topic_record(ws)
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = coordinator.main(["dispatch", "--config", cfg, "--issue", "7", "--slug", "demo", "--ws", ws,
+                                   "--cwd", tmp, "--state", state_file(ws)],
+                                  run=lambda argv: (0, '{"result": {"agents": []}}'),
+                                  launcher=lambda *a, **k: "i7-claude-lead", now=1)
+        self.assertEqual(rc, 0, out.getvalue() + err.getvalue())
         self.assertNotIn("git 工作樹", err.getvalue())
 
 

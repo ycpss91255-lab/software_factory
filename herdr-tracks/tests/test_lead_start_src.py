@@ -6,12 +6,11 @@ sys.path.insert(0, os.path.dirname(__file__))
 import _paths  # noqa: F401,E402
 import coordinator  # noqa: E402
 import lead  # noqa: E402
-from init_helpers import topic_record  # noqa: E402
+from init_helpers import fake_gh_login, state_file, topic_record  # noqa: E402
 from test_coordinator_cli import Env, cli  # noqa: E402
 
 
 def setUpModule():
-    from init_helpers import fake_gh_login
     fake_gh_login()
 
 
@@ -51,6 +50,8 @@ class LeadPromptSkillNameTest(unittest.TestCase):
 
 
 class DispatchLeadCwdTest(Env):
+    workspace_suffix = ""
+
     def _dispatch(self, cwd):
         seen = {}
 
@@ -59,7 +60,7 @@ class DispatchLeadCwdTest(Env):
             return f"i{issue}-claude-lead"
         topic_record(self.tmp)
         rc, _ = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo", "--ws", self.tmp,
-                     "--cwd", cwd, "--state", self.state], launcher=launcher, now=1)
+                     "--cwd", cwd, "--state", state_file(self.tmp)], launcher=launcher, now=1)
         self.assertEqual(rc, 0)
         return seen
 

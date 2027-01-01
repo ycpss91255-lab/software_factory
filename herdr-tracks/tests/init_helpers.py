@@ -1,8 +1,10 @@
 import hashlib
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 import _paths  # noqa: F401
@@ -19,6 +21,12 @@ def snapshot(root):
             with open(p, "rb") as fh:
                 snap[os.path.relpath(p, root)] = hashlib.sha256(fh.read()).hexdigest()
     return snap
+
+
+def state_file(ws):
+    path = os.path.join(ws, ".box", "coord", "state.json")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    return path
 
 
 def install_harness(ws):
@@ -123,7 +131,7 @@ def complete_marker(ws, skill_version=None, drop=(), states=None, versions=None,
     return init.marker_path(ws)
 
 
-def topic_record(ws, number=7, body="", comments=(), single=True):
+def topic_record(ws, number=7, body="", comments=(), single=True, box=None):
     import json
     from unittest.mock import patch
     from test_coordinator_cli import CFG, cli
@@ -134,6 +142,7 @@ def topic_record(ws, number=7, body="", comments=(), single=True):
         config.flush()
         os.environ.pop("HERDR_TRACKS_AGENT", None)
         rc, out = cli(["topic", "--config", config.name, "--ws", str(ws), "--issue", str(number),
+                       *(["--box", str(box)] if box else []),
                        "--single", "yes" if single else "no", "--reason", "單一需求" if single else "兩項需求"],
                       gh=lambda *args: json.dumps(data))
         if rc:
@@ -169,7 +178,7 @@ INDEPENDENT_ISSUE_GH = '''#!/bin/sh
 case "$1 $2" in
 "auth token") printf 'fake-%s\\n' "$4"; exit 0 ;;
 "api user") printf '%s\\n' "${GH_TOKEN#fake-}"; exit 0 ;;
-"issue view") echo '{"body":"","labels":[],"comments":[]}'; exit 0 ;;
+"issue view") printf '{"body":"","labels":[],"comments":%s}\\n' "${FAKE_ISSUE_COMMENTS:-[]}"; exit 0 ;;
 "pr list") echo '[]'; exit 0 ;;
 "api graphql")
   for arg in "$@"; do
@@ -193,6 +202,74 @@ def fake_gh_login():
               mock.patch.dict(os.environ, {"PATH": fake_gh_env(root, INDEPENDENT_ISSUE_GH)["PATH"]})):
         p.start()
         unittest.addModuleCleanup(p.stop)
+
+
+def fake_gh_cli():
+    from unittest import mock
+    root = unittest.enterModuleContext(tempfile.TemporaryDirectory())
+    unittest.enterModuleContext(mock.patch.dict(os.environ, PATH=fake_gh_env(root, INDEPENDENT_ISSUE_GH)["PATH"]))
+
+
+_SLEEP = time.sleep
+DISPATCH_FLAGS = {"--config": 1, "--issue": 1, "--slug": 1, "--ws": 1, "--cwd": 1, "--base": 1, "--branch-type": 1,
+                  "--box": 1, "--no-behavior": 0}
+
+
+def dispatched(test, argv, home=None, docker=None):
+    import contextlib
+    import io
+    import json
+    from unittest import mock
+
+    import coordinator
+    import isolation
+    import lead_run
+    from test_lead_run import GOOD_ISSUE
+
+    import launch_env
+    from pathlib import Path
+    import tomllib
+    ws = argv[argv.index("--ws") + 1]
+    config = Path(argv[argv.index("--config") + 1])
+    text = config.read_text()
+    if "coordinator" not in tomllib.loads(text):
+        text += '\n[coordinator]\nname="coord-main"\n'
+    config.write_text(launch_env.prepare(test, text, ws))
+    if home:
+        launch_env.configured(config.read_text(), ws, home)
+    state = state_file(ws)
+    if os.path.exists(state):
+        return
+    boxes = [value for flag, value in zip(argv, argv[1:]) if flag == "--box"]
+    box = boxes[-1] if boxes else None
+    topic_record(ws, int(argv[argv.index("--issue") + 1]), body=GOOD_ISSUE, box=box)
+    args = []
+    for i, word in enumerate(argv):
+        if word in DISPATCH_FLAGS:
+            args += argv[i:i + 1 + DISPATCH_FLAGS[word]]
+    gh = fake_gh_env(isolation.tmpdir(), INDEPENDENT_ISSUE_GH)["PATH"]
+    out = io.StringIO()
+
+    external = subprocess.run
+
+    def run(command, **kw):
+        if command[0] == "docker" and docker:
+            return subprocess.CompletedProcess(command, *docker(command[1:]))
+        missing = {"show-ref": 1, "ls-remote": 2}.get(command[1]) if command[0] == "git" else None
+        if missing:
+            return subprocess.CompletedProcess(command, missing, b"", b"")
+        if list(command[:3]) == ["gh", "issue", "view"]:
+            body = json.dumps({"body": GOOD_ISSUE, "labels": [], "comments": []})
+            return subprocess.CompletedProcess(command, 0, body, "")
+        return external(command, **kw)
+
+    with (mock.patch.dict(os.environ, PATH=gh), mock.patch("subprocess.run", run), mock.patch("time.sleep", _SLEEP),
+          contextlib.redirect_stdout(out), contextlib.redirect_stderr(out)):
+        rc = lead_run.main([*args, "--dry-run"], home=home)
+        rc = rc or coordinator.main(["dispatch", *args, "--state", state], launcher=lambda *a, **kw: "lead",
+                                    run=lambda command: (0, '{"result":{"agents":[],"tabs":[],"panes":[]}}'))
+    if rc:
+        raise AssertionError(out.getvalue())
 
 
 class FakeItem:

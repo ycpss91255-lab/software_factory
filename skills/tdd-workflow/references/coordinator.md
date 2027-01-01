@@ -182,7 +182,7 @@ forge 上的上報標籤（`needs-decision`、`needs-info`、`ready-for-human`�
 ## 命令列入口（#164）
 狀態表存成 JSON 檔（`--state`），每次呼叫讀取、更新、原子寫回；只含狀態、連結與待通知清單，不含 token 與內文。
 
-首次派工前在工作區執行 `mkdir -p .box/coord`。`dispatch`、`expand`、`watch` 與 `status` 的 `--state` 請與 Stop hook 共用 `<ws>/.box/coord/state.json`。放在 `src` 或 worktree 內會弄髒它們，`dispatch` 偵測到時會在標準錯誤警告（只警告，不阻擋，#214）。
+首次派工前在工作區執行 `mkdir -p .box/coord`。`dispatch`、`expand`、`watch` 與 `status` 的 `--state` 請與 Stop hook 共用 `<ws>/.box/coord/state.json`。路徑不符時拒絕執行。派工與重跑都會執行預檢。派工在啟動前以相同參數執行 `lead_run.py --dry-run`，計畫寫到標準錯誤，派工結果仍由標準輸出傳回。
 
 `dispatch`（單一 `--issue` 與批次 `--issues`）暫不支援 `--machine`：lead 只會在本機啟動，帶 `--machine` 以結束碼 1 拒絕，不啟動、不呼叫 herdr、不寫狀態表與佇列（#497）。`status --refresh`、`watch`、`sweep` 的 `--machine` 不變。
 
@@ -198,7 +198,7 @@ python3 -I .herdr-tracks/app/use/coordinator.py dashboard --state <檔> --ws <ws
 - `dispatch`：以 lead 帳號開 `i<n>` tab 與 `i<n>-claude-lead`，prompt 要求在 pane 執行 `lead_run.py`（`lead.launch(..., cmd=...)`）；狀態記為「進行中」。
   - **`--coordinator` 已不使用（#301 → #371）：** lead 不回傳 coordinator，名稱沒有用途；給了只在標準錯誤警告一次，不查 `herdr agent list`、不傳給 `lead_run.py`，照常派工。`lead_run.py --coordinator` 同樣只警告（舊指令照跑，不會因未知參數被當成上報而停住）。`dispatch` 把 `--config` 記在狀態表，供 forge 讀取。
   - `--base` 沒給時**不傳**給 lead，由 `lead_run.py` 解析 repo 預設分支（設定檔 `[workspace] default_branch` 優先，其次 gh 查詢，#176）；明確給時才原樣傳遞（#183）。coordinator 內不寫死 `main`。
-  - **重派（舊 PR 已關閉未合併，#216、#243）：** lead 只認 head 分支名等於本次分支的 PR。以不同的 `--slug`（不同分支名）重派，舊的已關閉 PR 不會擋路，不必其他處理；**沿用同一個分支名時，lead 會把已關閉未合併的舊 PR 當成「PR 已關閉」而整組關閉剛啟動的 issue team**（不再 blocked），要重做必須先在 lead 的 pane 以 `lead_run.py ... --ignore-pr <舊 PR 編號>` 放棄舊 PR（`dispatch` 不傳 `--ignore-pr`）；放棄後 lead 不重用同一個分支名，新一輪自動改用 `-r<k>` 分支（#521），不必另外改 `--slug`。
+  - **重派（舊 PR 已關閉未合併，#216、#243）：** lead 只認 head 分支名等於本次分支的 PR。已結案後可換 `--slug` 重新派工。沿用分支時，與本次交接及本機紀錄無關的舊 PR 會擋下派工。要重做必須先在 lead 的 pane 以 `lead_run.py ... --ignore-pr <舊 PR 編號>` 放棄舊 PR（`dispatch` 不傳 `--ignore-pr`）；放棄後 lead 不重用同一個分支名，新一輪自動改用 `-r<k>` 分支（#521），不必另外改 `--slug`。
   - `--branch-type`、`--no-behavior` 原樣轉給 `lead_run.py`：純文件的 issue 用 `--branch-type docs --no-behavior`，才不會用 `feat` 分支名，也不會被要求 Test seams；沒給就用 `lead_run.py` 的預設。
   - `--skip-issue-lint [原因]`（#228）原樣（原因經 shlex.quote）轉給 `lead_run.py`：明確略過 issue 格式檢查，原因由 lead 留言記錄在 issue；沒給就不傳。編號小於 `issue_lint_since`（由 init 寫入 `<ws>/.herdr-tracks/settings/`，#242）的既有 issue 本來就豁免 Test seams 與格式檢查，不需要這個旗標（此旗標只略過格式檢查）。
   - **啟動失敗**（例如 `agent_not_ready`）：狀態記為「被擋」並通知一次，關閉本次為該 issue 開的 tab 與 pane（只依 `i<n>` 命名比對；tab 內有非本 issue 的 agent 時保留 tab，只關本 issue 的 pane），stdout 的第一行 JSON 含 `blocked`（issue 編號）、`reason`、`hint`（補法）、`closed`（已關閉項目）；清理本身失敗時加 `cleanup_error`，不會蓋掉原本的失敗原因。結束碼固定為 5。**原因歸類（#177）：** 關閉前先唯讀讀取本 issue 的 agent pane（最後 80 行，經 `redact` 遮蔽，不按任何鍵），用 `herdr_drive.classify_block` 歸類，`reason` 可能是 `trust_folder`、`outside_cwd`、`login_required`；畫面讀不到或無法歸類時保留通用的 `agent_not_ready` 或 `launch_failed` 與通用補法。處理原因後重新 `dispatch` 即可。

@@ -14,6 +14,7 @@ import lead  # noqa: E402
 import lead_io  # noqa: E402
 import policy  # noqa: E402
 import report  # noqa: E402
+from init_helpers import state_file  # noqa: E402
 
 try:
     import forge_state  # noqa: E402
@@ -204,7 +205,7 @@ class RefreshFromForgeTest(unittest.TestCase):
 class StatusCliTest(unittest.TestCase):
     def setUp(self):
         self.tmp = _paths.tmpdir()
-        self.state = os.path.join(self.tmp, "state.json")
+        self.state = state_file(self.tmp)
         t = running()
         t.save(self.state)
 
@@ -415,7 +416,7 @@ class WriterReaderContractTest(unittest.TestCase):
 class MissingConfigWarningTest(unittest.TestCase):
     def setUp(self):
         self.tmp = _paths.tmpdir()
-        self.state = os.path.join(self.tmp, "state.json")
+        self.state = state_file(self.tmp)
         t = running()
         t.save(self.state)
 

@@ -572,11 +572,11 @@ class BaseResolveTest(unittest.TestCase):
         with open(os.path.join(home, ".claude.json"), "w", encoding="utf-8") as f:
             f.write("{bad")
         p = os.path.join(tmp, "c.toml")
+        import launch_env
         with open(p, "w", encoding="utf-8") as f:
-            f.write(self.CFG % "")
+            f.write(launch_env.prepare(self, self.CFG % "", tmp + "/p_ws"))
         buf = _io.StringIO()
         with redirect_stdout(buf), mock.patch.object(use_check, "gh_logged_in", lambda acct, host: True):
-            complete_marker(tmp + "/p_ws")
             rc = lead_run.main(["--config", p, "--issue", "7", "--slug", "demo", "--ws", tmp + "/p_ws", "--cwd", tmp],
                                run=lambda *a, **k: (1, "", "boom"), home=home)
         out = json.loads(buf.getvalue())

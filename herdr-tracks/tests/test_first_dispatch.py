@@ -8,9 +8,10 @@ from unittest.mock import patch
 
 import _paths  # noqa: F401
 import coordinator
+import launch_env
 import lead_run
 import round_restart
-from init_helpers import complete_marker, fake_gh_login, topic_record
+from init_helpers import complete_marker, fake_gh_cli, state_file, topic_record
 from test_expand import FakeGh, issue
 from test_lead_pr_branch import pr
 from test_lead_resume import _block, _comment
@@ -24,7 +25,7 @@ ISSUE = GOOD_ISSUE + ("\n## Root cause\ndemo.py:12 直接讀取空清單的第�
 
 
 def setUpModule():
-    fake_gh_login()
+    fake_gh_cli()
 
 
 class FirstDispatch(unittest.TestCase):
@@ -36,7 +37,6 @@ class FirstDispatch(unittest.TestCase):
         complete_marker(str(self.ws), home=self.home, lint_since=7)
         unknown_quota(str(self.ws))
         config = self.ws / "c.toml"
-        config.write_text(CFG + '\n[coordinator]\nname="coord-main"\n', encoding="utf-8")
         self.args = ["--config", str(config), "--issue", "7", "--slug", "demo",
                      "--branch-type", "fix", "--ws", str(self.ws), "--cwd", str(self.ws)]
         self.effects = []
@@ -48,17 +48,23 @@ class FirstDispatch(unittest.TestCase):
             subprocess.run(["git", *args], check=True, env=GIT_ENV, capture_output=True)
         self.in_src("commit", "-qm", "initial", "--allow-empty")
         self.in_src("push", "-q", "origin", "HEAD:agent")
+        config.write_text(launch_env.prepare(self, CFG + '\n[coordinator]\nname="coord-main"\n', self.ws), encoding="utf-8")
 
     def in_src(self, *args):
         subprocess.run(["git", *args], cwd=self.src, check=True, env=GIT_ENV, capture_output=True)
 
     def command(self, argv, **kwargs):
+        return launch_env.commands(self.external, "agent")(argv, **kwargs)
+
+    def external(self, argv, **kwargs):
         cmd = list(map(str, argv))
+        if cmd == ["herdr", "agent", "list"] and getattr(self, "offline", False):
+            return subprocess.CompletedProcess(argv, 1, "", "offline")
         if cmd[0] == "git":
             return self.git(argv, **kwargs)
         out = ""
         if cmd[:3] == ["gh", "auth", "token"]:
-            out = "fake"
+            out = "fake-" + cmd[4]
         elif cmd[:3] == ["gh", "api", "user"]:
             out = "lead-acct"
         elif cmd[:3] == ["gh", "api", "graphql"] and "number=7" in cmd:
@@ -103,6 +109,7 @@ class FirstDispatch(unittest.TestCase):
                 raise RuntimeError("boom")
             return self.command(argv, **kwargs)
 
+        self.assertEqual(self.reaches("launch", dispatch=True), 0)
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err), patch("subprocess.run", command):
             rc = lead_run.main(self.args, home=self.home)
@@ -112,12 +119,14 @@ class FirstDispatch(unittest.TestCase):
         self.assertIn(["issue", "comment"], self.effects)
 
     def test_first_launch_without_conflict_starts_the_team(self):
+        self.assertEqual(self.reaches("launch", dispatch=True), 0)
         self.reaches("worktree", "agent")
 
     def test_first_dispatch_without_conflict_launches_the_lead(self):
         self.assertEqual(self.reaches("launch", dispatch=True), 0)
 
     def test_rerun_after_interruption_before_any_handoff_continues(self):
+        self.assertEqual(self.reaches("launch", dispatch=True), 0)
         self.reaches("worktree", "agent")
         self.assertEqual(self.reaches("launch", dispatch=True), 0)
         self.reaches("agent")
@@ -176,7 +185,7 @@ class FirstDispatch(unittest.TestCase):
         with redirect_stdout(buf), redirect_stderr(buf), patch("subprocess.run", self.command):
             if dispatch:
                 topic_record(self.ws, body=ISSUE, comments=self.comments)
-                args = ["dispatch",*self.args, "--state", str(self.ws / "state.json")]
+                args = ["dispatch", *self.args, "--state", state_file(str(self.ws))]
                 rc = coordinator.main(args, launcher=self.launch)
             else:
                 try:
@@ -217,9 +226,23 @@ class FirstDispatch(unittest.TestCase):
         self.rejected_everywhere("2824")
 
     def test_closed_pr_is_rejected_without_local_git_metadata(self):
-        (self.src / ".git").rename(self.ws / "saved-git")
+        git, saved = self.src / ".git", self.ws / "saved-git"
+        command = self.command
+
+        def lose_metadata(argv, **kwargs):
+            result = command(argv, **kwargs)
+            if list(argv[:3]) == ["gh", "api", "-i"] and git.exists():
+                git.rename(saved)
+            return result
+
+        self.command = lose_metadata
         self.prs = [pr(2824, "CLOSED", self.branch)]
-        self.rejected_everywhere("2824")
+        for dispatch in (True, False):
+            with self.subTest(dispatch=dispatch):
+                if saved.exists():
+                    saved.rename(git)
+                self.rejected("2824", dispatch=dispatch)
+                self.assertFalse(git.exists())
 
     def test_unowned_closed_pr_is_rejected(self):
         self.prs = [pr(2824, "CLOSED", self.branch)]

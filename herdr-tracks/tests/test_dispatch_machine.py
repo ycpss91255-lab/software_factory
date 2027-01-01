@@ -8,7 +8,7 @@ from contextlib import redirect_stderr, redirect_stdout
 
 import _paths  # noqa: F401
 import coordinator  # noqa: E402
-from init_helpers import complete_marker, topic_record  # noqa: E402
+from init_helpers import complete_marker, state_file, topic_record  # noqa: E402
 from test_expand import FakeGh, issue  # noqa: E402
 
 CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
@@ -30,8 +30,9 @@ class Env(unittest.TestCase):
         complete_marker(self.ws)
         self.cfg = os.path.join(self.tmp, "c.toml")
         with open(self.cfg, "w", encoding="utf-8") as f:
-            f.write(CFG)
-        self.state = os.path.join(self.tmp, "s.json")
+            import launch_env
+            f.write(launch_env.prepare(self, CFG, self.ws))
+        self.state = state_file(self.ws)
         self.launched, self.herdr_calls, self.gh_calls = [], [], []
 
     def launcher(self, n, *a, **kw):
