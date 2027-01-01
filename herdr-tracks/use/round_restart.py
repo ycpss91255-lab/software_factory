@@ -451,18 +451,31 @@ def record_stage(box, issue, rnd, stage, result):
     return rec
 
 
-def two_stage_problem(state, head=None):
+def review_chain(state, head=None):
     done = sorted((int(k) for k, v in _rounds(state).items()
                    if k.isdigit() and isinstance(v, dict) and isinstance(v.get("verdict"), dict)), reverse=True)
     if head:
         done = [k for k in done if round_record(state, k).get("head") == head]
-    if not done:
+    chain = {}
+    rnd = done[0] if done else None
+    while rnd is not None and rnd not in chain:
+        chain[rnd] = round_record(state, rnd)
+        rnd = _verdict_source(chain[rnd])
+    return list(chain.items())
+
+
+def same_diff(rec, head, pid):
+    saved = rec.get("patch_id")
+    if rec.get("head") == head and not (saved and pid):
+        return True
+    return bool(pid) and saved == pid
+
+
+def two_stage_problem(state, head=None):
+    chain = review_chain(state, head)
+    if not chain:
         return f"沒有 head {str(head or '')[:12]} 的審查紀錄，第一段與最後把關都未通過，不合併"
-    rnd, seen = done[0], set()
-    while rnd not in seen and (source := _verdict_source(round_record(state, rnd))) is not None:
-        seen.add(rnd)
-        rnd = source
-    rec = round_record(state, rnd)
+    rnd, rec = chain[-1]
     st = rec.get("stages") if isinstance(rec.get("stages"), dict) else {}
     if (rec.get("verdict") or {}).get("review") == "pass" and st.get("code_review") == "pass" and st.get("final") == "pass":
         return None

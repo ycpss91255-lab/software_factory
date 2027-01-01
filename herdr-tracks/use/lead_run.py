@@ -3234,7 +3234,10 @@ class Runner:
                 result = self._poll_while_locked(self._verify, issue)
                 self.ctx.pop("final_running", None)
                 if result.get("review") == "pass":
-                    self._poll_while_locked(self._enter_final, (result.get("binding") or {}).get("head_sha"))
+                    head = (result.get("binding") or {}).get("head_sha")
+                    self._poll_while_locked(self._enter_final, head)
+                    if self._diff_changed(head):
+                        continue
                 return result
             except lead_io.StaleBaseError as stale:
                 self._poll_while_locked(self.io.update_branch, stale, self.ctx["head"])
@@ -4170,6 +4173,12 @@ class Runner:
     def _final_feedback(items):
         return "最後把關退回（修正後從第一段審查重跑）：\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(items, 1))
 
+    def _diff_changed(self, head):
+        if not head or not self.two_stage():
+            return False
+        chain = round_restart.review_chain(round_restart.read_state(self.box, self.n), head)
+        return bool(chain) and not round_restart.same_diff(chain[-1][1], head, self.patch_id(head))
+
     def merge_guard(self, issue, binding=None):
         state = round_restart.read_state(self.box, self.n)
         if state.get("premise_pending"):
@@ -4183,6 +4192,8 @@ class Runner:
             why = round_restart.two_stage_problem(round_restart.read_state(self.box, self.n), (binding or {}).get("head_sha"))
             if why:
                 return why
+            if self._diff_changed((binding or {}).get("head_sha")):
+                return "PR 差異與審查紀錄不同，須重新審查，不合併"
         return self._poll_while_locked(self.handoff_problem, (binding or {}).get("pr") or self.ctx.get("pr"),
                                        (binding or {}).get("head_sha") or self.ctx.get("head"))
 
@@ -4218,7 +4229,13 @@ class Runner:
         final = self._final_handoff(snap) if self.two_stage() and head else None
         if self.two_stage() and "head_sha" in snap and final is None:
             return "缺少最後把關者的交接，無法比對 PR head，不合併"
-        if final is not None and str(final.get("head_sha") or "").lower() != str(head).lower():
+        accepted = {str(head).lower()}
+        if final is not None:
+            pid = self.patch_id(head)
+            chain = round_restart.review_chain(round_restart.read_state(self.box, self.n), head)
+            accepted.update(rec["head"].lower() for _, rec in chain
+                            if rec.get("head") and round_restart.same_diff(rec, head, pid))
+        if final is not None and str(final.get("head_sha") or "").lower() not in accepted:
             return (f"最後把關的交接對應 head {str(final.get('head_sha') or '空白')[:12]}，"
                     f"不是綁定的 PR head {str(head)[:12]}，不合併")
         if "statuses" in snap:
