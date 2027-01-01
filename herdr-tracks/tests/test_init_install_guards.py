@@ -132,6 +132,29 @@ class InstallGuards(WsCase):
                 self.assertEqual(real.read_bytes(), b"mine")
                 self.assertTrue(plan["failed"])
 
+    def test_linked_config_directory_keeps_hooks_and_skills_protected(self):
+        for folder in (".claude", ".codex", ".gemini"):
+            external = Path(self.tmp, "external" + folder)
+            external.mkdir()
+            link = Path(self.home, folder)
+            link.symlink_to(external, target_is_directory=True)
+            for rel in ("hooks.json", "hooks/custom.py", "skills/other/SKILL.md"):
+                with self.subTest(folder=folder, rel=rel):
+                    real = external / rel
+                    real.parent.mkdir(parents=True, exist_ok=True)
+                    real.write_bytes(b"mine")
+                    item = FakeItem("outside").item()
+                    item.apply = lambda ctx: (link / rel).write_bytes(b"changed")
+                    plan = self.apply(item)
+                    self.assertEqual(real.read_bytes(), b"mine")
+                    self.assertTrue(plan["failed"])
+            with self.subTest(folder=folder, change="rename"):
+                item = FakeItem("outside").item()
+                item.apply = lambda ctx: link.rename(Path(self.tmp, "moved" + folder))
+                plan = self.apply(item)
+                self.assertTrue(link.is_symlink())
+                self.assertTrue(plan["failed"])
+
     def test_global_hook_survives_write_through_workspace_link(self):
         hook = Path(self.home, ".claude/hooks/custom.py")
         hook.parent.mkdir(parents=True)
