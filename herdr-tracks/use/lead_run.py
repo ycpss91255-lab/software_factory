@@ -1945,17 +1945,21 @@ class Runner:
             parts += ["--policy", there(self.policy_file)]
         return subprocess.list2cmdline(parts) if windows else " ".join(shlex.quote(x) for x in parts)
 
-    def _remote_entry(self):
+    def _test_entry(self):
+        return f"python3 -I {_tool('use/role_remote.py')} --file <測試檔> [-k <名稱>]"
+
+    def _test_rule(self):
+        entry = self._test_entry()
         try:
             remote = configured_paths(self.config).get("remote_test")
         except (OSError, ValueError):
             remote = None
-        return f"python3 -I {_tool('use/role_remote.py')} --file <測試檔> [-k <名稱>]" if remote is not None else ""
-
-    def _remote_rule(self):
-        entry = self._remote_entry()
-        if not entry:
-            return ""
+        if remote is None:
+            return (f"\n- 執行測試檔一律用 {entry}，不直接執行 unittest 或 pytest（#1234）。"
+                    "目前目錄在本 issue 的工作樹內時，測試檔寫相對工作樹根目錄的路徑，在其他目錄時寫絕對路徑。"
+                    "所有工作區共用同時執行的上限，已滿時會輸出原因並等待，等待時間不計入測試逾時，不要中止後改為直接執行。"
+                    "出現名額目錄無法使用時，申請在沙箱外執行。"
+                    "commit 訊息的測試指令仍寫 python3 -I -m unittest discover -s <測試目錄> -p <檔名> 等原格式。")
         return (f"\n- 已設定遠端測試機（#1227）：執行測試檔一律用 {entry}。目前目錄在本 issue 的工作樹內時，測試檔寫相對工作樹根目錄的路徑。"
                 "在其他目錄時，寫本 issue 工作樹內該檔的絕對路徑，否則會測到目前目錄的 repo。"
                 "未提交的修改與新檔會一併送出，忽略的檔案不送。直接在本機執行 unittest 或 pytest 會被政策拒絕，"
@@ -1964,10 +1968,9 @@ class Runner:
                 "commit 訊息的測試指令仍寫 python3 -I -m unittest discover -s <測試目錄> -p <檔名> 等原格式。")
 
     def _changed_tests(self):
-        command = self._remote_entry() or "python3 -I -m unittest discover -s <測試目錄> -p <檔名> [-q]"
         return (f"推送前只跑 test --changed：以 git diff --name-only origin/{self.base}...HEAD 從 merge-base 找出變更，"
                 "加上未提交的修改，只跑本 issue 修改的測試檔與相關測試。"
-                f"逐檔執行 {command}，記錄紅綠結果。")
+                f"逐檔執行 {self._test_entry()}，記錄紅綠結果。")
 
     def _suite_command(self, pr, head):
         cmd = ["python3", "-I", os.path.join(HERE, "full_suite.py"), "--pr", str(pr),
@@ -2026,7 +2029,7 @@ class Runner:
 - 不合併 PR、不排 merge queue、不開 issue、不 push 到 {self.base}；一個 issue 一個 PR（Closes #{self.n}）。
 - builder 推送自己的 feature 分支一律用（固定參數；帳號取自設定檔的 builder，只推 {self.branch} 這類 feature 分支、不 force）：{push}
   不得自己拼 credential helper（git -c credential.*、GIT_ASKPASS 等），也不得直接 git push，政策會拒絕（#295）。
-- 測試不得加 -W 或 PYTHONWARNINGS 隱藏警告（政策拒絕）。可接 2>&1 | tail -n <行數>、| rg <樣式> 或 | grep -E <樣式> 過濾輸出，指令前加 set -o pipefail; 保留失敗結束碼。{self._remote_rule()}
+- 測試不得加 -W 或 PYTHONWARNINGS 隱藏警告（政策拒絕）。可接 2>&1 | tail -n <行數>、| rg <樣式> 或 | grep -E <樣式> 過濾輸出，指令前加 set -o pipefail; 保留失敗結束碼。{self._test_rule()}
 - 指令被政策拒絕或未涵蓋時：不要請人手動核准單一指令。未涵蓋的指令由程式分類（#305）：只影響本 worktree 或 <ws>/.box、可還原、無對外寫入的會自動放行；違反 contract 或非重大（無法判定、對外連線、工作區外讀取…）的會被拒絕（esc），照拒絕理由改用政策允許的寫法；只有重大清單（推送到預設分支、刪除遠端資源、repo 設定、對其他 repo 留言、花費或憑證、系統權限、寫入工作區外）才上報。確實需要時在 blocked 回報引用理由，並指出政策檔（預設 herdr-tracks/policy.default.toml，或設定檔 [policy] file）要補哪一條規則。
 {self._tdd_line()}
 - commit 單一職責、訊息中文、結尾引用 issue；不署名。builder 不直接 git commit（多行 -m 在核准畫面會被截斷，政策拒絕）：先 git add <paths>，用 CLI 內建的編輯功能把訊息寫進 {msg}（範本 templates/commit-*.txt），再執行（固定參數；先過 commit_lint，身分固定為該帳號的 noreply 信箱，不帶 --amend／--no-verify／-a）：{commit}
