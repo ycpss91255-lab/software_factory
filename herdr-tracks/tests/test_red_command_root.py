@@ -69,6 +69,14 @@ class RedCommandRoot(unittest.TestCase):
             cwd=self.wt, env=self.env, capture_output=True, text=True,
         ).returncode
 
+    def test_range_rejects_unchanged_unittest_file(self):
+        self.git(self.wt, "commit", "-qm", message(ROOT, "cd other && python3 -m unittest tests/test_x.py"))
+        self.assertEqual(self.lint(), 1)
+
+    def test_range_rejects_missing_pytest_directory(self):
+        self.git(self.wt, "commit", "-qm", message(ROOT, "python3 -m pytest tests/test_x.py"))
+        self.assertEqual(self.lint(), 1)
+
     def test_range_rejects_directory_added_only_in_later_commit(self):
         self.git(self.wt, "commit", "-qm", message(LOCAL))
         self.stage("tests")
