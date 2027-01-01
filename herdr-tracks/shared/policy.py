@@ -17,6 +17,8 @@ ctx：{"worktree", "box", "ws", "skill", "config_dir"}，缺的鍵對應的路�
         結束碼 0＝allow、2＝deny、3＝uncovered；理由寫到 stderr。
 """
 import argparse
+import fnmatch
+import getopt
 import glob
 import itertools
 import os
@@ -1198,6 +1200,483 @@ def _go_test_decision(role, names, body, cwd, worktree):
     return "allow", ""
 
 
+_SEARCH_FLAGS = (
+    "ignore-case fixed-strings line-number word-regexp line-regexp invert-match files-with-matches "
+    "files-without-match only-matching count quiet with-filename no-filename text no-messages "
+    "byte-offset line-buffered null null-data after-context= before-context= context= max-count= regexp= file= "
+)
+_READERS = {
+    "grep": ("abcEFGHiIhLlnoPqrsRTUVvwxyzZA:B:C:d:D:e:f:m:", _SEARCH_FLAGS +
+             "extended-regexp basic-regexp perl-regexp recursive dereference-recursive directories= "
+             "include= exclude= exclude-dir= exclude-from= label= binary-files= devices= group-separator= "
+             "no-group-separator initial-tab no-ignore-case binary silent unix-byte-offsets color? colour?"),
+    "rg": (".0abcFhHiIlLnNoPpqsSuUVvwxzA:B:C:d:e:E:f:g:G:j:m:M:r:T:t:", _SEARCH_FLAGS +
+           "no-ignore-files ignore-files ignore-dot ignore-exclude ignore-global ignore-parent ignore-vcs "
+           "ignore ignore-file-case-insensitive no-ignore-file-case-insensitive ignore-messages no-ignore-messages "
+           "one-file-system stop-on-nonmatch glob-case-insensitive no-pre no-crlf no-auto-hybrid-regex "
+           "pcre2-unicode unicode auto-hybrid-regex binary require-git messages pre-glob= hyperlink-format= "
+           "maxdepth= no-binary no-one-file-system no-include-zero no-trim no-column no-byte-offset no-stats "
+           "no-json no-text no-multiline no-multiline-dotall no-fixed-strings no-invert-match no-search-zip "
+           "no-encoding no-block-buffered no-line-buffered no-max-columns-preview no-sort-files "
+           "no-glob-case-insensitive glob-not= max-bytes= pcre2-version generate= "
+           "hidden files no-ignore no-heading heading smart-case follow pcre2 glob= iglob= type= type-not= "
+           "max-depth= ignore-file= replace= color= stats trim column case-sensitive no-line-number multiline "
+           "multiline-dotall crlf no-ignore-vcs no-ignore-parent unrestricted count-matches include-zero json "
+           "vimgrep passthru sort= sortr= colors= max-columns= max-filesize= threads= encoding= engine= type-add= "
+           "type-clear= path-separator= field-match-separator= field-context-separator= context-separator= "
+           "no-config type-list no-hidden no-follow no-ignore-dot no-ignore-global no-ignore-exclude no-unicode "
+           "no-require-git no-mmap mmap debug trace block-buffered pretty max-columns-preview search-zip "
+           "sort-files no-filename no-context-separator no-pcre2-unicode regex-size-limit= dfa-size-limit="),
+    "cat": ("AbEenstTuv", "show-all number-nonblank show-ends number squeeze-blank show-tabs show-nonprinting"),
+    "head": ("qvzc:n:", "bytes= lines= quiet silent verbose zero-terminated"),
+    "tail": ("fFqvzc:n:s:", "bytes= lines= follow? pid= retry quiet silent verbose zero-terminated sleep-interval= "
+             "max-unchanged-stats= use-polling debug"),
+    "wc": ("clLmw", "bytes chars lines max-line-length words files0-from= total= debug"),
+    "uniq": ("cdDiuzf:s:w:", "count repeated ignore-case unique zero-terminated skip-fields= skip-chars= "
+             "check-chars= all-repeated? group?"),
+    "sort": ("bcCdfghimMnRrsuVzk:o:S:t:T:", "field-separator= key= numeric-sort reverse unique stable "
+             "version-sort human-numeric-sort month-sort general-numeric-sort random-sort check? check-silent "
+             "dictionary-order ignore-case ignore-leading-blanks ignore-nonprinting debug merge batch-size= "
+             "files0-from= random-source= parallel= buffer-size= temporary-directory= output= sort= zero-terminated"),
+    "ls": ("aAbBcCdDfFgGhHikLlmNnopqQrRsStuUvWxXZ1I:w:T:", "all almost-all directory human-readable "
+           "full-time hyperlink? width= tabsize= no-group numeric-uid-gid author inode size context quoting-style= "
+           "hide-control-chars ignore-backups file-type indicator-style= dereference-command-line block-size= "
+           "si kibibytes zero dired literal escape quote-name show-control-chars dereference "
+           "dereference-command-line-symlink-to-dir "
+           "recursive reverse ignore= hide= color? format= sort= time= time-style= group-directories-first classify?"),
+    "stat": ("Lftc:", "dereference file-system format= printf= terse cached="),
+    "file": ("bcdEhikLlNnprSsvzZ0f:F:m:e:P:", "brief mime mime-type mime-encoding files-from= magic-file= "
+             "extension apple exclude-quiet= keep-going no-buffer no-pad print0 raw uncompress uncompress-noreport "
+             "no-sandbox special-files checking-printout debug "
+             "separator= exclude= parameter= dereference no-dereference preserve-date"),
+    "date": ("RuId:f:r:", "date= file= reference= iso-8601? rfc-email rfc-3339= utc uct universal debug"),
+    "tree": ("adflxDFpugsiACnrtvJSQhL:I:P:o:", "gitfile= gitignore filelimit= dirsfirst depthfirst "
+             "noreport prune sort= charset= matchdirs ignore-case fromfile"),
+    "diff": ("abBcdEeHilnNPpqrsTtuwyZC:D:F:I:L:S:U:W:x:X:", "recursive brief paginate unified? context? exclude= "
+             "width= left-column normal report-identical-files show-c-function expand-tabs tabsize= initial-tab "
+             "suppress-blank-empty minimal horizon-lines= speed-large-files ignore-tab-expansion "
+             "ignore-trailing-space strip-trailing-cr text suppress-common-lines ed rcs show-function-line= "
+             "unidirectional-new-file ignore-file-name-case no-ignore-file-name-case starting-file= ifdef= "
+             "changed-group-format= unchanged-group-format= old-group-format= new-group-format= line-format= "
+             "old-line-format= new-line-format= unchanged-line-format= "
+             "exclude-from= ignore-matching-lines= label= ignore-case ignore-all-space ignore-space-change "
+             "ignore-blank-lines no-dereference new-file from-file= to-file= side-by-side color?"),
+    "sed": ("Enrsuzf:e:", "quiet silent regexp-extended file= expression= separate unbuffered null-data"),
+}
+_FILE_OPTIONS = {
+    "grep": "-f --file --exclude-from", "rg": "-f --file --ignore-file", "sed": "-f --file",
+    "file": "-f -m --files-from --magic-file", "date": "-f -r --file --reference",
+    "diff": "-X --exclude-from --from-file --to-file", "tree": "--gitfile",
+    "sort": "--files0-from --random-source", "wc": "--files0-from",
+}
+
+
+_FILENAME_LISTS = {
+    "sort": ("--files0-from",),
+    "wc": ("--files0-from",),
+    "file": ("--files-from", "-f"),
+    "tree": ("--fromfile",),
+}
+_UNKNOWN_LIST = "無法確認檔名清單中的讀取目標"
+
+
+def _conservative_targets(cmd, args, pending):
+    candidates = set(args)
+    for arg in args:
+        if cmd == "file" and ":" in arg:
+            candidates.update(arg.partition("=")[2].split(":") if "=" in arg else arg.split(":"))
+        if not arg.startswith("-"):
+            continue
+        if arg.startswith("--"):
+            name = arg.partition("=")[0]
+            if name != "--" and any(option.startswith(name) for option in _FILENAME_LISTS.get(cmd, ())):
+                pending.append(_UNKNOWN_LIST)
+            programs = {"rg": ("--pre", "--hostname-bin"), "sort": ("--compress-program",)}
+            if name != "--" and any(option.startswith(name) for option in programs.get(cmd, ())):
+                raise getopt.GetoptError("無法確認外部程式的讀取目標")
+        if "=" in arg:
+            candidates.add(arg.partition("=")[2])
+        if arg.startswith("--"):
+            continue
+        if cmd == "file" and "f" in arg[1:]:
+            pending.append(_UNKNOWN_LIST)
+        for index, flag in enumerate(arg[1:-1], 2):
+            if index > 128:
+                raise getopt.GetoptError("無法判定過長的選項組合")
+            value = arg[index:]
+            candidates.add(value)
+            if cmd == "file" and flag == "m":
+                candidates.update(value.split(":"))
+            if not flag.isalnum():
+                break
+    recursive = cmd in ("diff", "grep", "ls", "rg", "tree")
+    if recursive and not any(not arg.startswith("-") for arg in args):
+        candidates.add(".")
+    return [], sorted(candidates), recursive, recursive
+
+
+def _reader_targets(cmd, args, pending, patterns):
+    short, long = _READERS[cmd]
+    if cmd in ("diff", "grep"):
+        short += "0123456789"
+    flags = long.split() + ["help", "version"]
+    normalized = []
+    for arg in args:
+        if cmd == "date" and re.fullmatch(r"-[uR]*I(?:date|hours|minutes|seconds|ns)", arg):
+            arg = arg[:arg.index("I") + 1]
+        if arg.startswith("--") and arg[2:].partition("=")[0] + "?" in flags:
+            arg = arg.partition("=")[0]
+        if cmd in ("head", "tail", "grep") and re.fullmatch(r"-\d+", arg):
+            arg = ("-C" if cmd == "grep" else "-n") + arg[1:]
+        normalized.append(arg)
+    try:
+        options, paths = getopt.gnu_getopt(normalized, short, [flag.rstrip("?") for flag in flags])
+    except getopt.GetoptError:
+        return _conservative_targets(cmd, args, pending)
+    recursive = cmd in ("rg", "tree")
+    follow = cmd == "diff"
+    pattern = cmd in ("grep", "rg", "sed")
+    inputs = []
+    for option, value in options:
+        if option in _FILENAME_LISTS.get(cmd, ()):
+            pending.append(_UNKNOWN_LIST)
+        if cmd == "diff" and option == "--no-dereference":
+            follow = False
+        if (cmd, option) in {("ls", "-L"), ("ls", "--dereference"),
+                             ("grep", "-R"), ("grep", "--dereference-recursive"),
+                             ("rg", "-L"), ("rg", "--follow"), ("tree", "-l")}:
+            follow = True
+        if option in _FILE_OPTIONS.get(cmd, "").split():
+            inputs.extend(value.split(":") if cmd == "file" and option in ("-m", "--magic-file") else [value])
+        if option in ("-e", "--regexp", "--expression", "-f", "--file", "--files"):
+            pattern = False
+        if option in ("--recursive", "--dereference-recursive") or (cmd, option) in {
+            ("grep", "-r"), ("grep", "-R"), ("diff", "-r"), ("ls", "-R")
+        }:
+            recursive = True
+        if cmd == "grep" and option in ("-d", "--directories") and "recurse".startswith(value):
+            recursive = True
+    if pattern and paths:
+        expression = paths.pop(0)
+        if re.search(r"\{[^{}]*(?:,|\.\.)[^{}]*\}", expression):
+            pending.append("搜尋樣式展開可能增加讀取目標")
+        if glob.has_magic(expression):
+            patterns.append(expression)
+    if cmd == "date":
+        paths = [path for path in paths if not path.startswith("+")]
+    return inputs, paths or (["."] if recursive else []), recursive, follow
+
+
+def _unsafe_links(directory, roots, recursive):
+    pending = [directory]
+    seen = set()
+    try:
+        while pending:
+            current = pending.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    target = entry.path
+                    if entry.is_symlink():
+                        target = _real(target)
+                        if any(_under(target, root) or _under(root, target) for root in roots):
+                            return True
+                    if recursive and entry.is_dir():
+                        pending.append(target)
+    except OSError:
+        return True
+    return False
+
+
+_GIT_READ_OPTIONS = {
+    "diff": ("O", "GSI", "BCMU"),
+    "blame": ("S", "L", "MC"),
+    "grep": ("fO", "ABCem", ""),
+}
+_GIT_BLOCKED_LONG = ("--no-index", "--contents", "--ext-diff", "--output", "--open-files-in-pager")
+_GIT_GREP_VALUES = ("--after-context", "--before-context", "--context", "--max-count",
+                    "--max-depth", "--threads")
+_GIT_DIFF_TEXT = frozenset((
+    "--ignore-matching-lines", "--anchored", "--line-prefix", "--src-prefix", "--dst-prefix",
+    "--word-diff-regex",
+))
+
+
+def _git_checked_operands(verb, args):
+    blocked, required, optional = _GIT_READ_OPTIONS[verb]
+    targets = []
+    positions = set()
+    pattern = verb == "grep"
+    tokens = enumerate(args)
+    for position, arg in tokens:
+        if arg == "--":
+            if pattern:
+                next(tokens, None)
+            for position, arg in tokens:
+                positions.add(position)
+                targets.append(arg)
+            break
+        if arg.startswith("--"):
+            name, equal, value = arg.partition("=")
+            if any(option.startswith(name) for option in _GIT_BLOCKED_LONG):
+                return None, positions
+            if verb == "diff" and name in _GIT_DIFF_TEXT:
+                if not equal:
+                    next(tokens, None)
+                continue
+            if equal:
+                targets.append(value)
+            elif verb == "grep" and name in _GIT_GREP_VALUES:
+                targets.append(next(tokens, (0, ""))[1])
+        elif arg.startswith("-") and arg != "-":
+            for index, flag in enumerate(arg[1:], 2):
+                if flag in blocked:
+                    return None, positions
+                if flag in required or flag in optional:
+                    if (verb == "diff" and flag in "GSI") or (verb == "grep" and flag == "e"):
+                        pattern = False
+                        if index == len(arg):
+                            next(tokens, None)
+                    else:
+                        targets.append(arg[index:] or (next(tokens, (0, ""))[1] if flag in required else ""))
+                    break
+                if verb == "diff" and arg[index:index + 1] in ("/", ".", "~"):
+                    targets.append(arg[index:])
+                    break
+        elif pattern:
+            pattern = False
+            continue
+        else:
+            positions.add(position)
+        targets.append(arg)
+    return targets, positions
+
+
+def _glob_candidates(word, base, roots):
+    base = base or ""
+    prefix = os.path.dirname(re.split(r"[*?\[]", word, maxsplit=1)[0]).translate(_READ_RESTORE)
+    directory = _real(os.path.join(base, prefix))
+    if any(_under(directory, root) for root in roots):
+        return None
+    found = ["/" if word.startswith("/") else ""]
+    for part in _READ_BRACKET.sub("?", word).split("/"):
+        if not glob.has_magic(part):
+            found = [os.path.join(parent, part.translate(_READ_RESTORE)) for parent in found]
+            continue
+        match = re.compile(fnmatch.translate(part.translate(_READ_GLOB))).match
+        dots = (".", "..") if part.startswith(".") else ()
+        matched = []
+        for parent in found:
+            try:
+                names = os.listdir(os.path.join(base, parent) or ".")
+            except OSError:
+                continue
+            matched.extend(os.path.join(parent, name) for name in (*names, *dots) if match(name))
+        found = matched
+    found.append(word.translate(_READ_RESTORE))
+    return [path for path in found if os.path.lexists(os.path.join(base, path))]
+
+
+_GLOB_DENIED = "萬用字元的搜尋目錄在禁止存取的位置"
+
+
+def _git_read_guard(pol, args, ctx, cwd, words):
+    shell_cwd = cwd
+    while args[:1] == ["-C"] and len(args) >= 2:
+        cwd = os.path.join(cwd or "", args[1])
+        args = args[2:]
+    if not args or args[0] not in _GIT_READ_OPTIONS:
+        return None
+    verb, *operands = args
+    roots = _roots(pol["paths"]["deny"], ctx)
+    expanded = []
+    targets, positions = _git_checked_operands(verb, operands)
+    for position, (word, _) in enumerate(words, len(operands) - len(words)):
+        fixed_refs = re.sub(r"[@^]\{(?![^}]*\.\.)[\w./:+-]*\}", "", word)
+        magic = glob.has_magic(word)
+        if re.search(r"[$\x60{}]", fixed_refs):
+            return "deny", "Git 讀取參數含無法確認的展開"
+        if not magic:
+            continue
+        if not shell_cwd and not os.path.isabs(word):
+            return "deny", "無法判定讀取目標的工作目錄"
+        if position not in positions:
+            if _glob_candidates(word, shell_cwd, roots) != []:
+                return "deny", "Git 搜尋樣式或選項會展開成檔名，請替樣式加上引號"
+            continue
+        for base in {shell_cwd, cwd}:
+            matches = _glob_candidates(word, base, roots)
+            if matches is None:
+                return "deny", _GLOB_DENIED
+            if "--" not in operands[:position] and any(match.startswith("-") for match in matches):
+                return "deny", "萬用字元匹配的檔名會被當成 Git 選項"
+            expanded.extend(matches)
+    if targets is None:
+        return "deny", "Git 選項可存取外部檔案或執行外部程式"
+    for target in targets + expanded:
+        path = os.path.join(cwd or "", target)
+        if not target or not os.path.exists(path):
+            continue
+        real = _real(path)
+        if any(_under(real, root) or _under(root, real) for root in roots):
+            return "deny", "Git 讀取範圍含禁止存取的位置"
+    return None
+
+
+_READ_LITERAL = str.maketrans("$\x60{}*?[]~", "\x02\x03\x04\x05\x06\x07\x08\x0b\x0e")
+_READ_RESTORE = {value: chr(key) for key, value in _READ_LITERAL.items()}
+_READ_GLOB = {key: glob.escape(value) for key, value in _READ_RESTORE.items()}
+_READ_BRACKET = re.compile(r"\[[!^]?\]?(?:\[[:.=][^\[\]/]*[:.=]\]|[^\]/])*\]")
+_READ_EXPANSION = re.compile(r"(?:\\\n)*[A-Za-z0-9_{(@*#?$!-]")
+_READ_DOLLAR_QUOTE = re.compile(r"""(?:\\\n)*['"]""")
+
+
+def _read_words(body, outer_error):
+    words = []
+    word = []
+    raw = []
+    quote = None
+    ansi = False
+    i = 0
+    while i < len(body):
+        char = body[i]
+        if not quote and char == "#" and not raw:
+            i = body.find("\n", i)
+            if i < 0:
+                break
+            continue
+        if not quote and char in " \t\n<>":
+            if raw:
+                words.append(("".join(word), "".join(raw)))
+                word.clear()
+                raw.clear()
+            if char == "\n":
+                words.append((char, None))
+                i += 1
+            elif char in "<>":
+                end = i + 1
+                while end < len(body) and body[end] in "<>":
+                    end += 1
+                words.append((body[i:end], None))
+                i = end
+            else:
+                i += 1
+            continue
+        i += 1
+        if char in "'\"" and (not quote or quote == char):
+            ansi = not quote and char == "'" and word[-1:] == ["$"]
+            quote = None if quote else char
+            raw.append(char)
+            continue
+        escaped = char == "\\" and (quote != "'" or ansi)
+        if escaped:
+            if i == len(body):
+                return None
+            if body[i] == "\n":
+                i += 1
+                continue
+            if not quote or ansi or body[i] in '"\\$\x60':
+                raw.append(char)
+                char = body[i]
+                i += 1
+            else:
+                escaped = False
+        literal = escaped or (quote and not outer_error and (quote == "'" or char not in "$\x60"))
+        if not literal and char == "$":
+            home = re.match(r"HOME(?!\w)|\{HOME\}", body[i:])
+            if home:
+                i += len(home[0])
+                raw.append("x")
+                word.append(os.path.expanduser("~").translate(_READ_LITERAL))
+                continue
+            literal = not (_READ_EXPANSION.match(body, i) or not quote and _READ_DOLLAR_QUOTE.match(body, i))
+        if not literal and char == "~" and not raw and (i == len(body) or body[i] in "/ \t\n<>"):
+            raw.append("x")
+            word.append(os.path.expanduser("~").translate(_READ_LITERAL))
+            continue
+        raw.append(char)
+        word.append(char.translate(_READ_LITERAL) if literal else char)
+    if quote:
+        return None
+    if raw:
+        words.append(("".join(word), "".join(raw)))
+    return words
+
+
+def _read_guard(pol, words, ctx, cwd):
+    if ("\n", None) in words:
+        start = 0
+        for index, token in enumerate(words):
+            if token == ("\n", None):
+                denied = _read_guard(pol, words[start:index], ctx, cwd)
+                if denied:
+                    return denied
+                start = index + 1
+        words = words[start:]
+    args, inputs, git_words = [], [], []
+    tokens = iter(words)
+    for word, raw in tokens:
+        if raw is None:
+            if word in ("<", "<>"):
+                inputs.append(next(tokens, ("", None))[0])
+            elif word in ("<<", "<<<"):
+                next(tokens, None)
+            continue
+        args.append(word)
+        git_words.append((word, raw))
+    cmd = args.pop(0) if args else ""
+    recursive = False
+    follow = False
+    paths = []
+    patterns = []
+    if cmd == "git":
+        denied = _git_read_guard(pol, [arg.translate(_READ_RESTORE) for arg in args], ctx, cwd, git_words)
+        if denied:
+            return denied
+    elif cmd in _READERS:
+        try:
+            files, paths, recursive, follow = _reader_targets(cmd, args, ctx["pending_reads"], patterns)
+        except getopt.GetoptError:
+            return "deny", "無法解析選項與讀取目標"
+        inputs.extend(files)
+    elif re.search(r"[$\x60{}*?\[]", cmd):
+        paths = args
+        recursive = True
+        ctx["pending_reads"].append("指令名稱含無法判定的展開")
+    if not inputs and not paths and not patterns:
+        return None
+    roots = _roots(pol["paths"]["deny"], ctx)
+    for target in inputs + paths + patterns:
+        path = target
+        if not path or re.search(r"[$\x60{]|^~(?!/|$)", path):
+            ctx["pending_reads"].append("讀取目標含無法判定的展開")
+            continue
+        path = os.path.expanduser(path)
+        if not cwd and not os.path.isabs(path):
+            return "deny", "無法判定讀取目標的工作目錄"
+        if glob.has_magic(path):
+            matches = _glob_candidates(path, cwd, roots)
+            if matches is None:
+                return "deny", _GLOB_DENIED
+        else:
+            matches = [path.translate(_READ_RESTORE)]
+        for match in matches:
+            real = _real(os.path.join(cwd or "", match))
+            if any(_under(real, root) or recursive and _under(root, real) for root in roots):
+                return "deny", "讀取範圍含禁止存取的位置（金鑰、CLI 登入與設定檔）"
+            if follow and os.path.isdir(real) and _unsafe_links(real, roots, recursive):
+                return "deny", "跟隨連結時命中禁止位置或無法確認目標"
+    return None
+
+
+def _apply_pending_reads(result, pending):
+    if result[0] == "allow" and pending:
+        return "deny", pending[0]
+    return result
+
+
 def _unittest_suite(args):
     discover = bool(args) and args[0].lower() == "discover"
     parser = argparse.ArgumentParser(add_help=False, exit_on_error=False)
@@ -1472,9 +1951,24 @@ def remote_test_denial(cmd, ctx, cwd, depth=0, origin=None):
 _SHELL_COMMAND = re.compile(r"^(?:\S*/)?(?P<shell>(?:ba|da|z)?sh)\s+-\w*c\w*\s+(\S.*)$", re.S)
 
 
+_CD_FIXED = re.compile(r"""(?:~(?=/|$))?(?![-~#])[^\s'"\\$\x60{*?\[;&|<>()]*|(['"])(?![-~])[^\s'"\\$\x60]+\1""")
+
+
+def _cd_target(body):
+    match = re.match(r"^cd\s+(?:(?:-P|--)\s+(?!-))?(\S+)$", body)
+    if not match:
+        return None, False
+    return os.path.expanduser(match[1].strip("'\"")), _CD_FIXED.fullmatch(match[1]) is not None
+
+
 def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
+    if "pending_reads" not in ctx:
+        ctx = dict(ctx, pending_reads=[])
+        result = _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error)
+        return _apply_pending_reads(result, ctx["pending_reads"])
     if re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", seg):
         outer_error = "git 指令含控制字元，請移除後再執行"
+        ctx = dict(ctx, quote_error=outer_error)
     plain = _TOKEN_SUBST.sub("<tok>", seg)
     names, body = _assignments(plain)
     if {"HERDR_TRACKS_ROLE", "HERDR_TRACKS_ISSUE", "HERDR_TRACKS_AGENT"}.intersection(names):
@@ -1538,13 +2032,11 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
         return "uncovered", "環境變數請使用固定文字或完整單引號"
     if _GH_RESOURCE.match(body) and not has_token:
         return "deny", "gh 指令必須明確帶帳號：GH_TOKEN=$(gh auth token --user <帳號>) gh …，不依賴 active 帳號"
-    cd = re.match(r"^cd\s+(\S+)$", body)
-    if cd:
-        tgt = os.path.expanduser(cd.group(1).strip("'\""))
-        tgt = tgt if os.path.isabs(tgt) else os.path.join(cwd or "", tgt)
-        if cwd and any(_under(_real(tgt), r) for r in _roots(pol["paths"]["write"], ctx)):
+    tgt, _ = _cd_target(body)
+    if tgt is not None:
+        if cwd and any(_under(_real(os.path.join(cwd, tgt)), r) for r in _roots(pol["paths"]["write"], ctx)):
             return "allow", ""
-        return "uncovered", f"cd 只允許切到可寫範圍內的路徑：{cd.group(1)[:80]}；請上報"
+        return "uncovered", f"cd 只允許切到可寫範圍內的路徑：{body.split(None, 1)[1][:80]}；請上報"
     wrapped = _SHELL_COMMAND.match(body)
     if wrapped:
         ctx = dict(ctx, shell=wrapped["shell"])
@@ -1586,6 +2078,12 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
     output = _git_output(pol, role, htoks, ctx, body, outer_error)
     if output:
         return output
+    words = _read_words(body, ctx.get("quote_error", outer_error))
+    if words:
+        for directory in ctx.get("read_dirs", (cwd,)):
+            denied = _read_guard(pol, words, ctx, directory)
+            if denied:
+                return denied
     if re.match(r"^(?:node\b|git\s+(?:fetch|ls-remote)\b)", body):
         command = re.sub(r"[ \t]+2>&1\Z", "", seg)
         if ctx.get("repo_commands_blocked") or not _repo_command(command, ctx, cwd):
@@ -1627,6 +2125,29 @@ def _compound_deny(pol, role, segs):
             if r["rx"].search(plain) or r["rx"].search(_canon(plain)):
                 return r["reason"]
     return None
+
+
+def _raw_protected_read(pol, cmd, ctx, cwd):
+    cmd = re.sub(r"""(?m)(?<!\S)#[^'"$\x60{}\\\n]*$""", "", cmd)
+    if re.match(r"git\s+(?:grep|diff)\b", cmd):
+        cmd = re.sub(r"(?<!\S)\\(?:~|\$HOME)(?=/)", "literal", cmd)
+    quote = None
+    for char in cmd:
+        if char == quote:
+            quote = None
+        elif not quote and char in "'\"":
+            quote = char
+        elif quote != "'" and char in "$\x60{}#\\":
+            break
+    else:
+        return False
+    plain = cmd.replace("\\\n", "").translate(str.maketrans("", "", "'\"\\"))
+    home = os.path.expanduser("~")
+    plain = re.sub(r"(?:~|\$HOME|\$\{HOME\})(?=/)", lambda _: home, plain)
+    if cwd:
+        plain = re.sub(r"(?<![\w./])(?:\.\./)+", lambda m: os.path.abspath(os.path.join(cwd, m[0])).rstrip("/") + "/", plain)
+    return any(re.search(re.escape(root) + r"(?=$|[/\s,;|&<>(){}\x60])", plain)
+               for root in _roots(pol["paths"]["deny"], ctx))
 
 
 _PREFIX_WORD = re.compile(
@@ -1974,11 +2495,14 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
         if not delegated and not _LITERAL_QUERY.fullmatch(cmd):
             return "deny", _upgrade_denial(ctx)
     cmd = strip_pipefail(cmd)
+    if _raw_protected_read(pol, cmd, ctx, cwd):
+        return "deny", "指令原文含特殊字元及禁止讀取的位置"
     if "add_prefix" not in ctx:
         ctx = dict(ctx, add_prefix={"blocked": False})
     if may_change_role(cmd):
         ctx = dict(ctx, role_uncertain=True)
     worst = ("allow", "")
+    ctx = dict(ctx, pending_reads=[], quote_error=outer_error)
     rank = {"allow": 0, "uncovered": 1, "deny": 2}
     visible = _mask_heredoc(cmd) if "<<" in cmd else cmd
     starts = _hash_continuations(visible)
@@ -2024,12 +2548,21 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
             go_cwd = ctx.get("go_cwd", cwd)
             target = re.fullmatch(r"""cd\s+(['"]?)([\w./-]+)\1""", seg)
             chained = v == "allow" and seps[i:i+1] == ["&&"] and all(s == "&&" for s in seps[:i])
+            previous = ctx.get("read_dirs", (cwd,))
+            read_target, fixed = _cd_target(seg)
+            if fixed and all(previous):
+                moved = {_real(os.path.join(base, read_target)) for base in previous}
+                if not chained:
+                    moved.update(previous)
+                ctx = dict(ctx, read_dirs=moved if len(moved) <= 64 else (None,))
+            else:
+                ctx = dict(ctx, read_dirs=(None,))
             if chained and go_cwd and target and target[2] != "-":
                 ctx = dict(ctx, go_cwd=os.path.normpath(os.path.join(go_cwd, target[2])))
             else:
                 ctx = dict(ctx, go_cwd=None)
                 ctx["add_prefix"]["blocked"] = True
-            cd = re.fullmatch(r"cd\s+(/[\w./-]+)", seg)
+            cd = re.fullmatch(r"cd\s+(?:(?:-P|--)\s+)?(/[\w./-]+)", seg)
             if chained and cd:
                 cwd = cd[1]
             else:
@@ -2039,6 +2572,7 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
             ctx["add_prefix"]["blocked"] = True
         if rank[v] > rank[worst[0]]:
             worst = (v, why)
+    worst = _apply_pending_reads(worst, ctx["pending_reads"])
     reason = prefix_denial(pol, cmd, worst[1] if worst[0] == "deny" else "")
     return ("deny", reason) if reason else worst
 
