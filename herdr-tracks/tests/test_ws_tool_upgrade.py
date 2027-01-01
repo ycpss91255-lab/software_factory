@@ -19,6 +19,7 @@ class ToolUpgrade(unittest.TestCase):
                     terminal=True, agent=False)
         self.assertIn(path, fixture.cli("--list-tools", terminal=True, agent=False))
         fixture.cli("--only", "ws-harness", "--apply", "--yes", agent=False)
+        self.assertEqual((fixture.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
         self.assertIn(path, fixture.cli("--list-tools", terminal=True, agent=False))
 
     def test_delegated_upgrade_keeps_registered_tool_runnable(self):
