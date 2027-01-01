@@ -109,3 +109,40 @@ class ParallelFinal(unittest.TestCase):
 
     def test_sync_unknown_diff_requires_new_review(self):
         self.sync(None)
+
+    def test_restart_after_queue_interruption_reviews_unrelated_head(self):
+        from test_two_stage_review import FINAL_PASS, TWO
+
+        case = self.first
+        s = case.s
+        old, new = case.head, "c" * 40
+        reviewed = []
+
+        def interrupt(*args, **kw):
+            raise InterruptedError("queue")
+
+        def start(name):
+            if "review-final" in name:
+                reviewed.append(case.head)
+
+        s.drive.after_start = start
+        s.drive.on("review-final", shared.ok(FINAL_PASS), shared.ok(FINAL_PASS))
+        s.io.require_current_base = interrupt
+        s.r.patch_id_fn = lambda: "a" * 40
+        with self.assertRaisesRegex(InterruptedError, "queue"):
+            s.r.verify(7)
+        s.r.release_final()
+        case.head = new
+        s.io.snap["body"] = s.io.snap["body"].replace(old, new)
+        s.io.snap.update(head_sha=new, commits=[shared.red(), shared.green("bld", sha=new)])
+        s.io.require_current_base = lambda *args, **kw: None
+        runner, _, _ = shared.make(s.tmp, drive=s.drive, io=s.io, herdr_run=s.fh,
+                                   resolved=TWO, clock=lambda: 999.0)
+        self.addCleanup(runner.release_final)
+        runner.ctx.update(pr=12, built=True, round=runner.fix_rounds())
+        runner.sh = case.command
+        runner.patch_id_fn = lambda: "a" * 40
+        result = runner.verify(7)
+        self.assertEqual(result["review"], "pass", result)
+        self.assertEqual(result["binding"]["head_sha"], new)
+        self.assertEqual(reviewed, [old, new])
