@@ -482,6 +482,16 @@ class EnvPrefixTest(unittest.TestCase):
                     result = self.hook(command, role)
                     self.assertNotIn("前置環境變數", result.stderr)
 
+    def test_arithmetic_command_keeps_uncovered_decision(self):
+        for command in ("((n==1))", "((n=1))", "(( n = 1 ))", "((n+=1))", "git status && ((n=1))"):
+            with self.subTest(interface="check-command", command=command):
+                result = self.cli(command)
+                self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+            for role in ("lead", "coordinator"):
+                with self.subTest(interface="hook", role=role, command=command):
+                    result = self.hook(command, role)
+                    self.assertNotIn("前置環境變數", result.stderr)
+
     def test_long_option_with_command_substitution_is_not_a_prefix(self):
         command = 'grep -r --include=*.md TODO "$(pwd)"'
         with self.subTest(interface="check-command"):
