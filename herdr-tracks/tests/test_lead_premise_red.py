@@ -220,6 +220,13 @@ class PremiseRed(unittest.TestCase):
         self.mixed_round(lambda source: source.replace("calc.add(100, 1)", "calc.add(99, 1)"), False,
                          red_source=red)
 
+    def test_other_native_assert_failing_with_same_message_stops_before_builder(self):
+        red = ("\n    def test_limit(self):\n"
+               "        assert calc.add(100, 1) == 100, 'limit'\n"
+               "        assert calc.add(1, 100) == 100, 'limit'\n")
+        self.mixed_round(lambda source: source.replace("calc.add(100, 1)", "calc.add(99, 1)"), False,
+                         red_source=red)
+
     def test_other_assertion_failing_after_adding_passing_assertion_stops_builder(self):
         first = "        self.assertEqual(calc.add(100, 1), 100)\n"
         second = "        self.assertEqual(calc.add(1, 100), 100)\n"
