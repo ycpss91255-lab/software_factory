@@ -103,6 +103,17 @@ class Launch(unittest.TestCase):
         self.assertEqual(list(pane.closed), ["p0"])
         jobs = [args for _, args in pane.calls if args[:2] == ("pane", "run") and args[3] == "lead_run.py"]
         self.assertEqual(jobs, [("pane", "run", "p1", "lead_run.py")])
+
+    def test_repeated_timeout_stops_and_reports_saved_path(self):
+        pane = Pane(self.box)
+        with self.assertRaises(hd.ShellNotReady) as error:
+            self.launch(pane)
+        self.assertGreater(len(pane.panes), 1)
+        self.assertEqual(list(pane.closed), pane.panes)
+        self.assertFalse(any(cmd == "lead_run.py" for _, cmd in pane.typed))
+        paths = [p for p in self.box.rglob("*") if p.is_file() and "screen-trace" in p.read_text()]
+        self.assertTrue(any(str(p.relative_to(self.ws)) in str(error.exception) for p in paths),
+                        str(error.exception))
         self.assertEqual(pane.panes, ["p0"])
         self.assertIn("sleep", str(error.exception))
         self.assertNotIn("負載過高", str(error.exception))
