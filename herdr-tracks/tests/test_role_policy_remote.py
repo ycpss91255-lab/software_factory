@@ -25,8 +25,8 @@ class RolePolicyTest(unittest.TestCase):
                     "--role", "test_writer", "--worktree", tree, "--ws", ws,
                     "--box", box, "--agent", "sf-i1227-test-writer-r3"]
             env = {"PATH": os.defpath, "HERDR_TRACKS_AGENT": "1",
-                   "HERDR_TRACKS_ROLE": "test_writer", "HERDR_TRACKS_ISSUE": "1227",
-                   "HERDR_TRACKS_WS": tmp, "HERDR_TRACKS_WORKTREE": str(tree),
+                   "HERDR_TRACKS_ISSUE": "1227", "HERDR_TRACKS_WS": tmp,
+                   "HERDR_TRACKS_AGENT_NAME": "sf-i1227-test-writer-r3",
                    "HERDR_TRACKS_CONFIG": str(config)}
             entry = f"python3 -I {ws}/.herdr-tracks/app/use/role_remote.py"
             for command in ("python3 -I -m unittest discover -s tests -p test_sample.py -k chosen",
