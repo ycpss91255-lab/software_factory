@@ -45,6 +45,15 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(rc, 0, err.getvalue())
         return out.getvalue().strip()
 
+    def lead_samples(self, status, *times, forge=None):
+        self.herdr.statuses["i7-claude-lead"] = status
+        return [line for now in times for line in self.poll(now, forge=forge).splitlines()]
+
+    def test_continuous_blocked_notifies_once_beyond_300_seconds(self):
+        notices = self.lead_samples("blocked", 100, 110, 120, 130, 450, 780)
+        self.assertEqual(len(notices), 1, notices)
+        self.assertIn("#7 被擋", notices[0])
+
     def test_prompt_requires_blocked_when_status_available(self):
         for status in ("blocked", None, "working"):
             with self.subTest(status=status):
