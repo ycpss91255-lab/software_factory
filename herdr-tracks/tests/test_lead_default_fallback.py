@@ -34,3 +34,10 @@ class DefaultFallbackTest(ScriptedCase):
         with self.assertRaises(KeyboardInterrupt):
             self.cli(self.tmp, flags=())
         self.assertEqual(self.calls, [("test-writer", "agy"), ("builder", "agy")])
+
+    def test_only_vendor_completes_all_review_stages(self):
+        self.quota(0, 0, 91)
+        self.completed(self.tmp)
+        self.assertCountEqual(self.calls, [(role, "agy") for role in (
+            "builder", "review-spec", "review-standards", "tester", "review-final")])
+        self.assertEqual(self.calls[-1], ("review-final", "agy"))
