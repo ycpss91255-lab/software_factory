@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -38,6 +39,11 @@ elif cmd.startswith("sh -c "):
             sys.exit(1)
     elif len(args) > 12:
         record.write_text(args[5])
+        if mode == "execute":
+            import subprocess
+            with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as archive:
+                archive.extractall(base / "remote", filter="data")
+            sys.exit(subprocess.run(args[12:], cwd=base / "remote", stdin=subprocess.DEVNULL).returncode)
         with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as archive:
             for item in archive:
                 if item.name in ("tests/test_sample.py", "value", "ignored"):
@@ -107,6 +113,31 @@ class RemoteRoleTest(unittest.TestCase):
         self.assertIn("test_sample.py", command)
         self.assertIn("tests", command)
         self.assertIn("-k chosen", command)
+
+    def test_remote_filtered_execution(self):
+        self.sample.write_text(
+            "from pathlib import Path\n"
+            "import unittest\n\n\n"
+            "class Sample(unittest.TestCase):\n"
+            "    def test_chosen(self):\n"
+            "        print('chosen', Path('extra/new').read_text(), Path('ignored').exists())\n"
+            "        self.assertEqual(Path('value').read_text(), 'modified')\n\n"
+            "    def test_other(self):\n"
+            "        print('unselected')\n")
+        (self.tree / "extra").mkdir()
+        (self.tree / "extra/new").write_text("untracked")
+        for value, code, marker in (("modified", 0, "OK"), ("broken", 1, "AssertionError: 'broken' != 'modified'")):
+            with self.subTest(value=value):
+                (self.tree / "value").write_text(value)
+                for name in ("remote", "run", "verified"):
+                    path = self.base / name
+                    shutil.rmtree(path) if path.is_dir() else path.unlink(missing_ok=True)
+                result = self.invoke("execute")
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertEqual(result.stdout, "chosen untracked False\n")
+                self.assertIn("Ran 1 test in ", result.stderr)
+                self.assertIn(marker, result.stderr)
+                self.assertTrue((self.base / "verified").exists())
 
     def test_remote_offline(self):
         result = self.invoke("offline")
