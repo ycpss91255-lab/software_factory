@@ -127,7 +127,10 @@ def output_allowed(prog, args, cwd, writable):
         if args and args[0].startswith("-") and args[0] not in ("--version", "--help"):
             return False
         if args[:1] == ["apply"]:
-            return False
+            options = {arg for arg in args[1:] if arg.startswith("-") and arg != "-"}
+            views = {"--stat", "--numstat", "--summary", "--check"}
+            if not options & views or options - views - {"-v", "--verbose", "-z", "-R", "--reverse"}:
+                return False
         if args[:1] == ["grep"] and any(
                 arg.startswith("-O") or arg.partition("=")[0] == "--open-files-in-pager" for arg in args[1:]):
             return False
