@@ -34,3 +34,16 @@ class AnsiQuoteTest(unittest.TestCase):
             with self.subTest(control=command):
                 self.assertEqual(self.verdict(command), "allow")
                 self.assertEqual(self.verdict(command + "; " + denied), "deny")
+
+    def test_denied_command_after_escaped_ansi_quote(self):
+        denied = "gh pr merge 1 --squash"
+        self.assertEqual(self.verdict(denied), "deny")
+        self.assertEqual(self.verdict("echo '" + denied + "'"), "allow")
+        for word in (r"$'\''", r"$'a\'b\'c'", r"$'a\\b\'c\t'", r"$'\'' $'\''"):
+            for sep in ("\n", "; ", " && ", " || ", " | "):
+                command = "echo " + word + sep + denied + " # '"
+                with self.subTest(command=command):
+                    self.assertEqual(self.verdict(command), "deny")
+            nested = "bash -c " + shlex.quote("echo " + word + "; " + denied + " # '")
+            with self.subTest(nested=nested):
+                self.assertEqual(self.verdict(nested), "deny")
