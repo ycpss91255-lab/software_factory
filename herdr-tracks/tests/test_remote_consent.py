@@ -31,6 +31,10 @@ def save_consent(ws, value):
         record.write_text(value if isinstance(value, str) else json.dumps(value))
 
 
+def without(key):
+    return {name: value for name, value in CONSENT.items() if name != key}
+
+
 class DispatchConsent(unittest.TestCase):
     def setUp(self):
         self.ws = Path(_paths.tmpdir())
@@ -86,3 +90,30 @@ class DispatchConsent(unittest.TestCase):
                     self.assertRegex(message, "(?:不含|排除|不送|不傳)[^。]*忽略|忽略[^。]*(?:不含|排除|不送|不傳)")
                     self.assertRegex(message, "(?:只|僅)[^。]*主機")
                     self.assertRegex(message, "執行後[^。]*(?:不留|清除|刪除|移除)")
+
+    def test_grant_is_withdrawn_when_record_does_not_match(self):
+        invalid = {
+            "missing record": None,
+            "broken record": "{",
+            "not an object": [CONSENT],
+            "other host": dict(CONSENT, ssh_target="previous"),
+            "other scope": dict(CONSENT, scope="tracked-only"),
+            "free text only": dict(without("scope"), note="使用者已授權全部範圍"),
+            "no date": without("date"),
+            "empty date": dict(CONSENT, date=""),
+            "no host": without("ssh_target"),
+        }
+        for reason, value in invalid.items():
+            with self.subTest(reason=reason):
+                save_consent(self.ws, CONSENT)
+                self.assertTrue(self.granted(self.message()))
+                save_consent(self.ws, value)
+                self.assertNotIn("已授權", self.message())
+                self.assertEqual(self.granted(self.message("i7-codex-builder")), [])
+        for reason, config in (("host changed", remote_config(ssh_target="replacement")), ("remote disabled", "")):
+            with self.subTest(reason=reason):
+                save_consent(self.ws, CONSENT)
+                self.config.write_text(remote_config())
+                self.assertTrue(self.granted(self.message()))
+                self.config.write_text(config)
+                self.assertNotIn("已授權", self.message())
