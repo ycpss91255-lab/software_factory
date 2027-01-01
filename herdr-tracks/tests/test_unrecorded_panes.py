@@ -1,12 +1,14 @@
 import json
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 import _paths  # noqa: F401
 import fake_herdr
 import team_layout
 import test_coordinator_watch
 from test_coordinator_stuck import running
+from test_close_agents import StatefulHerdr
 from test_ws_code_names import configure_code
 
 
@@ -45,3 +47,31 @@ class WatchUnrecorded(unittest.TestCase):
         self.herdr.fail.update({"pane close", "tab close"})
         notice = self.poll(100)
         self.assertRegex(notice, rf"殘留.*({self.pane}|sf-i7-tester-r15)")
+
+    @patch.dict("os.environ", HERDR_WORKSPACE_ID="w1")
+    def test_watch_sweeps_previously_closed_team_once(self):
+        state = running()
+        state.on_forge(7, {"kind": "done"}, 1)
+        state.on_closed(7, 2, ["tab t1"], [])
+        for n in (8, 9, 10):
+            state.dispatched(n, 3)
+        state.on_forge(9, {"kind": "done"}, 4)
+        waiting = {"kind": "needs-decision", "handoff_url": "https://example.invalid/issues/10#issuecomment-3"}
+        state.on_forge(10, waiting, 4)
+        state.save(self.state)
+        pause = {"status": "running", "slug": "demo", "pause": {"reason": "暫停", "basis": "#863"}}
+        Path(self.ws, "state.queue.json").write_text(json.dumps({"issues": {"9": pause}, "options": {}}))
+        self.ws = _paths.tmpdir()
+        configure_code(self.ws, "sf")
+        agents, tabs = [], []
+        for ws, n in (("w1", 7), ("w2", 7), ("w1", 8), ("w1", 9), ("w1", 10)):
+            tab = f"{ws}:t{n}"
+            tabs.append({"workspace_id": ws, "tab_id": tab, "label": f"i{n}"})
+            agents.append({"workspace_id": ws, "tab_id": tab, "pane_id": f"{ws}:p{n}",
+                           "name": f"sf-i{n}-tester-r15"})
+        self.herdr = StatefulHerdr(agents, tabs)
+        notices = [self.poll(t, forge={10: waiting}.get) for t in (100, 410)]
+        self.assertCountEqual(self.herdr.tabs, tabs[1:])
+        self.assertCountEqual(self.herdr.agents, agents[1:])
+        self.assertIn("#7", notices[0])
+        self.assertNotIn("#7", notices[1])
