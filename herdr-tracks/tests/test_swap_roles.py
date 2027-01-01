@@ -104,8 +104,15 @@ class SwapRolesTest(ApprovalCase):
                                 "--ws", str(ws), "--cwd", str(tmp), "--box", str(tmp / "box")], home=str(home))
         return rc, out.getvalue() + "\n".join(self.screen.comments)
 
+    def disable_role_switch(self, tmp):
+        settings = Path(tmp, "p_ws", ".herdr-tracks", "settings")
+        settings.mkdir(parents=True, exist_ok=True)
+        (settings / "role_switch.json").write_text(json.dumps(
+            dict(key="role_switch", value=dict(enabled=False))))
+
     def writer_after_quota(self):
         tmp = Path(_paths.tmpdir())
+        self.disable_role_switch(tmp)
         box = tmp / "box"
         box.mkdir()
         now = 1800000000
@@ -199,8 +206,10 @@ class SwapRolesTest(ApprovalCase):
                     self.screen.agents.remove(tester)
 
         self.screen.drive = exhaust
+        tmp = _paths.tmpdir()
+        self.disable_role_switch(tmp)
         with patch("time.time", lambda: now), patch.object(self, "wait", reset):
-            self.completed(_paths.tmpdir())
+            self.completed(tmp)
 
     def test_live_tester_resumes_after_quota_without_waiting_for_swap(self):
         self.run_tester_quota()
