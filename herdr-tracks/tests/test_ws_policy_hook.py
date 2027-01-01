@@ -152,6 +152,12 @@ class WorkspacePolicyTest(WsCase):
                 self.assertIsNotNone(reason)
                 self.assertIn("保護路徑", reason)
 
+    def test_git_literal_pathspec_outside_protected_trees_is_allowed(self):
+        target = "':(literal)worktree/1/demo/README.md'"
+        for command in (f"git checkout -- {target}", f"git restore {target}"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.denial("Bash", command=command))
+
     def test_sed_only_prints_numbered_lines(self):
         for command in (
             "sed -i '1d' src/README.md",
