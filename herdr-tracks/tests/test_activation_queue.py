@@ -128,6 +128,18 @@ class ActivationQueue(Env):
     def test_closed_with_command_not_yet_run_still_waits(self):
         self.assert_closed_without_result_waits("實測結果：尚未執行 `grep -c x y`，輸出待補。")
 
+    def test_closed_with_unexecuted_output_still_waits(self):
+        self.assert_closed_without_result_waits(
+            "部署後由 coordinator 實測結果：執行 `grep -c policy_guard.py .codex/hooks.json`，輸出 尚未執行。")
+
+    def test_closed_with_backticked_output_placeholder_still_waits(self):
+        self.assert_closed_without_result_waits(
+            "部署後由 coordinator 實測結果：執行 `grep -c policy_guard.py .codex/hooks.json`，輸出 `<結果>`。")
+
+    def test_closed_with_output_to_be_filled_still_waits(self):
+        self.assert_closed_without_result_waits(
+            "部署後由 coordinator 實測結果：執行 `grep -c policy_guard.py .codex/hooks.json`，輸出 待補。")
+
     def test_closed_blocker_does_not_complete_untested_feature(self):
         data = self.after_final_handoff()
         data["blockedBy"]["nodes"][0]["state"] = "CLOSED"
