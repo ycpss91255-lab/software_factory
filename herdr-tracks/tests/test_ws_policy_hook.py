@@ -41,6 +41,11 @@ class WorkspacePolicyTest(WsCase):
     def test_system_cat_by_absolute_path_can_read_workspace_state(self):
         self.assertIsNone(self.denial("Bash", command="/usr/bin/cat .herdr-tracks/app/use/lead_run.py"))
 
+    def test_git_worktree_list_with_directory_is_allowed(self):
+        for command in ("git worktree list", "git -C src log -1", "git -C src worktree list"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.denial("Bash", command=command))
+
     def test_git_log_without_pager_is_allowed(self):
         self.assertIsNone(self.denial("Bash", command="git --no-pager log -1"))
 
