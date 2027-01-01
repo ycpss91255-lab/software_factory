@@ -5981,13 +5981,14 @@ def run_cli(argv, run=None, home=None, dispatch_preview=False, *, wait_for_quota
             return sandbox_blocked(sbx, a, repo, cfg)
 
     if not a.dry_run and a.abandon is None:
-        from coordinator import StatusTable
-        row = StatusTable.load(Path(a.ws) / ".box/coord/state.json").rows.get(a.issue, {})
-        error = prelaunch_error(a, cfg, row)
-        if error:
-            print(json.dumps({"error": error}, ensure_ascii=False))
-            return 1
-        a.require_dispatch = not row.get("launch_options") or row.get("state") == "完成"
+        if a.review_only is None:
+            from coordinator import StatusTable
+            row = StatusTable.load(Path(a.ws) / ".box/coord/state.json").rows.get(a.issue, {})
+            error = prelaunch_error(a, cfg, row)
+            if error:
+                print(json.dumps({"error": error}, ensure_ascii=False))
+                return 1
+            a.require_dispatch = not row.get("launch_options") or row.get("state") == "完成"
         use_check.warn_space_fallback(pre)
         blocked = src_trust_block(resolved, a.ws, home or os.path.expanduser("~"))
         if blocked:
