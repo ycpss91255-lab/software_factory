@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import sys
@@ -253,6 +254,58 @@ class RunnerResumeTest(unittest.TestCase):
 def lead_run_good_build():
     import test_lead_run
     return test_lead_run.GOOD_BUILD
+
+
+class MergedRun(FakeRun):
+    def __init__(self, stuck=False):
+        super().__init__()
+        self.state = "OPEN"
+        self.stuck = stuck
+        self.events = []
+        self.comments = []
+
+    def reply(self, cmd, env=None):
+        if cmd[:4] == ["gh", "issue", "view", "7"]:
+            if cmd[-2:] == ["--json", "state"]:
+                self.events.append(self.state)
+                return 0, json.dumps({"state": self.state})
+            if "comments" in cmd:
+                return 0, json.dumps(self.comments)
+        if cmd[:4] == ["gh", "issue", "close", "7"]:
+            self.events.append("close")
+            if not self.stuck:
+                self.state = "CLOSED"
+            return 0, ""
+        if cmd[:4] == ["gh", "issue", "comment", "7"]:
+            self.events.append("comment")
+            return 0, CMT
+        return super().reply(cmd, env)
+
+
+class MergedRerunTest(unittest.TestCase):
+    def rerun(self, run):
+        with tempfile.TemporaryDirectory() as tmp:
+            forge, _ = mk(run)
+            forge.pr_snapshot = RunFakeIO().pr_snapshot
+            runner, *_ = make(tmp, io=forge)
+            run.on("gh", "pr", "list", out=json.dumps([
+                dict(OPEN, state="MERGED", body="Closes #7", headRefName=runner.branch)]))
+            err = io.StringIO()
+            runner.bind(forge)
+            result = lead.run_issue_safe(7, forge, err=err)
+            return result, err.getvalue()
+
+    def test_merged_rerun_confirms_closure_before_done_and_is_idempotent(self):
+        run = MergedRun()
+        result, error = self.rerun(run)
+        self.assertEqual(result["status"], "done", error)
+        self.assertEqual(run.state, "CLOSED")
+        self.assertEqual([e for e in run.events if e != "comment"], ["OPEN", "close", "CLOSED"])
+        run.comments = [_comment(_block(lead.ROLE, "report"))]
+        run.events.clear()
+        result, error = self.rerun(run)
+        self.assertEqual(result["status"], "done", error)
+        self.assertEqual(run.events, ["CLOSED"])
 
 
 class LeadIOResumeQueriesTest(unittest.TestCase):
