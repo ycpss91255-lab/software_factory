@@ -168,6 +168,32 @@ class BatchDispatchTest(Env):
             self.dispatcher_watch(now)
             self.assertEqual(self.launched, [7, 8])
 
+    def test_dispatcher_resumes_lead_started_before_interruption(self):
+        import fcntl
+
+        class Killed(BaseException):
+            pass
+
+        start = self.launcher
+        box = os.path.join(self.ws, ".box")
+        os.makedirs(box, exist_ok=True)
+        lock = open(os.path.join(box, "lead-7.lock"), "w", encoding="utf-8")
+        self.addCleanup(lock.close)
+
+        def interrupted(n, *args, **kwargs):
+            start(n, *args, **kwargs)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            raise Killed
+
+        self.gh = FakeGh({7: issue(7)})
+        with mock.patch.object(self, "launcher", interrupted), self.assertRaises(Killed):
+            self.batch("7:a")
+        self.assertEqual(self.launched, [7])
+        for now in (101, 102):
+            self.dispatcher_watch(now)
+            self.assertEqual(self.launched, [7])
+        self.assertEqual(self.states(), {7: "進行中"})
+
     def test_independent_issues_all_start_at_once(self):
         self.gh = FakeGh({1: issue(1), 2: issue(2), 3: issue(3)})
         rc, out, err = self.batch("1:a,2:b,3:c")
