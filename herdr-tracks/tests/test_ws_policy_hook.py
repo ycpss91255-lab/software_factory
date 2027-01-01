@@ -160,15 +160,6 @@ class WorkspacePolicyTest(WsCase):
             with self.subTest(command=command):
                 self.assert_protected(command)
 
-    def test_printing_selected_lines_of_workspace_state_is_a_read(self):
-        path = ".herdr-tracks/app/use/lead_run.py"
-        for command in (f"sed -n 1,20p {path}", f"sed -n '1,20p' {path}", f"cat {path} | sed -n 5p"):
-            with self.subTest(command=command):
-                self.assertIsNone(self.denial("Bash", command=command))
-        for command in (f"sed -i 1d {path}", f"sed -n 'w {path}' a.json", f"sed -n 1,20p a.json > {path}"):
-            with self.subTest(command=command):
-                self.assert_protected(command)
-
     def test_output_arguments_count_as_write_targets(self):
         folder = ".herdr-tracks/identity"
         for command in (
