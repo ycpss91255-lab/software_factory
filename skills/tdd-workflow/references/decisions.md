@@ -25,7 +25,7 @@ lead 對 builder 的批准與拒絕（記錄指令類型與理由，不貼完整
 沒有權限的人做的決定，稽核會標為 `unauthorized`。
 
 ## 決定的結構與決策留言
-交接區塊的 `decisions` 是字串陣列。每筆字串摘要一項決定，沒有決定時填 `[]`。
+交接區塊的 `decisions` 是字串陣列。每筆字串摘要一項決定，沒有決定時填 `[]`。builder、tester、reviewer、researcher 一律填 `[]`，需要別人決定的事寫在 `blockers`（#1171）。
 
 ```json
 ["核准 builder 在 worktree 內安裝測試相依"]
