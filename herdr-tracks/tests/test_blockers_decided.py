@@ -180,6 +180,11 @@ class BlockersDecidedTest(unittest.TestCase):
         report = handoff(REPORT, 2, [f"缺少憑證，並非{REASON}"], report=True)
         self.assertIn("builder blockers[0]", check(self.snapshot(report, ruling(REPORT)), 1))
 
+    def test_lead_report_excluding_blocker_cannot_clear_it(self):
+        wrapped = f"builder 無法完成：缺少憑證，已排除{REASON}（needs_decision=none）（{ISSUE}）"
+        report = handoff(REPORT, 2, [wrapped], report=True)
+        self.assertIn("builder blockers[0]", check(self.snapshot(report, ruling(REPORT)), 1))
+
     def test_untrusted_report_cannot_clear_blocker(self):
         report = dict(handoff(REPORT, 2, report=True), author="guest")
         self.assertIn("builder blockers[0]", check(self.snapshot(report, ruling(REPORT)), 1))
