@@ -16,8 +16,10 @@ POLICY_NAME = re.compile(r"policy(?:\.[^.]+)*\.toml")
 DEFAULT_POLICY = "policy.default.toml"
 DATA_FILE = re.compile(r"\.(?:json|ya?ml|ini|cfg|conf)$", re.I)
 WHITELIST_TEST = re.compile(r"lead_whitelist|lead_decision|whitelist_approval")
-MENTION = re.compile("|".join(["lead_whitelist", "lead_decision", "LEAD_CHECKS", *map(re.escape, LEAD_CHECKS)]))
+MENTION = re.compile("|".join(["lead_whitelist", "lead_decision", "whitelist_approval", "LEAD_CHECKS",
+                               *map(re.escape, LEAD_CHECKS)]))
 TEST_HOOKS = {"load_tests", "setUpModule", "tearDownModule"}
+FIXTURES = {"setUp", "setUpClass", "asyncSetUp"}
 EFFECTS = {
     "scope": "修改範圍是否限於本 issue",
     "gates": "是否碰到閘門檔案",
@@ -198,19 +200,38 @@ def _bound_name(node):
     return []
 
 
+def _references(node):
+    return frozenset(n.id if isinstance(n, ast.Name) else n.attr for n in ast.walk(node)
+                     if isinstance(n, (ast.Name, ast.Attribute)))
+
+
 def _units(text):
     out = []
     for node in ast.parse(text).body:
         names = tuple(_bound_name(node))
         if isinstance(node, ast.ClassDef):
             members, node.body = node.body, []
-            out += [(node.name, tuple(_bound_name(m)), ast.dump(m)) for m in members]
-        out.append((None, names, ast.dump(node)))
+            out += [(node.name, tuple(_bound_name(m)), ast.dump(m), _references(m)) for m in members]
+        out.append((None, names, ast.dump(node), _references(node)))
     return out
 
 
+def _related(units):
+    related, names = set(), set()
+    while True:
+        found = {u for u in units if u not in related
+                 and (MENTION.search(u[2]) or u[0] in names or names & u[3])}
+        if not found:
+            return related
+        related |= found
+        for owner, bound, _, _ in found:
+            names.update(bound)
+            if owner and FIXTURES.intersection(bound):
+                names.add(owner)
+
+
 def _harmless_addition(unit, old, classes):
-    owner, names, _ = unit
+    owner, names, _, _ = unit
     if owner is not None and owner not in classes:
         return True
     words = set(re.findall(r"\w+", old))
@@ -224,10 +245,10 @@ def _tests_changed(old, new, dedicated):
     except (SyntaxError, ValueError, RecursionError):
         return dedicated or bool(MENTION.search(old))
     missing = Counter(before) - Counter(after)
-    if missing and (dedicated or any(MENTION.search(dump) for _, _, dump in missing)):
+    if missing and (dedicated or _related(before).intersection(missing)):
         return True
-    classes = {owner for owner, _, _ in before if owner}
-    classes |= {names[0] for owner, names, dump in before if owner is None and dump.startswith("ClassDef(")}
+    classes = {owner for owner, _, _, _ in before if owner}
+    classes |= {names[0] for owner, names, dump, _ in before if owner is None and dump.startswith("ClassDef(")}
     return dedicated and not all(_harmless_addition(u, old, classes) for u in Counter(after) - Counter(before))
 
 
