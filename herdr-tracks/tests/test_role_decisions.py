@@ -146,7 +146,7 @@ class RoleDecisions(unittest.TestCase):
         self.assertEqual(1, runner.ctx["round"])
         self.assertFalse(runner.io.calls.count(("comment", 7)))
 
-    def retry_tester(self, *, posted=False, polling=False):
+    def retry_tester(self, *, posted=False, polling=False, axis="tester"):
         import hashlib
         import json
         from pathlib import Path
@@ -154,7 +154,17 @@ class RoleDecisions(unittest.TestCase):
         import test_lead_run as fixture
 
         box = Path(_paths.tmpdir())
-        calls, delivered, published = [], [], []
+        calls, delivered, published, reviews = [], [], [], []
+        action, author, records = ("pr", "tst", published) if axis == "tester" else ("review", "rev", reviews)
+
+        def forge(argv, env=None, **kwargs):
+            if argv[:3] == ["gh", "auth", "token"]:
+                return 0, "token"
+            if argv[:3] == ["gh", "api", "user"]:
+                return 0, "lead-acct"
+            if argv[:2] == ["gh", "api"] and any("pulls/12/reviews" in arg for arg in argv):
+                return 0, "\n".join(reviews) if "--jq" in argv else json.dumps([dict(body=b) for b in reviews])
+            self.fail(argv)
 
         class Inbox(fixture.lead_io.LeadIO):
             def pr_snapshot(self, pr):
@@ -178,22 +188,22 @@ class RoleDecisions(unittest.TestCase):
                 return 5, json.dumps({"status": "running", "agent_status": "working"})
             record = handoff.parse(task)
             record["decisions"] = ["測試說明"] if polling or len(calls) == 1 else []
-            title = "結論：tester-r1 測試說明 https://example.org/issues/7"
+            title = f"結論：{axis}-r1 測試說明 https://example.org/issues/7"
             body = handoff.render(title, record)
             if posted and len(calls) == 1:
-                key = hashlib.sha256(json.dumps([7, 12, "pr", "tst", source]).encode()).hexdigest()
-                published.append(body.replace(title, f"{title}\n\n<!-- outbox:{key} -->"))
+                key = hashlib.sha256(json.dumps([7, 12, action, author, source]).encode()).hexdigest()
+                records.append(body.replace(title, f"{title}\n\n<!-- outbox:{key} -->"))
             (box / source).write_text(body)
-            result = fixture.finding("tester")
+            result = fixture.finding(axis)
             (box / f"{name}.{digest}.result.json").write_text(json.dumps(result))
             return 0, json.dumps(dict(fixture.ok(result)[1], cached=not polling and len(calls) == 1))
 
-        io = Inbox("o/r", "lead-acct", box=str(box), run=self.fail)
+        io = Inbox("o/r", "lead-acct", box=str(box), run=self.fail if axis == "tester" else forge)
         runner, _, _ = fixture.make(str(box), box=str(box), io=io, drive=worker)
 
         def resume():
             runner.ctx.update(pr=12, head="a" * 40, round=1, gate_redo=[
-                dict(axis="tester", round=1, head="a" * 40, errors=["缺欄位"])])
+                dict(axis=axis, round=1, head="a" * 40, errors=["缺欄位"])])
             runner.fix(7, "補交接")
 
         return runner, resume, calls, delivered
@@ -209,6 +219,18 @@ class RoleDecisions(unittest.TestCase):
                     self.assertEqual(calls[0][0], calls[1][0])
                     self.assertIn("decisions", calls[1][1][len(calls[0][1]):])
                     self.assertEqual([[]], [block["decisions"] for block in delivered])
+
+    def test_cached_reviewer_corrects_only_unpublished_review(self):
+        for posted in (True, False):
+            with self.subTest(posted=posted):
+                runner, resume, calls, delivered = self.retry_tester(posted=posted, axis="spec")
+                resume()
+                self.assertIsNone(runner.ctx["blocker"])
+                self.assertEqual(1 if posted else 2, len(calls))
+                if not posted:
+                    self.assertEqual(calls[0][0], calls[1][0])
+                    self.assertIn("decisions", calls[1][1][len(calls[0][1]):])
+                    self.assertEqual([("reviewer", [])], [(block["role"], block["decisions"]) for block in delivered])
 
     def test_three_failed_corrections_stop_across_polls(self):
         import lead_run
