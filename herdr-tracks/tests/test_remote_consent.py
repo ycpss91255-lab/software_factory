@@ -20,6 +20,7 @@ DECISION = "https://github.com/o/r/issues/5#issuecomment-5"
 CONSENT = dict(date="2027-01-01", ssh_target=REMOTE["ssh_target"], scope="worktree-v1", source=DECISION)
 DENIAL = ("此命令會將工作樹內容送往設定的遠端測試機，可能造成私有程式碼外洩；"
           "使用者只授權執行任務檔，未明確授權將該 payload 傳至特定遠端目的地。")
+HANDOFF = dict(conclusion="遠端測試被拒絕，等待處理", notes=[f"拒絕原文見 blockers，同意紀錄見 {DECISION}"])
 ROLES = ("test-writer", "builder", "tester", "review-spec", "review-standards", "review-final")
 
 
@@ -217,7 +218,8 @@ class LeadConsent(ScriptedCase):
             with self.subTest(role=role):
                 self.denied(role, "stalled")
                 name, = [name for name in self.screen.tasks if role in name]
-                self.assertEqual(herdr_drive.validate(self.screen.denied(), self.screen.schemas[0]), [])
+                result = dict(self.screen.denied(), **HANDOFF)
+                self.assertEqual(herdr_drive.validate(result, self.screen.schemas[0]), [])
                 self.assertIn("remote_test_denied", self.screen.tasks[name][0])
 
     def test_denial_stops_without_retry_or_replacement(self):
