@@ -95,6 +95,18 @@ if role == "reviewer-spec" and os.environ["SCENARIO"] == "move":
     import subprocess
     subprocess.run(["git", "-C", os.environ["REPO"], "branch", "-f", "candidate", base], check=True)
 result = dict(role=role, head_sha=head, base_sha=base, status="pass", blockers=[])
+if role == "reviewer-standards":
+    case = os.environ["SCENARIO"]
+    if case == "missing":
+        result = None
+    elif case == "failed":
+        result.update(status="fail", blockers=["blocked"])
+    elif case == "wrong_head":
+        result.update(head_sha=base)
+    elif case == "wrong_base":
+        result.update(base_sha=head)
+    elif case == "duplicate":
+        result.update(role="reviewer-spec")
 print(json.dumps(dict(status="ok", result=result, pane_id=role)))
 """)
         return self.cli(self.base, target, EXPECTED_BASE=self.base, EXPECTED_HEAD=self.head,
@@ -135,3 +147,10 @@ print(json.dumps(dict(status="ok", result=result, pane_id=role)))
         self.assertEqual(len(summary["review_files"]), 2)
         for path in summary["review_files"]:
             self.assertEqual(json.loads(Path(path).read_text())["head_sha"], self.head)
+
+    def test_require_two_distinct_passing_results_for_same_range(self):
+        for case in ("failed", "missing", "wrong_head", "wrong_base", "duplicate"):
+            with self.subTest(case=case):
+                summary = self.summary(self.review(self.head, case), 1)
+                self.assertNotEqual(summary["status"], "pass")
+                self.assertTrue(summary["blockers"])
