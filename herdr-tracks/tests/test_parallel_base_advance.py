@@ -1,0 +1,34 @@
+import json
+import unittest
+
+import _paths
+import test_final_gate_queue as queue
+
+
+class AdvancedForge(queue.Forge):
+    def reply(self, cmd, env=None):
+        rc, out = super().reply(cmd, env)
+        if self.head == "a" * 40 and self.suited and any("/statuses" in a for a in cmd):
+            rows = json.loads(out)
+            rows[0][0].update(state="error", description="test --all (exit 1) tests=0")
+            return rc, json.dumps(rows)
+        return rc, out
+
+
+class ParallelBaseTest(unittest.TestCase):
+    def test_base_advance_during_suite_retries_without_builder(self):
+        forge = AdvancedForge(7, 12, 0)
+
+        def suite(argv):
+            head = queue.val(argv, "--head")
+            forge.suited = head
+            forge.events.append("suite-" + head[0])
+            if head == "a" * 40:
+                forge.behind = 1
+                return 1, "驗證期間 repo 或 base 已變更"
+            return 0, "test --all (exit 0) tests=42"
+
+        code, result = queue.execute(_paths.tmpdir(), forge, run_suite=suite)
+        events = [e for e in forge.events if e != "compare"]
+        self.assertEqual(events, ["suite-a", "sync", "suite-b", "final-b", "merge"], result)
+        self.assertEqual(code, 0, result)
