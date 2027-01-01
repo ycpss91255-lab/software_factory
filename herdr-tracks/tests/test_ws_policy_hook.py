@@ -174,6 +174,15 @@ class WorkspacePolicyTest(WsCase):
         with self.subTest(command=command):
             self.assertIsNone(self.denial("Bash", command=command))
 
+    def test_read_options_are_not_write_targets(self):
+        path = ".herdr-tracks/identity/i762-builder.json"
+        for command in ("git ls-files -o", f"xxd -l 16 {path}"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.denial("Bash", command=command))
+        for command in (f"git archive -o {path} HEAD", f"xxd -l 16 a.json {path}"):
+            with self.subTest(command=command):
+                self.assert_protected(command)
+
     def test_tree_output_cannot_overwrite_workspace_identity(self):
         self.assertIsNone(self.denial("Bash", command="tree .herdr-tracks/identity"))
         self.assert_protected("tree -o .herdr-tracks/identity/i762-builder.json .")
