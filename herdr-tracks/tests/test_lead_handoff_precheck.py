@@ -212,11 +212,13 @@ class MergePrecheck(unittest.TestCase):
                     return reply
 
                 code = LeadPrecheck.run_flow(self, io, dispatch)
-                self.assertTrue(redone, io.records[-1:])
-                self.assertEqual(len(set(redone)), 1)
                 self.assertEqual(code, 2, io.records[-1:])
+                self.assertIn("補交接留言", io.issue_comments(7)[-1])
                 if error:
                     self.assertEqual(io.sent, [])
+                else:
+                    self.assertEqual(len(io.sent), 1)
+                    self.assertIn(title, io.sent[0])
 
     def test_rerun_after_approve_at_limit_repairs_merge_handoff(self):
         import decisions
