@@ -17,6 +17,7 @@ ctx：{"worktree", "box", "ws", "skill", "config_dir"}，缺的鍵對應的路�
         結束碼 0＝allow、2＝deny、3＝uncovered；理由寫到 stderr。
 """
 import argparse
+import fnmatch
 import getopt
 import glob
 import os
@@ -1382,6 +1383,34 @@ def _git_checked_operands(verb, args):
     return targets, positions
 
 
+def _glob_candidates(word, base, roots):
+    base = base or ""
+    prefix = os.path.dirname(re.split(r"[*?\[]", word, maxsplit=1)[0]).translate(_READ_RESTORE)
+    directory = _real(os.path.join(base, prefix))
+    if any(_under(directory, root) for root in roots):
+        return None
+    found = ["/" if word.startswith("/") else ""]
+    for part in _READ_BRACKET.sub("?", word).split("/"):
+        if not glob.has_magic(part):
+            found = [os.path.join(parent, part.translate(_READ_RESTORE)) for parent in found]
+            continue
+        match = re.compile(fnmatch.translate(part.translate(_READ_GLOB))).match
+        dots = (".", "..") if part.startswith(".") else ()
+        matched = []
+        for parent in found:
+            try:
+                names = os.listdir(os.path.join(base, parent) or ".")
+            except OSError:
+                continue
+            matched.extend(os.path.join(parent, name) for name in (*names, *dots) if match(name))
+        found = matched
+    found.append(word.translate(_READ_RESTORE))
+    return [path for path in found if os.path.lexists(os.path.join(base, path))]
+
+
+_GLOB_DENIED = "萬用字元的搜尋目錄在禁止存取的位置"
+
+
 def _git_read_guard(pol, args, ctx, cwd, words):
     shell_cwd = cwd
     while args[:1] == ["-C"] and len(args) >= 2:
@@ -1400,15 +1429,12 @@ def _git_read_guard(pol, args, ctx, cwd, words):
             return "deny", "Git 讀取參數含無法確認的展開"
         if not magic:
             continue
-        prefix = os.path.dirname(re.split(r"[*?\[]", word, maxsplit=1)[0]).translate(_READ_RESTORE)
-        if not shell_cwd and not os.path.isabs(prefix):
+        if not shell_cwd and not os.path.isabs(word):
             return "deny", "無法判定讀取目標的工作目錄"
-        pattern = re.sub(r"\[[!^]?\]?(?:\[[:.=][^\[\]/]*[:.=]\]|[^\]/])*\]", "?", word).translate(_READ_GLOB)
         for base in {shell_cwd, cwd}:
-            directory = _real(os.path.join(base or "", prefix))
-            if any(_under(directory, root) or _under(root, directory) for root in roots):
-                return "deny", "Git 萬用字元的搜尋目錄含禁止存取的位置"
-            matches = glob.glob(pattern, root_dir=base)
+            matches = _glob_candidates(word, base, roots)
+            if matches is None:
+                return "deny", _GLOB_DENIED
             if "--" not in operands[:position] and any(match.startswith("-") for match in matches):
                 return "deny", "萬用字元匹配的檔名會被當成 Git 選項"
             expanded.extend(matches)
@@ -1427,6 +1453,7 @@ def _git_read_guard(pol, args, ctx, cwd, words):
 _READ_LITERAL = str.maketrans("$\x60{}*?[]~", "\x02\x03\x04\x05\x06\x07\x08\x0b\x0e")
 _READ_RESTORE = {value: chr(key) for key, value in _READ_LITERAL.items()}
 _READ_GLOB = {key: glob.escape(value) for key, value in _READ_RESTORE.items()}
+_READ_BRACKET = re.compile(r"\[[!^]?\]?(?:\[[:.=][^\[\]/]*[:.=]\]|[^\]/])*\]")
 _READ_EXPANSION = re.compile(r"(?:\\\n)*[A-Za-z0-9_{(@*#?$!-]")
 _READ_DOLLAR_QUOTE = re.compile(r"""(?:\\\n)*['"]""")
 
@@ -1552,24 +1579,16 @@ def _read_guard(pol, words, ctx, cwd):
             ctx["pending_reads"].append("讀取目標含無法判定的展開")
             continue
         path = os.path.expanduser(path)
-        if not os.path.isabs(path):
-            if not cwd:
-                return "deny", "無法判定讀取目標的工作目錄"
-            path = os.path.join(cwd, path)
+        if not cwd and not os.path.isabs(path):
+            return "deny", "無法判定讀取目標的工作目錄"
         if glob.has_magic(path):
-            prefix = os.path.dirname(re.split(r"[*?\[]", path, maxsplit=1)[0]).translate(_READ_RESTORE)
-            if target in patterns and target not in inputs + paths:
-                if any(_under(_real(prefix), root) for root in roots):
-                    return "deny", "搜尋樣式展開目錄含禁止存取的位置"
-            elif decide_path(pol, prefix, "read", ctx)[0] != "allow":
-                return "deny", "萬用字元的搜尋目錄不在可讀範圍"
-            matches = glob.glob(path.replace("[^", "[!").translate(_READ_GLOB))
-            if not matches and (target in inputs or target in paths):
-                return "deny", "萬用字元未匹配可確認的讀取目標"
+            matches = _glob_candidates(path, cwd, roots)
+            if matches is None:
+                return "deny", _GLOB_DENIED
         else:
             matches = [path.translate(_READ_RESTORE)]
         for match in matches:
-            real = _real(match)
+            real = _real(os.path.join(cwd or "", match))
             if any(_under(real, root) or recursive and _under(root, real) for root in roots):
                 return "deny", "讀取範圍含禁止存取的位置（金鑰、CLI 登入與設定檔）"
             if follow and os.path.isdir(real) and _unsafe_links(real, roots, recursive):
