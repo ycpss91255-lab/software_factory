@@ -20,6 +20,7 @@ import team_layout  # noqa: E402
 import report  # noqa: E402
 import resources as host_resources  # noqa: E402
 import sandbox  # noqa: E402
+import target as target_repo  # noqa: E402
 import use_check  # noqa: E402
 
 DECISION_KINDS = ("side_effect", "preference", "scope_change", "seam_change")
@@ -679,6 +680,8 @@ def shared_state(a):
     ws = (Path(a.ws) if getattr(a, "ws", None) else path.parent.parent.parent).resolve()
     expected = ws / ".box/coord/state.json"
     if path.resolve() != expected or ws.name == "src" or "worktree" in ws.parts:
+        return False
+    if any((p / ".git").exists() and p.name == target_repo.name(p.parent) for p in (ws, *ws.parents)):
         return False
     if not getattr(a, "ws", None):
         rows = StatusTable.load(path).rows.values()
