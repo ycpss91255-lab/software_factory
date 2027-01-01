@@ -1305,7 +1305,7 @@ class Runner:
 
     def _step(self, name, kind, gh_user, role, task, schema, poll_s=480, instance=None, *,
               rebuild=None, completed_writers=()):
-        if role != "research" and hasattr(self.io, "worker_record"):
+        if role != "research" and hasattr(getattr(self, "io", None), "worker_record"):
             schema = handoff_fields.with_fields(schema)
         task_key = hashlib.sha256(f"{name}\n{task}".encode()).hexdigest()
         key = QUOTA_ROLES.get(role, role)
