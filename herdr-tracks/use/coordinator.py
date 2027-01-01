@@ -714,6 +714,10 @@ MACHINE_UNSUPPORTED = ("dispatch 暫不支援 --machine（#497）：lead 只會�
 BATCH_OPTIONS = ("config", "ws", "cwd", "base", "branch_type", "machine", "workspace", "box")
 
 
+def _is_dispatcher():
+    return os.environ.get("HERDR_TRACKS_ROLE") == "dispatcher"
+
+
 def _topic_path(a):
     return Path(_team_box(a)) / f"i{a.issue}-single-topic.json"
 
@@ -732,7 +736,7 @@ def run_topic(a, gh):
     import herdr_drive
     import tomllib
 
-    if "HERDR_TRACKS_AGENT" in os.environ:
+    if "HERDR_TRACKS_AGENT" in os.environ and not _is_dispatcher():
         _emit({"error": "只有 coordinator 可以執行 topic"})
         return 1
     if not a.reason or a.issue <= 0:
