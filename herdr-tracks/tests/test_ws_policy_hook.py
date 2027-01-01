@@ -87,6 +87,22 @@ class WorkspacePolicyTest(WsCase):
     def test_read_after_cd_chain_is_allowed(self):
         self.assertIsNone(self.denial("Bash", command="cd .herdr-tracks && ls; cat settings.json"))
 
+    def test_write_after_cd_chain_in_protected_directory_is_denied(self):
+        for separator in ("; ", "\n", " || "):
+            with self.subTest(separator=separator):
+                self.assert_protected(f"cd .herdr-tracks && ls{separator}touch x")
+
+    def test_relative_write_from_protected_directory_is_denied(self):
+        cwd = self.root / ".herdr-tracks"
+        for command in ("touch x", "cd missing; touch x"):
+            with self.subTest(command=command):
+                self.assertTrue(self.denial("Bash", cwd=cwd, command=command))
+
+    def test_relative_write_after_cd_to_unknown_directory_is_denied(self):
+        for separator in (" && ", "; "):
+            with self.subTest(separator=separator):
+                self.assert_protected(f'cd "$DIR"{separator}touch x')
+
     def test_system_cat_by_absolute_path_can_read_workspace_state(self):
         self.assertIsNone(self.denial("Bash", command="/usr/bin/cat .herdr-tracks/app/use/lead_run.py"))
 
