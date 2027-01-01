@@ -81,6 +81,8 @@ def registered(words, cwd, tools):
         raise ToolDenied(f"已登錄的工具只能從工作區根目錄以固定寫法執行：{' '.join(fixed)}")
     if ws_tools.linked(WS, rel):
         raise ToolDenied(f"工具路徑經符號連結改變：{rel}。請還原檔案，或請使用者重新登錄。")
+    if ws_tools.hard_linked(WS, rel):
+        raise ToolDenied(f"工具檔有其他硬連結，可從別的路徑改寫：{rel}。請使用者移除其他硬連結。")
     role = session_role()
     if role not in entry["roles"]:
         raise ToolDenied(f"角色不符：{rel} 只登錄給 {'、'.join(entry['roles'])}，目前角色是 {role or '未知'}。")

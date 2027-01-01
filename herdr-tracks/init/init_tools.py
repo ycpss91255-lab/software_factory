@@ -17,6 +17,8 @@ def new_entry(ws, rel, interpreter, roles):
         raise init.InitError(tr("tools.bad_path", path=rel))
     if ws_tools.linked(ws, rel):
         raise init.InitError(tr("tools.linked", path=rel))
+    if ws_tools.hard_linked(ws, rel):
+        raise init.InitError(tr("tools.hard_linked", path=rel))
     sha256 = ws_tools.digest(ws, rel)
     if sha256 is None:
         raise init.InitError(tr("tools.not_file", path=rel))

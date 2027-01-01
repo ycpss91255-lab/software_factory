@@ -39,6 +39,11 @@ def linked(ws, rel):
     return path.resolve() != path
 
 
+def hard_linked(ws, rel):
+    path = Path(ws) / rel
+    return path.is_file() and path.stat().st_nlink > 1
+
+
 def digest(ws, rel):
     path = Path(ws) / rel
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
