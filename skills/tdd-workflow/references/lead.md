@@ -89,6 +89,30 @@ python3 -I .herdr-tracks/app/use/lead_run.py --config <設定檔> --issue <n> --
 
 每項操作取得有效回應後，程式清除該項的累計等待時間。GitHub 回報沒有必要 CI 也算查詢成功。必要 CI 確定失敗時立即上報，即使檢查名稱含有 `network` 也不重試。合併回應遺失時先核對 PR，確認已合併後清除合併計時，再接續收尾。帳號與權限錯誤維持原有處理。
 
+## 只審查已完成的 commit（#844）
+
+程式與測試都已寫好，只缺兩份獨立審查時使用。不需要 PR，也不啟動 builder 與 tester。
+
+```
+python3 -I .herdr-tracks/app/use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --review-only <完整 SHA 或分支> --review-from <起點完整 SHA> [--dry-run]
+```
+
+- 分支在開始時解析成完整 SHA，先找本機分支，再找 `origin/<分支>` 的本機紀錄，不會先 fetch。短 SHA、不存在的 SHA、起點與對象相同、起點不是對象的祖先，都以結束碼 1 拒絕，不啟動 agent。
+- 只派 `reviewer-spec` 與 `reviewer-standards`。agent 種類、帳號、名稱、唯讀限制與核准政策由設定檔的角色解析，與一般流程相同。
+- 結果寫在 `<box>/review-only/<n>/<識別>/`，每次執行各有一個目錄。`reviewer-spec.json` 與 `reviewer-standards.json` 含 `role`、`head_sha`、`base_sha`、`status`、`blockers`，`summary.json` 是合併結果。標準輸出附 `summary_file` 路徑。
+- 兩份結果都是 `pass`、SHA 相符且沒有阻擋項目，合併結果才是 `pass`。任一位失敗、沒有結果或需要人處理時為 `fail`，原因列在 `blockers`。
+- 審查期間分支移動時，結果仍只對原 SHA 有效，`branch_moved` 為 `true`。
+- 結束時只關閉這次開的 pane，關不掉的列在 `unclosed_panes`。開始前已有同一 issue 的 reviewer pane 時拒絕執行，不關閉也不沿用。
+
+限制：
+
+- 不修改程式、不推送、不開 PR、不合併，也不在 issue 或 PR 留言。不能與 `--abandon`、`--decision`、`--ignore-pr`、`--skip-issue-lint` 併用。
+- 結果不寫入一般流程的審查輪次，不能當成已通過驗收。之後走一般流程仍要重新審查與把關。
+- 不執行完整測試。沒有本機分支指向審查對象時無法重跑紅綠，reviewer 會在 `summary` 註明。
+- 與一般流程共用同一個 issue 的執行鎖，不能同時執行。
+
+結束碼 0 為通過，1 為不通過或參數錯誤，4 為同一 issue 已在執行。預檢與沙箱的結束碼 6、7 與上表相同。
+
 ## 寫測試的 tester 與 builder 從綠燈開始（#426）
 `[forge.accounts] test_writer` 必填（#428）：`lead_run` 一律走新鏈路（#413 第一步）；沒有這個帳號時結束碼 1 拒絕執行（含 `--dry-run`），不退回 builder 自寫紅燈的舊流程。
 
@@ -126,7 +150,7 @@ python3 -I .herdr-tracks/app/use/lead_run.py --config <設定檔> --issue <n> --
   - `behind_base` 表示分支落後。lead 先用 `git fetch` 更新 `origin/<base>`，再用 `git rev-list --count <head>..origin/<base>` 確認落後筆數大於零。更新失敗會記入 `stages.base_fetch`。核實的落後不列入跨輪問題清單。
   - `full_suite` 表示完整測試失敗。lead 核對本輪 head 與指定帳號的完整測試狀態，須為失敗且結束碼非零。
   - `defect` 包括其他問題、原因不明及上述核對失敗的項目。lead 逐條將回饋交給 builder，依 `--max-failures` 限制修正次數，達上限時依 [達上限後的續派與上報表](#達上限後的續派與上報852) 判定續派或以 `coordinator_decision` 上報。
-- **程式把關（兩段審查由 lead_run 與合併閘門強制，#429）：** 開輪前 `final_review` 與 `coding` 同廠牌且沒有 init 同廠牌記錄就停下上報、不派任何 reviewer；最後把關派出後比對本輪第一段與驗收 tester 的 session，相同（沿用第一段的 agent）就不採用並上報。兩段結果分別寫入狀態檔該輪的 `stages`（寫入後不可改），合併前 `lead.run_issue` 呼叫 `Runner.merge_guard`：驗收對象 head 最近一輪（沿用的輪次追到來源）的 `verdict`、`code_review`、`final` 都是 `pass` 才合併，否則以 `coordinator_decision` 上報。最後把關仍在跑時重跑接續同一輪，不重派第一段，閘門保持關閉。
+- **程式把關（兩段審查由 lead_run 與合併閘門強制，#429）：** 開輪前使用者設定的 `final_review` 與 `coding` 同廠牌且沒有 init 同廠牌記錄就停下上報、不派任何 reviewer；依額度自動換人後，沒有不同家可用時可以同廠牌（#1147）。最後把關派出後比對 builder、寫測試的 tester、本輪第一段與驗收 tester 的 session，相同（沿用參與過本 PR 的 agent）就不採用並上報。兩段結果分別寫入狀態檔該輪的 `stages`（寫入後不可改），合併前 `lead.run_issue` 呼叫 `Runner.merge_guard`：驗收對象 head 最近一輪（沿用的輪次追到來源）的 `verdict`、`code_review`、`final` 都是 `pass` 才合併，否則以 `coordinator_decision` 上報。最後把關仍在跑時重跑接續同一輪，不重派第一段，閘門保持關閉。
 - **核准與交接：** 最後把關列在 `steps()`，停在核准畫面時一樣帶自己的 `approve_cmd`（#422）；交接區塊不合格時依內文 `final-r<n>` 退回該輪最後把關補交接。
 - #308 的 `coding≠review` 已退場：第一段可與 builder 同廠牌，廠牌分離由 `final_review≠coding` 負責（`config.md`）。
 
@@ -146,6 +170,7 @@ reviewer（Spec、Standards 各一）與 tester **每一輪 review 都是全新 
 - **計算：** 每輪在 worktree 以 `git merge-base origin/<base> HEAD` 取 merge-base，算 `git diff <merge-base>..HEAD | git patch-id --verbatim`（`--verbatim` 隱含 `--stable`，另外不忽略空白：Python 縮排或行尾空白改了都算內容變更）。只計算：不 rebase、不 fetch、不改任何 ref。commit 訊息、commit 的切法、空 commit 與 merge-base 的移動都不影響結果；改一行空白、新增檔案、改二進位內容會改變結果。
 - **記錄：** 每輪審查結果收齊後，把 PR、`patch_id` 與 `verdict`（通過或退回與回饋）合併寫入 `<box>/lead-<n>.state.json` 該輪的 `rounds` 記錄。
 - **比對通過結果**　閘門通過後，只比對最近一輪有結果的記錄。PR、patch-id 與決定相同且來源可信時，可沿用通過結果。兩段審查仍須核對新 head 的最後把關交接與完整測試狀態，必要時重派最後把關。整輪沿用時記錄 `reused_from`，並在 issue 留交接留言（`phase=review`、`role=supervisor`），附機器標記 `<!-- herdr-tracks:review-reuse:<輪次> pr=<PR> from=<沿用輪次> patch=<patch-id> -->`。內容改過又改回原樣仍要重審。
+- **用過豁免的結果（#803）**　第一段有檢查項靠 `approve` 決定豁免時，該輪的 `first_stage` 以 `waived` 記下使用時的 head 與檢查項。head 改變後不沿用該輪，也不只重跑最後把關，一律從第一段重審。有決定但沒有用到豁免的結果照上一條沿用。
 - **退回後的重審（#857）**　同一 PR 換 head 後，只有決定與 patch-id 不變、第一段已通過、沒有審查發現，且最後把關的退回原因全是核實的 `behind_base` 或 `full_suite`，才沿用第一段，只重跑完整測試與最後把關，該次同步不計入 `fix_rounds`。其他退回從第一段重審並計次，包括有 `defect`、修改內容改變及舊紀錄缺少 `return_reasons`。PR 不同、patch-id 算不出來或狀態檔遺失時也重新派工。
 
 ## 審查結果綁定 head（#355）
@@ -165,7 +190,7 @@ reviewer（Spec、Standards 各一）與 tester **每一輪 review 都是全新 
   - 重跑時讀取最新可信的 owner 或 coordinator 決定。新決定須有唯一一行 `類型：return` 或 `類型：approve`。缺少、重複或其他類型都停止上報，不沿用舊決定的類型。
   - `return` 以派工前的 PR head 為準，先交給寫測試的 tester，再交給 builder。未啟用紅燈鏈路時直接派 builder。兩者都收到決定全文與最後回饋。中斷時接續未完成的修正。builder 回報完成後，head 未變就停止，同一決定不重派。之後推送新 head 可直接進入閘門與審查流程，另給新的 `return` 則再派一次修正。
   - 修正期間若寫測試受阻或兩次 `tests_wrong` 後上報，仍先檢查最新決定的類型。新的 `return` 會開一輪寫測試，解除 `tests_wrong_hold` 時一併交付 builder 指出的測試缺口。
-  - `approve` 取消待續的寫測試與修正工作，解除 `tests_wrong_hold`，直接檢查閘門。閘門通過後可重審同一個 head。
+  - `approve` 取消待續的寫測試與修正工作，解除 `tests_wrong_hold`，直接檢查閘門。閘門通過後可重審同一個 head。要讓某個未通過的檢查項不再退回，記錄決定時加上 `--waive-check`（#803，見 `decisions.md`）。
   - builder 證據不齊而再次上報時，保留修正前的 head，以證據缺口更新最後回饋。同一個 `return` 重跑時仍須確認 head 已變更才開審查。
 - **審查任務：** 有 owner 決定時附上決定全文與 PR 最新 5 則留言，讓 reviewer 判斷不改程式碼的處理；這份內容在開輪時記入狀態檔，重跑接續同一輪時沿用（任務 hash 不變）。
 
@@ -275,7 +300,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 - codex 檔案編輯提示（#346）：寫入路徑全部位於本 issue 的 worktree 或 <box> 才放行（選 1，不選 don't ask again）；任一路徑在外、`..` 跳出、符號連結指向外部或無法解析一律拒絕（送 `esc`）。提示辨識與 `lead_run.py` 的 blocked 歸類共用 `use/approval_prompt.py`，lead 拿到 `approve_cmd` 的畫面 approvals 一定認得。Destination 路徑折行時，不以 `/` 開頭的續行接回前一段；以 `/` 開頭的續行只在接回後完全等於問句上方「• Added／Edited／Deleted <路徑> (+N -M)」標頭列出的路徑時才接回（#523），沒有佐證就當成另一個路徑（寧可誤拒，不把工作區外的第二個路徑接成工作區內路徑）。
 - 多檔編輯提示（#553）：codex 一次寫多個檔案時，編輯提示的每個 `Destination:` 行各算一個寫入路徑（路徑在同行、下一行或折行皆同），各自判定；agent 一次寫自己本輪的留言檔與結果檔會放行，夾帶其他檔案仍以 role 拒絕。
 - 新任務取代舊提示（#535）：帶新的 `--decision` 等使任務內容改變後重跑時，若同一位 agent 還停在上一個任務的指令或檔案編輯核准提示（含收合提示），`herdr_drive` 先送 `esc` 拒絕（只送 esc，絕不批准），等 agent 離開 blocked 後把新任務交派給同一位 agent，並以規則 `superseded` 記入稽核檔（角色與 `approve_cmd` 相同，由 lead_run 以 `--audit-role` 傳入）；任務沒變、第一次交派或非核准畫面（信任、登入等）不送鍵，照原流程回 blocked。`herdr agent prompt` 被 herdr 以 `agent_blocked` 拒絕時回 blocked、不把新任務記成已送出，下次重跑會再交派。
-- 交派前先記 hash（#550、#807）：`herdr_drive` 在交派前把新任務的 hash 寫入 `<box>/<agent>.state.json`。遇到 `agent_blocked`、輸入框清不掉或送出前已有核准提示時，還原舊狀態。若回報 `agent_prompt_stalled`，只有在狀態為 `idle` 或 `done`、輸入框仍完整顯示本次派工且沒有核准提示時，才補送一次 Enter。補送後每隔 0.5 秒查詢一次，最多十次，遇到 `working` 或 `blocked` 就停止輪詢。逾時仍為 `idle` 或 `done` 且本次草稿仍在，就還原舊狀態，讓重跑能重新交派。遇到核准提示不送按鍵，回報 blocked，若確認本次草稿尚未送出也還原舊狀態。無法確認未送出或在 `--wait` 期間被中止時保留本輪 hash，讓 approvals 放行 agent 寫自己的結果檔與留言檔（#411、#530）。
+- 交派前先記 hash（#550、#807）：`herdr_drive` 在交派前把新任務的 hash 寫入 `<box>/<agent>.state.json`。遇到 `agent_blocked`、輸入框清不掉或送出前已有核准提示時，還原舊狀態。若回報 `agent_prompt_stalled`，只有在狀態為 `idle` 或 `done`、輸入框仍完整顯示本次派工且沒有核准提示時，才補送 Enter。每次補送後等待 5 秒（每 0.5 秒查詢一次），草稿仍在就再補送，上限由環境變數 `HERDR_PROMPT_RETRIES` 設定，預設 3 次。claude 與 agy 的草稿開頭被截掉時，改為清空後重送完整任務，與補按 Enter 共用同一個上限。遇到 `working` 或 `blocked` 就停止輪詢，`working` 視為已開始並照常等待結果。輸入框沒有本次草稿時只等待、不補送，agy 的狀態為 `default_known_agent_idle_fallback` 時直接改等結果檔（#906）。用完次數才回報失敗，訊息寫明首次交派或補寫結果、agent 名稱、補送次數與等待秒數。此時若草稿仍在，就還原舊狀態，讓重跑能重新交派。以 `prompt_agent` 送訊息給 lead 時沒有帶 `--wait`，herdr 不回報 `agent_prompt_stalled`，因此送出後會重讀輸入框。收到該代碼或本次文字仍在輸入框時，固定只補送一次，仍未開始就回報未送出。遇到核准提示不送按鍵，回報 blocked，若確認本次草稿尚未送出也還原舊狀態。無法確認未送出或在 `--wait` 期間被中止時保留本輪 hash，讓 approvals 放行 agent 寫自己的結果檔與留言檔（#411、#530）。
 - codex 回合啟動失敗（#604）：交派後畫面出現 codex 的「■ Failed to start turn: …」時，`herdr_drive` 以 reason `codex_turn_start_failed` 回報，錯誤訊息帶 codex 的原因，不再回報「交派後 agent 沒有開始動作」。idle 時也不重送，避免最後誤報「結果檔仍不合格」。codex 以啟動當下的權限設定比對，重送不會成功，要重新啟動該 agent。重跑角色的成因與預防見 `boundaries.md`「重跑紅綠的角色只授權 `<box>/replay`」。
 - 每次判定都追加到本機 `<box>/approvals-<issue>.jsonl`（含分類與規則 id）。最終交接留言的「## 核准紀錄」只列批准、拒絕、上報的總數與各角色次數，以及自動判定各分類與規則的次數。逐筆依據和指令摘要留在本機（#305、#1005）。讀取紀錄失敗不影響完成。`approve_cmd` 帶 `--repo <repo>`，讓 `external_repo` 判得出其他 repo。
 - 預先授權：builder 啟動帶 `--add-dir <ws>/src/.git` 與 `--add-dir <ws>/.box`（commit 訊息檔與記錄，#303），commit 不必逐次核准；本機 claude 已帶 `--add-dir <ws>`，位於其下的目錄由 herdr_drive 略去（#660）；細節與限制見 `boundaries.md`「核准提示與按鍵」。reviewer 與驗收 tester 只帶 `--add-dir <box>/replay`，供 `accept.py --replay` 建快照（#600）。

@@ -1,4 +1,6 @@
+import os
 import unittest
+from unittest import mock
 
 from test_collapsed_command_prompt import GH_H10
 from test_no_prompt_suggestion import RULE, box_screen
@@ -37,7 +39,8 @@ class NamedInputBoxTest(unittest.TestCase):
         d = NamedDrive()
         d.prior(PILOT_STATE_HASH)
         before = d.state()
-        code, data = d.run("claude")
+        with mock.patch.dict(os.environ, HERDR_PROMPT_RETRIES="1"):
+            code, data = d.run("claude")
         self.assertEqual((code, data["status"], d.keys), (4, "failed", ["enter"]))
         self.assertEqual(d.state(), before)
 

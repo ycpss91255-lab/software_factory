@@ -5,6 +5,8 @@ from test_lead_restart import ScriptedCase
 
 
 class AutoCase(ScriptedCase):
+    provide_weekly = False
+
     def setUp(self):
         self.tmp = self.start([])
         self.root = Path(self.tmp, "p_ws", ".herdr-tracks")
