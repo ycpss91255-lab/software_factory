@@ -97,6 +97,40 @@ class WorkspacePolicyTest(WsCase):
             with self.subTest(command=command):
                 self.assertIsNone(self.denial("Bash", command=command))
 
+    def test_git_restore_in_target_repo_is_denied_but_branch_switch_is_allowed(self):
+        repo = self.root / "src"
+        repo.mkdir(exist_ok=True)
+        (repo / "README.md").write_text("demo\n", encoding="utf-8")
+        for args in (
+            ("init", "-q", "-b", "agent"),
+            ("add", "README.md"),
+            ("-c", "user.name=demo", "-c", "user.email=demo@example.invalid", "commit", "-q", "-m", "demo"),
+            ("branch", "topic"),
+        ):
+            subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+        for command in (
+            "git checkout HEAD -- src/README.md",
+            "git -C src checkout -- README.md",
+            "git -C src checkout README.md",
+            "git -C src checkout HEAD -- .",
+            "git -C src restore README.md",
+            "git -C worktree/1/demo restore ../../../src/README.md",
+        ):
+            with self.subTest(command=command):
+                reason = self.denial("Bash", command=command)
+                self.assertIsNotNone(reason)
+                self.assertIn("保護路徑", reason)
+        for command in (
+            "git -C src checkout topic",
+            "git -C src checkout -b fix/demo",
+            "git -C src checkout -b fix/demo topic",
+            "git -C src checkout --detach HEAD",
+            "git -C src checkout -",
+            "git -C src checkout '@{-1}'",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(self.denial("Bash", command=command))
+
     def test_sed_only_prints_numbered_lines(self):
         for command in (
             "sed -i '1d' src/README.md",
