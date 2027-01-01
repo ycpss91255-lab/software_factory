@@ -84,6 +84,15 @@ class ActivationQueue(Env):
         self.assertIn("| #790 | 完成 |", out)
         self.assertNotIn("等待啟用", out)
 
+    def test_closed_with_result_quoting_merge_notice_completes(self):
+        data = self.after_final_handoff()
+        self.assertIn("等待啟用", self.refreshed(data, 101))
+        data["comments"].append({"author": {"login": "lead-acct"}, "body":
+                                 "> PR #800 已合併，等待啟用，受 #801 阻擋。\n\n"
+                                 "實測結果：執行 `grep -c policy_guard.py .codex/hooks.json`，輸出 1。"})
+        data.update(state="CLOSED", labels=[])
+        self.assertIn("| #790 | 完成 |", self.refreshed(data, 102))
+
     def assert_closed_without_result_waits(self, comment=None):
         data = self.after_final_handoff()
         self.assertIn("等待啟用", self.refreshed(data, 101))
