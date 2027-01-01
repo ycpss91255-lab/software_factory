@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import unittest
 from unittest.mock import patch
 
@@ -64,8 +65,8 @@ class Example(unittest.TestCase):
                     text += path.read_text(errors="replace") if path.is_file() else ""
             if rank == 2 and sum(f"ran {{n}}" in text for n in {names!r}) > 1:
                 time.sleep(0.5)
-                os.kill({lead}, signal.SIGINT)
                 stopped.touch()
+                os.kill({lead}, signal.SIGINT)
             time.sleep(0.05)
 """
 
@@ -191,8 +192,12 @@ fi
                         name=name, trace=str(trace), stopped=str(stopped), box=review.s.box,
                         names=self.names, lead=os.getpid()))
                 config = self.runner.config
-                with contextlib.suppress(KeyboardInterrupt, lead_run.Waiting):
-                    self.runner.verify(7)
+                previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+                try:
+                    with contextlib.suppress(KeyboardInterrupt, lead_run.Waiting):
+                        self.runner.verify(7)
+                finally:
+                    signal.signal(signal.SIGINT, previous)
                 self.assertTrue(stopped.exists(), "遠端執行期間沒有先存下已完成的測試檔")
                 self.assertEqual(review.tasks(), [])
                 self.assertFalse(self.base.exists() and any(self.base.iterdir()))
