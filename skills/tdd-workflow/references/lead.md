@@ -146,6 +146,7 @@ reviewer（Spec、Standards 各一）與 tester **每一輪 review 都是全新 
 - **計算：** 每輪在 worktree 以 `git merge-base origin/<base> HEAD` 取 merge-base，算 `git diff <merge-base>..HEAD | git patch-id --verbatim`（`--verbatim` 隱含 `--stable`，另外不忽略空白：Python 縮排或行尾空白改了都算內容變更）。只計算：不 rebase、不 fetch、不改任何 ref。commit 訊息、commit 的切法、空 commit 與 merge-base 的移動都不影響結果；改一行空白、新增檔案、改二進位內容會改變結果。
 - **記錄：** 每輪審查結果收齊後，把 PR、`patch_id` 與 `verdict`（通過或退回與回饋）合併寫入 `<box>/lead-<n>.state.json` 該輪的 `rounds` 記錄。
 - **比對通過結果**　閘門通過後，只比對最近一輪有結果的記錄。PR、patch-id 與決定相同且來源可信時，可沿用通過結果。兩段審查仍須核對新 head 的最後把關交接與完整測試狀態，必要時重派最後把關。整輪沿用時記錄 `reused_from`，並在 issue 留交接留言（`phase=review`、`role=supervisor`），附機器標記 `<!-- herdr-tracks:review-reuse:<輪次> pr=<PR> from=<沿用輪次> patch=<patch-id> -->`。內容改過又改回原樣仍要重審。
+- **用過豁免的結果（#803）**　第一段有檢查項靠 `approve` 決定豁免時，該輪的 `first_stage` 以 `waived` 記下使用時的 head 與檢查項。head 改變後不沿用該輪，也不只重跑最後把關，一律從第一段重審。有決定但沒有用到豁免的結果照上一條沿用。
 - **退回後的重審（#857）**　同一 PR 換 head 後，只有決定與 patch-id 不變、第一段已通過、沒有審查發現，且最後把關的退回原因全是核實的 `behind_base` 或 `full_suite`，才沿用第一段，只重跑完整測試與最後把關，該次同步不計入 `fix_rounds`。其他退回從第一段重審並計次，包括有 `defect`、修改內容改變及舊紀錄缺少 `return_reasons`。PR 不同、patch-id 算不出來或狀態檔遺失時也重新派工。
 
 ## 審查結果綁定 head（#355）
@@ -165,7 +166,7 @@ reviewer（Spec、Standards 各一）與 tester **每一輪 review 都是全新 
   - 重跑時讀取最新可信的 owner 或 coordinator 決定。新決定須有唯一一行 `類型：return` 或 `類型：approve`。缺少、重複或其他類型都停止上報，不沿用舊決定的類型。
   - `return` 以派工前的 PR head 為準，先交給寫測試的 tester，再交給 builder。未啟用紅燈鏈路時直接派 builder。兩者都收到決定全文與最後回饋。中斷時接續未完成的修正。builder 回報完成後，head 未變就停止，同一決定不重派。之後推送新 head 可直接進入閘門與審查流程，另給新的 `return` 則再派一次修正。
   - 修正期間若寫測試受阻或兩次 `tests_wrong` 後上報，仍先檢查最新決定的類型。新的 `return` 會開一輪寫測試，解除 `tests_wrong_hold` 時一併交付 builder 指出的測試缺口。
-  - `approve` 取消待續的寫測試與修正工作，解除 `tests_wrong_hold`，直接檢查閘門。閘門通過後可重審同一個 head。
+  - `approve` 取消待續的寫測試與修正工作，解除 `tests_wrong_hold`，直接檢查閘門。閘門通過後可重審同一個 head。要讓某個未通過的檢查項不再退回，記錄決定時加上 `--waive-check`（#803，見 `decisions.md`）。
   - builder 證據不齊而再次上報時，保留修正前的 head，以證據缺口更新最後回饋。同一個 `return` 重跑時仍須確認 head 已變更才開審查。
 - **審查任務：** 有 owner 決定時附上決定全文與 PR 最新 5 則留言，讓 reviewer 判斷不改程式碼的處理；這份內容在開輪時記入狀態檔，重跑接續同一輪時沿用（任務 hash 不變）。
 
@@ -185,7 +186,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 
 ## 流程（`run_issue`）
 1. 驗收（`io.verify`）：閘門（#126）與 reviewer 的 Spec／Standards 結論；blocker／major 缺重現證據或證據 SHA 不屬本 PR 的降為建議、不擋，base 已重現的記為既有問題，合併後列在最終交接留言待開後續 issue（#306，規則見 `gates.md`）
-2. 通過 → 記錄 lead 能做的決定（批准、拒絕、退回、合併）→ `--merge` 走 merge queue → 清理（#114）→ 留最終交接留言（#122）→ 回報 `done #<n> <交接留言連結>`。**合併不等使用者（#305）：** `lead.judge` 在閘門通過且審查 `pass` 時直接回傳 merge，`run_issue` 呼叫 `LeadIO.merge`（`gh pr merge <PR> --merge`）；`lead_run.py` 沒有另外的合併旗標，也沒有等待人核准的步驟。人只核准 milestone → main（#46），閘門（CI、hook、測試設定）歸人所有。
+2. 通過 → 記錄 lead 能做的決定（批准、拒絕、退回、合併）→ `--merge` 走 merge queue（目標分支沒有 merge queue 時由程式自動排隊，見 `config.md`，#1153）→ 清理（#114）→ 留最終交接留言（#122）→ 回報 `done #<n> <交接留言連結>`。**合併不等使用者（#305）：** `lead.judge` 在閘門通過且審查 `pass` 時直接回傳 merge，`run_issue` 呼叫 `LeadIO.merge`（`gh pr merge <PR> --merge`）；`lead_run.py` 沒有另外的合併旗標，也沒有等待人核准的步驟。人只核准 milestone → main（#46），閘門（CI、hook、測試設定）歸人所有。
 3. 未通過 → 把回饋交給 builder 修正再驗；達上限（預設 3 次）依 #852 處理，不無限重試
 
 ## 上報（只有四種，見 `escalation.md`）
@@ -219,7 +220,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 ## io 介面
 `verify、fix、record_decision、merge、cleanup、comment、add_label、issue_url`（#371 起沒有 `notify`：lead 不回傳 coordinator）。io 的真實實作是 `use/lead_io.py` 的 `LeadIO`（#151）：
 - 帳號：`gh auth token --user <lead 帳號>` 取得 token，只放進子行程環境的 `GH_TOKEN`；不用 `gh auth switch`，token 不進 argv、不寫檔、不出現在錯誤訊息。登入帳號與設定不符時丟 `AccountError`，拒絕執行。
-- 合併：只用 `gh pr merge <PR> --merge`（走 merge queue），輪詢到 `MERGED`；被拒、PR 關閉未合併（被移出 queue）、等待逾時（預設 900 秒，可用 `[merge]` 的 `merge_timeout` 調整）都丟 `MergeError`，由 lead 當作「無法恢復的阻礙」上報。PR 仍在 queue 時繼續等待，不算逾時（#1170）。PR 以內文的 `Closes／Refs #<n>` 找，必須唯一。
+- 合併：只用 `gh pr merge <PR> --merge`（走 merge queue，沒有時輪到順位才直接合併），輪詢到 `MERGED`；被拒、PR 關閉未合併（被移出 queue）、等待逾時（預設 900 秒，可用 `[merge]` 的 `merge_timeout` 調整）都丟 `MergeError`，由 lead 當作「無法恢復的阻礙」上報。PR 仍在 queue 時繼續等待，不算逾時（#1170）。PR 以內文的 `Closes／Refs #<n>` 找，必須唯一。
 - 合併前檢查與確認排入（#579）：比對驗收對象後、等必要 CI 前，以一次 `gh api graphql` 讀 PR 的 `mergeable`、`mergeStateStatus`、`mergeQueueEntry` 與 base 的 `mergeQueue`。`CONFLICTING`、`DIRTY`、`BEHIND` 不下 `gh pr merge`、不等待，丟 `MergeConflictError`（base 有 merge queue 且 `queue_runs_tests = true` 時，`BEHIND` 不算衝突，#1168）；`lead.run_issue` 據此派 builder 修正輪（`git fetch origin` 後以固定入口 `merge_base.py --worktree <worktree>` 合併 `origin/<base>`（#582，等同 `git merge --no-edit origin/<base>` 並以 merge commit 提交；修正輪文字帶入 `Runner.merge_base_command` 的實際指令），跑測試後 push；不 rebase、不 force push。結束碼 3 且狀態為 `red_conflict` 時，builder 保留 merge，將 `files` 填入 `blockers` 並回報 `red_conflict`。lead 派寫測試的 tester 只解開並暫存指定紅燈檔，驗證交接成功才回派 builder 重跑固定入口（#755）。一般衝突由 builder 解開、`git add` 後重跑，提交時核對交接版本。固定入口拒絕時（例如無衝突刪改紅燈檔）才 `git merge --abort` 後回報 `blocked_real`，由 lead 上報）。同步上限只計對同一個目標分支 head 連續同步失敗的次數，目標前進後從零計算，與審查退回次數分開（#1174），達上限依 #852 比對同步前後的 patch-id；head 改變後依 patch-id 與每輪重啟規則重審，builder 沒改 head 時由既有檢查停下。`mergeable` 是 GitHub 延遲計算的值，第一次常讀到 `UNKNOWN`：此時每隔一輪輪詢間隔重讀，最多 3 次；仍為 `UNKNOWN`，或為 `BLOCKED`、`UNSTABLE`、`CLEAN`、讀不到狀態時照舊合併，由合併後的狀態確認接手。`gh pr merge` 之後（含結束碼非 0 但印出「merge strategy … is set by the merge queue」）再讀狀態：已合併或已有 queue 項目就等待；PR 仍 OPEN、base 有 merge queue 而沒有項目時以 GraphQL `enqueuePullRequest`（帶 `expectedHeadOid` 綁定驗收的 head）排入，排入失敗帶 GraphQL 錯誤上報。等待中曾排入而項目消失、或項目為 `UNMERGEABLE`（PR 仍 OPEN）時立即上報「已被移出 merge queue」（衝突時改走上述修正輪），不等到逾時；剛排入時給一次輪詢的寬限。合併方式由 queue 設定決定，預檢 `check_merge_policy` 確認為 MERGE（#75）；合併後確認 `Closes` 的 issue 已關閉沿用 #500。
 - 合併綁定驗收對象（#313）：`verify` 在閘門與審查前記下 repo、PR 編號、base、完整 head SHA（base 須為設定的 base、head 分支須為本 issue 的分支），合併時全部比對並帶 `--match-head-commit <sha>`；缺綁定一律拒絕。任一不符（驗收後新 commit、改 base、同分支名的另一個 PR、排隊中被 push）丟 `StaleVerificationError`，lead 回到驗收（計入失敗上限）；合併後的 head 不是驗收版本則上報。milestone → `main` 須人類核准，不由 agent 合併。預檢 `check_merge_policy` 另檢查目標分支 ruleset 要求 merge queue（MERGE）且 pull_request 只允許 merge。
 - label：缺少的 label 先建立再重試，已存在不算錯；其他失敗丟 `GhError`。狀態標籤（`needs-triage`、`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`）只留一個：`add_label` 先讀現有標籤，在同一個 edit 移除其他狀態標籤並回傳原因；`needs-triage` 不得套在已有決定狀態的 issue 上、舊標籤不得再套用（`ValueError`）。
