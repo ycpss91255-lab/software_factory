@@ -46,6 +46,11 @@ class WorkspacePolicyTest(WsCase):
             with self.subTest(command=command):
                 self.assertIsNone(self.denial("Bash", command=command))
 
+    def test_git_worktree_list_options_with_directory_are_allowed(self):
+        for command in ("git worktree list --porcelain", "git -C src worktree list --porcelain"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.denial("Bash", command=command))
+
     def test_find_with_grouped_name_filters_is_allowed(self):
         for command in (
             "find .herdr-tracks -type f -name '*.json' -o -name '*.md'",
