@@ -191,7 +191,7 @@ reviewer 分成兩個面向，各用**全新的 context**（各自獨立的 agen
 
 各角色的職責與界線以下表為準，其他文件引用本表（#1149）。指令細節見 `boundaries.md`，決策權限見 `decisions.md`。派工 sub agent 由主 session 啟動，做法見 `coordinator.md`「派工 sub agent」（#1152）。admin 是 owner 帳號，不是 agent 角色。
 
-lead 派出的各角色都不自行發布留言與 review，只寫入派工訊息指定的本機留言檔與結果檔，由 lead 排入佇列送出。其他段落要求這些角色留言時，也依此方式。
+lead 派出的各角色都不自行發布留言與 review，由 lead 排入佇列送出。除 researcher 外，各角色只填結果檔欄位，留言檔的內容由程式產生（#856，欄位見[交接格式](handoff.md)）。其他段落要求這些角色留言或寫入留言檔時，也依此方式。
 
 | 角色 | 負責什麼 | 可以做什麼 | 不可以做什麼 | 範圍外的事交給誰 |
 | --- | --- | --- | --- | --- |
@@ -222,9 +222,9 @@ lead 派出的各角色都不自行發布留言與 review，只寫入派工訊�
 
 - 研究類 issue 由 lead 派 researcher 查證，結果貼回 issue。
 - 實作類 issue 由 lead 在工作區根目錄啟動流程。寫測試的 tester 先提交紅燈，builder 在 `<name>_ws/worktree/<issue>/<slug>` 提交綠燈並開 PR。若測試有誤，由 lead 退回原作者處理。
-- review：每個視角一個 reviewer，同時檢查 TDD 與 commit 是否乾淨。依派工分工，reviewer 只把審查內容寫入派工訊息指定的 `<box>/<agent>.<hash>.comment.md` 和結果檔，不自行發布。lead 將留言檔排入佇列，程式確認 PR head 等於審查對象後，以該 reviewer 的帳號送出，不符就不送。
+- review：每個視角一個 reviewer，同時檢查 TDD 與 commit 是否乾淨。依派工分工，reviewer 只把審查內容填入結果檔欄位，不寫 `<box>/<agent>.<hash>.comment.md`，也不自行發布。程式產生留言並排入佇列，程式確認 PR head 等於審查對象後，以該 reviewer 的帳號送出，不符就不送。
 - review 的工具權限：政策只放行 reviewer 執行固定入口 `python3 -I <ws>/.herdr-tracks/app/use/post_review.py --pr <n> --head <審查對象的 40 位 SHA> --body-file <留言檔>`，這不代表派工授權 reviewer 自行發布。該入口先確認 PR head 等於 `--head`，相符才以 `gh pr review --comment --body-file <留言檔>` 送出並印出 review 網址，不符就拒絕（結束碼 2，#558）。行內 `--body`／`-b` 政策拒絕（#530）；reviewer 把 `gh pr review` 與其他指令串成複合指令（`&&`、`||`、`;`、換行、管線、`sh -c`）政策拒絕（#558）；admin 以外的角色直接執行 `gh pr review`（任何旗標、單段或複合）一律拒絕，理由指向 `post_review.py`（#615）。
-- 開 PR：builder 以固定入口 `python3 -I <ws>/.herdr-tracks/app/use/open_pr.py --config <設定檔> --worktree <worktree> --title-file <ws>/.box/i<n>-pr-title.txt --body-file <描述檔>` 開 PR：它先跑 `body_lint pr`，repo 與 base 取自設定檔、head 取自 worktree 的 HEAD 分支，建立後印出 PR 網址；已有開啟中的 PR 只回報網址不重開。builder 把 `gh pr create` 與其他指令串成複合指令政策拒絕（#563）。
+- 開 PR：builder 以固定入口 `python3 -I <ws>/.herdr-tracks/app/use/open_pr.py --config <設定檔> --worktree <worktree> --title-file <ws>/.box/i<n>-pr-title.txt --body-file <描述檔>` 開 PR，描述檔為 `<ws>/.box/i<n>-pr-body.md`：它先跑 `body_lint pr`，repo 與 base 取自設定檔、head 取自 worktree 的 HEAD 分支，建立後印出 PR 網址；已有開啟中的 PR 只回報網址不重開。builder 把 `gh pr create` 與其他指令串成複合指令政策拒絕（#563）。
 - 驗收 tester 與 Spec、Standards reviewer 同輪驗證。採兩階段審查時，第一階段通過後再派最後把關。遇到 blocker／major，由 lead 退回修正，修正後重新驗收與審查。
 - 明顯不可行就把原因記在 issue 並停止。
 

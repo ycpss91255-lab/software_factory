@@ -52,6 +52,7 @@ import commit_tdd  # noqa: E402
 import decisions  # noqa: E402
 import evidence  # noqa: E402
 import handoff  # noqa: E402
+import handoff_fields  # noqa: E402
 import herdr_drive  # noqa: E402
 import team_layout  # noqa: E402
 import name_conflicts  # noqa: E402
@@ -228,6 +229,10 @@ class DriverRunning(Waiting):
     pass
 
 
+class PauseRequested(Waiting):
+    pass
+
+
 class DriveFailed(RuntimeError):
     reason = "coordinator_decision"
 
@@ -237,6 +242,12 @@ class DriveFailed(RuntimeError):
 
 class HandoffRejected(RuntimeError):
     pass
+
+
+class FieldsRejected(HandoffRejected):
+    def __init__(self, reason, source):
+        super().__init__(reason)
+        self.source = source
 
 
 class HandoffExhausted(HandoffRejected):
@@ -327,7 +338,7 @@ PATTERN_RETURN_CHECK = "同一個比對樣式因漏字第二次被退回時，�
 
 
 def exit_code(status):
-    return {"done": 0, "blocked": 2, "needs-decision": 3, "waiting": 4}[status]
+    return {"done": 0, "blocked": 2, "needs-decision": 3, "waiting": 4, "paused": 4}[status]
 
 
 def read_escalations(audit_file):
@@ -889,6 +900,18 @@ class Runner:
         self.review_unsent = False
         self._apply_selection(self.selected)
 
+    def check_pause(self):
+        if any(os.path.exists(round_restart.pause_path(self.box, self.n, state)) for state in ("requested", "stopped")):
+            raise PauseRequested("paused", "已依暫停要求停下，以 coordinator.py resume 接續")
+
+    def confirm_pause(self):
+        stopped = round_restart.pause_path(self.box, self.n, "stopped")
+        try:
+            os.replace(round_restart.pause_path(self.box, self.n), stopped)
+        except FileNotFoundError:
+            return os.path.exists(stopped)
+        return True
+
     def role_waits(self):
         return round_restart.read_state(self.box, self.n).get("role_waits", {})
 
@@ -1242,7 +1265,7 @@ class Runner:
             add(slot, f"{slot} 最新回報", functools.partial(self._report_text, saved["report"], cause), commit, saved["time"])
         return "\n".join(lines)
 
-    def _judgment(self, name, cause, task_key=None, category=None, classification="none"):
+    def _judgment(self, name, cause, task_key=None, category=None, classification="none", *, mid_role=False):
         if classification not in ("none", "seam"):
             return False
         baseline = self._baseline()
@@ -1255,6 +1278,8 @@ class Runner:
         counts = state.get("lead_step_counts", {})
         if key in seen or counts.get(step, 0) >= 3:
             return False
+        if not mid_role:
+            self.check_pause()
         counts[step] = counts.get(step, 0) + 1
         attempts = state.get("lead_attempts", {})
         if task_key is not None:
@@ -1323,6 +1348,8 @@ class Runner:
 
     def _step(self, name, kind, gh_user, role, task, schema, poll_s=480, instance=None, *,
               rebuild=None, completed_writers=()):
+        if role != "research" and hasattr(getattr(self, "io", None), "worker_record"):
+            schema = handoff_fields.with_fields(schema)
         task_key = hashlib.sha256(f"{name}\n{task}".encode()).hexdigest()
         key = QUOTA_ROLES.get(role, role)
         exhausted = set()
@@ -1396,7 +1423,11 @@ class Runner:
             fixes = round_restart.read_state(self.box, self.n).get("handoff_fixes", {})
             count, used, *cause = fixes.get(original, (0, 0))
             request = task
-            if count:
+            if len(cause) > 1:
+                request += (f"\n\n【第 {count} 次修正欄位】\n留言尚未送出。{cause[0]}。\n"
+                            f"只改上列欄位，其餘內容沿用同一暫存目錄的 {cause[1]}，完整寫到本次指定的結果檔。"
+                            "不重做已完成的工作，不重複提交或推送。")
+            elif count:
                 request += (f"\n\n【第 {count} 次修正交接】\n你剛完成的交接留言未送出：{cause[0] if cause else handoff.NO_DECISIONS}。\n"
                             "不重做已完成的工作，不重複提交或推送。"
                             f"參考同一暫存目錄的 {original}.comment.md 與 {original}.result.json，"
@@ -1405,7 +1436,8 @@ class Runner:
                 return self._drive_step(name, kind, gh_user, role, request, schema, poll_s, instance, corrected=bool(count))
             except HandoffRejected as exc:
                 exhausted = used == MAX_HANDOFF_FIXES or isinstance(exc, HandoffExhausted)
-                fixes[original] = (count + 1, 1 if exhausted else used + 1, str(exc))
+                fixes[original] = (count + 1, 1 if exhausted else used + 1, str(exc),
+                                   *([exc.source] if isinstance(exc, FieldsRejected) else []))
                 round_restart.update_state(self.box, self.n, handoff_fixes=fixes)
                 if exhausted:
                     reason = handoff._AGENT_NAME.sub("agent", str(exc))
@@ -1486,6 +1518,7 @@ class Runner:
             expired = None
             record = None
             if not self.task_started:
+                self.check_pause()
                 expired = record_id()
                 try:
                     record = json.loads(path.read_text(encoding="utf-8"))
@@ -1512,6 +1545,8 @@ class Runner:
                         self.set_quota_until(None)
                     continue
             self._wait_for_swap(name, role, digest)
+            if not self.task_started:
+                self.check_pause()
             rc, data = self.parse_drive(*self.drive(argv))
             login = Path(self.box) / f"login-required-{kind}"
             if rc == 3 and data.get("reason") == "login_required":
@@ -1751,7 +1786,7 @@ class Runner:
                 continue
             title = f"{name}（{code}，已等待 {waited} 秒）"
             cause = lead.WorkerReport(f"{title}：{herdr_drive.redact(scr)}", title)
-            if code != "unknown" and self._judgment(name, cause, category=code):
+            if code != "unknown" and self._judgment(name, cause, category=code, mid_role=True):
                 continue
             self.expired_prompts.add(name)
             raise Waiting("blocked", cause)
@@ -1794,18 +1829,27 @@ class Runner:
                 except OSError as exc:
                     print(f"警告：寫入用量派工對應失敗：{type(exc).__name__}", file=sys.stderr)
             path = Path(self.box) / f"{name}.{digest}.comment.md"
-            if path.is_file() and hasattr(self.io, "worker_record"):
+            generated = role != "research" and handoff_fields.provided(result)
+            if (generated or path.is_file()) and hasattr(self.io, "worker_record"):
                 pr = pr_number(result.get("pr") or "") if role == "coding" else self.ctx.get("pr")
                 review = role in ("review", "final_review")
-                body = path.read_text(encoding="utf-8")
                 head = (handoff.parse(task) or {}).get("head_sha") or self.ctx.get("head")
-                if review and not head:
-                    head = (handoff.parse(body) or {}).get("head_sha")
+                if generated:
+                    body, errors = self._generated_handoff(result, task, role, pr, self._worktree_head() if writes else head)
+                else:
+                    body = path.read_text(encoding="utf-8")
+                    errors = pr_gates.draft_handoff_errors(body, role != "research")
+                    if review and not head:
+                        head = (handoff.parse(body) or {}).get("head_sha")
                 head = head if review else None
-                errors = pr_gates.draft_handoff_errors(body, role != "research")
                 if errors and (corrected or not data.get("cached")
                                or not self.io.worker_published(self.n, pr, head, gh_user, path.name)):
-                    raise HandoffRejected("；".join(errors))
+                    reason = "；".join(errors)
+                    if generated:
+                        raise FieldsRejected(handoff_fields.REJECTED + reason, f"{name}.{digest}.result.json")
+                    raise HandoffRejected(reason)
+                if body is None:
+                    return result
                 sent = self.io.worker_record(self.n, pr, body, head, author=gh_user, source=path.name)
                 self.review_unsent = sent is False
             return result
@@ -1853,6 +1897,20 @@ class Runner:
             raise DriveFailed(detail)
         switch = f"或換用設定中的 {'、'.join(alternatives)}" if alternatives else ""
         raise StartFailed(f"{detail}。請 lead 以同一任務重跑{switch}")
+
+    def _generated_handoff(self, result, task, role, pr, head):
+        source = self.issue_link()
+        packet = {}
+        facts = handoff_fields.commit_lines(self.wt_path, self.base) if role in ("coding", "test_writer") else []
+        if role in REPLAY_ROLES and self.ctx.get("packet"):
+            packet = self._read_packet()
+            if packet.get("head") != head:
+                packet = {}
+        facts += handoff_fields.result_lines(result, packet)
+        body, errors = handoff_fields.build(result, task, role, pr, head, source, self.wt_path, facts)
+        if body is not None:
+            errors = list(dict.fromkeys(pr_gates.draft_handoff_errors(body, True) + body_lint.check_comment(body, "handoff")))
+        return body, errors
 
     def _start_options(self, slot, kind, exhausted=(), instance=None):
         chain = self.R.get("chain") or {}
@@ -2005,7 +2063,7 @@ class Runner:
         packet = self.ctx.get("packet")
         if packet:
             note = (f"先讀本輪審查資料 {packet}，以其中的差異、決定與檢查結果獨立判斷，可另讀其他檔案。"
-                    "只有懷疑結果有誤時才重跑，並在交接說明原因。完整測試由程式負責。\n")
+                    "只有懷疑結果有誤時才重跑，並在 notes 說明原因。完整測試由程式負責。\n")
             if axis == round_restart.FINAL and not self.R.get("full_suite_ci_check"):
                 note += "程式已驗證的完整測試指令（僅供核對）：" + shlex.join(self._suite_command(pr, self.ctx["head"])) + "\n"
             return note
@@ -2042,8 +2100,8 @@ class Runner:
 - 回報 stalled 時以 reason_code 標記本次停止原因（{'、'.join(STOP_CODES)}），未分類用 stalled。
 - 暫存檔與拋棄式 repo 都放在 {Path(box) / 'tmp' / str(self.n) / (name or self.builder_name())}，整組關閉時自動清理。工作樹內未追蹤的檔案用 python3 -I {shlex.quote(os.path.join(HERE, 'move_temp.py'))} <檔案> 移入。
 - 依 rules.md（#708），每個陳述、判斷與決定都要附根據（issue／留言或官方文件連結、檔案:行號、實跑指令與輸出）。查不到寫「沒有寫」或「未驗證」，禁止推測。推測字眼須逐項標「未驗證」，不得放入決定或作為合併依據。決定與阻擋逐項附證。
-- 先讀 {self.ws}/.agents/skills/tdd-workflow/references/writing.md。交接、審查、決策留言第一個非空白行以「結論：」開頭。正文至少附一項證據，限 HTTPS 連結、反引號包住的 `檔案路徑:行號`（庫內存在且路徑含 / 或副檔名）或 40 碼完整 SHA。
-- 在目標 repo 執行 python3 -I {_tool('gates/body_lint.py')} <模式> <留言檔>，交接用 handoff、審查用 review、決策用 decision，通過才送出。
+- 先讀 {self.ws}/.agents/skills/tdd-workflow/references/writing.md。交接、審查、決策留言第一個非空白行以「結論：」開頭，交接與審查留言的這一行由程式加上。正文至少附一項證據，限 HTTPS 連結、反引號包住的 `檔案路徑:行號`（庫內存在且路徑含 / 或副檔名）或 40 碼完整 SHA。
+- 交接與審查留言由程式產生並在送出前檢查，不必自行執行 {_tool('gates/body_lint.py')}。該檢查的模式為交接用 handoff、審查用 review、決策用 decision。
 - 每次修復依 rules.md 先找出 Root cause，附指令與輸出、檔案:行號或連結。再用最小範例重現問題或驗證新做法，記錄指令與輸出。以該範例作為紅燈測試，確認失敗原因後才做最小修正。各角色依分工執行或核對這些步驟。
 - 同一問題第 2 次退回時先重新核對 Root cause 與最小範例，不再逐案補洞。回報測試有誤或要求退回時，請在 blockers 或退回理由列出根因與根據。
 - 所有 GitHub 文字用 {lang}；進度記錄在對應 issue／PR。
@@ -2062,13 +2120,13 @@ class Runner:
 - 改檔一律用 CLI 內建的編輯功能（codex 為 apply_patch，claude 為 Edit）；不得用 sed -i、perl -i，或以 >、>>、tee 改寫 worktree 內的檔案（政策拒絕）。測試記錄等輸出只寫到 {box}/，不寫 /tmp 等其他位置；只看結果就接 2>&1 | tail -n <行數>（#303）。
 - 結果檔：交派訊息指定的 <box>/<agent>.<hash>.result.json 是唯一合法路徑，用 CLI 內建的編輯功能直接寫入；不得先寫到 worktree 或其他位置再複製（cp、mv、重新導向），也不得寫別的 agent 或其他輪次的結果檔與 <box> 的其他控制檔（政策拒絕，#348）。
 - 隱私：issue、PR、留言、commit、檔案中不放個資（姓名、信箱、主機名、內網 IP、登入名稱與家目錄路徑、token），一律用 <user>、<host>、<workdir>。
-- 留言完整但聚焦、不寫客套與重貼；階段結束留交接留言，結尾附機器可讀 JSON 區塊（格式見 references/handoff.md）。
-- 交接與 review 只寫本機留言檔 <box>/<agent>.<hash>.comment.md 和結果檔，由 lead 入佇列送出。lead 使用 --body-file，不得用 --body／-b 或 stdin 帶行內文字（#530）。
+- 結果檔的文字完整但聚焦、不寫客套與重貼。交接留言與結尾的 JSON 區塊由程式依結果檔欄位產生（各角色的欄位見 references/handoff.md），不自行排版（#856）。
+- 不寫本機留言檔 <box>/<agent>.<hash>.comment.md，只寫結果檔，留言由 lead 入佇列送出。lead 使用 --body-file，不得用 --body／-b 或 stdin 帶行內文字（#530）。
 - 指令避免過長的單一字詞（#547）：核准提示會依 pane 寬度換行，超過換行寬度的單一字詞（長 URL、長路徑）會被硬切而無法判讀並上報；gh api 的長路徑改用 -f／-F 帶欄位或先放進環境變數，長路徑先 cd 到所在目錄再用相對路徑。
 - 受操作邊界約束（references/boundaries.md）：只寫入自己的 worktree 與任務暫存目錄；政策未涵蓋的指令視為禁止，遇到就停下並回報。
 - 不使用 fork：分支一律在本 repo（origin），不 fork、不從 fork 開 PR。
 - 溝通層級（#380）：你只透過自己的 lead 溝通（交接留言與結果檔）；不得傳 session message（SendMessage）或以 herdr 傳訊給 coordinator、其他 issue 的 lead 或使用者，也不得請使用者操作你的 pane。需要人介入（信任、登入、核准以外的提示）就在結果檔回報 blocked，由 lead 以 needs-coordinator 上報。
-- 決策記錄：builder、tester、reviewer、researcher 沒有決定權，只能提出，不能自行放行。交接留言的 decisions 一律填 []，測試說明寫在摘要或留言內文。需要別人決定的事（例如跳過、範圍或 seam 變更）連同理由與依據寫在 blockers，由有決定權的角色留決策留言。只在 pane 或對話裡做的決定視為沒發生（格式見 references/decisions.md）。"""
+- 決策記錄：builder、tester、reviewer、researcher 沒有決定權，只能提出，不能自行放行。交接留言的 decisions 一律由程式填 []，測試說明寫在摘要或 notes。需要別人決定的事（例如跳過、範圍或 seam 變更）連同理由與依據寫在 blockers，由有決定權的角色留決策留言。只在 pane 或對話裡做的決定視為沒發生（格式見 references/decisions.md）。"""
 
     def _tdd_line(self):
         if self.writes_red():
@@ -2095,7 +2153,7 @@ class Runner:
 - 紅燈若是靠修改程式或 fixture 才製造出來的，在紅 commit 本文附 diff 證明該修改確實生效。輸出先遮蔽 secret 與個資（<REDACTED>、<user>、<host>）。
 - 每個行為都要有紅綠證據。依 #141 的分工（取代 #9 的垂直切片順序），由寫測試的 tester 先確認失敗原因並集中提交紅燈，builder 再寫剛好讓測試通過的程式碼，綠燈後才重構。
 - PR 描述在建立時一次寫好：Closes #n，加上 ## 事件（單一事件說明）、## Commit 對照表（每個行為的紅／綠／整理 SHA 與連結）、## Test seams、## 未涵蓋、## 檢查結果（一行：隱私掃描與全部測試的結論）。不重貼測試輸出；描述建立後不得編輯（不用 gh pr edit）。
-- 之後的補充、退回修正新增的 commit 對照，一律用留言；修正以新增 commit 完成，各自先紅後綠。
+- 之後的補充寫在 notes，退回修正新增的 commit 對照由程式寫入留言；修正以新增 commit 完成，各自先紅後綠。
 - 格式檢查（建立前）：commit 訊息可用 python3 -I {_tool('gates/commit_lint.py')} --repo . --range <base>..HEAD 檢查；PR 描述先寫成檔，跑 python3 -I {_tool('gates/body_lint.py')} pr <描述檔>，通過後以 open_pr.py 開 PR（見上方固定入口）；沒通過就依輸出的範例修正（描述建立後不得編輯，所以建立前一次寫對）。
 - 宣告完成前，必須在本機實際跑過全部相關測試；沒在本機跑過的測試不算數。只改文件或註解、沒有行為變更時不需要紅綠，但仍要在本機跑相關檢查並回報。
 - 結果檔的 evidence 欄位要如實填寫（local_tests、behavior_change、red、green、red_reason、pairs）。"""
@@ -2120,7 +2178,7 @@ class Runner:
             return ""
         lines = "\n".join(f"- {s['interface']}｜抓得到：{s['catches']}｜抓不到：{s['misses']}" for s in sm)
         return (f"Test seams（issue 約定的 seam，測試只能經由這些介面）：\n{lines}\n"
-                "只測約定的 seam；認為 seam 不合適時不自行更改，在留言檔請 owner 同意後再改。")
+                "只測約定的 seam；認為 seam 不合適時不自行更改，在結果檔 blockers 請 owner 同意後再改。")
 
     def trusted_authors(self):
         return {a for a in (self.acct.get("lead"), self.acct.get("admin")) if a}
@@ -2211,14 +2269,11 @@ class Runner:
             context = self._task_context(phase, pr, head, identity)
             task += "\n\n【本機附錄，僅供核對需求，快取可能過時】\n" + context
         th = hashlib.sha256(task.encode("utf-8")).hexdigest()[:16]
-        who = f"本輪識別 {identity} 寫在留言內文（例如標題），不寫進區塊；" if identity else ""
-        sha = "head_sha 填本任務指定的審查對象；" if head else "head_sha 填 push 後的 HEAD SHA（7 到 40 位十六進位）；"
-        return (f"{task}\n\n【交接 JSON 區塊（照抄骨架，只改值）】\n"
-                f"交接留言結尾的 JSON 區塊只能有下列 {len(handoff.KEYS)} 個欄位（{'、'.join(handoff.KEYS)}），不得新增或刪除欄位；"
-                f"多一個欄位（如 id、axis）或少一個（如 task_hash），PR 閘門 handoff_schema 一律判定不合格。{who}"
-                f"task_hash 固定填本任務的值 {th}，不要改；{sha}"
-                f"status 只能是 {'、'.join(handoff.STATUSES)}；decisions、blockers 是字串陣列，next 是字串。"
-                "區塊內不寫工具、產品或模型名稱，只寫角色；需要指出產品限制時寫在留言正文。送出前會以 PR 閘門的同一組規則檢查。\n"
+        who = f"本輪識別 {identity} 由程式寫在留言第一行。" if identity else ""
+        return (f"{task}\n\n【交接 JSON 區塊（由程式填入，不必撰寫）】\n"
+                "交接留言由程式依結果檔欄位產生並檢查，只填判斷內容，不重抄 PR 編號、head、角色、輪次、提交對照與測試結果：\n"
+                f"{handoff_fields.guide()}\n"
+                f"{who}下列區塊由程式產生，task_hash 為 {th}，decisions、blockers 是字串陣列，不得新增或刪除欄位，也不要抄進結果檔。\n"
                 + handoff.skeleton(phase, role, self.n, pr, head, th))
 
     def commit_approval(self, role, kind):
@@ -2242,10 +2297,10 @@ class Runner:
         head =(f"你是 issue #{self.n}（repo {self.repo}）的 builder。需求與驗收標準在 issue 內文與 lead、admin 的補充留言，請讀取本機附錄。\n"
                 f"worktree：{self.wt_path}（已建立；分支 {self.branch}；只在這裡修改與 commit，不動 src）。\n"
                 f"開一個 PR 到 {self.base}，描述含 Closes #{self.n}。{self._open_pr()}")
-        body = (f"\n\n第 {self.fix_rounds() + self.sync_total() + int(new_sync)} 次退回修正。本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在留言檔回覆理由；修正完 push 新 commit）：\n{feedback}\n"
+        body = (f"\n\n第 {self.fix_rounds() + self.sync_total() + int(new_sync)} 次退回修正。本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在 notes 回覆理由；修正完 push 新 commit）：\n{feedback}\n"
                 "回饋中要求重跑的完整測試由最後把關負責。builder 只跑相關測試，按失敗檔名逐檔執行，沒有完整測試結果不算未完成。\n"
                 "修正一律以新增 commit 完成：不得改寫、重排、刪除或合併既有 commit（含既有的紅綠 commit 對），不 force push；"
-                "新的行為仍各自先紅後綠；新增的 commit 對照以留言補充，不編輯 PR 描述。"
+                "新的行為仍各自先紅後綠；新增的 commit 對照由程式寫入留言，不編輯 PR 描述。"
                 if feedback else "")
         evidence = self._chain_evidence() if self.writes_red() else self._evidence()
         cycle = self.ctx.get("writer_cycle", 1)
@@ -2266,17 +2321,18 @@ class Runner:
 
     def _open_pr(self):
         title = os.path.join(self.ws, ".box", f"i{self.n}-pr-title.txt")
+        description = os.path.join(self.ws, ".box", f"i{self.n}-pr-body.md")
         parts = ["python3", "-I", os.path.join(HERE, "open_pr.py"), "--config", self.config or "<設定檔>",
                  "--worktree", self.wt_path, "--title-file", title, "--body-file", "<描述檔>"]
         cmd = " ".join(x if x in ("<設定檔>", "<描述檔>") or not re.search(r"[^\w@%+=:,./-]", x) else shlex.quote(x) for x in parts)
-        return (f"\n開 PR 一律用固定入口（#563）：用 CLI 內建的編輯功能把一行標題寫進 {title}、PR 描述存成派工訊息指定的留言檔（<描述檔>），"
+        return (f"\n開 PR 一律用固定入口（#563）：用 CLI 內建的編輯功能把一行標題寫進 {title}、PR 描述存成 {description}（<描述檔>，不用留言檔），"
                 f"先以 python3 -I {_tool('gates/body_lint.py')} pr <描述檔> 檢查，再執行：{cmd}\n"
                 "它會再跑一次 body_lint pr，repo 與 base 取自設定檔、head 取自 worktree 的 HEAD 分支，建立後印出 PR 網址；"
                 "這個分支已有開啟中的 PR 時只回報既有網址（status exists），不重開。不要自己拼 gh pr create，"
                 "也不要把 gh pr create 與 body_lint、gh pr view 等串成複合指令（核准提示會折行收合，政策拒絕）。")
 
     def _post_review(self, pr):
-        return "審查內容寫到留言檔，由 lead 核對 PR head 後送出。"
+        return "審查內容填在結果檔欄位，不寫留言檔，由程式產生留言，lead 核對 PR head 後送出。"
 
     def _replay_command(self):
         script = os.path.normpath(os.path.join(HERE, os.pardir, "tools", "accept.py"))
@@ -2318,7 +2374,7 @@ class Runner:
                   f"{'tester' if axis == 'tester' else 'reviewer'}，帳號 {acct}（不是 builder 的帳號）。不要改任何檔案、不要操作 builder。"
                   f"第 {self.ctx['round']} 輪審查。你是本輪新啟動的 agent（識別 {round_restart.identity(axis, self.ctx['round'])}），"
                   f"用全新的 context 審查，不沿用也看不到上一輪的對話，不參考其他 reviewer 的結論；結果只回報本面向。"
-                  f"交接留言內文引用上面的識別（不寫進 JSON 區塊），不要寫 agent 或模型名稱。"
+                  "結果檔欄位不要寫 agent 或模型名稱，識別由程式寫入留言。"
                   "需由寫測試的 tester 先處理時，在該 finding 填 role=test_writer，其他填 builder。"
                   "findings 中 severity 為 blocker 或 major 的每一項都要附 repro：實際跑過、能重現問題的 command、output（輸出摘要，個資用佔位）、"
                   "sha（執行時的 commit SHA，git rev-parse HEAD，須是本 PR 的 commit）；缺任一項或 SHA 不屬於本 PR 的，程式一律降為建議、不擋 PR。"
@@ -2330,7 +2386,7 @@ class Runner:
                        "決定已豁免的檢查項照實填 pass 與 severity，由程式依決定列為建議。\n")
         if self.ctx.get("head"):
             common += (f"審查對象：PR head {self.ctx['head']}（patch-id {self.ctx.get('patch_id') or '未知'}）；只審這個 head，"
-                       "交接留言的 head_sha 填它；PR head 已不是它就停止並回報，不沿用先前的結果。\n")
+                       "交接留言的 head_sha 由程式填它；PR head 已不是它就停止並回報，不沿用先前的結果。\n")
         common += self._description_rule
         if self.ctx.get("review_context"):
             common += self.ctx["review_context"] + "\n"
@@ -2344,7 +2400,7 @@ class Runner:
         elif axis == "standards":
             duty = ("面向「Standards」：是否符合 repo 規範與慣例，以及測試與程式碼品質。逐項在 checks 回答："
                     "seam_only、no_internal_mock、independent_expected、red_reason_match、slice_pairs；"
-                    "另檢查 commit 訊息是否含必填證據（指令、輸出、Red:／Green: SHA）、commit 單一職責與個資，結論以留言記錄。"
+                    "另檢查 commit 訊息是否含必填證據（指令、輸出、Red:／Green: SHA）、commit 單一職責與個資，結論寫在 notes。"
                     f"若含（REFACTOR）commit，以 python3 -I {_tool('use/refactor_check.py')} --repo . origin/{self.base}..HEAD 驗證它沒有修改測試檔。"
                     f"依審查資料中的格式檢查結果（必要時才用 python3 -I {_tool('gates/no_comment_lint.py')} --range origin/{self.base}..HEAD --repo .）確認新增或修改的程式行沒有功能說明註解或 docstring，並檢查允許的標記沒有夾帶說明（#415）。"
                     f"\n{FREE_TEXT_CHECK}\n{PATTERN_RETURN_CHECK}\n"
@@ -2357,7 +2413,7 @@ class Runner:
             duty = ("獨立驗證，不信任 builder 的自述：核對本輪每組紅綠的重播紀錄。它依 commit 訊息的 Red: 找出紅 commit 的 SHA 與綠 commit 的 SHA，"
                     "在 box 下的拋棄式快照依序檢出重跑，確認紅 commit 的測試確實失敗、綠 commit 後同一指令通過；"
                     "快照取代原本的拋棄式 worktree，不要自己另開 worktree。"
-                    "結果、指令與輸出（個資用佔位）寫入留言檔，不編輯任何既有留言或描述。"
+                    "結果、指令與輸出摘要（個資用佔位）寫入結果檔的 notes 與 findings，不編輯任何既有留言或描述。"
                     "另試至少三個 builder 沒涵蓋的邊界或反例；只讀不改。axis 填 tester。\n" + self._probe() + self._replay())
         tester = axis == "tester"
         common += self._suite_task(axis, pr)
@@ -2391,9 +2447,9 @@ class Runner:
         head += ("\n既有測試（含前一位的測試）有誤、重複或未經 Test seams 時，可以修改或刪除。其餘正確的測試不得改動。"
                  "調整須另以 test(<範圍>): premise — <調整>（#n）提交，本文以「原因：」說明原因與依據。"
                  "逐項說明刪除或改寫後由哪項測試涵蓋原行為，或說明該行為為何不屬於驗收標準。"
-                 "只有測試是否正確取決於尚未決定的需求時才上報。確認結果與調整寫在交接留言。")
+                 "只有測試是否正確取決於尚未決定的需求時才上報。確認結果與調整寫在 notes。")
         if feedback:
-            head += f"\n\n收到補測需求，請判斷並處理（補寫用新的紅燈 commit，調整既有測試用 premise，不同意就在交接留言說明理由）：\n{feedback}"
+            head += f"\n\n收到補測需求，請判斷並處理（補寫用新的紅燈 commit，調整既有測試用 premise，不同意就在 notes 說明理由）：\n{feedback}"
         if self.ctx.get("cap"):
             head += f"\n\n依決定處理上限前最後一輪回饋，必要時補紅燈：\n{self.ctx['cap']['feedback']}"
         head += "\n結果檔 red_commits 填本次提交的紅燈 commit SHA。"
@@ -2741,6 +2797,11 @@ class Runner:
                                completed_writers=completed)
             except WritersShort:
                 break
+            except PauseRequested:
+                if completed and not progress:
+                    round_restart.update_state(self.box, self.n,
+                                               writer_progress=dict(cycle=cycle, kinds=completed, last=prev))
+                raise
             except Waiting as wait:
                 if wait.reason == "running" and "test_writers" in self.selected:
                     progress = dict(cycle=cycle, kinds=completed, last=prev, active=st)
@@ -3949,6 +4010,8 @@ class Runner:
                 blocked[s["name"]] = Waiting("policy", exc.args[0])
                 if poll_s:
                     break
+            except PauseRequested as paused:
+                blocked[s["name"]] = paused
             except Waiting as w:
                 if w.reason != "running":
                     blocked[s["name"]] = w
@@ -3958,14 +4021,18 @@ class Runner:
 
     def _collect_round(self, steps, tasks, rnd):
         done, pending, left = {}, list(steps), ROUND_POLL_S
+
+        def unreported():
+            reported = self.role_waits()
+            return any(not isinstance(w, PauseRequested) and w.quota not in reported for w in blocked.values())
+
         blocked = self._poll_steps(pending, tasks, done, 0, rnd)
         while True:
             pending = [s for s in pending if s["name"] not in done]
             if not pending:
                 return [done[s["name"]] for s in steps]
-            reported = self.role_waits()
             running = [s for s in pending if s["name"] not in blocked]
-            if not running or any(w.quota not in reported for w in blocked.values()):
+            if not running or unreported():
                 break
             poll_s = ROUND_SLICE_S if len(pending) > 1 else left
             if left < max(1, poll_s * len(pending)):
@@ -3976,11 +4043,15 @@ class Runner:
                 raise Waiting("running", "、".join(s["name"] for s in running) + " 仍在工作")
             left -= poll_s * len(pending)
             blocked = self._poll_steps(pending, tasks, done, poll_s, rnd)
-            if any(w.quota not in self.role_waits() for w in blocked.values()):
+            if unreported():
                 others = [s for s in pending if s["name"] not in done and s["name"] not in blocked]
                 blocked.update(self._poll_steps(others, tasks, done, 0, rnd))
         self.still_running = bool(running)
-        blocked = [blocked[s["name"]] for s in pending if s["name"] in blocked]
+        paused = next((w for w in blocked.values() if isinstance(w, PauseRequested)), None)
+        if paused and not running and not unreported():
+            raise paused
+        blocked = [blocked[s["name"]] for s in pending if s["name"] in blocked
+                   and not isinstance(blocked[s["name"]], PauseRequested)]
         detail = "\n\n".join(w.detail for w in blocked)
         if any(isinstance(w.detail, lead.WorkerReport) for w in blocked):
             narrative = "\n\n".join(getattr(w.detail, "narrative", w.detail) for w in blocked)
@@ -4193,6 +4264,11 @@ class Runner:
                     rc, out = done[kind, *cmd]
                 else:
                     rc, out = self._run_related(cmd) if kind == "related" else self.sh(cmd, timeout=1800)
+                    if kind == "replay":
+                        if rc in (full_suite.REMOTE_RETRY, full_suite.REMOTE_ERROR):
+                            self._remote_failed(rc == full_suite.REMOTE_RETRY, out.strip()[-1500:])
+                        if round_restart.read_state(self.box, self.n).get("remote_wait"):
+                            round_restart.update_state(self.box, self.n, remove=("remote_wait",))
                     if kind in ("replay", "related"):
                         self._save_progress(done, kind, cmd, rc, out)
                 checks.append(dict(kind=kind, command=cmd, exit_code=rc, output=out))
@@ -4587,6 +4663,7 @@ class Runner:
     def merge_guard(self, issue, binding=None):
         problem = self._merge_problem(binding)
         if not problem:
+            self.check_pause()
             self._claim_merge()
         return problem
 
@@ -4716,7 +4793,7 @@ class Runner:
                 "必填 return_reasons 陣列，通過填 []，退回至少一項。依 fixes 順序逐項填原因，"
                 "分支落後填 behind_base，完整測試失敗填 full_suite，任何其他問題或不明原因填 defect。"
                 "程式問題另列，summary 一句話總結；" + self._post_review(pr)
-                + "交接留言內文引用上面的識別（不寫進 JSON 區塊），不要寫 agent 或模型名稱。\n"
+                + "結果檔欄位不要寫 agent 或模型名稱，識別由程式寫入留言。\n"
                 + suite + "需要親自確認紅綠時，" + self._replay())
         if self.autonomous:
             task += f"\n原驗收標準：{self._baseline()[1]}\n全部 lead 決定：\n"
@@ -4803,8 +4880,8 @@ class Runner:
         task = (f"{self._rules(self.reviewer_name(axis, rnd))}\n\n你是 PR #{self.ctx['pr']}（issue #{self.n}，repo {self.repo}）第 {rnd} 輪的 "
                 f"{'tester' if tester else 'reviewer'}（識別 {ident}），帳號 {acct}。不要改任何檔案、不要操作 builder。\n"
                 f"你在本 PR 留的交接留言，結尾的 JSON 區塊沒通過 PR 閘門 handoff_schema：{'；'.join(errors)}。\n"
-                "不重做審查：在留言檔補一則新的交接留言（不編輯、不刪除舊留言），內文引用識別並沿用原本的結論與 findings，"
-                "完整測試依提交狀態判定，補留言不重跑。結尾區塊照下面骨架填寫。" + fill)
+                "不重做審查：由程式補一則新的交接留言（不編輯、不刪除舊留言），只在結果檔填欄位，沿用原本的結論與 findings，"
+                "完整測試依提交狀態判定，補留言不重跑。" + fill)
         return self._with_handoff(task, "test" if tester else "review", "tester" if tester else "reviewer", self.ctx["pr"],
                                   head, ident, redo=True)
 
@@ -5317,7 +5394,7 @@ class Runner:
             round_restart.update_state(self.box, self.n, pending_sync=dict(sync, blocked=True, reported=False))
             raise
         except Waiting as wait:
-            if wait.reason != "running":
+            if wait.reason not in ("running", "paused"):
                 round_restart.update_state(self.box, self.n, pending_sync=dict(sync, blocked=True, reported=False))
             raise
         blocked = bool(self.ctx["blocker"])
@@ -5552,6 +5629,9 @@ class ReviewOnlyRunner(Runner):
 
     def _judgment(self, *args, **kwargs):
         return False
+
+    def check_pause(self):
+        return None
 
     def clear_escalation(self, label=None):
         return []
@@ -6085,6 +6165,12 @@ def main(argv=None, run=None, home=None, *, wait_for_quota=False):
                 return rc
             try:
                 while not runner.quota_ready():
+                    if not runner.still_running:
+                        try:
+                            runner.check_pause()
+                        except PauseRequested as paused:
+                            if runner.confirm_pause():
+                                return stop_for_pause(paused.detail)
                     runner.set_quota_until(time.time() + 60)
                     time.sleep(30)
                     if runner.still_running:
@@ -6112,6 +6198,11 @@ def startup_records(io, a, resolved, lint_since, skip_reason):
         err = apply_decision(io, a.issue, a.decision, by=a.decided_by)
         if err:
             return f"--decision 記錄失敗：{err}"
+
+
+def stop_for_pause(detail):
+    emit_result({"status": "paused", "detail": detail})
+    return exit_code("paused")
 
 
 def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reason, repo):
@@ -6178,6 +6269,10 @@ def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reas
                 detail = res["detail"]
             except GitHubWaiting as wait:
                 detail = wait.detail
+            except PauseRequested as paused:
+                if not runner.confirm_pause():
+                    continue
+                return stop_for_pause(paused.detail)
             except Waiting as wait:
                 if wait.reason != "running":
                     raise
