@@ -16,7 +16,7 @@ NOENV = {"PATH": "/usr/bin"}
 
 
 class StagedRun(FakeRun):
-    def __init__(self, ws, names=("herdr-tracks/tests/test_x.py",), **kw):
+    def __init__(self, ws, names=("herdr-tracks/tests/test_commit_tdd.py",), **kw):
         super().__init__(ws, **kw)
         self.names = list(names)
 
@@ -146,7 +146,7 @@ class TestWriterScopeTest(RoleBase):
         self.refused(run, rc, out, "herdr-tracks/use/x.py")
 
     def test_test_writer_commits_red_with_only_test_files(self):
-        run = StagedRun(self.ws, names=("herdr-tracks/tests/test_x.py", "pkg/y_test.go"))
+        run = StagedRun(self.ws, names=("herdr-tracks/tests/test_commit_tdd.py", "pkg/y_test.go"))
         rc, out, err = self.run_main(run, environ=NOENV)
         self.assertEqual(rc, 0, out + err)
 

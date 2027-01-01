@@ -221,6 +221,10 @@ def commit(wt, msg_file, run, environ):
         test_writer_scope(wt, msg, run, env, rec[4])
     if role == "builder":
         builder_red_lock(wt, base, run, env, rec[4])
+    if commit_lint.kind(msg) == "red":
+        errs = commit_lint.root_errors(msg, staged_paths(wt, run, env, "--diff-filter=d"))
+        if errs:
+            raise Refused("；".join(errs))
     rc, out, err = run(["git", "-C", wt, "commit", "--cleanup=strip", "-F", "-"], env=env, input=msg)
     sha = ""
     if rc == 0:
