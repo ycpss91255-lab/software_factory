@@ -197,6 +197,10 @@ class RegistryGuard(RegistryCase):
         for command in (move, "mv -t tools spare/remote_test.sh", move + " && " + self.command):
             with self.subTest(command=command):
                 self.check_hook("Bash", "lead", r"\S", command=command)
+        (spare / "other.sh").write_text("echo other\n")
+        for command in ("mv spare/other.sh tools/", "mv -t tools spare/other.sh"):
+            with self.subTest(command=command):
+                self.check_hook("Bash", "lead", command=command)
 
     def test_copy_with_parents_cannot_replace_registered_tool(self):
         spare = self.root / "spare"
@@ -205,7 +209,12 @@ class RegistryGuard(RegistryCase):
         command = f"cd spare && cp --parents {self.script} .."
         self.check_hook("Bash", "lead", command=command)
         self.register()
-        self.check_hook("Bash", "lead", r"\S", command=command)
+        with self.subTest(command=command):
+            self.check_hook("Bash", "lead", r"\S", command=command)
+        (spare / "tools/other.sh").write_text("echo other\n")
+        command = "cd spare && cp --parents tools/other.sh .."
+        with self.subTest(command=command):
+            self.check_hook("Bash", "lead", command=command)
 
     def test_registration_covers_only_the_original_location(self):
         other = self.root / "other"
