@@ -11,6 +11,15 @@ MUTATORS = {"add", "append", "extend", "insert", "setdefault", "update"}
 PLAIN_METHODS = {name for kind in (str, bytes, list, dict, set, tuple) for name in dir(kind)}
 RAISES = {"assertRaises": 2, "assertWarns": 2, "assertRaisesRegex": 3, "assertWarnsRegex": 3}
 JUDGES = re.compile(r"_*(assert|check|ensure|expect|fail|must|should|verify)", re.I)
+PURE = {"abs", "all", "any", "ascii", "bin", "bool", "bytes", "chr", "dict", "divmod", "enumerate", "float", "format",
+        "frozenset", "hex", "int", "len", "list", "max", "min", "oct", "ord", "pow", "range", "repr", "reversed",
+        "round", "set", "sorted", "str", "sum", "tuple", "zip"}
+PURE_MODULES = {"collections", "datetime", "decimal", "fractions", "itertools", "json", "math", "operator", "pathlib",
+                "re", "string", "tempfile", "textwrap"}
+COMPOSED = (*SEQUENCES, ast.Dict, ast.BinOp, ast.UnaryOp, ast.BoolOp, ast.Compare, ast.IfExp, ast.JoinedStr,
+            ast.FormattedValue, ast.Starred, ast.Subscript, ast.Slice, ast.ListComp, ast.SetComp, ast.DictComp,
+            ast.GeneratorExp, ast.comprehension)
+FIXED = (ast.Constant, ast.JoinedStr, ast.UnaryOp, ast.Compare)
 ANY = object()
 KEY = object()
 
@@ -109,7 +118,8 @@ class Flow:
                         self.mock_calls.add(item.asname or item.name)
         self.classes = {node.name for node in self.nodes if isinstance(node, ast.ClassDef)}
         self.seen = set()
-        self.sinks = None
+        self.sinks = self.joins = None
+        self.shared = {name for node in self.nodes if isinstance(node, ast.Global) for name in node.names}
 
     def chain(self, node):
         while node in self.parent:
@@ -141,6 +151,8 @@ class Flow:
         if isinstance(up, ast.keyword):
             keyword, up = up.arg, self.parent[up]
         loose = () if path == () else None
+        if self.joins is not None and isinstance(up, COMPOSED):
+            self.joins.append((up, node))
         if isinstance(up, ast.Call):
             yield from self.passed(up, node, keyword, path)
         elif isinstance(up, ast.Assert):
@@ -156,8 +168,8 @@ class Flow:
                 if self.built(node):
                     yield from self.unresolved(call, node)
                     return
-                if self.sinks is not None and up.attr not in PLAIN_METHODS:
-                    self.sinks.append((call, node))
+                if self.joins is not None:
+                    self.joins.append((call, node))
                 yield from self.climb(call, self.method_path(up.attr, path))
             else:
                 yield from self.climb(up, None)
@@ -187,8 +199,6 @@ class Flow:
         elif isinstance(up, (*FUNCTIONS, ast.ClassDef)) and node in up.decorator_list:
             yield "skip"
         elif isinstance(up, ast.expr):
-            if self.sinks is not None and isinstance(up, ast.Compare):
-                self.sinks.append((up, node))
             yield from self.climb(up, loose)
         else:
             yield "unknown"
@@ -332,11 +342,15 @@ class Flow:
         if isinstance(node, ast.Name):
             scope = self.owner(node) or self.tree
             for item in ast.walk(scope):
-                if isinstance(item, (ast.AnnAssign, ast.NamedExpr)) and getattr(item.target, "id", None) == node.id:
+                if isinstance(item, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)) and getattr(item.target, "id", None) == node.id:
                     yield item.value
                 elif isinstance(item, ast.withitem) and getattr(item.optional_vars, "id", None) == node.id:
                     yield item.context_expr
             yield from self.sources(node.id, node)
+            for function in self.chain(node):
+                if isinstance(function, FUNCTIONS) and any(
+                        isinstance(item, ast.arg) and item.arg == node.id for item in ast.walk(function.args)):
+                    yield from self.arguments(function, node.id)
             if scope is not self.tree:
                 yield from (item.value for item in self.tree.body if isinstance(item, ast.Assign)
                             and any(getattr(target, "id", None) == node.id for target in item.targets))
@@ -344,20 +358,107 @@ class Flow:
             yield from (item.value for item in self.nodes if isinstance(item, ast.Assign)
                         and any(getattr(target, "attr", getattr(target, "id", None)) == node.attr
                                 for target in item.targets))
+            yield from (item.value for item in self.nodes if isinstance(item, (ast.AnnAssign, ast.AugAssign))
+                        and getattr(item.target, "attr", getattr(item.target, "id", None)) == node.attr)
 
-    def produced(self, node, seen):
-        for item in ast.walk(node):
-            if item in seen:
+    def arguments(self, function, name):
+        names = [item.arg for item in (*function.args.posonlyargs, *function.args.args)]
+        if names and names[0] in ("self", "cls"):
+            names = names[1:]
+        found = False
+        for call in self.calls(function):
+            found = True
+            index = names.index(name) if name in names else len(call.args)
+            keywords = [item.value for item in call.keywords if item.arg == name]
+            if any(isinstance(item, ast.Starred) for item in call.args):
+                yield None
+            else:
+                yield call.args[index] if index < len(call.args) else keywords[0] if keywords else None
+        if not found:
+            yield None
+
+    def mutable(self, node, values):
+        if all(isinstance(value, FIXED) for value in values):
+            return False
+        scope = self.owner(node) or self.tree
+        if isinstance(node, ast.Attribute) or not any(
+                isinstance(item, ast.Name) and item.id == node.id and isinstance(item.ctx, ast.Store)
+                for item in ast.walk(scope)):
+            scope = self.tree
+        for item in ast.walk(scope):
+            same = (isinstance(item, ast.Attribute) and item.attr == node.attr if isinstance(node, ast.Attribute)
+                    else isinstance(item, ast.Name) and item.id == node.id)
+            if not same or not isinstance(item.ctx, ast.Load):
                 continue
-            seen.add(item)
-            if isinstance(item, ast.Call) and not self.transparent(item) and not self.builds(item):
-                func = item.func
-                if not (isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name)
-                        and self.plain(func.value.id, func)):
-                    return True
-            if any(value is not None and self.produced(value, seen) for value in self.origins(item)):
+            up = self.parent[item]
+            while isinstance(up, ast.Subscript) and isinstance(up.ctx, ast.Load):
+                up = self.parent[up]
+            if isinstance(up, ast.Subscript) or isinstance(up, ast.Attribute) and up.attr in MUTATORS:
                 return True
+            if isinstance(up, (ast.keyword, ast.Starred)):
+                up = self.parent[up]
+            if isinstance(up, ast.Assign):
+                return True
+            if isinstance(up, ast.Call) and not self.transparent(up) and not self.targets(up.func):
+                name = getattr(up.func, "attr", getattr(up.func, "id", ""))
+                if not name.startswith("assert") and self.modules.get(root(up.func)) not in sys.stdlib_module_names:
+                    return True
         return False
+
+    def confirmed(self, node, known, lenient=False, active=()):
+        def every(items):
+            return all(self.confirmed(item, known, lenient, (*active, node)) for item in items)
+
+        if node is None:
+            return False
+        if node in known or node in active or isinstance(node, ast.Constant):
+            return True
+        if isinstance(node, COMPOSED):
+            return every(item for item in ast.iter_child_nodes(node) if isinstance(item, (ast.expr, ast.comprehension)))
+        if isinstance(node, ast.Name):
+            if isinstance(node.ctx, ast.Store):
+                return True
+            if node.id in self.modules:
+                return self.modules[node.id] in PURE_MODULES
+            values = list(self.origins(node))
+            if not values:
+                return hasattr(builtins, node.id) and node.id not in self.functions
+            fresh = [value for value in values if value not in known]
+            return node.id not in self.shared and every(values) and not (fresh and self.mutable(node, fresh))
+        if isinstance(node, ast.Attribute):
+            if isinstance(node.value, ast.Name) and node.value.id in self.modules:
+                return self.modules[node.value.id] in (*PURE_MODULES, "subprocess", "sys")
+            if isinstance(node.value, ast.Name) and node.value.id in ("self", "cls"):
+                values = list(self.origins(node))
+                fresh = [value for value in values if value not in known]
+                return bool(values) and every(values) and not (fresh and self.mutable(node, fresh))
+            return every([node.value])
+        if isinstance(node, ast.Call):
+            items = [*node.args, *(item.value for item in node.keywords)]
+            func = node.func
+            if self.builds(node):
+                return lenient and every(items)
+            if isinstance(func, ast.Name):
+                pure = (func.id in PURE and func.id not in self.functions and func.id not in self.modules
+                        or func.id in self.mock_calls or self.modules.get(func.id) in PURE_MODULES)
+                return pure and every(items)
+            if isinstance(func, ast.Attribute):
+                if isinstance(func.value, ast.Name) and func.value.id in self.modules:
+                    return self.modules[func.value.id] in PURE_MODULES and every(items)
+                return func.attr in PLAIN_METHODS and every([func.value, *items])
+        return False
+
+    def unused(self, node):
+        if self.builds(node):
+            return not node.args and not node.keywords
+        values = list(self.origins(node))
+        if isinstance(node, ast.Name):
+            uses = [item for item in ast.walk(self.owner(node) or self.tree)
+                    if isinstance(item, ast.Name) and item.id == node.id and isinstance(item.ctx, ast.Load)]
+        else:
+            uses = [item for item in self.nodes if isinstance(item, ast.Attribute)
+                    and item.attr == getattr(node, "attr", None) and isinstance(item.ctx, ast.Load)]
+        return len(uses) == 1 and len(values) == 1 and self.builds(values[0]) and self.unused(values[0])
 
     def builds(self, node):
         if not isinstance(node, ast.Call) or not isinstance(node.func, (ast.Name, ast.Attribute)):
@@ -369,14 +470,29 @@ class Flow:
     def built(self, node):
         return self.builds(node) or any(self.builds(value) for value in self.origins(node))
 
-    def operands(self, sink):
-        if isinstance(sink, ast.Compare):
-            return [sink.left, *sink.comparators]
-        receiver = [sink.func.value] if isinstance(sink.func, ast.Attribute) else []
-        return [*receiver, *sink.args, *(item.value for item in sink.keywords)]
+    def mixed(self, sink, node, known, lenient=False):
+        known = {*known, node}
+        if not isinstance(sink, ast.Call):
+            return not self.confirmed(sink, known)
+        items = [*sink.args, *(item.value for item in sink.keywords)]
+        name = getattr(sink.func, "attr", getattr(sink.func, "id", ""))
+        first = name.startswith("assert") and bool(sink.args) and node is sink.args[0]
+        if not all(self.confirmed(item, known, lenient and first) for item in items):
+            return True
+        receiver = getattr(sink.func, "value", None)
+        if receiver is None or receiver in known or isinstance(receiver, ast.Name) and (
+                receiver.id in self.modules or receiver.id in ("self", "cls")):
+            return False
+        return not self.confirmed(receiver, known) and not (len(items) > 1 and self.unused(receiver))
 
-    def mixed(self, sink, node, known):
-        return any(self.produced(item, set(known)) for item in self.operands(sink) if not node_within(node, item))
+    def consumed(self, call, node):
+        if self.sinks is not None:
+            alone = len(call.args) + len(call.keywords) == 1 and isinstance(self.parent[call], ast.Expr)
+            (self.joins if alone else self.sinks).append((call, node))
+
+    def qualified(self, call):
+        func = call.func
+        return isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and func.value.id in self.modules
 
     def raising(self, call):
         return any(isinstance(item.context_expr, ast.Call) and getattr(item.context_expr.func, "attr", "") in RAISES
@@ -384,20 +500,22 @@ class Flow:
                    and not any(node_within(call, item) for item in block.items) for item in block.items)
 
     def checked(self, call):
-        outer, self.seen, self.sinks = self.seen, set(), []
+        outer, self.seen, self.sinks, self.joins = self.seen, set(), [], []
         try:
             kinds = set(self.climb(call, None))
-            sinks, visited = self.sinks, {node for node, _ in self.seen}
+            sinks, joins, visited = self.sinks, self.joins, {node for node, _ in self.seen}
         finally:
-            self.seen, self.sinks = outer, None
-        known = {item for node in visited if node is call or isinstance(node, ast.Call) and self.targets(node.func)
-                 for item in ast.walk(node)}
+            self.seen, self.sinks, self.joins = outer, None, None
+        local = {node for node in visited if isinstance(node, ast.Call) and self.targets(node.func)}
+        known = {*ast.walk(call), *local}
         return ((bool(sinks) or "expected" in kinds or self.raising(call))
-                and not any(self.mixed(sink, node, known) for sink, node in sinks))
+                and not any(self.mixed(sink, node, known, self.qualified(call)) for sink, node in (*sinks, *joins))
+                and all(self.confirmed(item, known) for node in local
+                        for item in (*node.args, *(item.value for item in node.keywords))))
 
     def unresolved(self, call, node):
         if self.sinks is not None:
-            self.sinks.append((call, node))
+            self.consumed(call, node)
         elif self.mixed(call, node, ()) or not self.checked(call):
             yield "unknown"
         else:
@@ -408,8 +526,8 @@ class Flow:
         name = getattr(func, "attr", getattr(func, "id", ""))
         index = call.args.index(node) if node in call.args else None
         if node is func:
-            if self.sinks is not None:
-                self.sinks.append((call, node))
+            if self.joins is not None:
+                self.joins.append((call, node))
             yield from self.climb(call, None)
         elif name in RAISES and index is not None and index >= RAISES[name]:
             yield "input"
@@ -425,22 +543,26 @@ class Flow:
             for function in self.targets(func):
                 yield from self.parameter(function, func, index, keyword, path)
         elif self.transparent(call):
+            if self.joins is not None:
+                self.joins.append((call, node))
             if isinstance(self.parent[call], ast.Expr):
                 yield "input"
             yield from self.climb(call, self.argument_path(name, index, keyword, path))
         elif JUDGES.match(name) or self.modules.get(root(func), "").startswith("test") or name in self.classes:
-            if self.sinks is not None:
-                self.sinks.append((call, node))
+            self.consumed(call, node)
             yield "unknown"
         elif self.builds(call):
+            if self.joins is not None:
+                self.joins.append((call, node))
             yield from self.climb(call, None)
         elif root(func) in self.modules:
             yield from self.unresolved(call, node)
         elif not isinstance(func, (ast.Attribute, ast.Subscript)) or isinstance(func.value, ast.Name) and func.value.id in ("self", "cls"):
-            if self.sinks is not None:
-                self.sinks.append((call, node))
+            self.consumed(call, node)
             yield "unknown"
         elif isinstance(func.value, ast.Name) and self.plain(func.value.id, func):
+            if self.joins is not None and name not in MUTATORS:
+                self.joins.append((call, node))
             if name in MUTATORS:
                 yield from self.uses(func.value.id, self.scope(func), None)
             yield from self.climb(call, None)
