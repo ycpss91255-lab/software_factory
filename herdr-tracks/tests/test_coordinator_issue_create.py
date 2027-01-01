@@ -61,6 +61,15 @@ class CoordinatorIssueCreate(unittest.TestCase):
                 result = self.guard(command)
                 self.assertEqual(result.returncode, 2, result.stderr)
 
+    def test_missing_create_options(self):
+        for args, missing in ((self.file_arg, ["--label"]), ("--label bug", ["--body-file"]),
+                              ("", ["--label", "--body-file"])):
+            with self.subTest(args=args):
+                result = self.guard(f"{self.create} {args}")
+                self.assertEqual(result.returncode, 2, result.stderr)
+                for option in missing:
+                    self.assertIn(option, result.stderr)
+
     def test_valid_coordinator_create(self):
         result = self.guard(self.command)
         self.assertEqual(result.returncode, 0, result.stderr)
