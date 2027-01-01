@@ -105,6 +105,18 @@ class DefaultFallbackTest(ScriptedCase):
         self.cli(self.tmp)
         self.assertEqual([kind for role, kind in self.calls if role == "builder"], ["agy", "codex"])
 
+    def test_adjusted_policy_still_allows_the_only_vendor(self):
+        self.quota(0, 0, 91)
+        settings = self.root / "settings"
+        settings.mkdir(exist_ok=True)
+        order = ["codex", "claude", "agy"]
+        keys = ("coding", "test_writers", "acceptance", "code_review", "final_review")
+        policy = dict(priority={key: order for key in keys}, reserve=dict(codex=10, claude=5, agy=15))
+        (settings / "role_switch.json").write_text(json.dumps(dict(key="role_switch", value=policy)))
+        self.completed(self.tmp)
+        self.assertEqual({kind for _, kind in self.calls}, {"agy"})
+        self.assertEqual(self.calls[-1], ("review-final", "agy"))
+
 
 class SwitchReportTest(AutoCase):
     def test_switches_report_reason_and_quota_on_issue(self):
