@@ -218,6 +218,47 @@ class MergePrecheck(unittest.TestCase):
                 if error:
                     self.assertEqual(io.sent, [])
 
+    def test_rerun_after_approve_at_limit_repairs_merge_handoff(self):
+        import decisions
+        from test_cap_decision import BUILDER
+        from test_lead_run import ok
+        from test_stale_verdict import SPEC_FAIL, SPEC_FAIL2
+
+        io, tmp, heads, text = MergeInbox(), _paths.tmpdir(), iter("bcdef"), "核准繼續驗收。"
+
+        def process(approved, *reviews):
+            drive = chain_drive()
+            if reviews:
+                drive.on("review-spec", *reviews)
+
+            def dispatch(argv):
+                reply = drive(argv)
+                name = val(argv, "--name")
+                task = drive.tasks[name][-1]
+                if name == BUILDER:
+                    io.head = next(heads) * 40
+                if "review-spec" in name and "不重做審查" in task:
+                    body = handoff.render("結論：spec-r1 補交 https://example.org/issues/7", handoff.parse(task))
+                    reply_file(argv, task, reply, body)
+                elif "review-spec" in name and approved:
+                    io.publish_bad()
+                return reply
+
+            runner, _, _ = make(tmp, drive=dispatch, io=io, resolved=CHAIN, patch_id_fn=lambda: io.head)
+            runner.bind(io)
+            return lead_run.exit_code(lead.run_issue(7, io, max_failures=3)["status"])
+
+        code = process(False, ok(SPEC_FAIL), ok(SPEC_FAIL2), ok(SPEC_FAIL), ok(SPEC_FAIL2))
+        self.assertEqual(code, 2, io.records[-1:])
+        self.assertIn("超過上限", io.records[-1]["body"])
+        io.comment(7, decisions.coordinator_comment("approve", "#819", text, "2026-12-30"))
+        self.assertIsNone(lead_run.apply_decision(io, 7, text))
+        before = len(io.issue_comments(7))
+        code = process(True)
+        self.assertEqual(len(io.sent), 1, io.records[-1:])
+        self.assertEqual(code, 0, io.records[-1:])
+        self.assertFalse([body for body in io.issue_comments(7)[before:] if "等待 coordinator" in body])
+
     def test_approve_at_limit_repairs_handoff_before_review_cap(self):
         import decisions
         from test_cap_decision import BUILDER
