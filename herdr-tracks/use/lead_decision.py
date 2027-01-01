@@ -749,8 +749,29 @@ def verify_results(root, tests, tmp=None):
             raise Unverified(f"{path} {names}：執行結果不符，未全部通過或有略過")
 
 
-def skip_calls(body):
-    return sum(called_name(node).lower().startswith("skip") for item in body for node in ast.walk(item))
+def skip_calls(body, source):
+    helpers = {}
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, lead_inputs.FUNCTIONS):
+            helpers.setdefault(node.name, []).append(node)
+
+    def defined(call):
+        func = call.func
+        direct = isinstance(func, ast.Name) or isinstance(func, ast.Attribute) and (
+            isinstance(func.value, ast.Name) and func.value.id in ("self", "cls"))
+        return helpers.get(called_name(call), []) if direct else []
+
+    def skips(node, seen):
+        if not isinstance(node, ast.Call):
+            name = getattr(node, "attr", getattr(node, "id", ""))
+            return name not in helpers and name.lower() in ("skip", "skipif", "skiptest", "skipunless")
+        found = defined(node)
+        if not found:
+            return called_name(node).lower().startswith("skip")
+        return any(skips(item, (*seen, helper)) for helper in found if helper not in seen for item in ast.walk(helper))
+
+    return sum(called_name(node).lower().startswith("skip") and skips(node, ())
+               for item in body for node in ast.walk(item))
 
 
 def outside_methods(before, after):
@@ -792,7 +813,8 @@ def inspected(before, after):
             if key not in new:
                 problem("test_count", key[2], "刪除案例")
                 continue
-            if any(item[0] == key for item in ignored - skips) or skip_calls(updated[key]) > skip_calls(body):
+            added = skip_calls(updated[key], normal[path]) > skip_calls(body, before[path])
+            if added or any(item[0] == key for item in ignored - skips):
                 problem("skip", key[2], "新增略過")
             if key[2] not in named and not preserves_block(body, updated[key]):
                 count = [sum(is_assertion(node) for item in block for node in ast.walk(item))
