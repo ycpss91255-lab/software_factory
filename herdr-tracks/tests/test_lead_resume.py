@@ -1,3 +1,5 @@
+import argparse
+import contextlib
 import io
 import json
 import os
@@ -292,15 +294,20 @@ class MergedRun(FakeRun):
 
 
 class MergedRerunTest(unittest.TestCase):
-    def rerun(self, run):
+    def rerun(self, run, state="MERGED", abandon=None):
         with tempfile.TemporaryDirectory() as tmp:
             forge, _ = mk(run)
             forge.pr_snapshot = RunFakeIO().pr_snapshot
             runner, *_ = make(tmp, io=forge)
             run.on("gh", "pr", "list", out=json.dumps([
-                dict(OPEN, state="MERGED", body="Closes #7", headRefName=runner.branch)]))
+                dict(OPEN, state=state, body="Closes #7", headRefName=runner.branch)]))
             err = io.StringIO()
             runner.bind(forge)
+            if abandon:
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    lead_run.run_abandon(runner, forge, argparse.Namespace(issue=7, abandon=abandon), runner.box)
+                return json.loads(out.getvalue().strip().splitlines()[-1]), err.getvalue()
             result = lead.run_issue_safe(7, forge, err=err)
             return result, err.getvalue()
 
@@ -342,6 +349,17 @@ class MergedRerunTest(unittest.TestCase):
         self.assertEqual(result["status"], "done", error)
         self.assertEqual(run.events, ["OPEN", "close", "CLOSED", "comment"])
         self.assertEqual(run.posted, run.final_reports())
+
+    def test_unmerged_and_abandoned_wrapup_leave_the_issue_open(self):
+        for abandon, comments in ((None, 1), ("需求取消", 2)):
+            with self.subTest(abandon=abandon):
+                run = MergedRun()
+                result, error = self.rerun(run, state="CLOSED", abandon=abandon)
+                self.assertEqual(result["status"], "done", error)
+                self.assertEqual(run.state, "OPEN")
+                self.assertNotIn("close", run.events)
+                self.assertEqual(len(run.posted), comments)
+                self.assertEqual(len(run.final_reports()), 1)
 
 
 class LeadIOResumeQueriesTest(unittest.TestCase):
