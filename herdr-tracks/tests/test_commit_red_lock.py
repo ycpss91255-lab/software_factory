@@ -94,7 +94,7 @@ class BuilderRedLockTest(RoleBase):
 
     def test_test_writer_commits_are_not_checked_against_red_commits(self):
         self.record("test_writer", TW, TW_EMAIL)
-        self.write(self.msg, RED)
+        self.write(self.msg, RED.replace("test_commit_tdd.py", "test_x.py"))
         run = LogRun(self.ws, ("herdr-tracks/tests/test_x.py",), log=self.log)
         rc, out, err = self.run_main(run, environ=NOENV)
         self.assertEqual(rc, 0, out + err)
