@@ -30,6 +30,39 @@ class DefaultFallbackTest(ScriptedCase):
             return 0, json.dumps(ok(WROTE)[1])
         return self.answer(argv)
 
+    def unknown_agy(self, *limited):
+        box = Path(self.tmp, "box")
+        box.mkdir(exist_ok=True)
+        for kind in limited:
+            (box / f"quota-{kind}.json").write_text(json.dumps(dict(kind=kind, reset_at=None)))
+        stats = {kind: dict(remaining=None,
+                            logged_in=kind in limited or kind == "agy", approval=True)
+                 for kind in ("codex", "claude", "agy")}
+        (self.root / "weekly-quota.json").write_text(json.dumps(stats))
+
+    def check_reviews(self):
+        rc, result = self.cli(self.tmp)
+        self.assertEqual(rc, 0, (result, self.calls))
+        self.assertEqual(result["status"], "done")
+        self.assertNotIn("needs-coordinator", self.screen.labels)
+        self.assertCountEqual(self.calls, [(role, "agy") for role in (
+            "builder", "review-spec", "review-standards", "tester", "review-final")])
+
+    def test_codex_limited_claude_logged_out(self):
+        self.unknown_agy("codex")
+        self.check_reviews()
+
+    def test_codex_and_claude_limited(self):
+        self.unknown_agy("codex", "claude")
+        self.check_reviews()
+
+    def test_writer_and_builder_with_only_limits(self):
+        self.unknown_agy("codex", "claude")
+        self.screen.script.append(KeyboardInterrupt)
+        with self.assertRaises(KeyboardInterrupt):
+            self.cli(self.tmp, flags=())
+        self.assertEqual(self.calls, [("test-writer", "agy"), ("builder", "agy")])
+
     def test_disabled_switch_preserves_static_assignments(self):
         self.quota(0, 0, 91)
         settings = self.root / "settings"
