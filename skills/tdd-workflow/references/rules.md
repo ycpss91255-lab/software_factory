@@ -178,14 +178,14 @@ reviewer 分成兩個面向，各用**全新的 context**（各自獨立的 agen
 | --- | --- | --- | --- | --- |
 | 主 session（coordinator） | 與使用者對話、分派與拆分 issue、監控進度、轉述上報與決定 | 派工時讀取 issue 內文與留言，確認單一事件、相依關係與預估改動檔案；讀取上報留言，依 contract 批准、拒絕或退回 | 派工以外不讀 issue 內文；不讀 PR diff；不實作、測試或審查；不開 PR、不合併、不開關 issue；不自行變更範圍或 seam | 單一 issue 的實作、測試、審查與合併交給 lead；查根因、長時間指令與批次 gh 操作交給背景程序或 subagent；開關 issue 交給 admin；變更範圍、seam 與不可逆操作交給使用者決定 |
 | 派工 sub agent | 派工、確認單一事件、拆分 issue、處理 lead 的上報 | 派工時讀取 issue 內文與留言；執行派工與監看指令 | 不直接詢問使用者；不處理單一 issue 內的判斷、實作與審查 | 需要使用者決定的事整理成一則問題交給主 session；單一 issue 內的事交給 lead |
-| lead | 單一 issue 從開工到合併與收尾 | 驅動 issue team、核對閘門、批准或拒絕單次指令、退回修正、經 `lead_run` 合併 | 不自己下 `gh pr merge`；不開 PR、不送 review、不開關 issue；不修改測試；不決定範圍或 seam 變更、跳過與破壞性操作 | 實作交給 builder；測試交給寫測試的 tester；拆分 issue、需要使用者決定或無法排除的阻礙交給 coordinator |
+| lead | 單一 issue 從開工到合併與收尾 | 驅動 issue team、核對閘門、批准或拒絕單次指令、退回修正、經 `lead_run` 將各角色的交接與 review 排入佇列送出並合併 | 不自己下 `gh pr merge`；不開 PR、不撰寫 review、不開關 issue；不修改測試；不決定範圍或 seam 變更、跳過與破壞性操作 | 實作交給 builder；測試交給寫測試的 tester；拆分 issue、需要使用者決定或無法排除的阻礙交給 coordinator |
 | 寫測試的 tester | 確認失敗原因、提交紅燈 | 修改測試檔、評估後修改或刪除既有測試、以 `commit_tdd.py` 提交紅燈與測試調整 | 不修改測試以外的檔案；不推送、不開 PR、不合併、不開關 issue | 實作交給 builder；seam 或需求有疑問交給 lead |
 | builder | 實作綠燈、整理、開 PR、依退回修正 | 在自己的 worktree 修改產品檔案、提交綠燈與整理、合併 base、推送自己的 feature 分支、開 PR | 不修改、刪除或弱化測試；不送 review、不合併 PR、不開關 issue、不 force push | 測試有誤回報 `tests_wrong`，由 lead 交給寫測試的 tester；其他交給 lead |
-| 驗收 tester | 重播紅綠、驗證結果 | 以 `accept.py --replay` 重跑紅綠、以錯誤輸入驗證程式、留言回報；無 CI 且單階段審查時執行完整測試 | 不修改程式與測試、不 commit；不開 PR、不送 PR review、不合併、不開關 issue | 發現的問題與其他事項交給 lead |
-| Spec reviewer | 核對需求、驗收標準與紅綠證據 | 讀取 issue 與 PR、以 `accept.py --replay` 重跑紅綠、以 `post_review.py` 送出 review | 不修改程式與測試、不 commit；不開 PR、不合併、不開關 issue；不自行放行 | 發現的問題與其他事項交給 lead |
-| Standards reviewer | 檢查規範、提交歷史、測試與程式碼品質 | 讀取 issue 與 PR、以 `accept.py --replay` 重跑紅綠、以 `post_review.py` 送出 review | 不修改程式與測試、不 commit；不開 PR、不合併、不開關 issue；不自行整理程式 | 整理需求、發現的問題與其他事項交給 lead |
-| 最後把關 | 第一階段通過後審查整份 PR | 讀取第一階段與驗收結果、以 `accept.py --replay` 重跑紅綠、判定 `pass` 或 `fixes`、以 `post_review.py` 送出 review；無 CI 時執行完整測試 | 不修改程式與測試、不 commit；不開 PR、不合併、不開關 issue | 需修正的項目與其他事項交給 lead |
-| researcher | 查證資料、回報研究結果 | 讀取資料、在 issue 留言回報結果 | 不修改檔案、不 commit；不開 PR、不送 review、不合併、不開關 issue | 需要實作或決定的事交給 lead |
+| 驗收 tester | 重播紅綠、驗證結果 | 以 `accept.py --replay` 重跑紅綠、以錯誤輸入驗證程式、寫入本機留言檔與結果檔；無 CI 且單階段審查時執行完整測試 | 不修改程式與測試、不 commit；不自行發布留言與 review；不開 PR、不合併、不開關 issue | 留言由 lead 排入佇列送出；發現的問題與其他事項交給 lead |
+| Spec reviewer | 核對需求、驗收標準與紅綠證據 | 讀取 issue 與 PR、以 `accept.py --replay` 重跑紅綠、將審查內容寫入本機留言檔與結果檔 | 不修改程式與測試、不 commit；不自行發布留言與 review；不開 PR、不合併、不開關 issue；不自行放行 | review 由 lead 排入佇列送出；發現的問題與其他事項交給 lead |
+| Standards reviewer | 檢查規範、提交歷史、測試與程式碼品質 | 讀取 issue 與 PR、以 `accept.py --replay` 重跑紅綠、將審查內容寫入本機留言檔與結果檔 | 不修改程式與測試、不 commit；不自行發布留言與 review；不開 PR、不合併、不開關 issue；不自行整理程式 | review 由 lead 排入佇列送出；整理需求、發現的問題與其他事項交給 lead |
+| 最後把關 | 第一階段通過後審查整份 PR | 讀取第一階段與驗收結果、以 `accept.py --replay` 重跑紅綠、判定 `pass` 或 `fixes`、將審查內容寫入本機留言檔與結果檔；無 CI 時執行完整測試 | 不修改程式與測試、不 commit；不自行發布留言與 review；不開 PR、不合併、不開關 issue | review 由 lead 排入佇列送出；需修正的項目與其他事項交給 lead |
+| researcher | 查證資料、回報研究結果 | 讀取資料、將研究結果寫入本機留言檔與結果檔 | 不修改其他檔案、不 commit；不自行發布留言與 review；不開 PR、不合併、不開關 issue | 留言由 lead 排入佇列送出；需要實作或決定的事交給 lead |
 
 下表列出溝通對象、agent 名稱與帳號，以工作區代號 `sf` 和 issue #680 為例。帳號欄位位於 `[forge.accounts]`。
 
@@ -203,7 +203,8 @@ reviewer 分成兩個面向，各用**全新的 context**（各自獨立的 agen
 
 - 研究類 issue 由 lead 派 researcher 查證，結果貼回 issue。
 - 實作類 issue 由 lead 在工作區根目錄啟動流程。寫測試的 tester 先提交紅燈，builder 在 `<name>_ws/worktree/<issue>/<slug>` 提交綠燈並開 PR。若測試有誤，由 lead 退回原作者處理。
-- review：每個視角一個 reviewer，同時檢查 TDD 與 commit 是否乾淨，以固定入口 `python3 -I <ws>/.herdr-tracks/app/use/post_review.py --pr <n> --head <審查對象的 40 位 SHA> --body-file <留言檔>` 送出：它先確認 PR head 等於 `--head`，相符才以 `gh pr review --comment --body-file <留言檔>` 送出並印出 review 網址，不符就拒絕（結束碼 2），reviewer 停止並回報（#558）。留言檔為派工訊息指定的 `<box>/<agent>.<hash>.comment.md`；行內 `--body`／`-b` 政策拒絕（#530）；reviewer 把 `gh pr review` 與其他指令串成複合指令（`&&`、`||`、`;`、換行、管線、`sh -c`）政策拒絕（#558）；admin 以外的角色直接執行 `gh pr review`（任何旗標、單段或複合）一律拒絕，理由指向 `post_review.py`（#615）。
+- review：每個視角一個 reviewer，同時檢查 TDD 與 commit 是否乾淨。依派工分工，reviewer 只把審查內容寫入派工訊息指定的 `<box>/<agent>.<hash>.comment.md` 和結果檔，不自行發布。lead 將留言檔排入佇列，程式確認 PR head 等於審查對象後，以該 reviewer 的帳號送出，不符就不送。
+- review 的工具權限：政策只放行 reviewer 執行固定入口 `python3 -I <ws>/.herdr-tracks/app/use/post_review.py --pr <n> --head <審查對象的 40 位 SHA> --body-file <留言檔>`，這不代表派工授權 reviewer 自行發布。該入口先確認 PR head 等於 `--head`，相符才以 `gh pr review --comment --body-file <留言檔>` 送出並印出 review 網址，不符就拒絕（結束碼 2，#558）。行內 `--body`／`-b` 政策拒絕（#530）；reviewer 把 `gh pr review` 與其他指令串成複合指令（`&&`、`||`、`;`、換行、管線、`sh -c`）政策拒絕（#558）；admin 以外的角色直接執行 `gh pr review`（任何旗標、單段或複合）一律拒絕，理由指向 `post_review.py`（#615）。
 - 開 PR：builder 以固定入口 `python3 -I <ws>/.herdr-tracks/app/use/open_pr.py --config <設定檔> --worktree <worktree> --title-file <ws>/.box/i<n>-pr-title.txt --body-file <描述檔>` 開 PR：它先跑 `body_lint pr`，repo 與 base 取自設定檔、head 取自 worktree 的 HEAD 分支，建立後印出 PR 網址；已有開啟中的 PR 只回報網址不重開。builder 把 `gh pr create` 與其他指令串成複合指令政策拒絕（#563）。
 - 驗收 tester 與 Spec、Standards reviewer 同輪驗證。採兩階段審查時，第一階段通過後再派最後把關。遇到 blocker／major，由 lead 退回修正，修正後重新驗收與審查。
 - 明顯不可行就把原因記在 issue 並停止。
