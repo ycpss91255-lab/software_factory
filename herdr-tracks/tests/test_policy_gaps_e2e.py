@@ -13,8 +13,8 @@ from test_approvals import CODEX_SCREEN, FakeHerdr  # noqa: E402
 
 WT = "/w/demo_ws/worktree/1/x"
 CTX = {"worktree": WT, "box": "/w/demo_ws/.box", "ws": "/w/demo_ws", "skill": "/s/skill", "config_dir": "/c"}
-FULL = "python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 | tail -5"
-FULL_WT = "PYTHONDONTWRITEBYTECODE=1 python3 -I -m unittest discover -s worktree-tools/tests"
+SINGLE = "python3 -I -m unittest discover -s herdr-tracks/tests -p test_a.py -q 2>&1 | tail -5"
+SINGLE_WT = "PYTHONDONTWRITEBYTECODE=1 python3 -I -m unittest discover -s worktree-tools/tests -p test_a.py"
 PUSH = f"python3 -I /s/skill/herdr-tracks/use/push_branch.py --config /c/config.toml --worktree {WT}"
 HIDE = "python3 -I -W ignore::ResourceWarning -m unittest discover -s herdr-tracks/tests -q"
 ACCEPT = "python3 -I herdr-tracks/use/accept.py --pr 12"
@@ -34,7 +34,7 @@ def check(cmd, role="builder"):
 
 class CheckCommandCliTest(unittest.TestCase):
     def test_exit_codes_for_each_command(self):
-        for cmd, want in ((FULL, 0), (FULL_WT, 0), (PUSH, 0), (HIDE, 2), (ACCEPT, 2), (PILOT_PUSH, 2), (CHAINED, 2),
+        for cmd, want in ((SINGLE, 0), (SINGLE_WT, 0), (PUSH, 0), (HIDE, 2), (ACCEPT, 2), (PILOT_PUSH, 2), (CHAINED, 2),
                           ("git push origin feat/1-x", 2), ("frobnicate --all", 3)):
             with self.subTest(cmd=cmd):
                 rc, err = check(cmd)
@@ -50,7 +50,7 @@ class ApprovalsTest(unittest.TestCase):
         return res, h.keys()
 
     def test_allowed_commands_get_single_approval(self):
-        for cmd in (FULL, PUSH):
+        for cmd in (SINGLE, PUSH):
             with self.subTest(cmd=cmd):
                 res, keys = self.handle(cmd)
                 self.assertEqual(res["action"], "approved")
