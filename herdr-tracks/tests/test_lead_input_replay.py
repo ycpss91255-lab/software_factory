@@ -38,9 +38,12 @@ class PremiseDecision(unittest.TestCase):
             self.assertIn(path, failed)
 
     def test_worktree_changed_during_check_identifies_changed_file(self):
-        for stage, condition in (("replay", "'replay.' in os.getcwd()"), ("verify", "'replay.' not in os.getcwd()")):
+        replay = "os.path.basename(os.path.dirname(os.getcwd())).startswith('replay.')"
+        for stage, condition in (("replay", replay), ("verify", f"not {replay}")):
             with self.subTest(stage=stage):
                 self.repo = ReplayRepo(self)
+                self.repo.box = Path(self.repo.box) / "replay.outer"
+                self.repo.box.mkdir()
                 stray = str(Path(self.repo.wt) / "stray.txt")
                 source = SOURCE.replace(ASSERTION, f"        if {condition}:\n"
                                                    f"            open({stray!r}, 'w').close()\n" + ASSERTION)
