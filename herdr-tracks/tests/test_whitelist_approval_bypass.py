@@ -98,6 +98,19 @@ class WhitelistBypassTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.check(snapshot((INDIRECT_PATH, old, new)), blocked)
 
+    def test_indirect_whitelist_test_change_without_source_requires_approval(self):
+        guard = INDIRECT[INDIRECT.index("\n    def test_weakened_assertion_stops"):]
+        weakened = INDIRECT.replace("assertEqual(self.start(True), 2)", "assertIsNotNone(self.start(True))")
+        for name, new in [("弱化", weakened), ("刪除", INDIRECT.replace(guard, ""))]:
+            with self.subTest(name=name):
+                data = snapshot((INDIRECT_PATH, INDIRECT, new))
+                lines = difflib.unified_diff(INDIRECT.splitlines(True), new.splitlines(True),
+                                             "a/" + INDIRECT_PATH, "b/" + INDIRECT_PATH)
+                data["diff"] = f"diff --git a/{INDIRECT_PATH} b/{INDIRECT_PATH}\n" + "".join(lines)
+                data["sources"] = {}
+                self.assertNotIn("lead_whitelist", data["diff"])
+                self.check(data, True)
+
     def test_category_moved_to_python_file_requires_approval(self):
         table = ('RULES = {"lead_whitelist": {"stash_builder": '
                  '{"script": "lead_decision.py", "checks": ["scope"]}}}\n')
