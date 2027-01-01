@@ -49,6 +49,11 @@ class RedCommandRoot(unittest.TestCase):
         rc, out = self.commit(message(ROOT, "cd other && " + LOCAL), "red.txt")
         self.assertNotEqual(rc, 0, out)
 
+    def test_missing_pytest_directory_suggests_correct_path(self):
+        rc, out = self.commit(message("python3 -m pytest tests"), "red.txt")
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("pkg/tests", out)
+
     def test_refusal_creates_no_commit(self):
         before = self.git(self.wt, "rev-parse", "HEAD")
         rc, out = self.commit(message(LOCAL), "red.txt")
