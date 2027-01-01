@@ -158,7 +158,7 @@ reviewer 分成兩個面向，各用**全新的 context**（各自獨立的 agen
 | Spec（issue 的每個視角各一個） | 實作是否符合 issue 需求與驗收標準 | `requirements_met`、`evidence_verified`（自己重跑紅 commit 確認它會失敗，不看自述；改到行為的 PR 在此項附 `rerun`，`red`、`green` 各填 `command`、`exit_code`（紅非 0、綠為 0）、`output` 輸出摘要，缺則由 `lead_run` 轉為 major，#315）、`single_event` |
 | Standards（固定一個） | repo 規範與慣例、測試與程式碼品質；以 code smell 清單當判斷題，repo 規範優先 | `seam_only`（只透過約定的公開介面）、`no_internal_mock`（不 mock 自己的模組，只在系統邊界 mock）、`independent_expected`（期望值來自獨立來源、非同義反覆）、`red_reason_match`（紅燈原因吻合）、`slice_pairs`（一個行為一組紅綠 commit；新鏈路可一個綠 commit 帶多行 `Red:`，#555） |
 
-- 驗收 tester 的必答檢查項是 `probe`，附 `probes` 逐次列出反例的 `command`、`exit_code`、`output`。反例經 `tools/probe.py` 執行，沒有執行結果的驗收不得通過（#1223，見 `verify.md`）。
+- 驗收 tester 的必答檢查項是 `probe`，附 `probes` 逐次列出反例的 `command`、`exit_code`、`output`。反例經 `tools/probe.py` 執行，沒有執行結果的驗收不得通過，結束碼 `124`（逾時）與 `125`（沒有執行）不算結果（#1223，見 `verify.md`）。
 - **每一輪都是全新 agent（#247）：** reviewer（Spec、Standards 各一）與 tester 在每一輪 review（含退回修正後的下一輪）都由 lead 先關閉上一輪的、再啟動全新 agent（新 session，不帶上一輪對話），builder 沿用同一個 agent。由 `lead_run` 的 `round_restart` 程式強制，輪次與 agent 識別不得與上一輪相同；細節見 `lead.md`「每輪重啟（#247）」。
 - 未通過的檢查項由 workflow 依 `severity` 轉成意見（沒填視為 major），`blocker`、`major` 進入 Fix 由 builder 修正，`minor` 與已豁免的項目列為建議（#803，見 `gates.md`）；缺必填檢查項時 workflow 回傳 `reviewIncomplete`，不進入 Fix。
 - refactor 需求只提出，不由 reviewer 自己改。
