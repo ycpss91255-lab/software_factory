@@ -25,6 +25,8 @@ NO_TEST_LIMIT = ("單一測試上限沒有啟用。支援 test-all、python -m u
 REMOTE_RETRY = 75
 REMOTE_ERROR = remote_test.RemoteConfigError.exit_code
 CI_ACCOUNT = "github-actions[bot]"
+QUEUE_QUERY = ("query($owner:String!,$name:String!,$base:String!){repository(owner:$owner,name:$name){"
+               "mergeQueue(branch:$base){id}}}")
 
 
 def statuses(gh, repo, head):
@@ -90,12 +92,30 @@ def _verify(pr, head):
     repo = match.group(1)
     branch = info.get("baseRefName")
     if not branch:
-        return repo, None
+        return repo, None, None
     try:
         tip = _gh("api", f"repos/{repo}/branches/{quote(branch, safe='')}", "--jq", ".commit.sha")
     except (ValueError, OSError, subprocess.TimeoutExpired):
-        return repo, None
-    return repo, tip if re.fullmatch(r"[0-9a-f]{40}", tip) else None
+        return repo, branch, None
+    return repo, branch, tip if re.fullmatch(r"[0-9a-f]{40}", tip) else None
+
+
+def _queue_retests(config, repo, branch):
+    if not config:
+        return False
+    try:
+        with open(config, "rb") as stream:
+            merge = tomllib.load(stream).get("merge")
+        if not isinstance(merge, dict) or merge.get("queue_runs_tests") is not True:
+            return False
+        owner, _, name = repo.partition("/")
+        data = json.loads(_gh("api", "graphql", "-f", "query=" + QUEUE_QUERY, "-f", f"owner={owner}",
+                              "-f", f"name={name}", "-f", f"base={branch}"))
+    except (ValueError, OSError, subprocess.TimeoutExpired):
+        return False
+    for field in ("data", "repository", "mergeQueue"):
+        data = data.get(field) if isinstance(data, dict) else None
+    return isinstance(data, dict)
 
 
 def _prediction(pr, repo, account, head, base, command):
@@ -393,7 +413,7 @@ def main():
             raise ValueError("取不到完整測試帳號的 token")
         os.environ["GH_TOKEN"] = token.stdout.strip()
     os.chdir(args.worktree)
-    repo, base = _verify(args.pr, head)
+    repo, branch, base = _verify(args.pr, head)
     account = _gh("api", "user", "--jq", ".login")
     if args.account and account.lower() != args.account.lower():
         raise ValueError("完整測試帳號不符")
@@ -424,8 +444,11 @@ def main():
             _publish(repo, head, "pending", "pending", 0)
             code, count = _run_suite(command, head=head, worktree=os.getcwd(), remote_cfg=remote_cfg,
                                      forge=forge, log_dir=log_dir, tracked_cmd=tracked_cmd)
-        if _verify(args.pr, head) != (repo, base):
-            raise ValueError("驗證期間 repo 或 base 已變更")
+        new_repo, new_branch, new_base = _verify(args.pr, head)
+        if (new_repo, new_base) != (repo, base):
+            advanced = (new_repo, new_branch) == (repo, branch) and base and new_base
+            if not (advanced and _queue_retests(config, repo, branch)):
+                raise ValueError("驗證期間 repo 或 base 已變更")
     except remote_test.RemoteTestError as exc:
         code = REMOTE_RETRY if isinstance(exc, remote_test.RemoteUnavailableError) else REMOTE_ERROR
         _publish(repo, head, "error", code, 0)
