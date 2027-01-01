@@ -47,6 +47,10 @@ class RolePolicyTest(unittest.TestCase):
                     result = guard(command)
                     self.assertEqual(result.returncode, 2, result.stderr)
                     self.assertIn(replacement, result.stderr)
+            piped = f"set -o pipefail; {chosen} 2>&1 | tail -n 20"
+            with self.subTest(entry=piped):
+                result = guard(piped)
+                self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_remote_policy_switch(self):
         with tempfile.TemporaryDirectory() as tmp:
