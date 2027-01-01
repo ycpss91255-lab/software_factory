@@ -128,3 +128,10 @@ class GeneratedHandoffFields(unittest.TestCase):
                 self.comment(run, slot)
                 self.assertFalse([body for body in run.io.sent if leaked in body])
                 self.assertEqual(run.code, 0, run.io.records[-1:])
+
+    def test_uncorrected_field_stops_without_publishing(self):
+        run = self.run_fields("review-spec", lambda result: result.update(conclusion="使用 Codex 核對"), always=True)
+        self.assertGreater(len(run.calls["review-spec"]), 1)
+        self.assertEqual(len(run.calls["builder"]), 1)
+        self.assertEqual(run.code, 2)
+        self.assertFalse([body for body in run.io.sent if "使用 Codex 核對" in body])
