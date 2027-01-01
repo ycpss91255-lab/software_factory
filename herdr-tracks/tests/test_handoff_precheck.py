@@ -1,4 +1,4 @@
-import json
+import os
 import unittest
 
 import _paths  # noqa: F401
@@ -31,9 +31,9 @@ class DrivePrecheck(unittest.TestCase):
                 code, output, prompts = self.submit(body, VALID)
                 self.assertEqual(code, 0, output)
                 self.assertEqual(len(prompts), 2, output)
-                self.assertRegex(prompts[1], "交接|留言")
-                if body == INVALID:
-                    self.assertIn("blockers", prompts[1])
+                returned = prompts[1][len(os.path.commonprefix(prompts)):]
+                self.assertRegex(returned, "交接|留言")
+                self.assertRegex(returned, "blockers" if body == INVALID else "JSON|區塊")
 
     def test_repeated_invalid_comment_exhausts_retries(self):
         code, output, prompts = self.submit(*([INVALID] * 12))
