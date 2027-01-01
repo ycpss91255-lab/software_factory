@@ -85,7 +85,7 @@ class TemplateUpgradeTest(WsCase):
         target.write_bytes(b"first\r\nbody\r\n")
         return target
 
-    def check_interrupted_version(self, action, legacy=False):
+    def check_interrupted_version(self, *actions, legacy=False):
         self.assertEqual(self.apply_templates()["state"], "done")
         if legacy:
             path = Path(init.marker_path(self.ws))
@@ -96,12 +96,13 @@ class TemplateUpgradeTest(WsCase):
         original = target.read_bytes()
         item = next(i for i in init.items() if i.name == ITEM)
         upgrade = dataclasses.replace(item, version=item.version + 1)
-        if action == "manual":
-            target.write_bytes(b"local edit\n")
-        else:
-            target.unlink()
-        interrupted_update(self, ITEM, action, registry=[upgrade])
-        target.write_bytes(original)
+        for action in actions:
+            if action == "manual":
+                target.write_bytes(b"local edit\n")
+            else:
+                target.unlink()
+            interrupted_update(self, ITEM, action, registry=[upgrade])
+            target.write_bytes(original)
         changed = original + b"\nNew release\n"
         (self.source / PR).write_bytes(changed)
         with self.subTest("same version"):
@@ -119,6 +120,9 @@ class TemplateUpgradeTest(WsCase):
 
     def test_version_after_conflict(self):
         self.check_interrupted_version("manual")
+
+    def test_version_after_repeated_interruptions(self):
+        self.check_interrupted_version("manual", "failed", "declined")
 
     def test_legacy_marker_version_after_failed_update(self):
         self.check_interrupted_version("failed", legacy=True)
