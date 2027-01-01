@@ -449,7 +449,7 @@ class EnvPrefixTest(unittest.TestCase):
         lead_run = (f"HERDR_TRACKS_CONFIG={config} python3 -I {self.ws}/.herdr-tracks/app/use/lead_run.py "
                     f"--config {config} --issue 7 --slug demo --ws {self.ws} --cwd {self.ws}/src")
         cases = (
-            ("builder", "cd worktree-tools/tests && PYTHONPATH=. python3 -m unittest discover -s . -v"),
+            ("builder", "cd worktree-tools/tests && PYTHONPATH=. python3 -m unittest discover -s . -p test_a.py -v"),
             ("builder", f"TMPDIR={self.box}/tmp python3 -I -m unittest discover -s tests -p test_a.py"),
             ("lead", lead_run),
         )
@@ -466,7 +466,7 @@ class EnvPrefixTest(unittest.TestCase):
             "UNLISTED_1111=1 git push --force": 2,
             f"GIT_CONFIG_GLOBAL=/tmp/x {DIFF}": 2,
             f"{TOKEN} {VIEW}": 0,
-            "PYTHONDONTWRITEBYTECODE=1 python3 -I -m unittest discover -s herdr-tracks/tests -q": 0,
+            "PYTHONDONTWRITEBYTECODE=1 python3 -I -m unittest discover -s herdr-tracks/tests -p test_a.py -q": 0,
         }
         for check in (self.cli, self.hook):
             for command, code in cases.items():
