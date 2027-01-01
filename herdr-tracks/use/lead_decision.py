@@ -490,6 +490,11 @@ def controls(function, helpers):
             yield (node.iter,)
         elif isinstance(node, (ast.While, ast.If, ast.IfExp)):
             yield (node.test,)
+        elif isinstance(node, ast.BoolOp):
+            reached = [index for index, value in enumerate(node.values)
+                       if any(is_assertion(item, helpers) for item in ast.walk(value))]
+            if reached and reached[-1]:
+                yield (*node.values[:reached[-1]], node.op)
         elif isinstance(node, ast.Match):
             yield (node.subject, *(part for case in node.cases for part in (case.pattern, case.guard) if part))
         elif isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
@@ -524,7 +529,7 @@ def control_flow(tree):
                 if (isinstance(item, ast.Call) and isinstance(item.func, ast.Attribute)
                         and names & words(item.func.value) - imported):
                     return True
-            if (isinstance(part, ast.Expr) and not is_assertion(part.value, helpers)
+            if (isinstance(part, ast.Expr) and not any(is_assertion(item, helpers) for item in ast.walk(part))
                     and names & words(part) - imported):
                 return True
         return False
@@ -552,7 +557,8 @@ def control_flow(tree):
 
 
 def assertion_counts(tree):
-    branches = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.Match, ast.IfExp, ast.Lambda)
+    branches = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.Match, ast.IfExp, ast.Lambda,
+                ast.BoolOp, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
     asserts, exits = {}, {}
     helpers = asserting_names(tree)
 
