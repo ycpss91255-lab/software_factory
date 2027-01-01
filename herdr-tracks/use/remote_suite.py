@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import io
+import json
 import math
 import os
 import re
@@ -220,6 +221,25 @@ fi
 exit "$rc"
 """
 
+BATCH_PY = r"""
+import json, os, subprocess, sys, threading
+from concurrent.futures import ThreadPoolExecutor
+lock = threading.Lock()
+def run(item):
+    index, command = item
+    try:
+        proc = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace")
+        code, output = proc.returncode, proc.stdout + proc.stderr
+    except OSError as exc:
+        code, output = 127, str(exc)
+    with lock:
+        print(json.dumps([index, code, output]), flush=True)
+threading.stack_size(1 << 20)
+with ThreadPoolExecutor(int(os.environ["HERDR_REMOTE_PARALLEL"])) as pool:
+    list(pool.map(run, enumerate(json.loads(sys.argv[1]))))
+"""
+
 VERIFY_CLEAN_SCRIPT = r"""
 run=$1
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
@@ -233,10 +253,11 @@ exit 1
 
 
 class RemoteTestError(ValueError):
-    def __init__(self, message, *, stdout="", stderr=""):
+    def __init__(self, message, *, stdout="", stderr="", signum=None):
         super().__init__(message)
         self.stdout = stdout
         self.stderr = stderr
+        self.signum = signum
 
 
 class RemoteConfigError(RemoteTestError):
@@ -565,10 +586,12 @@ def _terminate_group(proc):
             pass
 
 
-def _drain(stream, bucket):
+def _drain(stream, bucket, on_line=None):
     try:
-        while chunk := stream.read(65536):
+        for chunk in stream if on_line else iter(lambda: stream.read(65536), b""):
             bucket.append(chunk)
+            if on_line:
+                on_line(chunk)
     finally:
         stream.close()
 
@@ -629,16 +652,38 @@ def output_mask(rcfg, name=None):
     return mask
 
 
-def run_remote(worktree, command, rcfg, timeout=1800):
+def run_batch(worktree, commands, rcfg, on_result, timeout=1800):
+    errors = []
+
+    def receive(line, mask):
+        try:
+            index, code, output = json.loads(line)
+        except (TypeError, ValueError):
+            return
+        try:
+            on_result(index, code, mask(output))
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    command = ["python3", "-I", "-c", BATCH_PY, json.dumps(commands)]
+    result = run_remote(worktree, command, rcfg, timeout, on_line=receive)
+    if errors:
+        raise errors[0]
+    return result
+
+
+def run_remote(worktree, command, rcfg, timeout=1800, on_line=None):
     name = RUN_PREFIX + uuid.uuid4().hex[:12]
     run_dir = rcfg["tmp_dir"].rstrip("/") + "/" + name
     rcfg = rcfg.copy()
+    receive = on_line and (lambda line: on_line(line, output_mask(rcfg, name)))
 
     try:
-        result = _run_remote(worktree, command, rcfg, timeout, run_dir)
+        result = _run_remote(worktree, command, rcfg, timeout, run_dir, receive)
     except RemoteTestError as exc:
         mask = output_mask(rcfg, name)
-        raise type(exc)(mask(str(exc)), stdout=mask(exc.stdout), stderr=mask(exc.stderr)) from None
+        raise type(exc)(mask(str(exc)), stdout=mask(exc.stdout), stderr=mask(exc.stderr),
+                        signum=exc.signum) from None
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise RemoteTestError(output_mask(rcfg, name)(str(exc))) from None
     mask = output_mask(rcfg, name)
@@ -648,7 +693,7 @@ def run_remote(worktree, command, rcfg, timeout=1800):
     return result
 
 
-def _run_remote(worktree, command, rcfg, timeout, run_dir):
+def _run_remote(worktree, command, rcfg, timeout, run_dir, on_line=None):
     if not os.path.isdir(worktree):
         raise RemoteTestError(f"工作樹不存在：{worktree}")
     if not command or not all(isinstance(arg, str) for arg in command):
@@ -679,7 +724,7 @@ def _run_remote(worktree, command, rcfg, timeout, run_dir):
         start_new_session=True,
     )
     out_chunks, err_chunks = [], []
-    out_thread = threading.Thread(target=_drain, args=(proc.stdout, out_chunks), daemon=True)
+    out_thread = threading.Thread(target=_drain, args=(proc.stdout, out_chunks, on_line), daemon=True)
     err_thread = threading.Thread(target=_drain, args=(proc.stderr, err_chunks), daemon=True)
     in_thread = threading.Thread(target=_feed, args=(proc.stdin, archive), daemon=True)
     out_thread.start()
@@ -705,7 +750,7 @@ def _run_remote(worktree, command, rcfg, timeout, run_dir):
     except KeyboardInterrupt:
         _terminate_group(proc)
         sig = interrupted[0] if interrupted else signal.SIGINT
-        main_error = RemoteTestError(f"遠端測試被訊號終止（{sig}）")
+        main_error = RemoteTestError(f"遠端測試被訊號終止（{sig}）", signum=sig)
     finally:
         for sig, prev in installed.items():
             signal.signal(sig, prev)
@@ -728,6 +773,7 @@ def _run_remote(worktree, command, rcfg, timeout, run_dir):
                     f"{main_error}；{clean_err}",
                     stdout=main_error.stdout,
                     stderr=main_error.stderr,
+                    signum=main_error.signum,
                 )
     stdout = b"".join(out_chunks).decode("utf-8", errors="replace")
     stderr = b"".join(err_chunks).decode("utf-8", errors="replace")
