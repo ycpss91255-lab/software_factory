@@ -310,6 +310,8 @@ class MajorDeliveryFailed(Exception):
 
 
 LEAD_LIMITS = "禁止代為核准或送按鍵，不要自行重跑 lead_run。"
+CHAT_RULE = ("- 對話：不寫開場、計畫、進度說明、逐步解說與結尾摘要，不重貼指令輸出、檔案內容或交接全文。"
+             "照常核對，發現與根據寫入結果檔欄位，不在對話重述。結束時只回覆 DONE。")
 STATUS_LIMIT = 4000
 STATUS_ITEMS = {
     **dict.fromkeys(("approval_stuck", "denied_stuck", "prompt_changed"), ("head", "changes")),
@@ -1267,6 +1269,7 @@ class Runner:
                   f"{LEAD_LIMITS}工作樹 {self.wt_path}，任務位置 {self.box}/{name}.task.md。"
                   f"請以新識別碼 [decision:lead-<id>] 記錄本次決定，單列依據：來源連結或檔案行號，"
                   f"並單列 needs_decision: {classification}，僅可處理 none 或 seam。"
+                  f"\n{CHAT_RULE}\n"
                   f"驗收標準：{baseline[1]}\n{decisions}")
         if self.test_host:
             prompt += f"\n測試用主機代稱：{self.test_host}"
@@ -1312,7 +1315,7 @@ class Runner:
         payload = json.dumps(records, ensure_ascii=False)
         prompt = (f"你是 #{self.n} 的 lead。下層執行中產生新的重大指令紀錄，請依既有權限處理後結束，"
                   f"程式會繼續輪詢，不要中斷下層。{LEAD_LIMITS}"
-                  f"每筆紀錄的 id 可用來確認重送時是否已處理。\n{payload}")
+                  f"每筆紀錄的 id 可用來確認重送時是否已處理。\n{CHAT_RULE}\n{payload}")
         try:
             proc = subprocess.run(["claude", "-p", prompt], cwd=self.ws)
         except OSError as exc:
@@ -2070,6 +2073,7 @@ class Runner:
         commit = " ".join(shlex.quote(x) if re.search(r"[^\w@%+=:,./-]", x) else x for x in
                           ("python3", "-I", os.path.join(HERE, "commit_tdd.py"), "--worktree", self.wt_path, "--message-file", msg))
         return f"""【共同規則】
+{CHAT_RULE}
 - 結果檔的 findings、checks 每項必填 needs_decision，最後把關的 fixes 每項填 issue 與 needs_decision。builder 和寫測試的 tester 在最外層必填，無法完成時也要分類。交接 JSON 不加欄位。
 - none 表示不需決策，修改範圍判斷、排序規則這類程式行為填 none。seam 表示只新增 Test seam，目標與驗收標準不變。scope 表示變更需求範圍、任務目標或縮小、刪除 Test seam；acceptance 表示變更驗收標準；permission 表示需要新權限或帳號；irreversible 表示不可還原、刪除遠端資源或推送預設分支；rule 表示規則衝突、政策變更或弱化測試斷言。分類不授予操作權限。
 - 回報 stalled 時以 reason_code 標記本次停止原因（{'、'.join(STOP_CODES)}），未分類用 stalled。
