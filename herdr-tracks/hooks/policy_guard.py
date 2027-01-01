@@ -430,7 +430,7 @@ def pr_denial(command, cwd=None, depth=0):
     return None
 
 
-def _decide(command, depth, *, space_only=False):
+def _decide(command, depth, role=None, *, space_only=False):
     if mentions_space_creation(command):
         return "deny", SPACE_CONSENT
     if depth > MAX_SHELL_DEPTH:
@@ -440,7 +440,7 @@ def _decide(command, depth, *, space_only=False):
     except ValueError as error:
         return "deny", str(error)
     for body in nested:
-        verdict, reason = _decide(body, depth + 1, space_only=space_only)
+        verdict, reason = _decide(body, depth + 1, role, space_only=space_only)
         if verdict == "deny" and (not space_only or reason == SPACE_CONSENT):
             return verdict, reason
     for segment in _split(outer):
@@ -456,12 +456,12 @@ def _decide(command, depth, *, space_only=False):
             return "deny", SPACE_CONSENT
         inner = " ".join(words[1:]) if words[0] == "eval" else shell_command(words)
         if inner:
-            verdict, reason = _decide(inner, depth + 1, space_only=space_only)
+            verdict, reason = _decide(inner, depth + 1, role, space_only=space_only)
             if verdict == "deny" and (not space_only or reason == SPACE_CONSENT):
                 return verdict, reason
         if space_only:
             continue
-        if os.environ.get("HERDR_TRACKS_ROLE") != "coordinator" and policy.dispatches(words):
+        if role != "coordinator" and policy.dispatches(words):
             return "deny", policy.DISPATCH_DUTY
         if words[0] == "gh" and words[1:2] == ["pr"]:
             args = _pr_args(words[2:])
@@ -484,8 +484,8 @@ def _decide(command, depth, *, space_only=False):
     return "allow", ""
 
 
-def decide(command):
-    return _decide(command, 0)
+def decide(command, role=None):
+    return _decide(command, 0, role)
 
 
 def space_denial(command):
@@ -712,6 +712,7 @@ def main():
         from gh_explicit_account import agy_command, agy_deny
         reason = pr_denial(agy_command(data), data.get("cwd"))
         return agy_deny(reason) if reason else 0
+    role = session_role()
     if isinstance(data, dict) and data.get("tool_name") in tuple(EDIT_TOOLS):
         reason = edit_denial(data)
         if reason:
@@ -724,11 +725,11 @@ def main():
     if not isinstance(command, str):
         return 0
     reason = space_denial(command) or pr_denial(command, data.get("cwd"))
-    role = session_role() if data.get("hook_event_name") == "PreToolUse" else None
-    if role or os.environ.get("HERDR_TRACKS_AGENT") == "1":
+    enforced = bool(role) and data.get("hook_event_name") == "PreToolUse"
+    if enforced or os.environ.get("HERDR_TRACKS_AGENT") == "1":
         if not reason:
-            _, reason = decide(command)
-        if role:
+            _, reason = decide(command, role)
+        if enforced:
             try:
                 verdict, reason = command_policy(command, data.get("cwd") or os.getcwd(), reason, role)
             except (ImportError, OSError, ValueError, TypeError, KeyError, RuntimeError):
