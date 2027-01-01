@@ -1,4 +1,6 @@
 import fcntl
+import json
+import subprocess
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -7,7 +9,7 @@ import _paths  # noqa: F401
 import coordinator
 import herdr_drive as hd
 import lead
-from test_shell_ready import SlowShellHerdr, drive_args, run_ensure
+from test_shell_ready import SlowShellHerdr, drive_args
 from test_coordinator_cli import Env, cli, setUpModule  # noqa: F401
 
 
@@ -38,20 +40,32 @@ class RunningLead(Env):
 class Pane(SlowShellHerdr):
     def __init__(self, box, created=True, busy=False, ready_on=None):
         super().__init__(ready_at=0, executes=False)
-        self.box, self.created, self.busy = box, created, busy
+        self.box, self.busy = box, busy
         self.ready_on = ready_on
-        self.panes = []
+        self.panes = [] if created else ["p0"]
         self.closed = {}
 
-    def slot(self, *args, **kwargs):
+    def create_tab(self):
         if len(self.panes) >= 50:
             raise AssertionError("連續 50 次仍未停止")
         pane = f"p{len(self.panes)}"
         self.panes.append(pane)
         self.executes = len(self.panes) == self.ready_on
-        return {"pane_id": pane, "created": self.created}
+        return {"result": {"tab": {"tab_id": pane}, "root_pane": {"pane_id": pane}}}
 
     def __call__(self, *args, **kwargs):
+        live = [p for p in self.panes if p not in self.closed]
+        if args[:2] == ("tab", "list"):
+            return {"result": {"tabs": [{"tab_id": p, "label": "i7"} for p in live]}}
+        if args[:2] == ("tab", "create"):
+            return self.create_tab()
+        if args[:2] == ("pane", "list"):
+            return {"result": {"panes": [{"tab_id": p, "pane_id": p} for p in live]}}
+        if args[:2] == ("agent", "list"):
+            return {"result": {"agents": []}}
+        if args[:2] == ("pane", "layout"):
+            rect = {"x": 0, "y": 0, "width": 120, "height": 60}
+            return {"result": {"layout": {"panes": [{"pane_id": args[-1], "rect": rect}]}}}
         if args[:2] == ("pane", "process-info"):
             pid, name = (4243, "sleep") if self.busy else (4242, "fish")
             info = {"shell_pid": 4242, "foreground_process_group_id": pid,
@@ -71,8 +85,7 @@ class Launch(unittest.TestCase):
         self.box.mkdir(parents=True)
 
     def launch(self, pane):
-        with mock.patch.object(lead.team_layout, "ensure_slot", side_effect=pane.slot), \
-                mock.patch.object(hd.time, "sleep", side_effect=pane.sleep):
+        with mock.patch("time.sleep", side_effect=pane.sleep):
             return lead.launch(7, "cfg.toml", "ws1", str(self.ws), "acct", coordinator="coord-main",
                                herdr=pane, sleep=pane.sleep, box=str(self.box), cmd="lead_run.py")
 
@@ -142,8 +155,18 @@ class Worker(unittest.TestCase):
 
     def test_worker_timeout_saves_redacted_evidence_before_close(self):
         pane = TokenScreen(self.box)
-        with self.assertRaises(hd.ShellNotReady) as error:
-            run_ensure(pane, drive_args(cwd=str(self.ws), box=str(self.box)))
+
+        def run(argv, **kwargs):
+            self.assertEqual(argv[0], "herdr")
+            if argv[1:3] == ["agent", "get"]:
+                return subprocess.CompletedProcess(argv, 1, "", "agent not found")
+            response = pane(*argv[1:], check=False)
+            return subprocess.CompletedProcess(argv, int("error" in response), json.dumps(response),
+                                               response.get("error", ""))
+
+        with mock.patch("subprocess.run", side_effect=run), mock.patch("time.sleep", side_effect=pane.sleep), \
+                self.assertRaises(hd.ShellNotReady) as error:
+            hd.ensure_agent(drive_args(cwd=str(self.ws), box=str(self.box)))
         files = pane.closed["pN"]
         saved = "\n".join(files.values())
         self.assertIn("worker-trace", saved)
@@ -161,11 +184,10 @@ class DispatchTimeout(Env):
 
         def launcher(*args, **kwargs):
             return lead.launch(*args, herdr=pane, sleep=pane.sleep, **kwargs)
-        with mock.patch.object(lead.team_layout, "ensure_slot", side_effect=pane.slot), \
-                mock.patch.object(hd.time, "sleep", side_effect=pane.sleep):
+        with mock.patch("time.sleep", side_effect=pane.sleep):
             rc, out = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo",
                            "--ws", str(ws), "--cwd", self.tmp, "--state", self.state],
                           launcher=launcher, run=mock.Mock(return_value=(0, "{}")), now=5)
-        self.assertEqual(rc, coordinator.BLOCKED_EXIT, out)
+        self.assertEqual(rc, 5, out)
         paths = [p for p in box.rglob("*") if p.is_file() and "screen-trace" in p.read_text()]
         self.assertTrue(any(str(p.relative_to(ws)) in out for p in paths), out)
