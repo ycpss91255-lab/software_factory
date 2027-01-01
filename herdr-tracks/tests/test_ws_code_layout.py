@@ -73,6 +73,21 @@ class LabelLayout(WsCase):
                         self.herdr.agents.pop()
                         self.labels[pane] = expected
 
+    def test_foreign_agent_overrides_matching_label_and_reports_it(self):
+        roles = ("lead", "builder", "tester", "reviewer-spec")
+        slots = {role: self.ensure(role) for role in roles}
+        for role, pane in slots.items():
+            label = self.labels[pane]
+            for name in (label.replace("i680", "i681"), label.replace("sf-", "ws-")):
+                with self.subTest(role=role, name=name):
+                    self.herdr.add_agent(name, pane)
+                    try:
+                        with self.assertRaises(team_layout.TeamLayoutError) as caught:
+                            self.ensure(role)
+                        self.assertIn(label, str(caught.exception))
+                    finally:
+                        self.herdr.agents.pop()
+
     def test_created_panes_get_role_labels(self):
         lead = self.ensure("lead")
         builder = self.ensure("builder")
