@@ -1,4 +1,5 @@
 import json
+import re
 import subprocess
 import unittest
 from pathlib import Path
@@ -104,6 +105,13 @@ class LeadStartStatusTest(unittest.TestCase):
         self.assertIn("相關測試通過", prompt)
         self.assertIn("漏查分支名稱", prompt)
         self.assertIn("8421", prompt)
+
+    def test_each_source_has_time_and_its_own_commit(self):
+        prompt = self.prompt(stale=True)
+        self.assertGreaterEqual(len(re.findall(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d", prompt)), 4)
+        self.assertIn("漏查分支名稱", prompt)
+        self.assertIn(OLD_HEAD[:7], prompt)
+        self.assertIn(NEW_HEAD[:7], prompt)
 
     def test_failed_status_keeps_reason_and_other_results(self):
         prompt = self.prompt(error="index940 unreadable")
