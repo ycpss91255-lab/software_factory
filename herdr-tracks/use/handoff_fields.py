@@ -16,7 +16,7 @@ NEXT = {"test_writer": "builder 依紅燈提交實作", "coding": "reviewer 與�
 IDENTITY = re.compile(r"本輪識別 ([a-z]+-r\d+)")
 SECTION = "【交接 JSON 區塊"
 AGENT_NAME = re.compile(handoff._AGENT_NAME.pattern, re.I | re.ASCII)
-SUBSCRIPT =re.compile(r"(?<=[A-Za-z0-9_)\]])\[(?:-?\d+|\"[^\"\[\]]*\")\]")
+SUBSCRIPT = re.compile(r"(?<=[A-Za-z0-9_)\]])\[(?:-?\d+|\"[^\"\[\]]*\")\]")
 
 
 def with_fields(schema):
