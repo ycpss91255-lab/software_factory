@@ -268,6 +268,7 @@ class PolicyEscalation(Exception):
     pass
 
 
+INPUT_CHECK_ROUND = 101
 QUOTA_ROLES = {"tester": "acceptance", "review": "code_review", "test_writer": "test_writers"}
 
 
@@ -1173,7 +1174,10 @@ class Runner:
         target = dict(round=self.ctx["round"], pr=self.ctx["pr"])
         if role not in ("review", "tester", "final_review") or not slot or not all(target.values()):
             return
-        kept = round_restart.read_state(self.box, self.n).get("started_reviewers", {})
+        state = round_restart.read_state(self.box, self.n)
+        if any(item["name"] == name for item in (state.get("input_checks") or {}).values()):
+            return
+        kept = state.get("started_reviewers", {})
         saved = kept.get(slot, {})
         if all(saved.get(k) == v for k, v in target.items()) and saved["name"] != name:
             return
@@ -2633,9 +2637,11 @@ class Runner:
                     self.wt_path, self.branch, prior, self._worktree_head(), commit_lint.kind, self.box)
             except (ValueError, SyntaxError, OSError, RecursionError, subprocess.SubprocessError):
                 resumable, reason = False, ""
-            if not resumable and not self._verified_strengthening(prior=prior):
+            if not resumable and not self._strengthened(prior=prior):
                 error = self.ctx.pop("strengthening_error", "")
-                cause = "測試前提變更未通過斷言、範圍與重播檢查" + (f"；round：{reason}" if reason else error)
+                rejected = self.ctx.pop("input_rejected", False)
+                cause = ("測試前提變更未通過斷言、範圍與重播檢查"
+                         + (f"；round：{reason}" if reason and not rejected else error))
                 if self._local_stop("premise", cause):
                     return self._builder(feedback, retried=retried, task=task, sync=sync)
                 self._hold_tests_wrong(cause)
@@ -2734,6 +2740,7 @@ class Runner:
             checks = report["checks"]
             if set(checks) != set(rule["checks"]):
                 return False
+            inputs = report.get("inputs")
             lines = [f"結論：{category} 檢查通過，續派 builder。", f"依據：{self.issue_link()}"]
             for key in rule["checks"]:
                 item = checks[key]
@@ -2743,11 +2750,94 @@ class Runner:
                     return False
                 lines.append(f"- {key}：`{item['command']}` → {item['result']}")
             lines.append("needs_decision: none")
-            body = "\n".join(lines)
-            digest = hashlib.sha256(body.encode()).hexdigest()[:16]
-            return bool(lead_io.send_generated(self.io, self.n, f"{body}\n\n[decision:lead-{digest}]"))
+            if inputs:
+                self.ctx["input_changes"] = (inputs, lines[1:])
+                return True
+            return self._record_strengthening(lines)
         except Exception:  # noqa: BLE001
             return False
+
+    def _record_strengthening(self, lines, recover=None):
+        def signed(rows):
+            body = "\n".join(rows)
+            return f"{body}\n\n[decision:lead-{hashlib.sha256(body.encode()).hexdigest()[:16]}]"
+
+        return bool(lead_io.send_generated(self.io, self.n, signed(lines),
+                                           recover=recover and (lambda errors: signed(recover))))
+
+    def _strengthened(self, *, prior=None):
+        self.ctx.pop("input_changes", None)
+        self.ctx.pop("input_rejected", None)
+        if not self._verified_strengthening(prior=prior):
+            return False
+        pending = self.ctx.pop("input_changes", None)
+        return pending is None or self._inputs_confirmed(*pending)
+
+    def _input_check_step(self, head, *, renew=False):
+        checks = dict(round_restart.read_state(self.box, self.n).get("input_checks") or {})
+        saved = checks.get(head)
+        if not saved or renew:
+            if not saved:
+                self._select("acceptance")
+            number = saved["number"] if saved else INPUT_CHECK_ROUND + len(checks)
+            kind = self.kind_of("tester")
+            name = (herdr_space.agent_name(self.code, self.n, "tester", number) if self.code else
+                    round_restart.agent_name(self.n, kind, "tester", number))
+            saved = checks[head] = dict(number=number, kind=kind, name=name)
+            round_restart.update_state(self.box, self.n, input_checks=checks)
+        return saved
+
+    def _input_check_task(self, step, head, details):
+        task = (f"{self._rules(step['name'])}\n\n你是 issue #{self.n}（repo {self.repo}）全新的 tester，帳號 {self.account_of('tester')}"
+                "（不是寫測試的 tester，也不是 builder）。不要改任何檔案，不提交、不推送、不開 PR。\n"
+                f"worktree：{self.wt_path}（分支 {self.branch}，核對對象 {head}）。\n"
+                "寫測試的 tester 只更正了既有測試的輸入，程式已確認預期值、斷言、案例數與略過設定沒有變。"
+                "請以 git show 逐筆核對下列更正：\n" + "\n".join(details) + "\n"
+                "1. 更正後的輸入是否符合 issue 的需求與驗收標準，原輸入是否確實與需求衝突。\n"
+                "2. 預期值對新的輸入是否仍然正確，案例是否仍驗證原本的行為與邊界條件。\n"
+                "3. 逐檔執行更正的測試檔，記錄指令與結果。\n"
+                "全部成立時 findings 填空陣列。任何一項不成立就在 findings 逐項寫明原因，程式會停止續派 builder。"
+                "axis 填 tester，checks 填空陣列。核對結果與根據寫入留言檔。")
+        return self._with_handoff(task, "test", "tester", self.ctx.get("pr") or None, head)
+
+    def _inputs_confirmed(self, inputs, evidence_lines):
+        head = self._worktree_head()
+        if not head or not self.account_of("tester"):
+            self.ctx["strengthening_error"] = "；只改輸入，但沒有可核對的 HEAD 或 tester 帳號"
+            return False
+        places = [f"- 提交 {item['commit']}，{item['file']} {item['case']}" for item in inputs]
+        details = [f"{place}：{item['before']} → {item['after']}".replace("`", "'") for place, item in zip(places, inputs)]
+        step = self._input_check_step(head)
+
+        def rebuild():
+            step.update(self._input_check_step(head, renew=True))
+            return step["name"], step["kind"], self._input_check_task(step, head, details)
+
+        result = self._step(step["name"], step["kind"], self.account_of("tester"), "tester",
+                            self._input_check_task(step, head, details), FIND_SCHEMA, instance=step["number"],
+                            rebuild=rebuild)
+        try:
+            team_layout.retire_finished(f"i{self.n}", self.box, [team_layout.slot_key("tester", step["number"])],
+                                        names=[step["name"]], workspace=self.workspace, run=self.herdr_run)
+        except team_layout.TeamLayoutError as e:
+            print(f"警告：收掉核對輸入更正的 tester 失敗：{e}", file=sys.stderr)
+        reasons = [item["issue"] for item in result["findings"]]
+        reasons += [item["reason"] for item in result["checks"] if not item["pass"]]
+        verdict = "不通過，停止續派 builder" if reasons else "通過，續派 builder"
+        title = f"結論：全新的 tester 核對輸入更正{verdict}。"
+        lines = [title, *details, *(f"- 不通過原因：{reason}" for reason in reasons), *evidence_lines]
+        brief = [title, *places, *(["- 不通過原因見 tester 的交接留言"] if reasons else []), *evidence_lines]
+        try:
+            recorded = self._record_strengthening(lines, brief)
+        except Exception as exc:  # noqa: BLE001
+            print(f"警告：記錄輸入更正的核對結果失敗：{type(exc).__name__}", file=sys.stderr)
+            recorded = False
+        if reasons:
+            self.ctx["input_rejected"] = True
+            self.ctx["strengthening_error"] = "；tester 核對輸入更正不通過：" + "；".join(reasons)
+        elif not recorded:
+            self.ctx["strengthening_error"] = "；tester 核對輸入更正通過，但無法留下紀錄"
+        return recorded and not reasons
 
     def _hold_tests_wrong(self, text, *, cycle=None, **changes):
         if cycle is None:
@@ -2773,10 +2863,15 @@ class Runner:
         held = isinstance(state.get("tests_wrong_hold"), dict)
         allowed = (not held and decision_value(r) == "none"
                    and (not self.autonomous or self._contract() == self._baseline()))
-        if allowed and strikes == 2 and self._verified_strengthening():
-            round_restart.update_state(self.box, self.n, strengthened_cycle=cycle)
-            self._builder((feedback or "") + "\n加強測試已驗證並留證，請依現有測試繼續實作。", sync=sync)
-            return
+        if allowed and strikes == 2:
+            if self._strengthened():
+                round_restart.update_state(self.box, self.n, strengthened_cycle=cycle)
+                self._builder((feedback or "") + "\n加強測試已驗證並留證，請依現有測試繼續實作。", sync=sync)
+                return
+            if self.ctx.pop("input_rejected", False):
+                self._hold_tests_wrong("測試前提變更未通過" + self.ctx.pop("strengthening_error", ""),
+                                       cycle=cycle, writer_feedback=why)
+                return
         if not allowed or strikes > 2 or (strikes == 2 and not self._local_decision("測試前提", why, "tests_wrong", f"cycle:{cycle}")):
             context = f"\n前次回報：{previous}" if previous and previous != why else ""
             note = ("已等待新的決定" if held else
