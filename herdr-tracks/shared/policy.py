@@ -372,7 +372,8 @@ def _split(cmd):
 
 
 _PIPEFAIL = re.compile(r"^\s*set\s+-o\s+pipefail[ \t]*(?:;|&&|\n)\s*(?=\S)")
-_TEST_RUN = re.compile(r"^(?:python3?(?:\s+-[IB]+)*\s+-m\s+(?:unittest|pytest)|pytest)\b")
+_TEST_RUN = re.compile(r"^(?:python3?(?:\s+-[IB]+)*\s+-m\s+(?:unittest|pytest)|pytest"
+                       r"|python3?\s+-I\s+\S*/\.herdr-tracks/app/use/role_remote\.py)\b")
 _TEST_FILTER = re.compile(r"^(?:rg|grep|tail)\b")
 
 
@@ -1332,6 +1333,110 @@ def _local_suite(words, body, pytest_addopts):
     return _unittest_suite(args)
 
 
+REMOTE_TEST_ROLES = frozenset({"builder", "tester", "test_writer", "reviewer", "researcher"})
+
+
+def _remote_test_configured():
+    config = os.environ.get("HERDR_TRACKS_CONFIG")
+    if not config:
+        return False
+    try:
+        with open(config, "rb") as stream:
+            return tomllib.load(stream).get("remote_test") is not None
+    except (OSError, ValueError):
+        return False
+
+
+def _test_arguments(words):
+    program, args = os.path.basename(words[0]), words[1:]
+    if re.fullmatch(r"python[\d.]*", program):
+        while args and not (module := re.fullmatch(r"-[bBdEiIOPqRsSuvx]*m(.*)", args[0])):
+            if not args[0].startswith("-") or args[0] == "-c":
+                return None
+            args = args[2 if args[0] in ("-X", "-W") else 1:]
+        args = [*filter(None, [module[1]]), *args[1:]] if args else []
+        if not args:
+            return None
+        program, args = args[0].partition(".")[0], args[1:]
+    return (program, args) if program in ("unittest", "pytest") else None
+
+
+def _module_file(name, cwd):
+    if name.endswith(".py"):
+        return name
+    parts = name.split(".")
+    for end in range(len(parts), 0, -1):
+        path = os.path.join(*parts[:end]) + ".py"
+        if os.path.isfile(os.path.join(cwd, path)):
+            return path
+    return None
+
+
+def _test_selection(program, args, cwd):
+    if program == "pytest":
+        opts, rest = _PYTEST_PARSER.parse_known_args(args)
+        targets = [arg.split("::")[0] for arg in rest if not arg.startswith("-")]
+        return targets[0] if len(targets) == 1 else None, [opts.k] if opts.k else []
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
+    parser.add_argument("-k", action="append", default=[])
+    parser.add_argument("-s", "--start-directory", dest="start")
+    parser.add_argument("-p", "--pattern")
+    parser.add_argument("-t", "--top-level-directory")
+    parser.add_argument("--durations")
+    opts, rest = parser.parse_known_args(args)
+    targets = [arg for arg in rest if not arg.startswith("-")]
+    if targets[:1] == ["discover"]:
+        start, pattern = [*targets[1:3], None, None][:2]
+        pattern = opts.pattern or pattern
+        return pattern and os.path.join(opts.start or start or ".", pattern), opts.k
+    return _module_file(targets[0], cwd) if len(targets) == 1 and cwd else None, opts.k
+
+
+def _remote_test_command(program, args, ctx, cwd):
+    ws, root = ctx.get("ws"), ctx.get("worktree")
+    if not root and ws and cwd:
+        parts = os.path.relpath(cwd, os.path.join(ws, "worktree")).split(os.sep)
+        if len(parts) > 1 and os.pardir not in parts:
+            root = os.path.join(ws, "worktree", *parts[:2])
+    try:
+        name, patterns = _test_selection(program, args, cwd)
+    except argparse.ArgumentError:
+        name, patterns = None, []
+    path = None
+    if name and cwd and root and not re.search(r"[*?\[$`]", name):
+        target = os.path.normpath(os.path.join(cwd, name))
+        if target.endswith(".py") and _under(target, os.path.normpath(root)):
+            path = shlex.quote(os.path.relpath(target, root))
+    entry = shlex.quote(os.path.join(ws, ".herdr-tracks", "app", "use", "role_remote.py")) if ws else _tool("use/role_remote.py")
+    filters = "".join(f" -k {shlex.quote(pattern)}" for pattern in patterns)
+    return f"python3 -I {entry} --file {path or '<測試檔>'}{filters}"
+
+
+def remote_test_denial(cmd, ctx, cwd, depth=0):
+    if depth > 12 or not re.search(r"unittest|pytest", cmd) or not _remote_test_configured():
+        return None
+    for segment in _split(cmd):
+        words = _suite_words(segment)
+        if not words:
+            continue
+        if words[0] == "cd":
+            target = words[1] if len(words) == 2 else ""
+            known = cwd and target and target != "-" and not re.search(r"[$`*?\[{]", target)
+            cwd = os.path.normpath(os.path.join(cwd, os.path.expanduser(target))) if known else None
+            continue
+        inner = shell_command(words)
+        if inner:
+            denial = remote_test_denial(inner, ctx, cwd, depth + 1)
+            if denial:
+                return denial
+            continue
+        found = _test_arguments(words)
+        if found:
+            return ("已設定遠端測試機，不得直接在本機執行 unittest 或 pytest。請改用："
+                    + _remote_test_command(*found, ctx, cwd) + "（#1227）")
+    return None
+
+
 _SHELL_COMMAND = re.compile(r"^(?:\S*/)?(?P<shell>(?:ba|da|z)?sh)\s+-\w*c\w*\s+(\S.*)$", re.S)
 
 
@@ -1643,6 +1748,9 @@ def _hash_continuations(cmd):
 def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_error=None):
     if role not in ROLES:
         raise ValueError(f"未知角色：{role!r}（可用：{', '.join(ROLES)}）")
+    remote = remote_test_denial(cmd, ctx, cwd) if role in REMOTE_TEST_ROLES else None
+    if remote:
+        return "deny", remote
     if role in {"builder", "test_writer"} and "#" in cmd:
         runner_text = cmd.replace("\\\n", "").translate(str.maketrans("", "", "'\"\\"))
         if re.search(r"(?<!\S)#", cmd) and re.search(r"\b(?:unittest|pytest|test-all)\b", runner_text):

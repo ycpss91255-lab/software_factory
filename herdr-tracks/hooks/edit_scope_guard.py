@@ -65,7 +65,9 @@ def shell(a, data):
         action, why = approvals.decide(policy.load(a.policy), a.role, {"type": "command", "command": cmd},
                                        _ctx(a, uncovered), cwd)
         return 0 if action == "approve" else block(why or f"角色 {a.role} 的指令未獲放行（#609）")
-    why = approvals.test_writer_shell(policy.load(a.policy), cmd, _ctx(a, uncovered), cwd)
+    ctx = _ctx(a, uncovered)
+    why = (policy.remote_test_denial(cmd, ctx, cwd)
+           or approvals.test_writer_shell(policy.load(a.policy), cmd, ctx, cwd))
     return block(why) if why else 0
 
 
