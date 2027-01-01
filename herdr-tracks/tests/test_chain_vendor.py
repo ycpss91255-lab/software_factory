@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import os
 import shutil
 import tempfile
@@ -79,7 +80,8 @@ class ResolveAllChainTest(unittest.TestCase):
 class PreflightChainRowTest(unittest.TestCase):
     def test_rows_pass_for_default_chain(self):
         r = rows({})
-        self.assertEqual(len(r), 2)
+        self.assertEqual(len(r), 3)
+        self.assertIn((True, "第一關審查", "⚠ code_review 與 coding 同廠牌（codex）", ""), r)
         self.assertTrue(all(x[0] for x in r))
 
     def test_final_review_row_fails_with_fix(self):
@@ -139,7 +141,7 @@ class LeadRunChainTest(unittest.TestCase):
     def test_default_chain_dry_run_proceeds(self):
         rc, out = self.run_lead('test_writers = ["codex", "claude"]\nfinal_review = "claude"\n')
         self.assertEqual(rc, 0, out)
-        self.assertNotIn("廠牌", out)
+        self.assertEqual(json.loads(out)["same_vendor"]["warnings"], ["code_review 與 coding 同廠牌（codex）"])
 
 
 if __name__ == "__main__":
