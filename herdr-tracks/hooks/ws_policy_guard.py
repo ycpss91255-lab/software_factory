@@ -61,6 +61,21 @@ def transfer_allowed(prog, args, sources, destinations, cwd, writable):
     return True
 
 
+def tree_changes(prog, args, redirects):
+    skip = redirects | {i + 1 for i in redirects}
+    words = [a for i, a in enumerate(args) if i not in skip]
+    options = [a for a in words if a.startswith("-")]
+    targeted = ("-t", "--target-directory")
+    paths = [a for before, a in zip(["", *words], words)
+             if not a.startswith("-") and not (prog == "mv" and before in targeted)]
+    if prog == "mv" and not any(a.partition("=")[0] in targeted for a in options):
+        return paths[:-1]
+    if prog == "chmod" and not any(
+            a.startswith("--rec") or (not a.startswith("--") and "R" in a) for a in options):
+        return []
+    return paths
+
+
 def output_allowed(prog, args, cwd, writable):
     if prog == "git":
         while args and args[0] in ("-C", "--no-pager", "-P"):
@@ -136,6 +151,9 @@ def shell_allowed(command, cwd, writable):
         reads, writes, problem = uncovered._targets(args, prog, strict=False, redirects=redirects,
                                                   explicit_redirects=True)
         if problem or not all(writable(path, cwd) for path in writes):
+            return False
+        if prog in ("rm", "mv", "chmod") and not all(
+                writable(path, cwd, tree=True) for path in tree_changes(prog, args, redirects)):
             return False
         if prog == "cd":
             if len(args) != 1 or separators[index:index + 1] != ["&&"] or args[0].startswith("-"):
