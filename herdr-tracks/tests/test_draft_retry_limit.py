@@ -36,7 +36,7 @@ class EmptyPaneDrive(ClaudeDrive):
                 return e.code, json.loads(out.getvalue().strip().splitlines()[-1])
 
 
-class CodexDraftDrive(ClaudeDrive):
+class CodexDraftDrive(EmptyPaneDrive):
     def screen(self, name, lines=80):
         return f"› {self.draft}"
 

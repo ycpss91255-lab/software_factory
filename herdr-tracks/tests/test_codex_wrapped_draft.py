@@ -5,14 +5,14 @@ from unittest import mock
 
 from test_codex_idle_screen import IDLE, STATUS
 from test_state_before_submit import PILOT_STATE_HASH
-from test_unsent_task import ClaudeDrive
+from test_draft_retry_limit import EmptyPaneDrive
 
 
 def codex_task(text):
     return "› " + "\n  ".join(textwrap.wrap(text, 60)) + "\n"
 
 
-class CodexWrappedDrive(ClaudeDrive):
+class CodexWrappedDrive(EmptyPaneDrive):
     def screen(self, name, lines=80):
         if self.draft:
             return "• DONE\n\n" + codex_task(self.draft) + STATUS
