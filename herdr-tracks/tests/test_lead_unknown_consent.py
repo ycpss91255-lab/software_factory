@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
+from unittest.mock import patch
 
+import test_approve_in_process
 from test_init_role_chain import Base
 from test_lead_local_weekly import LocalCase
 
@@ -29,5 +31,7 @@ class UnknownDispatchTest(LocalCase):
         (self.bin / "agy").unlink()
         self.codex(99)
         self.claude(20)
-        self.completed(self.tmp)
+        config = test_approve_in_process.BASE_CFG.replace('research="agy"', 'research="claude"')
+        with patch.object(test_approve_in_process, "BASE_CFG", config):
+            self.completed(self.tmp)
         self.assertEqual(set(self.reviewers()), {"claude"})

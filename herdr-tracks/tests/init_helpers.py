@@ -240,7 +240,8 @@ def dispatched(test, argv, home=None, docker=None):
     state = state_file(ws)
     if os.path.exists(state):
         return
-    box = argv[argv.index("--box") + 1] if "--box" in argv else None
+    boxes = [value for flag, value in zip(argv, argv[1:]) if flag == "--box"]
+    box = boxes[-1] if boxes else None
     topic_record(ws, int(argv[argv.index("--issue") + 1]), body=GOOD_ISSUE, box=box)
     args = []
     for i, word in enumerate(argv):
