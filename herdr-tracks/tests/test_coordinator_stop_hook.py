@@ -138,6 +138,15 @@ echo probe_ok=1
         self.assertEqual(decision["decision"], "block")
         self.assertIn("#771", decision["reason"])
 
+    def test_main_conversation_is_free_with_ready_queue(self):
+        for turn in range(2):
+            with self.subTest(turn=turn):
+                self.assertEqual(self.discuss(("user", "目前進度如何？"))[0], "")
+        out, _ = self.discuss(("user", "請調整優先順序"))
+        reason = json.loads(out)["reason"]
+        self.assertIn("要求", reason)
+        self.assertNotIn("expand", reason)
+
     def test_discussion_reminder_once_per_unrecorded_turn(self):
         (self.root / "state.queue.json").write_text(json.dumps(
             {"options": {"config": str(self.root / "sf.toml")}, "issues": {}}))
