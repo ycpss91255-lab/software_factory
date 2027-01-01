@@ -392,6 +392,14 @@ CLEAR_MAX = 30
 CLEAR_PAUSE_S = 0.5
 RETRY_POLLS = 10
 RETRY_INTERVAL_S = 0.5
+PROMPT_RETRIES = 3
+
+
+def prompt_retries():
+    value = os.environ.get("HERDR_PROMPT_RETRIES", str(PROMPT_RETRIES))
+    if not re.fullmatch(r"[0-9]+", value):
+        raise ValueError(f"HERDR_PROMPT_RETRIES 須為 0 以上的整數，收到 {value!r}")
+    return int(value)
 
 
 def _input_spans(lines, prompt=_INPUT):
@@ -1291,6 +1299,7 @@ def run():
     ap.add_argument("--poll-s", type=int, default=480,
                     help="這次呼叫最多等幾秒就回傳 running（exit 5），讓呼叫端不必長時間阻塞")
     a = ap.parse_args()
+    retries = prompt_retries()
 
     global MACHINE
     if a.machine:
@@ -1401,9 +1410,8 @@ def run():
             return h in draft and draft != full and full.endswith(draft)
 
         def on_stall(send_enter, resending):
-            for poll in range(RETRY_POLLS + 1):
-                if poll:
-                    time.sleep(RETRY_INTERVAL_S)
+            sends = polls = 0
+            while True:
                 activity = agent_status(a.name)
                 scr = screen(a.name)
                 check_screen(scr, unsent)
@@ -1414,21 +1422,29 @@ def run():
                     if pending or partial:
                         unsent()
                     emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd, a.kind), "screen": redact(scr)}, 3)
-                if poll and activity == "working":
+                fail_if_turn_not_started(scr)
+                if activity == "working":
                     return
-                if not poll:
-                    if partial:
-                        if not resending:
-                            return True
-                        unsent()
-                        break
-                    if not pending:
-                        break
-                    send_enter()
-                elif poll == RETRY_POLLS and pending:
+                if partial:
+                    if not resending:
+                        return True
                     unsent()
-            fail_if_turn_not_started(scr)
-            emit({"status": "failed", "error": "交派後 agent 沒有開始動作", "screen": scr}, 4)
+                    break
+                if pending and sends < retries and (not sends or polls >= RETRY_POLLS):
+                    send_enter()
+                    sends += 1
+                    polls = 0
+                elif polls >= RETRY_POLLS * (1 if pending else max(1, retries)):
+                    if pending:
+                        unsent()
+                    break
+                time.sleep(RETRY_INTERVAL_S)
+                polls += 1
+            waited = (f"每次等待 {RETRY_POLLS * RETRY_INTERVAL_S:g} 秒" if pending
+                      else f"最後等待 {polls * RETRY_INTERVAL_S:g} 秒")
+            stage = "補寫結果" if extra else "首次交派"
+            emit({"status": "failed", "error": f"交派後 agent 沒有開始動作（{stage}）：{a.name} 已補送 {sends} 次，{waited}",
+                  "screen": scr}, 4)
 
         sent = prompt_agent(lambda argv: herdr(*argv, check=False),
                             lambda: read_text(herdr("agent", "read", a.name, *visible_args(a.kind), check=False)),
