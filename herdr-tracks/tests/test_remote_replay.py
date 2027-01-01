@@ -1,0 +1,129 @@
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import unittest
+
+from test_accept_replay import DISCOVER, ReplayRepo, red_message
+
+
+SSH = r"""#!/usr/bin/env python3
+import io
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+root = Path(__file__).parent
+if "-G" in sys.argv:
+    print("hostname runner")
+    sys.exit()
+(root / "contact").touch()
+if (root / "offline").exists():
+    print("Connection refused", file=sys.stderr)
+    sys.exit(255)
+cmd = sys.argv[-1]
+if cmd == "sh -s":
+    sys.stdin.read()
+    print("cpu_cores=8\nload_1m=0\nmem_total_kb=16000000\nmem_available_kb=12000000\ndocker=1\nprobe_ok=1")
+elif "RESIDUE_DIR=" in cmd:
+    run = Path(shlex.split(cmd)[-1])
+    (root / "verified" / run.name).touch()
+    sys.exit(int(run.exists()))
+elif "unshare " in cmd and "tar " in cmd and "sh -c " in cmd:
+    args = shlex.split(cmd)
+    run = Path(args[5])
+    assert run.parent == root / "remote"
+    (root / "started" / run.name).touch()
+    data = sys.stdin.buffer.read()
+    if (root / "disconnect").exists():
+        sys.exit(255)
+    with tempfile.TemporaryDirectory(dir=run.parent) as cwd:
+        with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+            archive.extractall(cwd, filter="data")
+        os.environ["HERDR_REMOTE_PARALLEL"] = args[9]
+        sys.exit(subprocess.call(args[12:], cwd=cwd))
+"""
+
+
+class RemoteReplay(unittest.TestCase):
+    def setUp(self):
+        self.r = ReplayRepo(self)
+        self.root = Path(self.r.root)
+        for folder in ("started", "verified", "remote"):
+            (self.root / folder).mkdir()
+        ssh = self.root / "ssh"
+        ssh.write_text(SSH)
+        ssh.chmod(0o755)
+        self.trace = self.root / "events"
+        self.trace.touch()
+        self.config = self.root / "config.toml"
+        Path(self.r.box, "lead-1.state.json").write_text(json.dumps({
+            "replay": {"worktree": self.r.wt, "config": str(self.config)}
+        }))
+
+    def pair(self, n, name=None):
+        test = f"test_case_{n}"
+        source = f"""from pathlib import Path
+import time
+import unittest
+
+
+class Case(unittest.TestCase):
+    def {test}(self):
+        value = Path('value').read_text() if Path('value').exists() else '0'
+        with open({str(self.trace)!r}, 'a') as log:
+            print('start', {n}, value, Path.cwd(), file=log, flush=True)
+            if Path({str(self.root / 'delay')!r}).exists():
+                time.sleep(0.6 if {n} == 1 else 0.2)
+            print('end', {n}, value, Path.cwd(), file=log)
+        self.assertEqual(value, '{n}')
+"""
+        self.r.write("tests/test_calc.py", source, self.r.wt)
+        red = self.r.commit(red_message(DISCOVER, f"FAIL: {name or test}"), self.r.wt)
+        self.r.green(red, body=str(n), rel="value")
+        return red[:12]
+
+    def replay(self, limit=None):
+        config = '[init]\nlang = "en"\n'
+        if limit:
+            config += (f'[remote_test]\nssh_target = "runner"\ntmp_dir = "{self.root / "remote"}"\n'
+                       f'max_parallel = {limit}\ntmpfs_mb = 512\nmemory_mb = 512\n')
+        self.config.write_text(config)
+        script = Path(__file__).resolve().parents[1] / "tools" / "accept.py"
+        result = subprocess.run(
+            [sys.executable, "-I", str(script), "--replay", "--worktree", self.r.wt,
+             "--branch", "topic", "--base", "base", "--box", self.r.box, "--config", str(self.config)],
+            env=dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"]),
+            capture_output=True, text=True, timeout=45,
+        )
+        self.assertFalse(list(Path(self.r.box, "replay").glob("*")))
+        self.assertFalse(list((self.root / "remote").iterdir()))
+        self.assertEqual(*({p.name for p in (self.root / folder).iterdir()}
+                           for folder in ("started", "verified")))
+        return result.returncode, result.stdout + result.stderr
+
+    def test_remote_matches_local_verdict_and_failure_names(self):
+        self.pair(1)
+        self.pair(2, "test_other")
+        code, local = self.replay()
+        self.assertEqual(code, 1, local)
+        self.assertFalse((self.root / "contact").exists())
+        self.assertEqual(self.trace.read_text().count("start "), 4)
+        self.trace.write_text("")
+        remote_code, remote = self.replay(2)
+        self.assertEqual(remote_code, code, remote)
+        pattern = r"紅 \w+ 綠 \w+：不?通過|FAIL: \w+"
+        expected = re.findall(pattern, local)
+        self.assertEqual(len(expected), 4, local)
+        self.assertEqual(re.findall(pattern, remote), expected, remote)
+        runs = [line.split(maxsplit=3) for line in self.trace.read_text().splitlines() if line.startswith("start")]
+        self.assertCountEqual([(n, value) for _, n, value, _ in runs],
+                              [("1", "0"), ("1", "1"), ("2", "1"), ("2", "2")])
+        for _, _, _, cwd in runs:
+            self.assertIn(self.root / "remote", Path(cwd).parents)
