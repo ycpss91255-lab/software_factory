@@ -225,6 +225,32 @@ class DefaultFallbackTest(ScriptedCase):
         self.assertEqual(len(failed), 1)
         self.assertTrue(any(reports_return(body) for body in self.screen.comments), self.screen.comments)
 
+    def test_last_switch_is_reported_after_reading_the_issue_fails_once(self):
+        self.quota(0, 3, 91)
+        answer, run = self.answer, self.screen.run
+        failed = []
+
+        def recover(argv):
+            self.answer = answer
+            self.quota(95, 88, 91)
+            return answer(argv)
+
+        def fail_once(argv, **kw):
+            journal = self.root / "role-switch.jsonl"
+            if argv[:3] == ["gh", "issue", "view"] and not failed and journal.exists():
+                rows = [json.loads(line) for line in journal.read_text().splitlines()]
+                if any((row["role"], row["new"]) == ("final_review", "claude") for row in rows):
+                    failed.append(argv)
+                    return subprocess.CompletedProcess(argv, 1, "", "HTTP 403: Forbidden")
+            return run(argv, **kw)
+
+        self.answer, self.screen.run = recover, fail_once
+        self.completed(self.tmp)
+        self.assertEqual(self.calls[-1], ("review-final", "claude"))
+        self.assertEqual(len(failed), 1)
+        self.assertTrue(any({"95", "88", "91"} <= set(re.findall(r"\b\d+\b", body, re.ASCII))
+                            and "claude" in body.lower() for body in self.screen.comments), self.screen.comments)
+
     def test_adjusted_policy_still_allows_the_only_vendor(self):
         self.quota(0, 0, 91)
         settings = self.root / "settings"
