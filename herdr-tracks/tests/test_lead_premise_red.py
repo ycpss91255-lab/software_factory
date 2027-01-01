@@ -48,6 +48,32 @@ class PremiseRed(unittest.TestCase):
                  "        self.assertEqual(calc.add(0, 3), 3)\n")
         self.mixed_round(lambda source: source + guard, True)
 
+    def test_passing_guard_before_red_resumes_builder(self):
+        flow = premise.LocalPremiseTest()
+        self.addCleanup(flow.doCleanups)
+        dispatch = flow.dispatch
+
+        def respond(argv):
+            if "test-writer" in val(argv, "--name") and flow.due() and not flow.adjusted:
+                flow.adjusted = True
+                path = flow.root / "tests/test_calc.py"
+                source = path.read_text(encoding="utf-8")
+                for name, args, want, message in (
+                    ("test_zero", "0, 3", 3, premise.PREMISE),
+                    ("test_limit", "100, 1", 100, red_message(DISCOVER, "FAIL: test_limit")),
+                ):
+                    source += (f"\n    def {name}(self):\n"
+                               f"        self.assertEqual(calc.add({args}), {want})\n")
+                    path.write_text(source, encoding="utf-8")
+                    flow.git("commit", "-qam", message)
+            return dispatch(argv)
+
+        flow.dispatch = respond
+        result, _ = flow.by_reviewer()
+        self.assertTrue(flow.adjusted)
+        self.assertEqual(names(flow.drive).count(premise.BUILDER), 3, result)
+        self.assertEqual(lead_run.exit_code(result["status"]), 0, result)
+
     def test_same_failure_after_red_edit_resumes_builder(self):
         self.mixed_round(lambda source: source.replace("calc.add(100, 1)", "calc.add(1, 100)"), True)
 
