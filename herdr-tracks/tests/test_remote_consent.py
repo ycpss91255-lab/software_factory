@@ -8,7 +8,9 @@ from unittest.mock import patch
 
 import _paths
 import herdr_drive
+import test_approve_in_process as approval
 from idle_screens import COMPOSER
+from test_lead_restart import ScriptedCase, ScriptedScreens
 from test_remote_suite import REMOTE
 
 RECORD = ".herdr-tracks/settings/remote_test_consent.json"
@@ -117,3 +119,64 @@ class DispatchConsent(unittest.TestCase):
                 self.assertTrue(self.granted(self.message()))
                 self.config.write_text(config)
                 self.assertNotIn("已授權", self.message())
+
+
+class ConsentScreens(ScriptedScreens):
+    def __init__(self):
+        super().__init__([])
+        self.timeline = []
+        self.tasks = {}
+
+    def drive(self, argv):
+        name = argv[argv.index("--name") + 1]
+        self.timeline.append("dispatch")
+        self.tasks.setdefault(name, []).append(Path(argv[argv.index("--task-file") + 1]).read_text())
+        return super().drive(argv)
+
+    def run(self, argv, **kwargs):
+        if argv[:3] == ["gh", "issue", "comment"] and RECORD in kwargs["input"]:
+            self.timeline.append("ask")
+        return super().run(argv, **kwargs)
+
+    def gh(self, args, env):
+        raw = super().gh(args, env)
+        if args[:2] != ["issue", "view"]:
+            return raw
+        issue = json.loads(raw)
+        issue["comments"].extend(dict(author=dict(login="lead-acct"), body=body) for body in self.comments)
+        return json.dumps(issue)
+
+
+class LeadConsent(ScriptedCase):
+    def lead(self, tmp, *flags, **remote):
+        with patch.object(approval, "BASE_CFG", approval.BASE_CFG + "\n" + remote_config(**remote)):
+            return self.cli(tmp, flags)
+
+    def asked(self, tmp, *flags, **remote):
+        self.screen = ConsentScreens()
+        self.lead(tmp, "--no-behavior", *flags, **remote)
+        self.assertIn("dispatch", self.screen.timeline)
+        for tasks in self.screen.tasks.values():
+            self.assertTrue(all("role_remote.py" in task for task in tasks))
+        asks = self.screen.timeline.count("ask")
+        self.assertEqual(self.screen.timeline[:asks], ["ask"] * asks)
+        return asks
+
+    def test_user_is_asked_before_dispatch_only_without_matching_consent(self):
+        for reason, value, expected in (
+                ("valid", CONSENT, 0), ("missing", None, 1), ("other host", dict(CONSENT, ssh_target="previous"), 1),
+                ("other scope", dict(CONSENT, scope="tracked-only"), 1), ("no scope", without("scope"), 1)):
+            with self.subTest(reason=reason):
+                tmp = _paths.tmpdir()
+                save_consent(Path(tmp, "p_ws"), value)
+                self.assertEqual(self.asked(tmp), expected)
+
+    def test_user_is_asked_once_across_issues_until_host_changes(self):
+        tmp = _paths.tmpdir()
+        self.assertEqual(self.asked(tmp), 1)
+        self.assertEqual(self.asked(tmp), 0)
+        self.assertEqual(self.asked(tmp, "--issue", "8"), 0)
+        save_consent(Path(tmp, "p_ws"), CONSENT)
+        self.assertEqual(self.asked(tmp, "--issue", "9"), 0)
+        self.assertEqual(self.asked(tmp, "--issue", "10", ssh_target="replacement"), 1)
+        self.assertEqual(self.asked(tmp, "--issue", "11", ssh_target="replacement"), 0)
