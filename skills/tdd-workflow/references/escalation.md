@@ -92,6 +92,7 @@
 | `lead.py:judge:escalate` | coordinator | 超出單題權限 |
 | `lead.py:judge:escalate` | coordinator | 連續失敗達上限 |
 | `lead.py:_run_issue:_escalate` | coordinator | 無法續跑 PR |
+| `lead.py:_run_issue:_escalate` | coordinator | 重跑已合併 PR，收尾前確認 issue 關閉失敗 |
 | `lead.py:_run_issue:_escalate` | coordinator | 同步次數已用完 |
 | `lead.py:_run_issue:_escalate` | coordinator | 驗收發生例外 |
 | `lead.py:_run_issue:escalate` | coordinator | 合併閘門拒絕 |

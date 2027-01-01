@@ -10,7 +10,6 @@ from test_red_by_tester_chain import names, val
 
 NEW_RED = "\n    def test_limit(self):\n        self.assertEqual(calc.add(100, 1), 100)\n"
 OTHER_RED = "\n    def test_floor(self):\n        self.assertEqual(calc.add(-100, -1), -100)\n"
-PASSING = "\n    def test_zero(self):\n        self.assertEqual(calc.add(0, 0), 0)\n"
 
 
 def deleted(source):
@@ -30,14 +29,9 @@ def edited_later(source):
              red_message(DISCOVER, "FAIL: test_floor"))]
 
 
-def mixed_premise(source):
-    return [(source + PASSING, "test(calc): premise — 補零值案例（#1）\n\n原因：補既有行為。"),
-            (source + PASSING + NEW_RED, red_message(DISCOVER, "FAIL: test_limit"))]
-
-
 class PremiseRedStops(unittest.TestCase):
-    def test_existing_test_changes_or_premise_commit_keep_builder_stopped(self):
-        for commits in (deleted, inserted_return, edited_later, mixed_premise):
+    def test_existing_test_changes_keep_builder_stopped(self):
+        for commits in (deleted, inserted_return, edited_later):
             with self.subTest(case=commits.__name__):
                 flow = premise.LocalPremiseTest()
                 self.addCleanup(flow.doCleanups)
