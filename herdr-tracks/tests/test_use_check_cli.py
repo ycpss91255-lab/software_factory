@@ -22,29 +22,30 @@ class CliTest(WsCase):
         cfg, env = self.chain_config(roles + 'test_writers=["claude", "codex"]\n')
         env["HOME"] = self.home
         hooks = Path(self.ws, ".codex", "hooks.json")
-        group = json.loads(hooks.read_text())["hooks"]["PreToolUse"][0]
-        commands = group["hooks"]
-        self.assertTrue(any("policy_guard.py" in hook["command"] for hook in commands))
+        groups = json.loads(hooks.read_text())["hooks"]["PreToolUse"]
+        commands = [(g, i, hook) for g, group in enumerate(groups)
+                    for i, hook in enumerate(group["hooks"])]
+        self.assertTrue(any("/policy_guard.py" in hook["command"] for _, _, hook in commands))
         state = Path(self.home, ".codex", "config.toml")
         folders = state.read_text().split("[hooks.state.")[0]
 
-        def record(index, hook):
-            identity = dict(event_name="pre_tool_use", matcher=group["matcher"],
+        def record(g, index, hook):
+            identity = dict(event_name="pre_tool_use", matcher=groups[g]["matcher"],
                             hooks=[{"async": False, **hook}])
             raw = json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
             digest = hashlib.sha256(raw.encode()).hexdigest()
-            return f'[hooks.state."{hooks}:pre_tool_use:0:{index}"]\ntrusted_hash = "sha256:{digest}"\n'
+            return f'[hooks.state."{hooks}:pre_tool_use:{g}:{index}"]\ntrusted_hash = "sha256:{digest}"\n'
 
         def check():
             rc, out, _ = self.run_cli("--ws", self.ws, "--config", cfg, env=env)
             return rc, json.loads(out)
 
-        records = [record(i, hook) for i, hook in enumerate(commands)]
-        for i, hook in enumerate(commands):
-            partial = folders + "".join(records[:i] + records[i + 1:])
-            stale = record(i, dict(hook, timeout=hook["timeout"] + 1))
+        records = [record(*command) for command in commands]
+        for pos, (g, i, hook) in enumerate(commands):
+            partial = folders + "".join(records[:pos] + records[pos + 1:])
+            stale = record(g, i, dict(hook, timeout=hook["timeout"] + 1))
             for case, extra in (("missing", ""), ("changed", stale)):
-                with self.subTest(index=i, case=case):
+                with self.subTest(group=g, index=i, case=case):
                     state.write_text(partial + extra)
                     rc, result = check()
                     self.assertEqual(rc, 6, result)
