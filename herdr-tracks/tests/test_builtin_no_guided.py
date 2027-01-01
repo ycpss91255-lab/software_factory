@@ -14,7 +14,7 @@ class BuiltinRegistryTest(WsCase):
         self.addCleanup(init.reset_registry)
 
     REAL_GUIDED = ["issue-lint-since", "target-repo", "herdr-space", "workspace-code",
-                   "sandbox-consent", "role-chain", "same-vendor-override"]
+                   "sandbox-consent", "role-switch", "role-chain", "same-vendor-override"]
     ASKED_WITHOUT_CONFIG = ["issue-lint-since", "target-repo", "herdr-space", "workspace-code"]
 
     def test_builtin_guided_items_are_only_the_real_ones_and_no_demo(self):
