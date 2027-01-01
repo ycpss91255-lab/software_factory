@@ -686,7 +686,11 @@ def command_policy(command, cwd, denial, role=None):
                  "basis": approvals._mask(reason, truncate=truncate)}
         if action == "escalate":
             entry["options"] = ["退回改寫指令", "上報權限需求"]
-        approvals._log(Path(ctx["box"]) / f"approvals-{name}.jsonl", entry)
+        try:
+            approvals._log(Path(ctx["box"]) / f"approvals-{name}.jsonl", entry)
+        except OSError:
+            if verdict == "approve":
+                raise
     return verdict, reason
 
 
