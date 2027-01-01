@@ -229,6 +229,10 @@ class DriveFailed(RuntimeError):
         super().__init__(*(herdr_drive.redact(a) if isinstance(a, str) else a for a in args))
 
 
+class HandoffRejected(RuntimeError):
+    pass
+
+
 REVIEW_SETTINGS = {"tester": "acceptance", "reviewer-spec": "code_review",
                    "reviewer-standards": "code_review", "reviewer-final": "final_review"}
 
@@ -240,6 +244,7 @@ class StartFailed(DriveFailed):
 HUMAN_SCREEN_REASONS = tuple(r for r, _, _ in herdr_drive.BLOCK_RULES)
 UNRECOGNISED_GRACE_S = 90
 MAX_CONSECUTIVE_APPROVALS = 3
+MAX_HANDOFF_FIXES = 3
 ROUND_POLL_S = 480
 RELATED_EXITS = (0, 1, 2, 5)
 ROUND_SLICE_S = 10
@@ -429,6 +434,10 @@ def classify_finding(f, pr_shas):
     if not _in_pr(p[2], pr_shas):
         return "suggestion", f"證據 SHA {p[2][:7]} 不屬於本 PR"
     return "blocking", ""
+
+
+def task_digest(task, schema):
+    return hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
 
 
 def decision_value(item):
@@ -1057,7 +1066,7 @@ class Runner:
                 self.task_started = False
                 if merge_writer and kind != original_kind:
                     request = task.replace(self.commit_approval(role, original_kind), self.commit_approval(role, kind), 1)
-                result = self._drive_step(name, kind, gh_user, role, request + retry, schema, poll_s, instance)
+                result = self._drive_corrected(name, kind, gh_user, role, request + retry, schema, poll_s, instance)
             except QuotaStopped:
                 if kind in exhausted:
                     raise
@@ -1100,6 +1109,26 @@ class Runner:
                 cause = "紅燈衝突或測試交接：" + cause
             if not self._judgment(name, cause, task_key, code, decision_value(result)):
                 return result
+
+    def _drive_corrected(self, name, kind, gh_user, role, task, schema, poll_s, instance):
+        original = f"{name}.{task_digest(task, schema)}"
+        while True:
+            fixes = round_restart.read_state(self.box, self.n).get("handoff_fixes", {})
+            count, used = fixes.get(original, (0, 0))
+            request = task
+            if count:
+                request += (f"\n\n【第 {count} 次修正交接】\n你剛完成的交接留言未送出：{handoff.NO_DECISIONS}。\n"
+                            "不重做已完成的工作，不重複提交或推送。"
+                            f"參考同一暫存目錄的 {original}.comment.md 與 {original}.result.json，"
+                            "把改正後的完整留言寫到本次指定的留言檔，結果檔沿用原本的內容寫到本次指定的路徑。")
+            try:
+                return self._drive_step(name, kind, gh_user, role, request, schema, poll_s, instance, corrected=bool(count))
+            except HandoffRejected as exc:
+                exhausted = used == MAX_HANDOFF_FIXES
+                fixes[original] = (count + 1, 1 if exhausted else used + 1)
+                round_restart.update_state(self.box, self.n, handoff_fixes=fixes)
+                if exhausted:
+                    raise DriveFailed(f"{name} 的交接留言修正 {used} 次仍不合格：{exc}") from exc
 
     def _prompt_agent(self, name):
         agents = self._approval_herdr("agent", "list").get("result", {}).get("agents", [])
@@ -1256,7 +1285,7 @@ class Runner:
         time.sleep(WINDOW_RETRY_S)
         raise Waiting("running", error)
 
-    def _drive_step(self, name, kind, gh_user, role, task, schema, poll_s, instance):
+    def _drive_step(self, name, kind, gh_user, role, task, schema, poll_s, instance, corrected=False):
         if kind == "claude" and role not in CLAUDE_GUARD_ROLES:
             raise DriveFailed(f"claude 角色 {role} 沒有指定寫檔與指令檢查，拒絕啟動（#1151）")
         if self.code:
@@ -1320,7 +1349,7 @@ class Runner:
             argv += ["--model", st["model"]]
         if st.get("effort"):
             argv += ["--effort", st["effort"]]
-        digest = hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
+        digest = task_digest(task, schema)
         if role == "test_writer":
             self.ctx.setdefault("writer_results", {})[name] = Path(self.box, f"{name}.{digest}.result.json")
         slot = f"test_writer-{instance}" if role == "test_writer" else role_slot or role
@@ -1483,7 +1512,12 @@ class Runner:
                 head = self.ctx.get("head")
                 if review and not head:
                     head = (handoff.parse(body) or {}).get("head_sha")
-                self.io.worker_record(self.n, pr, body, head if review else None, author=gh_user, source=path.name)
+                head = head if review else None
+                errors = handoff.decision_errors(handoff.parse(body))
+                if errors and (corrected or not data.get("cached")
+                               or not self.io.worker_published(self.n, pr, head, gh_user, path.name)):
+                    raise HandoffRejected("；".join(errors))
+                self.io.worker_record(self.n, pr, body, head, author=gh_user, source=path.name)
             return result
         if rc == 3:
             scr = data.get("screen", "")
@@ -1723,7 +1757,7 @@ class Runner:
 - 受操作邊界約束（references/boundaries.md）：只寫入自己的 worktree 與任務暫存目錄；政策未涵蓋的指令視為禁止，遇到就停下並回報。
 - 不使用 fork：分支一律在本 repo（origin），不 fork、不從 fork 開 PR。
 - 溝通層級（#380）：你只透過自己的 lead 溝通（交接留言與結果檔）；不得傳 session message（SendMessage）或以 herdr 傳訊給 coordinator、其他 issue 的 lead 或使用者，也不得請使用者操作你的 pane。需要人介入（信任、登入、核准以外的提示）就在結果檔回報 blocked，由 lead 以 needs-coordinator 上報。
-- 決策記錄：影響結果的決定（批准、拒絕、退回、跳過、範圍或 seam 變更）都要留決策留言（寫決定、理由、依據），並列入交接留言的 decisions；只在 pane 或對話裡做的決定視為沒發生；builder、tester、reviewer 只能提出，不能自行放行（格式見 references/decisions.md）。"""
+- 決策記錄：builder、tester、reviewer、researcher 沒有決定權，只能提出，不能自行放行。交接留言的 decisions 一律填 []，測試說明寫在摘要或留言內文。需要別人決定的事（例如跳過、範圍或 seam 變更）連同理由與依據寫在 blockers，由有決定權的角色留決策留言。只在 pane 或對話裡做的決定視為沒發生（格式見 references/decisions.md）。"""
 
     def _tdd_line(self):
         if self.writes_red():
