@@ -310,3 +310,15 @@ fi
         self.assertEqual(related["test_case_0.py"].get("status"), "沒有執行案例")
         self.assertNotIn("status", related["test_case_1.py"])
         self.assertEqual([c["path"] for c in checks if c["kind"] == "unavailable"], ["tests/helper.py"])
+
+    def test_remote_failures_return_first_file_in_order(self):
+        self.remote()
+        for name, delay in ((self.names[1], 1), (self.names[3], 0)):
+            (Path(self.runner.wt_path) / name).write_text(
+                "import time, unittest\nclass Example(unittest.TestCase):\n    def test_case(self):\n"
+                f"        time.sleep({delay})\n        self.fail('broken {name}')\n")
+        result = self.review.verify_with_restarts()
+        self.assertEqual(result.get("review"), "return", result)
+        self.assertIn("related 失敗 (exit 1)", result["feedback"])
+        self.assertIn(f"broken {self.names[1]}", result["feedback"])
+        self.assertNotIn(f"broken {self.names[3]}", result["feedback"])
