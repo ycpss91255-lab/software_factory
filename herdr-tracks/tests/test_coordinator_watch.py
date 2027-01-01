@@ -1,3 +1,4 @@
+import fcntl
 import io
 import json
 from pathlib import Path
@@ -409,6 +410,31 @@ class WatchTest(unittest.TestCase):
             issue["pause"] = pause
         with open(os.path.join(self.ws, "state.queue.json"), "w", encoding="utf-8") as stream:
             json.dump({"issues": {"7": issue}, "options": {}}, stream)
+
+    def pause_running_team(self):
+        box = Path(self.ws) / ".box"
+        box.mkdir(exist_ok=True)
+        lock = (box / "lead-7.lock").open("w")
+        self.addCleanup(lock.close)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        (box / "lead-7.state.json").write_text('{"lead_active":true}')
+        self.save_pause({"reason": "資源不足"})
+
+    def test_pending_pause_reports_completion(self):
+        self.pause_running_team()
+        self.report = {"kind": "done", "handoff_url": "https://example.invalid/issues/7#issuecomment-3"}
+        self.assertIn("#7 完成", self.poll(100))
+
+    def test_pending_pause_reports_escalation(self):
+        self.pause_running_team()
+        url = "https://example.invalid/issues/7#issuecomment-4"
+        self.report = {"kind": "needs-coordinator", "handoff_url": url}
+        self.assertIn(url, self.poll(100))
+
+    def test_pending_pause_reports_stall(self):
+        self.pause_running_team()
+        self.assertEqual(self.poll(100), "")
+        self.assertIn("#7 疑似卡住", self.poll(3700))
 
     def test_only_reasoned_pause_silences_stall_until_resume(self):
         self.save_pause({"reason": "  ", "basis": "#863"})
