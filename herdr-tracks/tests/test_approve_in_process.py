@@ -143,7 +143,7 @@ class ApprovalCase(unittest.TestCase):
         self.audit = Path(tmp, "box", "approvals-7.jsonl")
         return tmp
 
-    def cli(self, tmp):
+    def cli(self, tmp, flags=("--no-behavior",), *, wait_for_quota=False):
         cfg = Path(tmp, "c.toml")
         ws = str(Path(tmp, "p_ws"))
         home = str(Path(tmp, "home"))
@@ -156,13 +156,13 @@ class ApprovalCase(unittest.TestCase):
         tlr.complete_marker(ws, home=home)
         out = io.StringIO()
         args = ["--config", str(cfg), "--issue", "7", "--slug", "demo",
-                "--ws", ws, "--cwd", tmp, "--box", str(Path(tmp, "box")), "--no-behavior"]
+                "--ws", ws, "--cwd", tmp, "--box", str(Path(tmp, "box")), *flags]
         dispatched(self, args, home=home)
         self.before_lead()
         import launch_env
         run = launch_env.commands(self.screen.run, "agent", self.screen.repo)
         with mock.patch("subprocess.run", run), mock.patch("time.sleep", side_effect=self.wait), redirect_stdout(out):
-            rc = lead_run.main(args, home=home)
+            rc = lead_run.main(args, home=home, wait_for_quota=wait_for_quota)
         return rc, json.loads(out.getvalue().splitlines()[0])
 
     def before_lead(self):

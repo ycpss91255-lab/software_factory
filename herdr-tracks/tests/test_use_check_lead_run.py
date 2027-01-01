@@ -171,7 +171,7 @@ class PassTest(Env):
         rc, out, err = self.run_main("--dry-run", env={"HOME": self.home})
         self.assertEqual(rc, 0)
         self.assertTrue(json.loads(out)["dry_run"])
-        self.assertEqual(err, "")
+        self.assertEqual(err, "警告：code_review 與 coding 同廠牌（codex）\n")
 
     def test_outdated_marker_warns_on_stderr_but_runs_by_default(self):
         complete_marker(self.ws, skill_version="0.0.1")

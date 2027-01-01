@@ -18,7 +18,7 @@ class ApprovalTargets(WsCase):
         ctx = dict(ws=self.ws, box=box, issue="7", worktree=self.ws)
         for tab, pane in (("t1", "p2"), ("t1", "p3"), ("t2", "p9")):
             with self.subTest(tab=tab, pane=pane):
-                screen = FakeHerdr(CODEX_SCREEN.format(cmd="python3 -m unittest discover -s tests"))
+                screen = FakeHerdr(CODEX_SCREEN.format(cmd="python3 -m unittest discover -s tests -p test_a.py"))
 
                 def herdr(*args):
                     if args[:2] == ("agent", "list"):
