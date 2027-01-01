@@ -502,6 +502,24 @@ class CheckerBypassTest(unittest.TestCase):
                 else:
                     self.assertFails(expected)
 
+    def test_in_progress_serial_is_reserved_for_its_original_rule(self):
+        rules = (
+            "init 不修改全域設定、全域 hook 與其他 skill（#1053）",
+            "未設定 model 與 effort 時，init 互動模式主動詢問並提供建議（#1053）",
+            "項目內容改變而未升版時 init 失敗，`ws-harness` 除外（#1053）",
+            "項目寫入工作區檔案須用 `ctx.write_text`（#1053）",
+        )
+        row = FIXTURE_MAP.splitlines()[-1] + "\n"
+        for number, rule in enumerate(rules, 141):
+            with self.subTest(number=number):
+                reserved = row.replace("| R2 | 禁止 force push |", f"| R{number} | {rule} |")
+                self.write(MAP_REL, FIXTURE_MAP + reserved)
+                self.assertEqual(check(self.root), [])
+                self.write(MAP_REL, FIXTURE_MAP + reserved * 2)
+                self.assertFails("ID 重複")
+                self.write(MAP_REL, FIXTURE_MAP + reserved.replace(rule, "另一條規則（#1053）"))
+                self.assertFails(f"R{number}")
+
     def test_new_serial_requires_issue_format(self):
         for rid in ("R141", "R1050"):
             with self.subTest(rid=rid):
