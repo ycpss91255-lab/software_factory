@@ -124,6 +124,41 @@ class ReplayRepo:
 
 
 class BatsReplayTest(unittest.TestCase):
+    def test_green_replays_latest_premise_while_red_keeps_original_failure(self):
+        path = "test/bats/unit/run_sh_spec.bats"
+        for revisions, expected in (
+            (("true",), 0),
+            (("true", "false"), 1),
+            (("",), 1),
+            (('@test "renamed" { true; }',), 1),
+        ):
+            with self.subTest(revisions=revisions):
+                r = ReplayRepo(self)
+                original = '@test "opens" { false; }\n'
+                r.write(path, original, r.wt)
+                red = r.commit(red_message(f"just test bats-path {path}", "not ok 1 opens"), r.wt)
+                r.green(red, rel="fixed", body="done\n")
+                for revision in revisions:
+                    content = original.replace("false", revision) if revision in ("true", "false") else revision
+                    r.write(path, content, r.wt)
+                    premise = r.commit("test(calc): premise — 調整開啟案例（#1）\n\n原因：修正環境假設。", r.wt)
+                r.write("test/bats/unit/other_spec.bats", '@test "other" { true; }\n', r.wt)
+                r.commit("test(calc): premise — 補充其他案例（#1）\n\n原因：補足其他環境。", r.wt)
+                r.write("just", (
+                    "#!/bin/sh\n"
+                    f"if grep -q 'true;' {path}; then echo 'ok 1 opens'; exit 0; fi\n"
+                    "echo 'not ok 1 opens'\nexit 1\n"
+                ), r.root)
+                Path(r.root, "just").chmod(0o755)
+                with mock.patch.dict(os.environ, {"PATH": r.root + os.pathsep + os.environ["PATH"]}):
+                    status, log = r.replay()
+                self.assertEqual(status, expected, log)
+                if revisions[-1] in ("true", "false"):
+                    self.assertIn(red[:7], log)
+                    self.assertIn("紅 退出碼 1", log)
+                    self.assertIn(f"綠 退出碼 {expected}", log)
+                    self.assertIn(premise[:7], log)
+
     def test_bats_replay_matches_literal_failed_case_without_number_or_timing(self):
         path = "test/bats/unit/run_sh_spec.bats"
         command = f"just test bats-path {path}"
