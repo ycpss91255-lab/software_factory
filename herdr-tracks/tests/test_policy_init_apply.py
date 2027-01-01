@@ -215,7 +215,7 @@ class UpgradePolicyTest(unittest.TestCase):
                     self.assert_decision(role, cmd, "deny")
             for role in policy.ROLES:
                 self.assert_decision(role, f'grep -n -- "{option}" herdr-tracks/init/init.py', "allow")
-            self.assert_decision("lead", f'git commit -m "docs: init.py 的 {option} 說明"', "allow")
+            self.assert_decision("admin", f'git commit -m "docs: init.py 的 {option} 說明"', "allow")
 
     def test_parameter_hash_preserves_upgrade_denial(self):
         self.assert_upgrade_context_denied("echo ${{x:- #}} ; {}", ("sh", "bash"))
@@ -225,7 +225,7 @@ class UpgradePolicyTest(unittest.TestCase):
                          "echo ${{x:- #}} && {}", "echo ${{x:- #}} | {}"):
             self.assert_upgrade_context_denied(template, ("sh", "bash"))
         for option in ("--delegated-upgrade", "--grant-upgrade"):
-            self.assert_decision("lead", f"git commit -m 'docs: init.py 的 {option} 用法 # ${{x:- #}}'", "allow")
+            self.assert_decision("admin", f"git commit -m 'docs: init.py 的 {option} 用法 # ${{x:- #}}'", "allow")
 
     def test_continued_comment_preserves_upgrade_denial(self):
         self.assert_upgrade_context_denied("ls \\\n# it's\n{} #'", ("sh", "bash"))
@@ -434,7 +434,7 @@ class UpgradePolicyTest(unittest.TestCase):
         for option in ("--delegated-upgrade", "--grant-upgrade"):
             for role in policy.ROLES:
                 self.assert_decision(role, f"grep -n -- {option} herdr-tracks/init/init.py", "allow")
-            self.assert_decision("lead", f"git commit -m 'docs: init.py 的 {option} 說明'", "allow")
+            self.assert_decision("admin", f"git commit -m 'docs: init.py 的 {option} 說明'", "allow")
 
     def test_delegation_management_is_denied_from_any_entry(self):
         for cmd in (
@@ -468,7 +468,7 @@ class DenyTest(unittest.TestCase):
         for cmd in ALLOWED:
             for role in ("builder", "admin"):
                 if role == "builder" and cmd.startswith("git commit"):
-                    role = "lead"
+                    role = "admin"
                 v, why = policy.decide_command(self.pol, role, cmd, CTX, CWD)
                 self.assertEqual(v, "allow", f"{role}: {cmd}: {why}")
 
