@@ -5,6 +5,7 @@ import os
 import re
 import sys
 import tomllib
+import unittest
 from collections import Counter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -24,6 +25,7 @@ MENTION = re.compile("|".join(["lead_whitelist", "lead_decision", "whitelist_app
                                *map(re.escape, LEAD_CHECKS)]))
 TEST_HOOKS = {"load_tests", "setUpModule", "tearDownModule"}
 FIXTURES = {"setUp", "setUpClass", "asyncSetUp"}
+FRAMEWORK = {*dir(unittest.IsolatedAsyncioTestCase), "__test__"}
 EFFECTS = {
     "scope": "修改範圍是否限於本 issue",
     "gates": "是否碰到閘門檔案",
@@ -216,6 +218,11 @@ def _units(text):
         if isinstance(node, ast.ClassDef):
             members, node.body = node.body, []
             out += [(node.name, tuple(_bound_name(m)), ast.dump(m), _references(m)) for m in members]
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                node.names = [alias]
+                out.append((None, tuple(_bound_name(node)), ast.dump(node), frozenset()))
+            continue
         out.append((None, names, ast.dump(node), _references(node)))
     return out
 
@@ -234,6 +241,33 @@ def _related(units):
                 names.add(owner)
 
 
+def _holders(units):
+    return {name for owner, bound, _, _ in units for name in ((owner,) if owner else bound)}
+
+
+def _protected(units):
+    protected = _related(units)
+    while protected:
+        used = set().union(*(u[3] for u in protected))
+        holders = _holders(protected)
+        found = {u for u in units if u not in protected
+                 and (used.intersection(u[1])
+                      or u[0] in holders and FRAMEWORK.intersection(u[1])
+                      or u[0] is None and (holders | TEST_HOOKS).intersection(u[1]))}
+        if not found:
+            break
+        protected |= found
+    return protected
+
+
+def _interferes(unit, protected):
+    owner, names, _, _ = unit
+    if not protected or owner is not None and owner not in _holders(protected):
+        return False
+    used = set().union(*(u[3].union(u[1]) for u in protected))
+    return not names or "*" in names or bool((used | (FRAMEWORK if owner else TEST_HOOKS)).intersection(names))
+
+
 def _harmless_addition(unit, old, classes):
     owner, names, _, _ = unit
     if owner is not None and owner not in classes:
@@ -248,12 +282,15 @@ def _tests_changed(old, new, dedicated):
         before, after = _units(old), _units(new)
     except (SyntaxError, ValueError, RecursionError):
         return dedicated or bool(MENTION.search(old))
-    missing = Counter(before) - Counter(after)
-    if missing and (dedicated or _related(before).intersection(missing)):
+    missing, added = Counter(before) - Counter(after), Counter(after) - Counter(before)
+    if not dedicated:
+        protected = _protected(before)
+        return bool(protected.intersection(missing)) or any(_interferes(u, protected) for u in added)
+    if missing:
         return True
     classes = {owner for owner, _, _, _ in before if owner}
     classes |= {names[0] for owner, names, dump, _ in before if owner is None and dump.startswith("ClassDef(")}
-    return dedicated and not all(_harmless_addition(u, old, classes) for u in Counter(after) - Counter(before))
+    return not all(_harmless_addition(u, old, classes) for u in added)
 
 
 def _still_runs(change):
