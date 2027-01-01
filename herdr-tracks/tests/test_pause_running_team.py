@@ -2,6 +2,7 @@ import io
 import json
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 import _paths
 import coordinator
@@ -54,6 +55,21 @@ class PauseRunningTeam(ApprovalCase):
     def resume(self):
         self.coordinate("resume")
         self.assertEqual(self.launched, [self.command])
+
+    def test_pause_during_swap_wait_defers_first_writer_until_resume(self):
+        tmp = self.start(None)
+
+        def wait(sample, config):
+            self.coordinate("pause", "--reason", "資源不足")
+            return True, ""
+
+        with patch("lead_run.resources.wait_until_admit", side_effect=wait) as admission:
+            self.cli(tmp, flags=())
+        admission.assert_called_once()
+        self.assertEqual(self.screen.roles, [])
+        self.resume()
+        self.cli(tmp, flags=())
+        self.assertEqual(self.screen.roles[0], "test-writer")
 
     def test_resume_continues_with_second_writer(self):
         tmp = self.start("test-writer")
