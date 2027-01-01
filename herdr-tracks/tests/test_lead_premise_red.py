@@ -48,6 +48,14 @@ class PremiseRed(unittest.TestCase):
     def test_red_extending_existing_import_resumes_builder(self):
         self.import_round("from os.path import join as combine, basename, split", True)
 
+    def test_red_inserting_name_before_existing_imports_resumes_builder(self):
+        for replacement in (
+            "from os.path import split, join as combine, basename",
+            "from os.path import join as combine, split, basename",
+        ):
+            with self.subTest(replacement=replacement):
+                self.import_round(replacement, True)
+
     def test_red_changing_or_shadowing_existing_imports_stops(self):
         for replacement in (
             "from os.path import join as combine",
