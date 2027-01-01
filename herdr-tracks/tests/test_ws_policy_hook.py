@@ -46,6 +46,14 @@ class WorkspacePolicyTest(WsCase):
             with self.subTest(command=command):
                 self.assertIsNone(self.denial("Bash", command=command))
 
+    def test_find_with_grouped_name_filters_is_allowed(self):
+        for command in (
+            "find .herdr-tracks -type f -name '*.json' -o -name '*.md'",
+            r"find .herdr-tracks -type f \( -name '*.json' -o -name '*.md' \)",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(self.denial("Bash", command=command))
+
     def test_git_log_without_pager_is_allowed(self):
         self.assertIsNone(self.denial("Bash", command="git --no-pager log -1"))
 
