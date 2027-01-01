@@ -97,6 +97,8 @@ class LeadPrecheck(unittest.TestCase):
         from test_lead_run import ok
         from test_two_stage_review import FINAL_PASS, TWO
 
+        roles = ("test-writer", "builder", "review-spec", "review-standards", "tester", "review-final")
+        resolved = dict(TWO, chain=dict(TWO["chain"], test_writers=TWO["chain"]["test_writers"][:1]))
         for change in (dict(blockers=["Codex https://example.org/issues/7"]), dict(blockers=["缺少權限"]),
                        dict(next="可能是設定錯誤")):
             with self.subTest(change=change):
@@ -108,16 +110,19 @@ class LeadPrecheck(unittest.TestCase):
                     name = val(argv, "--name")
                     task = drive.tasks[name][-1]
                     block = handoff.parse(task)
-                    body = handoff.render(PROSE, block if name in valid else dict(block, **change))
-                    valid[name] = handoff.render(PROSE, block)
+                    role = next(role for role in roles if role in name)
+                    prose = f"{PROSE}\n交接角色：{role}"
+                    body = handoff.render(prose, block if role in valid else dict(block, **change))
+                    valid[role] = handoff.render(prose, block)
                     reply_file(argv, task, reply, body)
                     return reply
 
-                runner, _, _ = make(_paths.tmpdir(), drive=dispatch, io=io, resolved=TWO, patch_id_fn=lambda: io.head)
+                runner, _, _ = make(_paths.tmpdir(), drive=dispatch, io=io, resolved=resolved,
+                                    patch_id_fn=lambda: io.head)
                 runner.bind(io)
                 lead.run_issue(7, io, max_failures=3)
-                for role in ("test-writer", "builder", "review-spec", "review-standards", "tester", "review-final"):
-                    self.assertTrue(any(role in name for name in valid), role)
+                self.assertCountEqual([body.splitlines()[1] for body in io.sent],
+                                      [f"交接角色：{role}" for role in roles])
                 self.assertEqual(io.sent, list(valid.values()))
 
 
