@@ -70,6 +70,19 @@ class WorkspacePolicyTest(WsCase):
                 self.assertIsNotNone(self.denial("Bash", command=redirected))
                 self.assertIsNone(self.denial("Bash", command=command))
 
+    def test_denial_identifies_unknown_program_or_protected_path(self):
+        target = ".herdr-tracks/settings/out"
+        for command, detail, reason, unrelated in (
+            ("unknown-query src/README.md", "unknown-query", "允許清單", "保護路徑"),
+            (f"head src/README.md > {target}", target, "保護路徑", "允許清單"),
+        ):
+            with self.subTest(command=command):
+                message = self.denial("Bash", command=command)
+                self.assertIsNotNone(message)
+                self.assertIn(detail, message)
+                self.assertIn(reason, message)
+                self.assertNotIn(unrelated, message)
+
     def test_registered_hooks_block_protected_writes(self):
         target = ".herdr-tracks/identity/i762-builder.json"
         for tool, args in (
