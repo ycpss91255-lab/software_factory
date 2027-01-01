@@ -81,7 +81,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | 測試加 `-W`（含 `-IW…`）、`PYTHONWARNINGS=`，或 pytest 的 `--disable-warnings`、`-p no:warnings`、`filterwarnings`（#295） | 不得隱藏警告；依角色執行相關測試或指定的完整測試腳本（`approvals.py` 送 `esc`，不上報） |
 | builder 的 `accept.py --pr`（不論目錄、`--pr=`、縮寫 `--p`，#295） | 會對真實 PR 操作，PR 的驗收不由 builder 執行 |
 | reviewer、tester 執行 `--replay` 固定形狀以外的 `accept.py`（含 `--pr`），或自己用 `mktemp`、`git worktree add`、`git archive` 建快照重跑紅綠（#572） | 重跑紅綠只經固定入口 `accept.py --replay`；自拼的多行快照指令會讓核准提示收合而無法判讀，PR 的驗收結果由 lead 回報 |
-| 驗收 tester 以外的角色執行 `probe.py`，或 tester 用固定形狀以外的寫法、別的工作樹執行（#1223） | 反例只經固定入口 `probe.py`；驗收 tester 直接寫檔仍拒絕 |
+| 驗收 tester 以外的角色執行 `probe.py`，或 tester 用固定形狀以外的寫法、別的工作樹執行。也包含 `<ws>/.herdr-tracks/app/tools/` 以外的同名程式、串接其他指令、重新導向，以及環境變數或 shell 包裝（#1223） | 反例只經固定入口 `probe.py`；驗收 tester 直接寫檔仍拒絕 |
 | 自己拼 credential helper：`git -c credential.*`、`--config-env`、`GIT_CONFIG_*`／`GIT_ASKPASS`／`SSH_ASKPASS` 環境變數前綴、`git config … credential.*`（所有 agent 角色，#295） | 憑證只經 `push_branch.py` 以行程內方式提供；builder 推送改用該腳本 |
 | admin 以外的角色直接執行 `gh pr review`：任何旗標（`--approve`、`--request-changes`、`--comment`）、單段或複合，含絕對路徑 gh、`-R`／`--repo`、環境變數與 `env`／`command` 前綴（#615） | 送出 review 只經固定參數的 `post_review.py`（只給 reviewer），理由指向這支腳本；其他角色不送 review，改用 `gh pr comment --body-file`。`post_review.py` 內部以子行程呼叫 gh，不經政策判定 |
 | reviewer 把 `gh pr review` 與其他指令串成複合指令（`&&`、OR 串接、`;`、換行、管線，`sh -c` 內層同樣判定；政策規則 `scope = "compound"`，#558） | 送出 review 只經固定參數的 `post_review.py`；複合指令拿到這條規則的專屬理由（核准提示會收合又硬切），單段由上一列拒絕 |
