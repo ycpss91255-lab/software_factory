@@ -10,6 +10,44 @@ from test_red_by_tester_chain import names, val
 
 
 class PremiseRed(unittest.TestCase):
+    def import_round(self, replacement, resume):
+        flow = premise.LocalPremiseTest()
+        self.addCleanup(flow.doCleanups)
+        push = flow.push
+        dispatch = flow.dispatch
+        original = "from os.path import join as combine, basename"
+
+        def prepare():
+            if len(flow.drive.tasks[premise.BUILDER]) == 1:
+                path = flow.root / "tests/test_calc.py"
+                path.write_text(original + "\n" + path.read_text(encoding="utf-8"), encoding="utf-8")
+                flow.git("add", "tests/test_calc.py")
+            push()
+
+        def respond(argv):
+            if "test-writer" in val(argv, "--name") and flow.due() and not flow.adjusted:
+                flow.adjusted = True
+                path = flow.root / "tests/test_calc.py"
+                source = path.read_text(encoding="utf-8")
+                self.assertEqual(source.count(original), 1)
+                red = ("\n    def test_limit(self):\n"
+                       "        self.assertEqual(calc.add(100, 1), 100)\n")
+                path.write_text(source.replace(original, replacement) + red, encoding="utf-8")
+                flow.git("commit", "-qam", red_message(DISCOVER, "FAIL: test_limit"))
+            return dispatch(argv)
+
+        flow.push = prepare
+        flow.dispatch = respond
+        result, _ = flow.by_reviewer()
+        self.assertTrue(flow.adjusted)
+        self.assertEqual(names(flow.drive).count(premise.BUILDER), 3 if resume else 2, result)
+        self.assertEqual(lead_run.exit_code(result["status"]), 0 if resume else 2, result)
+        state = round_restart.read_state(os.path.join(flow.tmp, "box"), 7)
+        self.assertEqual(bool(state.get("premise_pending")), not resume)
+
+    def test_red_extending_existing_import_resumes_builder(self):
+        self.import_round("from os.path import join as combine, basename, split", True)
+
     def mixed_round(self, adjust, resume, new_file=False):
         flow = premise.LocalPremiseTest()
         self.addCleanup(flow.doCleanups)
