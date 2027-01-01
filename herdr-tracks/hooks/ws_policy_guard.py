@@ -2,6 +2,7 @@ import getopt
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 APP = Path(__file__).resolve().parents[1]
@@ -152,10 +153,37 @@ def output_allowed(prog, args, cwd, writable):
     return True
 
 
+def without_comments(command):
+    if re.search(r"<<|`|\$['{\[(]", command):
+        return command.replace("\\\n", "")
+    kept, quote, word_start, i = [], "", True, 0
+    while i < len(command):
+        ch = command[i]
+        if ch == "\\" and quote != "'":
+            pair = command[i:i + 2]
+            i += 2
+            if pair != "\\\n":
+                kept.append(pair)
+                word_start = False
+            continue
+        if ch == "#" and word_start:
+            end = command.find("\n", i)
+            i = len(command) if end < 0 else end
+            continue
+        if quote:
+            quote = "" if ch == quote else quote
+            word_start = False
+        else:
+            quote = ch if ch in "'\"" else ""
+            word_start = ch in " \t\n;&|"
+        kept.append(ch)
+        i += 1
+    return "".join(kept)
+
+
 def shell_allowed(command, cwd, writable):
-    command = policy.strip_pipefail(command)
-    command = command.replace("\\\n", "")
-    segments, separators, balanced = policy._scan_seps(policy._TOKEN_SUBST.sub("<tok>", command))
+    command = policy.strip_pipefail(without_comments(policy._TOKEN_SUBST.sub("<tok>", command)))
+    segments, separators, balanced = policy._scan_seps(command)
     if not balanced or not command.strip():
         return False
     for index, segment in enumerate(segments):
