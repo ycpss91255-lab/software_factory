@@ -244,3 +244,13 @@ class ReviewOnlyTest(unittest.TestCase):
             with self.subTest(start=start, target=target):
                 self.assertEqual(self.cli(start, target).returncode, 1)
                 self.assertEqual(self.dispatched(), [])
+
+    def test_review_only_keeps_branches_and_pull_requests_unchanged(self):
+        refs = ("for-each-ref", "--format=%(refname) %(objectname)", "refs/heads")
+        remote = ("ls-remote", str(self.ws / "origin.git"))
+        before = self.git(*refs), self.git(*remote)
+        self.summary(self.review("candidate"), 0)
+        self.assertEqual((self.git(*refs), self.git(*remote)), before)
+        calls = self.gh_log.read_text() if self.gh_log.exists() else ""
+        self.assertNotRegex(calls, r"(?m)^pr (create|comment|review|edit|merge|close|ready)\b")
+        self.assertNotRegex(calls, r"(?m)^api .*/(pulls|merges|git/refs)\b.*(-X|--method|-f|-F|--input)")
