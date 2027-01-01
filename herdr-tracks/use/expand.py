@@ -82,8 +82,7 @@ def enqueue(q, specs, options):
     for n, slug in specs:
         prev = q["issues"].get(n) or {}
         q["issues"][n] = {"slug": slug, "status": "queued", "files": prev.get("files"), "retry": prev.get("status") == "failed"}
-        if "pause" in prev:
-            q["issues"][n]["pause"] = prev["pause"]
+        q["issues"][n].update({k: prev[k] for k in ("pause", "launch") if k in prev})
     return q
 
 

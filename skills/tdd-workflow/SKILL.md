@@ -18,11 +18,11 @@ coordinator 與 lead 不得向使用者提出違反 references/rules.md 的選�
 
 ## 主控 session 規則
 
-main session 在 `<name>_ws` 啟動（skill、hook 與指示由 init 安裝在 `<ws>` 層，#620；lead 同樣開在 `<ws>`，見 `references/coordinator.md`）。main session 的職責、界線與範圍外的事交給誰，以 `references/rules.md`「角色分工（預設）」的角色表為準。查根因、長時間指令與批次 gh 操作由主控交給背景程序或 subagent。主控派工後核對工作識別碼，在對應 issue 進度留言記錄執行方式。
+main session 在 `<name>_ws` 啟動（skill、hook 與指示由 init 安裝在 `<ws>` 層，#620；lead 同樣開在 `<ws>`，見 `references/coordinator.md`）。main session 的職責、界線與範圍外的事交給誰，以 `references/rules.md`「角色分工（預設）」的角色表為準。派工、確認單一事件、拆分 issue 與 lead 的上報交給派工 sub agent，啟動方式見 `references/coordinator.md`「派工 sub agent」（#1152）。查根因、長時間指令與批次 gh 操作由主控交給背景程序或 subagent。主控派工後核對工作識別碼，在對應 issue 進度留言記錄執行方式。
 
 ## 以 token 換時間（#317）
 
-開發加速用 token 處理：能並行的 issue 立即全部展開，不以用量為由排隊；只有真正相依（GitHub 關係或內文「Blocked by」行；同一 parent 下的順序不算）才依序。由 coordinator 的 `dispatch --issues` 與 `expand` 以程式判斷相依、檔案重疊與資源，init 在 `<ws>/.claude/settings.json` 安裝 Stop hook（`hooks/coordinator_stop.py`），只對 coordinator session 生效，佇列與設定未變時於 60 秒內重用判斷結果：仍有可展開的 issue 時第一次停止會被擋下並提示 `expand`。驗收輪的 tester、reviewer-spec、reviewer-standards 同時派出。`--warn-panes` 只警告，不是延後派工的理由。見 `references/coordinator.md`。
+開發加速用 token 處理：能並行的 issue 立即全部展開，不以用量為由排隊；只有真正相依（GitHub 關係或內文「Blocked by」行；同一 parent 下的順序不算）才依序。由 coordinator 的 `dispatch --issues` 與 `expand` 以程式判斷相依、檔案重疊與資源，init 在 `<ws>/.claude/settings.json` 安裝 Stop hook（`hooks/coordinator_stop.py`），只對 coordinator session 生效，主 session 只收到討論記錄提醒，可展開的 issue 由派工 sub agent 的監看派出。派工角色仍有可展開的 issue 時，第一次停止會被擋下並提示 `expand`，佇列與設定未變時於 60 秒內重用判斷結果。驗收輪的 tester、reviewer-spec、reviewer-standards 同時派出。`--warn-panes` 只警告，不是延後派工的理由。見 `references/coordinator.md`。
 
 ## 建立後不編輯（#224）
 
