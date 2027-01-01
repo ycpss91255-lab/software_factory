@@ -148,6 +148,12 @@ class BlockersDecidedTest(unittest.TestCase):
         self.assertIn("builder blockers[0]", detail)
         self.assertRegex(detail, r"(?i)url|網址|連結")
 
+    def test_later_decision_on_old_report_cannot_clear_repeated_blocker(self):
+        report = handoff(REPORT, 2, report=True)
+        repeated = handoff(ISSUE + "#issuecomment-104", 4)
+        snapshot = self.snapshot(report, ruling(REPORT, minute=5), comments=[handoff(), repeated])
+        self.assertIn("builder blockers[0]", check(snapshot, 1))
+
     def test_unresolved_blockers(self):
         unrelated = handoff(REPORT, 2, [f"缺少其他資料（{ISSUE}）"], report=True)
         newer = handoff(ISSUE + "#issuecomment-104", 4, [f"缺少新權限（{ISSUE}）"])
