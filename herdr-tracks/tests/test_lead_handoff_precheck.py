@@ -59,3 +59,44 @@ class LeadPrecheck(unittest.TestCase):
                 code = self.run_flow(io, dispatch)
                 self.assertEqual(io.sent, [valid[-1]])
                 self.assertEqual(code, 0, io.records[-1:])
+
+
+class MergeInbox(Inbox):
+    def publish_bad(self):
+        from test_review_handoff_gate import GOOD
+
+        block = dict(GOOD, head_sha=self.head, blockers=["Codex https://example.org/issues/7"], task_hash="spec-r1")
+        self.snap = dict(self.snap, comments=[dict(author="rev", body=handoff.render("spec-r1", block))])
+
+    def worker_record(self, issue, pr, body, head, **kwargs):
+        super().worker_record(issue, pr, body, head, **kwargs)
+        if "補交" in body:
+            self.snap["comments"].append(dict(author=kwargs["author"], body=body))
+
+
+class MergePrecheck(unittest.TestCase):
+    def test_merge_recheck_requests_one_supplement_without_new_review(self):
+        io, drive = MergeInbox(), chain_drive()
+        reviews = []
+
+        def dispatch(argv):
+            reply = drive(argv)
+            name = val(argv, "--name")
+            task = drive.tasks[name][-1]
+            if "review-spec" in name and "規格審查" not in reviews:
+                io.publish_bad()
+                reviews.append("規格審查")
+            elif "review-" in name or "tester" in name:
+                if "review-spec" in name and "不重做審查" in task:
+                    body = handoff.render("結論：spec-r1 補交 https://example.org/issues/7", handoff.parse(task))
+                else:
+                    reviews.append(name)
+                    body = handoff.render(f"結論：第 {len(reviews)} 份審查 https://example.org/issues/7", handoff.parse(task))
+                reply_file(argv, task, reply, body)
+            return reply
+
+        code = LeadPrecheck.run_flow(self, io, dispatch)
+        self.assertEqual(code, 0, io.records[-1:])
+        self.assertEqual(sum("spec-r1 補交" in body for body in io.sent), 1)
+        self.assertEqual(sum("份審查" in body for body in io.sent), 2)
+        self.assertFalse(any("合併閘門拒絕" in body for body in io.issue_comments(7)))
