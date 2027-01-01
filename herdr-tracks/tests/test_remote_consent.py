@@ -98,6 +98,15 @@ class DispatchConsent(unittest.TestCase):
                     self.assertRegex(message, "(?:只|僅)[^。]*主機")
                     self.assertRegex(message, "執行後[^。]*(?:不留|清除|刪除|移除)")
 
+    def test_grant_requires_valid_date_and_decision_source(self):
+        for value in (without("source"), dict(CONSENT, source=""),
+                      dict(CONSENT, source=True), dict(CONSENT, date="2027-02-30")):
+            with self.subTest(record=value):
+                save_consent(self.ws, CONSENT)
+                self.assertTrue(self.granted(self.message()))
+                save_consent(self.ws, value)
+                self.assertNotIn("已授權", self.message())
+
     def test_grant_is_withdrawn_when_record_does_not_match(self):
         invalid = {
             "missing record": None,
