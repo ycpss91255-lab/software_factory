@@ -49,6 +49,12 @@ class WatchUnrecorded(unittest.TestCase):
         notice = self.poll(100)
         self.assertRegex(notice, rf"殘留.*({self.pane}|sf-i7-tester-r15)")
 
+    def test_other_agent_in_tab_survives_and_is_reported(self):
+        self.herdr.add_agent("sf-i8-tester", self.pane)
+        notice = self.poll(100)
+        self.assertEqual([a["name"] for a in self.herdr.agents], ["sf-i8-tester"])
+        self.assertRegex(notice, rf"殘留.*({self.pane}|sf-i8-tester)")
+
     @patch.dict("os.environ", HERDR_WORKSPACE_ID="w1")
     def test_watch_sweeps_previously_closed_team_once(self):
         state = running()
