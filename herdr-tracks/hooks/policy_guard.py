@@ -333,7 +333,8 @@ def pr_denial(command, cwd=None, depth=0):
     return None
 
 
-def _decide(command, depth, role=None, *, space_only=False):
+def _decide(command, depth, role=None, *, space_only=False, role_uncertain=False):
+    role_uncertain = role_uncertain or policy.may_change_role(command)
     if mentions_manual_machine(command):
         return "deny", HERDR_MANUAL
     if "herdr" in command.lower() and any(manual_herdr(_canon_tokens(part, keep_env=True)) for part in _split(command)):
@@ -347,7 +348,7 @@ def _decide(command, depth, role=None, *, space_only=False):
     except ValueError as error:
         return "deny", str(error)
     for body in nested:
-        verdict, reason = _decide(body, depth + 1, role, space_only=space_only)
+        verdict, reason = _decide(body, depth + 1, role, space_only=space_only, role_uncertain=role_uncertain)
         if verdict == "deny" and (not space_only or reason in (SPACE_CONSENT, HERDR_MANUAL)):
             return verdict, reason
     for segment in _split(outer):
@@ -355,6 +356,8 @@ def _decide(command, depth, role=None, *, space_only=False):
         while words and words[0] in SHELL_PREFIXES:
             words = _canon_tokens(shlex.join(words[1:]))
         words = _unwrap(words)
+        if not space_only and role != "coordinator" and policy.dispatches(words, segment, role_uncertain):
+            return "deny", policy.DISPATCH_DUTY if role else ROLE_MISSING + policy.DISPATCH_DUTY
         if not words:
             continue
         if not space_only and ("$" in words[0] or "__substitution__" in words[0]):
@@ -365,13 +368,11 @@ def _decide(command, depth, role=None, *, space_only=False):
             return "deny", HERDR_MANUAL
         inner = " ".join(words[1:]) if words[0] == "eval" else shell_command(words)
         if inner:
-            verdict, reason = _decide(inner, depth + 1, role, space_only=space_only)
+            verdict, reason = _decide(inner, depth + 1, role, space_only=space_only, role_uncertain=role_uncertain)
             if verdict == "deny" and (not space_only or reason in (SPACE_CONSENT, HERDR_MANUAL)):
                 return verdict, reason
         if space_only:
             continue
-        if role != "coordinator" and policy.dispatches(words):
-            return "deny", policy.DISPATCH_DUTY if role else ROLE_MISSING + policy.DISPATCH_DUTY
         if words[0] == "gh" and words[1:2] == ["pr"]:
             args = _pr_args(words[2:])
             if args[:1] == ["merge"] and any(
