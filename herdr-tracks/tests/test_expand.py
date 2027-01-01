@@ -114,6 +114,41 @@ class BatchDispatchTest(Env):
             self.assertEqual(rc, 0, out.getvalue())
             self.assertEqual(self.launched, [7])
 
+    def dispatcher_watch(self, now, forge=lambda n: {}):
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ROLE="dispatcher"), redirect_stdout(out):
+            rc = coordinator.main(["watch", "--all", "--stuck", "--once", "--state", self.state,
+                                   "--ws", self.ws, "--config", self.cfg],
+                                  run=self.herdr, launcher=self.launcher, gh=self.gh, resources=self.resources,
+                                  forge=forge, now=now)
+        self.assertEqual(rc, 0, out.getvalue())
+        return out.getvalue()
+
+    def test_dispatcher_keeps_dispatching_while_question_waits(self):
+        import forge_state
+        import session_message
+        from test_lead import FakeIO
+
+        self.CAP = 1
+        self.gh = FakeGh({7: issue(7), 8: issue(8)})
+        rc, out, err = self.batch("7:a,8:b")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.launched, [7])
+        lead_io = FakeIO([])
+        session_message.compose("needs-decision", 7, "coord-main", "coord-main", lead_io,
+                                text="問題：保留舊格式嗎？選項：保留兩版、只留新版")
+        url = "https://example.invalid/o/r/issues/7#issuecomment-90"
+        asked = json.dumps({"state": "OPEN", "labels": [{"name": "needs-decision"}],
+                            "comments": [{"author": {"login": "lead"}, "url": url, "body": lead_io.comments[0]}]})
+        quiet = json.dumps({"state": "OPEN", "labels": [], "comments": []})
+        forge = forge_state.GitHubForge("o/r", lambda *args: asked if args[2] == "7" else quiet, ["lead"])
+        self.CAP = 2
+        first = self.dispatcher_watch(101, forge)
+        self.assertIn(url, first)
+        self.assertEqual(self.launched, [7, 8])
+        self.assertNotIn(url, self.dispatcher_watch(102, forge))
+        self.assertEqual(self.launched, [7, 8])
+
     def test_independent_issues_all_start_at_once(self):
         self.gh = FakeGh({1: issue(1), 2: issue(2), 3: issue(3)})
         rc, out, err = self.batch("1:a,2:b,3:c")
