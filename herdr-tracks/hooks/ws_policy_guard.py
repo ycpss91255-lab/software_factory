@@ -32,6 +32,7 @@ CONFIG_OPTIONS = [name[2:] for name in CONFIG_READS | CONFIG_WRITES if name.star
 ]
 GIT_SHORT_OUTPUT = {"archive", "bugreport", "diagnose", "format-patch", "index-pack", "mailsplit"}
 UNCLEAR = re.compile(r"`|\$['{\[(]")
+PATCH_PATH = re.compile(r"^[ \t]*\*\*\* (?:(?:Add|Update|Delete) File|Move to):[ \t]*(.*?)[ \t\r]*$", re.M)
 MAX_STATES = 32
 UNKNOWN_PROGRAM = "程式不在允許清單，無法確認是否寫入 .herdr-tracks 等位置，換參數重試仍會被擋，請改用其他程式或固定入口："
 PROTECTED_TARGET = "寫入目標在保護路徑（.herdr-tracks 等），請用 init、引導式設定或固定入口："
@@ -447,13 +448,50 @@ def shell_allowed(command, cwd, writable, tools, tool_writable, reasons):
     return True
 
 
-def allowed(event, reasons):
+def agy_event(event):
+    call = event["toolCall"]
+    event = dict(cwd=event.get("cwd") or os.getcwd())
+    if call["name"] == "run_command":
+        return dict(event, tool_name="Bash", tool_input=dict(command=call["args"]["CommandLine"]))
+    if call["name"] in ws_harness.AGY_EDIT_TOOLS:
+        return dict(event, tool_name="Write", tool_input=dict(file_path=call["args"]["Path"]))
+    raise ValueError(call["name"])
+
+
+def denial(flag):
+    reasons = []
+    try:
+        tools = registered_tools()
+        if flag and not tools:
+            return None
+        event = json.load(sys.stdin)
+        if allowed(agy_event(event) if flag == ws_harness.AGY_FLAG else event, tools, reasons):
+            return None
+    except ToolDenied as reason:
+        return str(reason)
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, RuntimeError):
+        pass
+    return "\n".join(dict.fromkeys(reasons)) or UNCONFIRMED
+
+
+def main(argv):
+    flag = argv[0] if argv else ""
+    reason = denial(flag)
+    if reason is None:
+        return 0
+    if flag == ws_harness.AGY_FLAG:
+        print(json.dumps({"decision": "deny", "reason": reason}, ensure_ascii=False))
+        return 0
+    print(reason, file=sys.stderr)
+    return 2
+
+
+def allowed(event, tools, reasons):
     cwd = Path(event["cwd"])
     if not cwd.is_absolute():
         return False
     pol = policy.load(policy.config_file(path_rules.configured_paths()))
     ctx = dict(ws=str(WS), target=target.path(str(WS)), box=str(WS / ".box"))
-    tools = registered_tools()
     tool_roots = [str((WS / rel).resolve()) for rel in tools]
     roots = policy._roots(pol["paths"]["deny_write"], ctx) + tool_roots
 
@@ -473,19 +511,12 @@ def allowed(event, reasons):
     tool, data = event["tool_name"], event["tool_input"]
     if tool in ("Bash", "Monitor"):
         return shell_allowed(data["command"], cwd, writable, tools, tool_writable, reasons)
+    if tool == "apply_patch":
+        paths = PATCH_PATH.findall(data["command"])
+        return bool(paths) and unprotected(roots, [str((cwd / path).resolve()) for path in paths])
     path = data.get("notebook_path" if tool == "NotebookEdit" else "file_path")
     return bool(path) and writable(path, cwd) and unprotected(roots, [str((cwd / path).resolve())])
 
 
 if __name__ == "__main__":
-    found = []
-    try:
-        if allowed(json.load(sys.stdin), found):
-            sys.exit(0)
-    except ToolDenied as reason:
-        print(reason, file=sys.stderr)
-        sys.exit(2)
-    except (OSError, ValueError, TypeError, AttributeError, KeyError, RuntimeError):
-        pass
-    print("\n".join(dict.fromkeys(found)) or UNCONFIRMED, file=sys.stderr)
-    sys.exit(2)
+    sys.exit(main(sys.argv[1:]))
