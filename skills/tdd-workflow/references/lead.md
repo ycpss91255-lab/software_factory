@@ -8,6 +8,8 @@
 4. 中斷或重開機後，在工作區根目錄以原派工的設定、issue、slug、路徑與選項重跑同一條 `lead_run.py` 指令。舊隊伍也可直接接續，保留原本的 `.box`。同一 issue 已在執行時，第二次執行回傳 4。
 5. 要對話時，等程式停下或用 Ctrl+C 中斷，在原 lead pane 執行 `claude "請擔任 issue #854 的 lead，先讀取現有進度，等我提問"`，將 854 換成該 issue 編號。退出對話後重跑原指令。
 
+派工任務都含同一份短對話規則，工作過程不寫說明，結束時只回覆 DONE（#1255）。lead 回覆 coordinator 或使用者的提問時只寫三行，依序為「結論：」「數據：」「下一步：」。session message 仍用[固定格式](#session-message380)。
+
 ## 達上限後的續派與上報（#852）
 
 提出發現的角色在結果檔逐項填寫 `needs_decision`：審查者與驗收 tester 填在 `findings`、`checks` 各項，最後把關的 `fixes` 每項填 `issue` 與 `needs_decision`，builder 和 test_writer 填在結果檔最外層。交接留言的 JSON 欄位維持原格式。
