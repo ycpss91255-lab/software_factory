@@ -248,11 +248,11 @@ class Case(unittest.TestCase):
         self.r.green(red, body=str(n), rel="value")
         return red[:12]
 
-    def launch(self, limit=None):
+    def launch(self, limit=None, extra=""):
         config = '[init]\nlang = "en"\n'
         if limit:
             config += (f'[remote_test]\nssh_target = "runner"\ntmp_dir = "{self.root / "remote"}"\n'
-                       f'max_parallel = {limit}\ntmpfs_mb = 512\nmemory_mb = 512\n')
+                       f'max_parallel = {limit}\ntmpfs_mb = 512\nmemory_mb = 512\n{extra}\n')
         self.config.write_text(config)
         script = Path(__file__).resolve().parents[1] / "tools" / "accept.py"
         result = subprocess.run(
@@ -264,8 +264,8 @@ class Case(unittest.TestCase):
         self.assertFalse(list(Path(self.r.box, "replay").glob("*")))
         return result.returncode, result.stdout + result.stderr
 
-    def replay(self, limit=None):
-        code, report = self.launch(limit)
+    def replay(self, limit=None, extra=""):
+        code, report = self.launch(limit, extra)
         self.assertFalse(list((self.root / "remote").iterdir()))
         self.assertEqual(*({p.name for p in (self.root / folder).iterdir()}
                            for folder in ("started", "verified")))
@@ -346,6 +346,14 @@ os.execv({shutil.which("git")!r}, sys.argv)
         code, report = self.replay(8)
         self.assertEqual(code, 0, report)
         self.assertLessEqual(self.snapshot_peak(), 4)
+
+    def test_session_connection_setting(self):
+        reds = [self.pair(n) for n in range(1, 7)]
+        (self.root / "capacity").write_text("2")
+        code, report = self.replay(6, "max_connections = 2")
+        self.assertFalse((self.root / "overload").exists(), report)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(re.findall(r"紅 (\w+) 綠", report), reds, report)
 
     def test_remote_matches_local_verdict_and_failure_names(self):
         self.pair(1)
