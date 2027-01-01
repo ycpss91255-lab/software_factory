@@ -501,11 +501,13 @@ class WatchTest(unittest.TestCase):
     def test_dispatcher_relays_one_complete_question_to_main(self):
         from unittest.mock import patch
 
+        config = Path(self.ws, "sf.toml")
+        config.write_text('[coordinator]\nname="sf-coordinator"\n', encoding="utf-8")
         forge, _, message = self.lead_thread()
         url = message(90, "needs-decision", "sf-coordinator", "問題：保留舊格式嗎？選項：保留兩版、只留新版")
         with patch.dict(os.environ, HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ROLE="dispatcher"):
-            first = self.poll(100, forge=forge)
-            self.assertEqual(self.poll(101, forge=forge), "")
+            first = self.poll(100, "--config", str(config), forge=forge)
+            self.assertEqual(self.poll(101, "--config", str(config), forge=forge), "")
         for part in ("sf-coordinator", "保留舊格式嗎", "保留兩版", "只留新版", url):
             self.assertEqual(first.count(part), 1, first)
 
