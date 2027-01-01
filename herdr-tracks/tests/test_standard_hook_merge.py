@@ -1,0 +1,48 @@
+import hashlib
+import json
+import unittest
+
+import test_init_delegated_upgrade as fixtures
+
+
+class StandardHooks(unittest.TestCase):
+    claude = ".claude/settings.json"
+
+    def setUp(self):
+        case = fixtures.DelegatedUpgrade("run")
+        self.addCleanup(case.doCleanups)
+        case.setUp()
+        self.case = case
+        self.cli = case.cli
+        self.record = case.grant()
+        self.settings = case.root / self.claude
+
+    def legacy(self, relative, section, change):
+        path = self.case.root / relative
+        data = json.loads(path.read_text())
+        standard = [f"{event} {group.get('matcher', '*')} {hook['command']}"
+                    for event, groups in data[section].items()
+                    for group in groups for hook in group["hooks"]]
+        data["env"] = {"LOCAL": "one"}
+        data[section]["PreToolUse"][0]["hooks"].append(
+            {"type": "command", "command": "echo local"})
+        expected = json.loads(json.dumps(data))
+        change(data[section])
+        path.write_text(json.dumps(data))
+        grant = json.loads(self.record.read_text())
+        grant.setdefault("accepted", {})[relative] = {
+            "hooks": sorted(standard), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+        self.record.write_text(json.dumps(grant))
+        return expected
+
+    def missing_stop(self):
+        return self.legacy(self.claude, "hooks", lambda events: events.pop("Stop"))
+
+    def test_restore_stop_and_repeat_without_changes(self):
+        expected = self.missing_stop()
+        self.cli("--delegated-upgrade")
+        self.assertEqual(json.loads(self.settings.read_text()), expected)
+        paths = (self.settings, self.record)
+        before = [path.read_bytes() for path in paths]
+        self.cli("--delegated-upgrade")
+        self.assertEqual([path.read_bytes() for path in paths], before)
