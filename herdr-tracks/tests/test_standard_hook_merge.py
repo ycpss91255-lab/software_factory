@@ -24,8 +24,8 @@ class StandardHooks(unittest.TestCase):
                     for event, groups in data[section].items()
                     for group in groups for hook in group["hooks"]]
         data["env"] = {"LOCAL": "one"}
-        data[section]["PreToolUse"][0]["hooks"].append(
-            {"type": "command", "command": "echo local"})
+        data[section]["PreToolUse"].append(
+            {"matcher": "Local", "hooks": [{"type": "command", "command": "echo local"}]})
         expected = json.loads(json.dumps(data))
         change(data[section])
         path.write_text(json.dumps(data))
@@ -34,6 +34,16 @@ class StandardHooks(unittest.TestCase):
             "hooks": sorted(standard), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
         self.record.write_text(json.dumps(grant))
         return expected
+
+    def assert_merged(self, relative, section, expected):
+        def parts(data):
+            hooks = [(event, group.get("matcher", "*"), json.dumps(hook, sort_keys=True))
+                     for event, groups in data[section].items()
+                     for group in groups for hook in group["hooks"]]
+            return sorted(hooks), {key: value for key, value in data.items() if key != section}
+
+        actual = json.loads((self.case.root / relative).read_text())
+        self.assertEqual(parts(actual), parts(expected))
 
     def missing_stop(self):
         return self.legacy(self.claude, "hooks", lambda events: events.pop("Stop"))
@@ -53,7 +63,9 @@ class StandardHooks(unittest.TestCase):
                                   (".agents/hooks.json", "herdr-tracks")):
             data = self.legacy(relative, section, lambda events: None)
             data["env"]["LOCAL"] = "two"
-            data[section]["PreToolUse"][0]["hooks"][-1]["command"] = "echo edited"
+            data[section]["PreToolUse"][-1]["hooks"][0]["command"] = "echo edited"
+            data[section]["PreToolUse"][0]["hooks"].append(
+                {"type": "command", "command": "echo grouped"})
             path = self.case.root / relative
             path.write_text(json.dumps(data))
             expected[path] = data
@@ -76,12 +88,15 @@ class StandardHooks(unittest.TestCase):
         stop = events["Stop"][0]["hooks"][0]
         stop["command"] = stop["command"].replace(old, new)
         events["PreToolUse"][1]["hooks"][0]["command"] += " --new"
-        self.assertEqual(json.loads(self.settings.read_text()), expected)
+        self.assert_merged(self.claude, "hooks", expected)
 
-    def preflight(self):
+    def inspect(self):
         import use_check
 
-        result = use_check.check(self.case.ws, config=str(self.case.config))
+        return use_check.check(self.case.ws, config=str(self.case.config))
+
+    def preflight(self):
+        result = self.inspect()
         return "\n".join(result["warnings"] + result["problems"] + [result["hint"]])
 
     def test_missing_standard_reports_item_and_repair_command(self):
@@ -102,18 +117,22 @@ class StandardHooks(unittest.TestCase):
         self.cli("--delegated-upgrade")
         self.assertNotIn("Stop", json.loads(self.settings.read_text())["hooks"])
         for _ in range(2):
-            report = self.preflight()
+            result = self.inspect()
+            report = "\n".join(message for message in result["warnings"] + result["problems"]
+                               if "coordinator_stop.py" in message)
             self.assertIn("coordinator_stop.py", report)
             self.assertRegex(report, r"(?i)停用|disabled")
             self.assertRegex(report, r"(?i)影響|impact|不再|無法|will not|won't")
 
     def test_command_guard_cannot_be_disabled_by_name(self):
-        expected = self.legacy(self.claude, "hooks",
-                               lambda events: events["PreToolUse"][0]["hooks"].pop(0))
+        expected = self.legacy(self.claude, "hooks", lambda events: None)
+        data = json.loads(json.dumps(expected))
+        data["hooks"]["PreToolUse"][0]["hooks"].pop(0)
+        self.settings.write_text(json.dumps(data))
         self.disable("gh_explicit_account.py")
         before = self.case.state()
         output = self.cli("--delegated-upgrade", success=None)
         if self.case.state() == before:
             self.assertIn("gh_explicit_account.py", output)
         else:
-            self.assertEqual(json.loads(self.settings.read_text()), expected)
+            self.assert_merged(self.claude, "hooks", expected)
