@@ -16,8 +16,10 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gates"))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import bounded_run  # noqa: E402
+import pr_gates  # noqa: E402
 from approval_prompt import parse_prompt  # noqa: E402
 import team_layout  # noqa: E402
 import tool_paths  # noqa: E402
@@ -924,6 +926,7 @@ def _mark(marker, remote):
     return f"; echo ('{head}'+'{tail}')" if remote else f"; printf '%s%s\\n' {head} {tail}"
 
 
+HANDOFF_REJECTED = "交接留言仍不合格："
 READY_PREFIX = "HTRDY_"
 SHELL_PROMPT_TIMEOUT_MS = 30000
 SHELL_READY_TIMEOUT_MS = 90000
@@ -1423,6 +1426,13 @@ def run():
         errs = validate(data, schema)
         return (data, None) if not errs else (None, "；".join(errs))
 
+    def check_comment():
+        try:
+            body = Path(result_path.removesuffix(".result.json") + ".comment.md").read_text(encoding="utf-8", errors="replace")
+        except FileNotFoundError:
+            return ""
+        return "；".join(pr_gates.draft_handoff_errors(body, team_layout.role_of_agent(a.name) != "researcher"))
+
     data, _ = check_result()
     if state.get("hash") == h and state.get("phase") == "done" and data is not None:
         emit({"status": "ok", "result": data, "cached": True}, 0)
@@ -1577,7 +1587,8 @@ def run():
                 emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd, a.kind), "screen": redact(scr)}, 3)
             retry_updates = {}
             data, err = check_result(retry_updates=retry_updates)
-            if data is not None:
+            rejected = check_comment() if data is not None else ""
+            if data is not None and not rejected:
                 state["phase"] = "done"
                 write_json_atomic(state_path, state)
                 emit({"status": "ok", "result": data, "cached": False}, 0)
@@ -1601,7 +1612,8 @@ def run():
             state.pop("progress", None)
             fail_if_turn_not_started(scr)
             if state["fixes"] >= a.max_fixes:
-                emit({"status": "failed", "error": f"結果檔仍不合格：{err}", "screen": screen(a.name)}, 4)
+                error = HANDOFF_REJECTED + rejected if rejected else f"結果檔仍不合格：{err}"
+                emit({"status": "failed", "error": error, "screen": screen(a.name)}, 4)
             if os.path.exists(result_path):
                 os.remove(result_path)
             if MACHINE:
@@ -1610,7 +1622,9 @@ def run():
             state.update(retry_updates)
             state["fixes"] += 1
             write_json_atomic(state_path, state)
-            submit(f"（上一次結果不合格：{err}。請修正後重寫結果檔。）")
+            submit(f"（上一次的交接留言不合格，尚未送出：{rejected}。請修正同一個留言檔，再以原本的內容重寫結果檔。"
+                   "不重做已完成的工作，不重複提交或推送。）" if rejected
+                   else f"（上一次結果不合格：{err}。請修正後重寫結果檔。）")
             last_activity = time.time()
         if status is None:
             emit({"status": "failed", "error": "agent 已不存在"}, 4)
