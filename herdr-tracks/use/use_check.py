@@ -2,7 +2,6 @@
 import argparse
 import json
 import os
-import re
 import shlex
 import subprocess
 import sys
@@ -19,7 +18,6 @@ USE_BLOCKED_EXIT = 6
 OUTDATED_MODES = ("warn", "block")
 DEFAULT_OUTDATED = "warn"
 CHAIN_ACCOUNTS = ("test_writer", "acceptance", "final_reviewer")
-PENDING_HOOK = re.compile(r"待 #(\d+)")
 TOKEN_ENV = ("GH_TOKEN", "GITHUB_TOKEN")
 SPACE_WARNING = "No herdr space configured. Using --workspace or HERDR_WORKSPACE_ID."
 
@@ -222,7 +220,7 @@ def pending_hooks(cfg):
     import ws_harness
     pending = []
     for name, note in ws_harness.HOOK_DEPLOYMENTS.items():
-        match = PENDING_HOOK.match(note) if isinstance(note, str) else None
+        match = ws_harness.PENDING_HOOK.match(note) if isinstance(note, str) else None
         if match:
             pending.append((name, int(match[1])))
     if not pending:
