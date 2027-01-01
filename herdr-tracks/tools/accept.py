@@ -454,12 +454,24 @@ def named_tests(repo, sha, paths):
     return found
 
 
+def red_test_paths(repo, red):
+    cfg = configured_paths()
+    changed = git_in(repo, "diff", "--no-renames", "--name-only", "-z", f"{red}^", red)
+    return {path for path in changed.split("\0") if path and is_test_path(path, cfg)}
+
+
+def missing_premise_tests(repo, red, premise, target, tests, runs):
+    paths = red_test_paths(repo, red)
+    expected = set(named_tests(repo, premise, paths))
+    if tests and all("-k" in argv for _, (_, _, argv) in runs):
+        expected = {(path, name) for path, name in expected if (path, f"*.{name}") in tests}
+    return sorted(name for _, name in expected - named_tests(repo, target, paths).keys())
+
+
 def adopted_premise(repo, red, green, target, premises):
     if not premises:
         return None
-    cfg = configured_paths()
-    changed = git_in(repo, "diff", "--no-renames", "--name-only", "-z", f"{red}^", red)
-    paths = {path for path in changed.split("\0") if path and is_test_path(path, cfg)}
+    paths = red_test_paths(repo, red)
     if not paths:
         return None
     author = git_in(repo, "log", "-1", "--format=%ae", red)
@@ -696,16 +708,36 @@ def replay(args):
                 failed += 1
                 print(f"{head}：不通過\n  無法重跑：{exc}")
                 continue
-            results = []
-            for sha in (red, adopted or green):
+
+            def run_cached(sha):
                 key = (sha, tuple(line for line, _ in runs))
                 if key not in cache:
                     if is_go:
                         cache[key] = run_at(clone, tmp, sha, commands, None, go_runner)
                     else:
                         cache[key] = run_at(clone, tmp, sha, runs, runner)
-                results.append(cache[key])
-            (red_code, red_out, red_results), (green_code, green_out, _) = results
+                return cache[key]
+
+            red_code, red_out, red_results = run_cached(red)
+            green_code, green_out, _ = run_cached(adopted or green)
+            used = adopted or green
+            choice = "premise 已通過" if adopted else "沒有可採用的 premise"
+            if adopted and green_code:
+                choice = f"premise {adopted} 未通過，退出碼 {green_code}"
+                if adopted == target:
+                    choice += "；它就是審查對象"
+                else:
+                    try:
+                        missing = missing_premise_tests(repo, red, adopted, target, tests, runs)
+                        problem = f"缺少 premise 的測試 {'、'.join(missing)}" if missing else ""
+                    except ValueError as exc:
+                        problem = str(exc)
+                    if problem:
+                        choice += f"；未改用審查對象 {target}：{problem}"
+                    else:
+                        used = target
+                        green_code, green_out, _ = run_cached(target)
+                        choice += "；改用審查對象"
             patches = re.findall(r"^```diff[ \t]*\n(.*?)^```[ \t]*$", message, re.M | re.S)
             if red_code == 0 and patches:
                 head += "（附diff）"
@@ -737,8 +769,7 @@ def replay(args):
                 print(f"  實跑：{' ; '.join(line for line, _ in runs)}")
             show_side("紅", red_code, red_out)
             print(f"  紅燈原因：{reason}")
-            if adopted:
-                print(f"  綠燈採用的 premise：{adopted}")
+            print(f"  綠燈採用的提交：{used}（{choice}）")
             show_side("綠", green_code, green_out)
     finally:
         shutil.rmtree(snapshot, ignore_errors=True)
