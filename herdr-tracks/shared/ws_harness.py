@@ -8,6 +8,7 @@ import shlex
 import stat
 import tomllib
 
+import hook_merge
 import tool_paths
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -27,10 +28,14 @@ HOOK_DEPLOYMENTS = {
     "no_edit_guard.py": (("claude", "PreToolUse"), ("codex", "PreToolUse")),
     "coordinator_watch.py": (("claude", "PreToolUse"),),
     AGY_EDIT_HOOK: (("agy", "PreToolUse"),),
-    "policy_guard.py": (("codex", "PreToolUse"),),
+    "policy_guard.py": (("claude", "PreToolUse"), ("codex", "PreToolUse")),
     "rm_guard.py": "由 gh_explicit_account.py 呼叫，無需獨立註冊（#706）",
     "coordinator_stop.py": (("claude", "Stop"),),
 }
+HOOK_IMPACTS = {
+    "coordinator_stop.py": "the coordinator will not be reminded before stopping while issues can still be dispatched",
+}
+DEFAULT_IMPACT = "this standard check will not run"
 AGY_EDIT_TOOLS = ("write_file", "edit_file")
 CLAUDE_SETTINGS = os.path.join(".claude", "settings.json")
 CODEX_HOOKS = os.path.join(".codex", "hooks.json")
@@ -69,12 +74,14 @@ def _bash_entries(ws, codex=False):
 
 
 def claude_settings(ws):
+    bash = _bash_entries(ws)
+    bash[0]["hooks"].append({"type": "command", "command": hook_cmd(ws, "policy_guard.py")})
     watch = {"matcher": "Bash|Monitor", "hooks": [
         {"type": "command", "command": hook_cmd(ws, "coordinator_watch.py")}
     ]}
     state = shlex.quote(os.path.join(ws, ".box", "coord", "state.json"))
     stop = {"type": "command", "command": hook_cmd(ws, "coordinator_stop.py") + " --state " + state}
-    return {"hooks": {"PreToolUse": [*_bash_entries(ws), watch], "Stop": [{"hooks": [stop]}]}}
+    return {"hooks": {"PreToolUse": [*bash, watch], "Stop": [{"hooks": [stop]}]}}
 
 
 def codex_hooks(ws):
@@ -236,18 +243,39 @@ def _diff(ws, rel, want):
     return text[:DIFF_LIMIT]
 
 
-def accepted_files(ws):
+def load_grant(ws):
     path = Path(ws) / GRANT
     if path.is_symlink() or path.parent.is_symlink():
         return {}
     try:
         grant = json.loads(path.read_text(encoding="utf-8"))
-        files = grant.get("accepted")
-        if grant.get("workspace") == os.path.realpath(ws) and isinstance(files, dict):
-            return files
+        if grant.get("workspace") == os.path.realpath(ws):
+            return grant
     except (OSError, ValueError, AttributeError):
         pass
     return {}
+
+
+def accepted_files(ws):
+    files = load_grant(ws).get("accepted")
+    return files if isinstance(files, dict) else {}
+
+
+def refreshed(ws, accepted):
+    out = dict(accepted)
+    for rel, _, want in entries(ws):
+        data = file_bytes(ws, rel) if rel in HOOK_FILES and rel in accepted else None
+        if data is not None:
+            record = accepted[rel] if isinstance(accepted[rel], dict) else {}
+            out[rel] = dict(record, sha256=hashlib.sha256(data).hexdigest(), hooks=sorted(standard_hooks(rel, want)))
+    return out
+
+
+def grant_update(ws):
+    grant = load_grant(ws)
+    accepted = accepted_files(ws)
+    updated = refreshed(ws, accepted)
+    return json.dumps(dict(grant, accepted=updated)) if updated != accepted else None
 
 
 def file_bytes(ws, rel):
@@ -263,13 +291,83 @@ def matches(ws, rel, record):
             and hashlib.sha256(data).hexdigest() == record.get("sha256"))
 
 
+def hook_section(rel):
+    return AGY_HOOK_NAME if rel == AGY_HOOKS else "hooks"
+
+
 def standard_hooks(rel, want):
+    return hook_merge.names(json.loads(want)[hook_section(rel)])
+
+
+def known_hooks(*records):
+    lists = [record["hooks"] for record in records
+             if isinstance(record, dict) and isinstance(record.get("hooks"), list)]
+    return {item for items in lists for item in items} if lists else None
+
+
+def merged_hooks(ws, rel, want, record, entry):
+    if not os.path.lexists(os.path.join(ws, rel)) or _untouched(ws, rel, entry):
+        base = want
+    elif (record is None and not isinstance(entry, dict)) or file_bytes(ws, rel) is None:
+        return None
+    else:
+        base = _read(os.path.join(ws, rel))
+    try:
+        settings = json.loads(base)
+        if settings.get("disableAllHooks"):
+            return None
+        events = settings.setdefault(hook_section(rel), {})
+        known = known_hooks(record, entry)
+        if known is None:
+            known = hook_merge.installed(events, os.path.join(app_dir(ws), "hooks"))
+        hook_merge.merge(events, json.loads(want)[hook_section(rel)], known,
+                         hook_merge.disabled(record, standard_hooks(rel, want)))
+        return base if settings == json.loads(base) else json_text(settings)
+    except hook_merge.ERRORS:
+        return None
+
+
+def customized(ws, rel, man):
+    return os.path.lexists(os.path.join(ws, rel)) and not _untouched(ws, rel, man.get(rel))
+
+
+def accepted_hooks(ws, rel, want, have, entry):
+    guards = {item for item in standard_hooks(rel, want) if hook_merge.is_guard(item)}
+    known = known_hooks(entry)
+    try:
+        settings = json.loads(have)
+        events = settings[hook_section(rel)]
+        present = hook_merge.names(events)
+        if settings.get("disableAllHooks") or not (guards if known is None else guards & known) <= present:
+            return None
+        return sorted(hook_merge.installed(events, os.path.join(app_dir(ws), "hooks")) if known is None else known)
+    except hook_merge.ERRORS:
+        return None
+
+
+def _resolve(ws, rel, want, accepted, man):
     if rel not in HOOK_FILES:
-        return set()
-    section = AGY_HOOK_NAME if rel == AGY_HOOKS else "hooks"
-    return {f"{event} {group.get('matcher', '*')} {hook['command']}"
-            for event, groups in json.loads(want)[section].items()
-            for group in groups for hook in group["hooks"]}
+        return want, False
+    try:
+        merged = merged_hooks(ws, rel, want, accepted.get(rel), man.get(rel))
+    except (OSError, UnicodeDecodeError):
+        merged = None
+    return (want, False) if merged is None else (merged, True)
+
+
+def _recorded(ws, rel, standard, entry):
+    if rel in HOOK_FILES and known_hooks(entry) == standard_hooks(rel, standard):
+        return True
+    return _untouched(ws, rel, entry)
+
+
+def _hook_changes(ws, rel, want):
+    try:
+        old = standard_hooks(rel, _read(os.path.join(ws, rel)))
+    except (OSError, *hook_merge.ERRORS):
+        old = set()
+    new = standard_hooks(rel, want)
+    return sorted("- " + h for h in old - new) + sorted("+ " + h for h in new - old)
 
 
 def inspect(ws, with_diff=False, accepted=None, skipped=None):
@@ -278,34 +376,45 @@ def inspect(ws, with_diff=False, accepted=None, skipped=None):
     man = load_manifest(ws)
     conflicts, todo, diffs = [], [], []
     ents = entries(ws)
-    for rel, kind, want in ents:
-        if kind == "file" and rel in accepted:
-            record = accepted[rel]
-            if not matches(ws, rel, record):
+    for rel, kind, standard in ents:
+        if kind == "file" and rel in accepted and rel not in HOOK_FILES:
+            if not matches(ws, rel, accepted[rel]):
                 conflicts.append(rel)
             elif skipped is not None:
-                old = set(record.get("hooks", []))
-                new = standard_hooks(rel, want)
-                skipped[rel] = sorted("- " + h for h in old - new) + sorted("+ " + h for h in new - old)
+                skipped[rel] = []
             continue
+        want, managed = _resolve(ws, rel, standard, accepted, man)
+        if managed and rel in accepted and skipped is not None:
+            skipped[rel] = _hook_changes(ws, rel, want)
         st = state_of(ws, rel, kind, want)
         if st == "missing" or (st == "differs" and kind in APP_KINDS):
             todo.append((rel, kind, want))
-        elif st == "differs" and kind == "file" and _untouched(ws, rel, man.get(rel)):
+        elif st == "differs" and kind == "file" and (managed or _untouched(ws, rel, man.get(rel))):
             todo.append((rel, "update", want))
         elif st == "differs":
             conflicts.append(rel)
             if with_diff and kind == "file":
                 diffs.append(_diff(ws, rel, want))
-        elif kind in RECORDED and not _untouched(ws, rel, man.get(rel)):
+        elif kind in RECORDED and not _recorded(ws, rel, standard, man.get(rel)):
             todo.append((rel, "record", want))
     todo += [(rel, "remove", "") for rel in extra_app_files(ws, ents)]
     return (conflicts, todo, "".join(diffs)) if with_diff else (conflicts, todo)
 
 
-def manifest_text(ws):
-    files = {rel: _record(ws, rel) for rel, kind, want in entries(ws)
-             if kind in RECORDED and state_of(ws, rel, kind, want) == "ok"}
+def manifest_text(ws, accepted=None):
+    if accepted is None:
+        accepted = accepted_files(ws)
+    man = load_manifest(ws)
+    files = {}
+    for rel, kind, standard in entries(ws):
+        if kind not in RECORDED:
+            continue
+        want, _ = _resolve(ws, rel, standard, accepted, man)
+        if state_of(ws, rel, kind, want) != "ok":
+            continue
+        files[rel] = _record(ws, rel) if want == standard else {}
+        if rel in HOOK_FILES:
+            files[rel]["hooks"] = sorted(standard_hooks(rel, standard))
     return json_text({"files": files})
 
 
@@ -318,17 +427,40 @@ def drift(ws):
     out = [] if os.path.isfile(os.path.join(ws, MANIFEST)) else [MANIFEST]
     unrecorded = False
     accepted = accepted_files(ws)
-    for rel, kind, want in ents:
-        if kind == "file" and rel in accepted:
+    for rel, kind, standard in ents:
+        if kind == "file" and rel in accepted and rel not in HOOK_FILES:
             if not matches(ws, rel, accepted[rel]):
                 out.append(rel)
-        elif state_of(ws, rel, kind, want) != "ok":
+            continue
+        want, _ = _resolve(ws, rel, standard, accepted, man)
+        if state_of(ws, rel, kind, want) != "ok":
             out.append(rel)
-        elif kind in RECORDED and not _untouched(ws, rel, man.get(rel)):
+        elif kind in RECORDED and not _recorded(ws, rel, standard, man.get(rel)):
             unrecorded = True
     if unrecorded and MANIFEST not in out:
         out.append(MANIFEST)
     return out + extra_app_files(ws, ents)
+
+
+def hook_status(ws):
+    accepted = accepted_files(ws)
+    lacking, disabled = [], []
+    for rel, settings in ((CLAUDE_SETTINGS, claude_settings(ws)), (CODEX_HOOKS, codex_hooks(ws)),
+                          (AGY_HOOKS, agy_hooks(ws))):
+        standard = hook_merge.names(settings[hook_section(rel)])
+        off = hook_merge.disabled(accepted.get(rel), standard)
+        for item in sorted(off):
+            impact = next((text for script, text in HOOK_IMPACTS.items() if script in item), DEFAULT_IMPACT)
+            disabled.append((rel, item, impact))
+        try:
+            local = json.loads(_read(os.path.join(ws, rel)))
+            present = hook_merge.names(local.get(hook_section(rel), {}))
+        except FileNotFoundError:
+            present = set()
+        except (OSError, *hook_merge.ERRORS):
+            continue
+        lacking += [(rel, item) for item in sorted(standard - off - present)]
+    return lacking, disabled
 
 
 def codex_hook_hashes(ws, events=None):

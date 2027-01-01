@@ -385,6 +385,8 @@ CLEAR_INPUT_KEY = {"claude": "ctrl+u"}
 _RULE = re.compile(r"^\s*─{20,}\s*$")
 _NAMED_TOP = re.compile(r"^\s*(?=─.{19,})─+ [A-Za-z0-9][A-Za-z0-9._-]{0,63} ─\s*$")
 _INPUT = re.compile(r"^\s*[❯>](?!\s*\d+\.)")
+_NUMBERED_INPUT = re.compile(r"^\s*[❯>](?=\s*\d+\.)")
+_ESCAPE = re.compile(r"(\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)))")
 INPUT_MAX_LINES = 40
 CLEAR_MAX = 30
 CLEAR_PAUSE_S = 0.5
@@ -468,6 +470,48 @@ def input_box(text):
     return [x.strip() for x in body if x.strip()]
 
 
+def visible_args(kind):
+    return ["--source", "visible", *(["--format", "ansi"] if kind == "claude" else [])]
+
+
+def _dim_after(escape, dim):
+    if not (escape.startswith("\x1b[") and escape.endswith("m")):
+        return dim
+    codes = iter(escape[2:-1].split(";"))
+    for code in codes:
+        if code in ("38", "48", "58"):
+            mode = next(codes, "")
+            for _ in range({"2": 3, "5": 1}.get(mode, 0)):
+                next(codes, None)
+        elif code == "2":
+            dim = True
+        elif code.strip("0") == "" or code == "22":
+            dim = False
+    return dim
+
+
+def without_suggestion(styled):
+    text, dims, dim = "", [], False
+    for k, part in enumerate(_ESCAPE.split(styled.replace("\r\n", "\n"))):
+        if k % 2:
+            dim = _dim_after(part, dim)
+        else:
+            text += part
+            dims += [dim] * len(part)
+    lines, marks, start = text.split("\n"), [], 0
+    for line in lines:
+        marks.append(dims[start:start + len(line)])
+        start += len(line) + 1
+    for prompt in (_INPUT, _NUMBERED_INPUT):
+        for top, end in _input_spans(lines, prompt):
+            keep = prompt.match(lines[top + 1]).end()
+            body = ["".join(c for i, c in enumerate(lines[k]) if (k == top + 1 and i < keep) or not marks[k][i])
+                    for k in range(top + 1, end)]
+            if not "".join(body)[keep:].strip():
+                lines[top + 1:end] = body
+    return "\n".join(lines)
+
+
 def matches_draft(scr, message):
     for line in input_box(scr) or []:
         if not message.startswith(line):
@@ -487,7 +531,7 @@ def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_
         n = 0
         previous = None
         while True:
-            scr = read() or ""
+            scr = without_suggestion(read() or "")
             if kind == "agy" and parse_prompt(scr, kind):
                 return {"waiting": "approval_prompt", "screen": scr} if include_screen else {"waiting": "approval_prompt"}
             reason = classify_block(scr, kind=kind)["reason"]
@@ -1387,7 +1431,7 @@ def run():
             emit({"status": "failed", "error": "交派後 agent 沒有開始動作", "screen": scr}, 4)
 
         sent = prompt_agent(lambda argv: herdr(*argv, check=False),
-                            lambda: read_text(herdr("agent", "read", a.name, "--source", "visible", check=False)),
+                            lambda: read_text(herdr("agent", "read", a.name, *visible_args(a.kind), check=False)),
                             a.name, msg, "--wait", *PROMPT_UNTIL, "--timeout", "600000", kind=a.kind,
                             on_stall=on_stall, include_screen=True, partial_draft=partial_draft)
         if "waiting" in sent:

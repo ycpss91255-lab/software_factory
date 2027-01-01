@@ -97,7 +97,7 @@ class DecideTest(unittest.TestCase):
         return approvals.decide(self.pol, role, {"type": "command", "command": cmd}, CTX, CWD)
 
     def test_allowed_command_approved(self):
-        self.assertEqual(self.d("python3 -m unittest discover -s tests")[0], "approve")
+        self.assertEqual(self.d("python3 -m unittest discover -s tests -p test_a.py")[0], "approve")
 
     def test_denied_command_rejected(self):
         v, why = self.d("git push origin agent")
@@ -165,7 +165,7 @@ class HandleTest(unittest.TestCase):
 """
 
     def test_hook_allowed_once(self):
-        command = "python3 -m unittest discover -s tests"
+        command = "python3 -m unittest discover -s tests -p test_a.py"
         for border in ("╌", "─"):
             with self.subTest(border=border):
                 screen = self.hook_screen(command, "確認測試範圍", border)
@@ -248,7 +248,7 @@ class HandleTest(unittest.TestCase):
 
     def test_hook_decision_is_logged_once(self):
         denied = "rm -rf /w/demo_ws/src/vendor"
-        allowed = "python3 -m unittest discover -s tests"
+        allowed = "python3 -m unittest discover -s tests -p test_a.py"
         for border in ("╌", "─"):
             screen = self.hook_screen(allowed, "確認測試範圍", border)
             for action, verdict, target, shown in (
@@ -338,7 +338,7 @@ class HandleTest(unittest.TestCase):
                 self.assertEqual(result["action"], "escalate")
 
     def test_hook_prompt_below_indented_quote_is_handled_once(self):
-        command = "python3 -m unittest discover -s tests"
+        command = "python3 -m unittest discover -s tests -p test_a.py"
         quoted = self.hook_screen("rm -rf /w/demo_ws/src/vendor", "確認刪除範圍")
         quoted = "引用畫面：\n" + "".join(f"    {line}\n" for line in quoted.splitlines()) + "\n"
         _, h = self.run_handle(quoted + "一般輸出\n", kind="claude")
@@ -378,7 +378,7 @@ class HandleTest(unittest.TestCase):
             self.assertIn("確認刪除範圍", sent[0])
 
     def test_allowed_codex_command_sends_y_and_logs(self):
-        res, h = self.run_handle(CODEX_SCREEN.format(cmd="python3 -m unittest discover -s tests"))
+        res, h = self.run_handle(CODEX_SCREEN.format(cmd="python3 -m unittest discover -s tests -p test_a.py"))
         self.assertEqual(res["action"], "approved")
         self.assertEqual(h.keys(), [("p9", "y")])
         e = self.entries()
@@ -426,7 +426,7 @@ class HandleTest(unittest.TestCase):
         self.assertFalse(os.path.exists(self.audit))
 
     def test_never_sends_permanent_approval_keys(self):
-        for scr, kind in ((CODEX_SCREEN.format(cmd="python3 -m unittest"), "codex"),
+        for scr, kind in ((CODEX_SCREEN.format(cmd="python3 -m unittest discover -s tests -p test_a.py"), "codex"),
                           (CODEX_SCREEN.format(cmd="git push origin main"), "codex"),
                           (CLAUDE_READ_SCREEN.format(path="/w/demo_ws/src/a"), "claude"),
                           (CLAUDE_READ_SCREEN.format(path=os.path.expanduser("~/.ssh/x")), "claude")):
@@ -512,7 +512,7 @@ class CliTest(unittest.TestCase):
         base = ["handle", "--agent", "i7-codex-builder", "--kind", "codex", "--role", "builder",
                 "--worktree", CTX["worktree"], "--ws", CTX["ws"], "--box", CTX["box"], "--cwd", CWD,
                 "--audit-file", audit]
-        cases = ((CODEX_SCREEN.format(cmd="python3 -m unittest"), 0),
+        cases = ((CODEX_SCREEN.format(cmd="python3 -m unittest discover -s tests -p test_a.py"), 0),
                  (CODEX_SCREEN.format(cmd="git push origin agent"), 2),
                  (CODEX_SCREEN.format(cmd="curl -sI https://example.com"), 2),
                  (CODEX_SCREEN.format(cmd="sudo ls"), 3),
