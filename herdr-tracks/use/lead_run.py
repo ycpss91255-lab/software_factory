@@ -3190,7 +3190,7 @@ class Runner:
             self.ctx["dispatch_decision"] = round_restart.decision_key(self.dispatch_decisions(found))
             self.ctx["decision"] = round_restart.decision_key(found)
             self.ctx["review_context"] = self._review_context(found, snap) if self.ctx["decision"] else ""
-            repeat = self._pick_round(head, pid, binding)
+            repeat = self._pick_round(head, pid, binding, snap)
             if repeat:
                 return repeat
             reused = self.reuse_round(self.ctx["round"], binding, pid, snap)
@@ -3458,16 +3458,8 @@ class Runner:
             return "相關測試全部為零案例：" + "、".join(empty_files)
         return ""
 
-    def _prepare_review(self, snap, gates, rnd):
+    def _saved_review(self, rnd):
         head = self.ctx["head"]
-        self.ctx.pop("packet", None)
-        self.ctx.pop("resumed_review", None)
-        self.ctx.pop("collect_first_stage", None)
-        self.ctx.pop("completed_replays", None)
-        if not head:
-            return ""
-        if not re.fullmatch("[a-f0-9]{40}", head):
-            raise DriveFailed("審查缺少完整 head")
         self.ctx["packet"] = Path(self.box) / f"i{self.n}-pr{self.ctx['pr']}-r{rnd}-{head}.json"
         state = round_restart.read_state(self.box, self.n)
         record = round_restart.round_record(state, rnd)
@@ -3482,22 +3474,16 @@ class Runner:
             prefixes = [int(key.split("_")[-1]) for key in stages if re.fullmatch(r"related_prefix_\d+", key)]
             if prefixes:
                 digest = stages[f"related_prefix_{max(prefixes)}"]
-        previous = round_restart.round_record(state, rnd - 1)
-        prior = previous.get("head")
+        data = None
         if digest:
             self.ctx["packet_digest"] = digest
             data = self._read_packet()
             if data.get("head") != head or not isinstance(data.get("checks"), list):
                 raise DriveFailed("既有審查資料的 head 或檢查清單不符")
-        else:
-            data = dict(head=head, pr=self.ctx["pr"], round=rnd, issue=self.issue_text(self.n),
-                        decisions=self.ctx["review_decisions"], body=snap["body"], gates=gates,
-                        commits=[{k: c.get(k) for k in ("sha", "subject", "body")} for c in snap["commits"]],
-                        previous=prior, problems=(previous.get("verdict") or {}).get("feedback")
-                        or previous.get("stages", {}).get("check_failure", ""),
-                        checks=[])
-            if not data["issue"].strip() or not data["body"].strip():
-                raise DriveFailed("審查缺少 issue 或 PR 內文")
+        return data, completed, record, stages, generation
+
+    def _review_commands(self, snap, prior):
+        head = self.ctx["head"]
         git = ["git", "-C", self.wt_path, "diff", "--no-ext-diff", "--no-textconv"]
         target = f"origin/{self.base}...{head}"
         commands = [("diff", git + ["-U8", target])]
@@ -3506,7 +3492,41 @@ class Runner:
         if pr_gates.is_behavior_change(snap, self.gate_config()) and not self.no_red():
             commands.append(("replay", self._replay_command()))
         commands.append(("paths", git + ["--name-only", "--diff-filter=ACMR", "-z", target]))
-        changed = digest and self._commands_changed(data["checks"], commands, completed)
+        return commands
+
+    def _review_text_changed(self, snap, rnd):
+        data, completed, _, _, _ = self._saved_review(rnd)
+        if not data or (data.get("body") == snap["body"] and data.get("issue") == self.issue_text(self.n)):
+            return False
+        prior = round_restart.round_record(round_restart.read_state(self.box, self.n), rnd - 1).get("head")
+        self._commands_changed(data["checks"], self._review_commands(snap, prior), completed)
+        return True
+
+    def _prepare_review(self, snap, gates, rnd):
+        head = self.ctx["head"]
+        self.ctx.pop("packet", None)
+        self.ctx.pop("resumed_review", None)
+        self.ctx.pop("collect_first_stage", None)
+        self.ctx.pop("completed_replays", None)
+        if not head:
+            return ""
+        if not re.fullmatch("[a-f0-9]{40}", head):
+            raise DriveFailed("審查缺少完整 head")
+        data, completed, record, stages, generation = self._saved_review(rnd)
+        previous = round_restart.round_record(round_restart.read_state(self.box, self.n), rnd - 1)
+        prior = previous.get("head")
+        saved_data = data is not None
+        if not saved_data:
+            data = dict(head=head, pr=self.ctx["pr"], round=rnd, issue=self.issue_text(self.n),
+                        decisions=self.ctx["review_decisions"], body=snap["body"], gates=gates,
+                        commits=[{k: c.get(k) for k in ("sha", "subject", "body")} for c in snap["commits"]],
+                        previous=prior, problems=(previous.get("verdict") or {}).get("feedback")
+                        or previous.get("stages", {}).get("check_failure", ""),
+                        checks=[])
+            if not data["issue"].strip() or not data["body"].strip():
+                raise DriveFailed("審查缺少 issue 或 PR 內文")
+        commands = self._review_commands(snap, prior)
+        changed = saved_data and self._commands_changed(data["checks"], commands, completed)
         if changed:
             self.ctx["packet_prefix"] = f"packet_{generation + 1}_"
             if completed:
@@ -3958,7 +3978,7 @@ class Runner:
         return round_restart.patch_id(self.wt_path, f"origin/{self.base}" if self.base else None,
                                       head=head or "HEAD")
 
-    def _pick_round(self, head, pid, binding=None):
+    def _pick_round(self, head, pid, binding, snap):
         if not head:
             return None
         state = round_restart.read_state(self.box, self.n)
@@ -3969,6 +3989,9 @@ class Runner:
         stages = rec.get("stages", {})
         resumed = stages.get("resumed_decision")
         if (not rec.get("verdict") and round_restart.same_target(rec, self.ctx["pr"], head, pid, rec.get("decision"))):
+            if self._review_text_changed(snap, last):
+                self.ctx["round"] = self.ctx["fresh_round"] = last + 1
+                return None
             if self.ctx.get("resume_review") == (last, self.ctx.get("dispatch_decision")):
                 if stages.get("code_review") == "pass":
                     self.ctx["round"] = last + 1
@@ -4048,6 +4071,8 @@ class Runner:
         return lead.post_handoff(self.io, self.n, prose, block, source, summary)
 
     def reuse_round(self, rnd, binding=None, pid=None, snap=None):
+        if rnd == self.ctx.get("fresh_round"):
+            return None
         state = round_restart.read_state(self.box, self.n)
         prev, source = round_restart.last_round(state)
         if (self.ctx.get("resume_review") == (prev, self.ctx.get("dispatch_decision"))
