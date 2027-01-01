@@ -9,7 +9,7 @@ ROLES = (
     "驗收 tester", "Spec reviewer", "Standards reviewer", "最後把關", "researcher",
 )
 DISPATCH_READ = re.compile(
-    r"(?<!不)(?<!不得)(?<!不可)(?<!不可以)(?<!不能)(?<!不會)(?<!禁止)"
+    r"^[^不禁]*"
     r"讀(?:取)?[^。；]*內文[^。；]*留言"
 )
 
