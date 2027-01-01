@@ -41,6 +41,10 @@ class WorkspacePolicyTest(WsCase):
     def test_system_cat_by_absolute_path_can_read_workspace_state(self):
         self.assertIsNone(self.denial("Bash", command="/usr/bin/cat .herdr-tracks/app/use/lead_run.py"))
 
+    def test_gh_repo_clone_to_scratch_is_allowed(self):
+        command = "GH_TOKEN=$(gh auth token --user example) gh repo clone owner/repo .box/x"
+        self.assertIsNone(self.denial("Bash", command=command))
+
     def test_git_worktree_list_with_directory_is_allowed(self):
         for command in ("git worktree list", "git -C src log -1", "git -C src worktree list"):
             with self.subTest(command=command):
