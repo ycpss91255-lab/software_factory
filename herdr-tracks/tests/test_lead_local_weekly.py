@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
+import _paths
 from test_lead_role_audit import LogCase
 
 
@@ -23,6 +24,7 @@ class LocalCase(LogCase):
         env = patch.dict(os.environ, HOME=str(self.home), PATH=str(self.bin))
         env.start()
         self.addCleanup(env.stop)
+        self.enterContext(patch("roles._local_weekly", _paths.local_weekly))
         os.environ.pop("HERDR_TRACKS_WEEKLY_QUOTA_COMMAND", None)
         self.now = int(time.time())
         self.policy()
