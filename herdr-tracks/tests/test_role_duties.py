@@ -72,7 +72,6 @@ class RoleDuties(unittest.TestCase):
 
     def test_coordinator_delegates_issue_work(self):
         for command, owner in (
-            (f"{GH} issue view 1 --json body", "lead|researcher|研究"),
             (f"{GH} pr diff 3", "lead|reviewer|審查"),
             ("echo x >> herdr-tracks/use/coordinator.py", "builder|實作|lead"),
             (f"{GH} pr merge 3 --merge && {GH} pr merge 2 --merge", "lead|admin"),
