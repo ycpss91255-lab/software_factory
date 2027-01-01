@@ -100,6 +100,17 @@ class RoleDuties(unittest.TestCase):
                     result = self.hook(role, command)
                     self.assertEqual(result.returncode, 0 if allowed else 2, result.stderr)
 
+    def test_watch_all_ignores_issue_in_trailing_comment(self):
+        command = f"{DISPATCHER} {WATCH} # --issue"
+        for role in ("lead", "supervisor", "builder", "tester", "reviewer", "researcher",
+                     "test_writer", "coordinator"):
+            allowed = role == "coordinator"
+            with self.subTest(role=role, interface="policy"):
+                self.policy(role, command, allowed)
+            with self.subTest(role=role, interface="hook"):
+                result = self.hook(role, command)
+                self.assertEqual(result.returncode, 0 if allowed else 2, result.stderr)
+
     def test_topic_requires_coordinator(self):
         for role in ("lead", "supervisor", "builder", "tester", "reviewer", "researcher", "test_writer"):
             with self.subTest(role=role, interface="policy"):
