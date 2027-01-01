@@ -152,6 +152,12 @@ class WorkspacePolicyTest(WsCase):
             with self.subTest(command=command):
                 self.assert_protected(command)
 
+    def test_git_leading_brace_item_before_glob_is_protected(self):
+        target = "./{.herdr-tracks/harness.json,worktree/*}"
+        for command in (f"git checkout -- {target}", f"git restore {target}"):
+            with self.subTest(command=command):
+                self.assert_protected(command)
+
     def test_git_literal_pathspec_outside_protected_trees_is_allowed(self):
         target = "':(literal)worktree/1/demo/README.md'"
         for command in (f"git checkout -- {target}", f"git restore {target}"):
