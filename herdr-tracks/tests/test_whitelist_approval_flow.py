@@ -41,6 +41,17 @@ class PolicyScreens(QueryScreens):
 
 
 class WhitelistFlowTest(ApprovalCase):
+    def test_rerun_after_approval_merges(self):
+        tmp = _paths.tmpdir()
+        self.screen = PolicyScreens(RELAXED, False)
+        rc, result = self.cli(tmp)
+        self.assertNotEqual(rc, 0, result)
+        self.assertEqual(self.screen.attempts, 0)
+        self.screen.approved = True
+        rc, result = self.cli(tmp)
+        self.assertEqual(rc, 0, result)
+        self.assertEqual(self.screen.attempts, 1)
+
     def test_merge_waits_for_approval_and_reports_removed_check(self):
         for new, approved, allowed in [(STRICT, False, True), (RELAXED, True, True), (RELAXED, False, False)]:
             with self.subTest(approved=approved, allowed=allowed):
