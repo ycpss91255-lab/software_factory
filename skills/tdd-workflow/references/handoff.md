@@ -22,7 +22,7 @@
 | `fixes` | 最後把關 | 退回項目，`issue` 寫明位置與說明，原因填在 `return_reasons` | 合計 20000 字 |
 | `blockers` | 寫測試的 tester、builder | 卡住的原因，每項附根據，`red_conflict` 時填檔案清單 | 合計 4000 字 |
 
-上限低於 GitHub 單則留言的 65536 字，超過就退回該欄位。
+超過上限就退回該欄位，數值定義在 `use/handoff_fields.py` 的 `LIMITS`。
 
 由程式填入，agent 不重抄：PR 編號、head、角色、輪次識別、任務 hash、紅綠提交對照、測試結果、`status`、`decisions` 與 `next`。結果檔夾帶同名欄位也不採用。
 
