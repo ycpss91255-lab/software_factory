@@ -22,6 +22,12 @@ class ProbeRuns(unittest.TestCase):
         result = self.outcome(**{"pass": False, "severity": "minor", "probes": [RUN]})
         self.assertFalse(result["ok"])
 
+    def test_incomplete_probe_blocks_acceptance(self):
+        for code, output in ((124, "timeout"), (125, "not run")):
+            with self.subTest(exit_code=code):
+                result = self.outcome(probes=[dict(RUN, exit_code=code, output=output)])
+                self.assertFalse(result["ok"], "反例未完成卻通過驗收")
+
     def test_claim_without_probe_run_is_rejected(self):
         for code in (0, 1):
             with self.subTest(exit_code=code):
