@@ -89,3 +89,20 @@ class StandardHooks(unittest.TestCase):
         report = self.preflight()
         self.assertIn("coordinator_stop.py", report)
         self.assertRegex(report, r"init\.py .*--(?:delegated-upgrade|apply)")
+
+    def disable(self, script):
+        grant = json.loads(self.record.read_text())
+        entry = grant["accepted"][self.claude]
+        entry["disabled"] = [next(name for name in entry["hooks"] if script in name)]
+        self.record.write_text(json.dumps(grant))
+
+    def test_named_stop_opt_out_warns_with_impact_every_time(self):
+        self.missing_stop()
+        self.disable("coordinator_stop.py")
+        self.cli("--delegated-upgrade")
+        self.assertNotIn("Stop", json.loads(self.settings.read_text())["hooks"])
+        for _ in range(2):
+            report = self.preflight()
+            self.assertIn("coordinator_stop.py", report)
+            self.assertRegex(report, r"(?i)停用|disabled")
+            self.assertRegex(report, r"(?i)影響|impact|不再|無法|will not|won't")
