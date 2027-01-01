@@ -424,6 +424,19 @@ def record_verdict(box, issue, rnd, pr, pid, passed, feedback, reused_from=None,
     return rec
 
 
+def record_target(box, issue, rnd, target):
+    state = read_state(box, issue)
+    rounds = dict(_rounds(state))
+    rec = dict(round_record(state, rnd))
+    changed = sorted(k for k in target if k in rec and rec[k] != target[k])
+    if changed:
+        raise RoundImmutable(f"第 {rnd} 輪的審查對象已存在，不得改寫（{'、'.join(changed)}）")
+    rec.update(target)
+    rounds[str(rnd)] = rec
+    update_state(box, issue, rounds=rounds)
+    return rec
+
+
 def record_stage(box, issue, rnd, stage, result):
     state = read_state(box, issue)
     rounds = dict(_rounds(state))

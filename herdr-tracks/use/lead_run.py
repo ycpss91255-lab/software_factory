@@ -3082,12 +3082,15 @@ class Runner:
                 if not retry:
                     raise
                 wait = exc if isinstance(exc, GitHubWaiting) else GitHubWaiting("running", str(exc))
-                if "final_lock" not in self.ctx or not retry(wait.detail):
+                if not self._in_final() or not retry(wait.detail):
                     raise wait
             except Waiting as wait:
-                if wait.reason != "running" or "final_lock" not in self.ctx:
+                if wait.reason != "running" or not self._in_final():
                     raise
                 time.sleep(1)
+
+    def _in_final(self):
+        return "final_lock" in self.ctx or self.ctx.get("final_running", False)
 
     def _research_sections(self, text, titles, feedback=""):
         kind = self.roles["research"]
@@ -3229,12 +3232,14 @@ class Runner:
         while True:
             try:
                 result = self._poll_while_locked(self._verify, issue)
-                if result.get("review") == "pass" and "final_lock" not in self.ctx:
-                    self._enter_final((result.get("binding") or {}).get("head_sha"))
+                self.ctx.pop("final_running", None)
+                if result.get("review") == "pass":
+                    self._poll_while_locked(self._enter_final, (result.get("binding") or {}).get("head_sha"))
                 return result
             except lead_io.StaleBaseError as stale:
                 self._poll_while_locked(self.io.update_branch, stale, self.ctx["head"])
                 synced = self._poll_while_locked(self.io.wait_for_updated_head, stale.pr, self.ctx["head"])
+                self.ctx["synced"] = (self.ctx["head"], synced)
                 if "final_lock" in self.ctx:
                     arrival = round_restart.read_state(self.box, self.n)["final_arrival"]
                     round_restart.update_state(self.box, self.n, final_arrival=dict(arrival, head=synced),
@@ -3322,6 +3327,7 @@ class Runner:
         return None
 
     def _verify(self, issue):
+        self.ctx.pop("final_running", None)
         try:
             if self.ctx["blocker"]:
                 return self._held()
@@ -4036,23 +4042,50 @@ class Runner:
             self._acquire_final(head)
             self.io.require_current_base(self.ctx["pr"], self.base, head, retry_transient=True)
 
+    def _final_suite(self, head, account, rnd):
+        failure = self._verify_suite(head, account, rnd)
+        if failure:
+            reasons = self._verified_reasons(["full_suite"], head, {}, rnd, suite_account=account)
+            round_restart.record_stage(self.box, self.n, rnd, "final", "fixes")
+            round_restart.record_stage(self.box, self.n, rnd, "return_reasons", reasons)
+            round_restart.record_stage(self.box, self.n, rnd, "full_suite", "failure")
+            return failure
+        round_restart.record_stage(self.box, self.n, rnd, "full_suite", "success")
+        self._check_review_head(head)
+        self._read_packet()
+        return ""
+
+    def _retest_synced(self, rnd, prev, first_stage):
+        head, pr = self.ctx["head"], self.ctx["pr"]
+        target = dict(pr=pr, head=head, patch_id=self.ctx["patch_id"], reused_from=prev)
+        if self.ctx.get("decision"):
+            target.update(decision=self.ctx["decision"], dispatch_decision=self.ctx["dispatch_decision"])
+        rec = round_restart.record_target(self.box, self.n, rnd, target)
+        self.ctx["packet"] = Path(self.box) / f"i{self.n}-pr{pr}-r{rnd}-{head}.json"
+        stages = rec.get("stages", {})
+        digest = stages.get("suite_digest") or stages.get("review_digest")
+        if digest:
+            self.ctx["packet_digest"] = digest
+            self._read_packet()
+        else:
+            self._save_packet(dict(head=head, pr=pr, round=rnd, reused_from=prev, checks=[]), "review_digest")
+        failure = self._final_suite(head, self.account_of(round_restart.FINAL), rnd)
+        if failure:
+            round_restart.record_stage(self.box, self.n, rnd, "code_review", "pass")
+            if first_stage is not None:
+                round_restart.record_stage(self.box, self.n, rnd, "first_stage", first_stage)
+        return failure
+
     def _final_review(self, step, rnd, results, o, head):
         row = {}
-        self._enter_final(head)
+        self.ctx["final_running"] = bool(head and hasattr(self.io, "require_current_base"))
         problem = self._align_review_head(head)
         if problem:
             raise DriveFailed(problem)
         if self.ctx.get("packet"):
-            failure = self._verify_suite(head, step["gh_user"], rnd)
+            failure = self._final_suite(head, step["gh_user"], rnd)
             if failure:
-                reasons = self._verified_reasons(["full_suite"], head, {}, rnd, suite_account=step["gh_user"])
-                round_restart.record_stage(self.box, self.n, rnd, "final", "fixes")
-                round_restart.record_stage(self.box, self.n, rnd, "return_reasons", reasons)
-                round_restart.record_stage(self.box, self.n, rnd, "full_suite", "failure")
                 return self._check_outcome(failure, o)
-            round_restart.record_stage(self.box, self.n, rnd, "full_suite", "success")
-            self._check_review_head(head)
-            self._read_packet()
         prompt = self.final_task(rnd, results, o)
         r = self._poll_while_locked(self._step, step["name"], step["kind"], step["gh_user"],
                                     step["role"], prompt, FINAL_SCHEMA)
@@ -4471,9 +4504,18 @@ class Runner:
                 if self.two_stage() and self._repeat_final_only(source):
                     return self._repeat_final(rnd, prev, v, binding, snap, first_stage)
                 return None
-            while source.get("reused_from") is not None:
+            synced = self.ctx.get("synced") == (source.get("head"), head)
+            while source.get("reused_from") is not None and "final" not in source.get("stages", {}):
                 source = round_restart.round_record(state, source["reused_from"])
-            if self.two_stage() and source.get("stages", {}).get("code_review") == "pass":
+            stages = source.get("stages", {})
+            if (synced and self.two_stage() and not cur.get("restarted")
+                    and stages.get("code_review") == "pass" and stages.get("final") == "pass"):
+                failure = self._retest_synced(rnd, prev, first_stage)
+                if failure:
+                    o = self._check_outcome(failure, dict(suggestions=v.get("suggestions") or [],
+                                                          pre_existing=v.get("pre_existing") or []))
+                    return self._finish_final(rnd, o, binding)
+            elif self.two_stage() and stages.get("code_review") == "pass":
                 handoff = self._final_handoff(snap or {})
                 account = self.account_of(round_restart.FINAL)
                 if self.R.get("full_suite_ci_check"):
@@ -4522,6 +4564,10 @@ class Runner:
             o = dict(ok=True, feedback="", suggestions=v.get("suggestions") or [],
                      pre_existing=v.get("pre_existing") or [], problems=[])
             o = self._final_review(steps[0], rnd, [dict(reused_from=prev, code_review="pass")], o, head)
+        return self._finish_final(rnd, o, binding)
+
+    def _finish_final(self, rnd, o, binding):
+        head = self.ctx["head"]
         round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], self.ctx["patch_id"], o["ok"], o["feedback"],
                                      suggestions=o["suggestions"], pre_existing=o["pre_existing"], head=head,
                                      decision=self.ctx.get("decision"), problems=o["problems"],
