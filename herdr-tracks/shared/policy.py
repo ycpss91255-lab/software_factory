@@ -1779,19 +1779,43 @@ def _init_denial(words, delegated):
     return "agent 只可使用已知唯讀參數。請使用者在終端機執行互動模式 python3 -I <clone>/herdr-tracks/init/init.py --ws <ws>"
 
 
-def _fixed_upgrade(role, cmd, ctx):
+def _upgrade_base(ctx):
     ws = ctx.get("ws")
-    if role != "coordinator" or not ws:
-        return False
     clone = ctx.get("skill")
     if not clone:
         import tool_paths
         source = tool_paths.source_root()
-        if not source:
-            return False
-        clone = os.path.dirname(source)
-    entry = os.path.join(clone, "herdr-tracks", "init", "init.py")
-    return cmd == shlex.join(["python3", "-I", entry, "--ws", ws, "--delegated-upgrade"])
+        clone = os.path.dirname(source) if source else None
+    if not ws or not clone:
+        return None
+    return ["python3", "-I", os.path.join(clone, "herdr-tracks", "init", "init.py"), "--ws", ws]
+
+
+def _fixed_upgrade(role, cmd, ctx):
+    base = _upgrade_base(ctx)
+    if role != "coordinator" or not base:
+        return False
+    if cmd == shlex.join(base + ["--delegated-upgrade"]):
+        return True
+    try:
+        words = shlex.split(cmd)
+    except ValueError:
+        return False
+    if len(words) != len(base) + 3:
+        return False
+    config = words[-2]
+    if cmd != shlex.join(base + ["--config", config, "--delegated-upgrade"]) or not os.path.isabs(config):
+        return False
+    real, root = os.path.realpath(config), os.path.realpath(ctx["ws"])
+    return real != root and _under(real, root)
+
+
+def _upgrade_denial(ctx):
+    base = _upgrade_base(ctx)
+    line = shlex.join(base) if base else "python3 -I <clone>/herdr-tracks/init/init.py --ws <ws>"
+    return ("委託升級只允許 coordinator 使用固定指令，建立、撤回與還原限使用者在終端機操作。"
+            f"coordinator 可用的指令：{line} --delegated-upgrade\n"
+            f"需要指定設定檔時：{line} --config <工作區內設定檔的絕對路徑> --delegated-upgrade")
 
 
 def _mentions_upgrade(cmd):
@@ -1833,7 +1857,7 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
     if _mentions_upgrade(cmd):
         delegated = _fixed_upgrade(role, cmd, ctx)
         if not delegated and not _LITERAL_QUERY.fullmatch(cmd):
-            return "deny", "委託升級只允許 coordinator 使用固定指令，建立、撤回與還原限使用者在終端機操作"
+            return "deny", _upgrade_denial(ctx)
     cmd = strip_pipefail(cmd)
     if "add_prefix" not in ctx:
         ctx = dict(ctx, add_prefix={"blocked": False})
