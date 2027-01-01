@@ -101,6 +101,9 @@ class ActivationQueue(Env):
     def test_closed_with_only_done_still_waits(self):
         self.assert_closed_without_result_waits("完成")
 
+    def test_closed_with_tested_claim_but_no_result_still_waits(self):
+        self.assert_closed_without_result_waits("部署後由 coordinator 實測完成。")
+
     def test_status_lists_waiting_feature_and_blocker(self):
         self.gh = FakeGh({790: issue(790)})
         rc, out, err = self.batch("790")
