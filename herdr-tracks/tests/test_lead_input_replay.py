@@ -10,6 +10,23 @@ from test_lead_input_expected import FILE, PREMISE, SOURCE
 
 
 class PremiseDecision(unittest.TestCase):
+    def test_failed_replay_identifies_pair_and_passed_count(self):
+        self.pair()
+        repo = self.repo
+        repo.write("sub/" + FILE, SOURCE, repo.wt)
+        red = repo.commit(red_message("cd sub && " + DISCOVER, "FAIL: test_add"), repo.wt)
+        self.prior = repo.green(red, body="def add(a, b):\n    return a - b\n", rel="sub/calc.py")
+        self.strengthen()
+        code, output = repo.replay()
+        self.assertEqual(code, 1, output)
+        self.assertIn("1／2 組不通過", output)
+        allowed, failed = self.decide()
+        self.assertIs(allowed, False)
+        self.assertIn(red[:7], failed)
+        counts = failed.replace(red[:7], "").replace(self.prior[:7], "")
+        for count in ("2", "1"):
+            self.assertRegex(counts, rf"(?<![0-9a-f]){count}(?![0-9a-f])")
+
     def test_dirty_worktree_identifies_changed_files(self):
         self.pair()
         self.strengthen()
