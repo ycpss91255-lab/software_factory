@@ -133,16 +133,9 @@ def bats_paths(message):
     return list(dict.fromkeys(argv[3] for _, (_, _, argv) in replay_commands(message) if argv[0] == "just"))
 
 
-def unknown_bats_names(names, declared):
-    known = {BATS_TIMING.sub("", name) for name in declared}
-    return [name for name in names if name not in known]
-
-
 def without_bats_note(name, declared):
-    bare = BATS_TIMING.sub("", BATS_NOTE.sub("", name))
-    if unknown_bats_names([name], declared) and not unknown_bats_names([bare], declared):
-        return bare
-    return name
+    bare = without_bats_timing(BATS_NOTE.sub("", name), declared)
+    return bare if name not in declared and bare in declared else name
 
 
 def has_legacy_python_name(message):
