@@ -216,6 +216,21 @@ class IdleTeam(Base):
         self.cli("resume", "--issue", "7")
         self.assertEqual(self.refreshed_state({"kind": "needs-decision"}), "需要決定")
 
+    def test_resume_lists_missing_options(self):
+        self.start_team()
+        self.pause()
+        self.remove_command()
+        for options, missing in [
+            ((), ("--slug", "--branch-type")),
+            (("--slug", "demo"), ("--branch-type",)),
+            (("--branch-type", "fix"), ("--slug",)),
+        ]:
+            result, message = self.capture_action("resume", *options)
+            self.assertNotEqual(result, 0)
+            self.assertFalse(self.launched)
+            for option in missing:
+                self.assertIn(option, message)
+
     def test_resume_without_lead_command(self):
         self.check_missing_launch_field("lead_command")
 
