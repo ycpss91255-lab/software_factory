@@ -131,3 +131,16 @@ class AutoQueue(unittest.TestCase):
         self.finish(following)
         if failed.poll():
             self.assertNotEqual(failed.recv(), "final")
+
+    def test_conflicting_waiter_yields(self):
+        self.prepare(conflict=True)
+        owner, earlier, conflict = self.queue()
+        self.wait_for(lambda: self.notice(2, "conflict"), "未通知 issue 8 預測衝突")
+        self.finish(owner)
+        self.expect(earlier, "final")
+        self.finish(earlier)
+        self.assertTrue(conflict.poll(10), "衝突後仍在等待")
+        outcome = conflict.recv()
+        self.assertNotEqual(outcome, "final")
+        if isinstance(outcome, tuple):
+            self.assertNotIn("merge", outcome[2])
