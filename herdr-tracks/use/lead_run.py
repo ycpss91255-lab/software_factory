@@ -171,6 +171,7 @@ FIND_SCHEMA = {
         "checks": {"type": "array", "items": {"type": "object", "properties": {
             "needs_decision": DECISION_FIELD,
             "id": {"type": "string"}, "pass": {"type": "boolean"}, "reason": {"type": "string"},
+            "severity": {"type": "string", "enum": ["blocker", "major", "minor"]},
             "rerun": {"type": "object", "properties": {side: RERUN_RUN for side in ("red", "green")}}},
             "required": ["id", "pass", "reason", "needs_decision"]}},
     },
@@ -196,6 +197,8 @@ REQUIRED_CHECKS = {
     "standards": ("seam_only", "no_internal_mock", "independent_expected", "red_reason_match", "slice_pairs"),
     "tester": (),
 }
+EVIDENCE_CHECKS = ("evidence_verified", "red_reason_match", "slice_pairs")
+SEVERITIES = ("blocker", "major", "minor")
 
 
 _IDENTITY = re.compile(r"\b(spec|standards|tester|final)-r(\d+)\b")
@@ -458,10 +461,33 @@ def blocked_reason(result):
     return f"{reason}（needs_decision={decision_value(result)}）"
 
 
-def review_outcome(results, pr_shas=(), need_rerun=True):
+def check_severity(check):
+    level = check.get("severity")
+    if level not in SEVERITIES or (level == "minor" and check["id"] in EVIDENCE_CHECKS):
+        return "major"
+    return level
+
+
+def waived_checks(records, pr, head):
+    if not pr or not head:
+        return {}
+    waived = {}
+    for record in records:
+        if (decisions.check_decision(record) or record["kind"] != "approve"
+                or record.get("pr") != pr or record.get("head") != head):
+            continue
+        for check in record.get("checks") or ():
+            if check not in EVIDENCE_CHECKS:
+                waived[check] = record["id"]
+    return waived
+
+
+def review_outcome(results, pr_shas=(), need_rerun=True, pr=None, head=None, decisions=()):
+    waived = waived_checks(decisions, pr, head)
     by = {r["axis"]: r for r in results if r}
     writer_first = False
     lines, sugg, pre, minor, problems = [], [], [], [], []
+    used_waivers = []
     classifications = {}
     sources = {}
     for axis in ("spec", "standards"):
@@ -474,10 +500,18 @@ def review_outcome(results, pr_shas=(), need_rerun=True):
                 lines.append(f"{axis} review 缺必填檢查項 {need}")
         for c in r.get("checks", []):
             if not c["pass"]:
+                level, reason = check_severity(c), " ".join(c["reason"].split())
+                if c["id"] in waived:
+                    used_waivers.append(c["id"])
+                    sugg.append(f"[{axis}] {c['id']}: {reason}（原判定 {level} 未通過，依決定 {waived[c['id']]} 豁免）")
+                    continue
+                if level == "minor":
+                    sugg.append(f"[{axis}] {c['id']}: {reason}（檢查項未通過，等級 minor，不退回）")
+                    continue
                 classifications[len(lines)] = decision_value(c)
                 sources[len(lines)] = f"{axis}:{c['id']}"
-                problems.append([axis, c["id"], " ".join(c["reason"].split())])
-                lines.append(f"[major] ({axis}:{c['id']}) 未通過：{c['reason']}")
+                problems.append([axis, c["id"], reason])
+                lines.append(f"[{level}] ({axis}:{c['id']}) 未通過：{c['reason']}")
             elif need_rerun and axis == "spec" and c["id"] == "evidence_verified" and rerun_gaps(c):
                 sources[len(lines)] = "spec:evidence_verified"
                 lines.append(f"[major] (spec:evidence_verified) 重跑產物不齊，不算通過：{'；'.join(rerun_gaps(c))}")
@@ -499,7 +533,7 @@ def review_outcome(results, pr_shas=(), need_rerun=True):
     if lines and sugg:
         fb += "\n\n建議（不擋，可選擇處理）：\n" + "\n".join(f"- {x}" for x in sugg)
     return {"ok": not lines, "feedback": fb, "suggestions": sugg, "pre_existing": pre, "minor": minor,
-            "problems": problems, "writer_first": writer_first,
+            "problems": problems, "writer_first": writer_first, "used_waivers": used_waivers,
             "needs_decision": [classifications.get(i, "缺少欄位") for i in range(len(lines))],
             "review_items": [[sources.get(i, "review"), line] for i, line in enumerate(lines)]}
 
@@ -2020,6 +2054,10 @@ class Runner:
                   "sha（執行時的 commit SHA，git rev-parse HEAD，須是本 PR 的 commit）；缺任一項或 SHA 不屬於本 PR 的，程式一律降為建議、不擋 PR。"
                   f"懷疑問題原本就存在時，在 {self.base or 'base'} 上重跑同一指令，重現就填 base（reproduces=true、command、output、sha 為 base 的 commit），"
                   "這類既有問題不擋本 PR，由 lead 列入交接留言待開後續 issue。\n")
+        if axis != "tester":
+            common += ("未通過的檢查項在 checks 該項填 severity，等級定義與 findings 相同。minor 列為建議、不退回，沒填視為 major。"
+                       f"{'、'.join(EVIDENCE_CHECKS)} 不得標為 minor，標了仍會退回。"
+                       "決定已豁免的檢查項照實填 pass 與 severity，由程式依決定列為建議。\n")
         if self.ctx.get("head"):
             common += (f"審查對象：PR head {self.ctx['head']}（patch-id {self.ctx.get('patch_id') or '未知'}）；只審這個 head，"
                        "交接留言的 head_sha 填它；PR head 已不是它就停止並回報，不沿用先前的結果。\n")
@@ -3563,15 +3601,19 @@ class Runner:
                 tasks = {s["name"]: self.review_task(s["axis"], self.ctx["pr"]) for s in steps}
                 results = self._collect_round(steps, tasks, rnd)
                 o = review_outcome(results, [c.get("sha", "") for c in snap.get("commits", [])],
-                                   need_rerun=pr_gates.is_behavior_change(snap, self.gate_config()) and not self.no_red())
-                if final:
+                                   need_rerun=pr_gates.is_behavior_change(snap, self.gate_config()) and not self.no_red(),
+                                   pr=self.ctx["pr"], head=head, decisions=decisions.waivers(found))
+                if final or o["used_waivers"]:
                     clean = bool(o["ok"] and not o["suggestions"] and not o["pre_existing"] and not o["minor"]
                                  and not any(r.get("findings") for r in results if r))
                     first_stage = {"round": rnd, "clean": clean}
                     for key in ("suggestions", "pre_existing"):
                         if o[key]:
                             first_stage[key] = o[key]
+                    if o["used_waivers"]:
+                        first_stage["waived"] = {"head": head, "checks": o["used_waivers"]}
                     round_restart.record_stage(self.box, self.n, rnd, "first_stage", first_stage)
+                if final:
                     round_restart.record_stage(self.box, self.n, rnd, "code_review", "pass" if o["ok"] else "return")
                     if o["ok"]:
                         round_restart.record_stage(self.box, self.n, rnd, "review_results", results)
@@ -4621,6 +4663,9 @@ class Runner:
         first_stage = self._first_stage(source)
         review_items = source.get("review_items", v.get("review_items"))
         head = self.ctx.get("head")
+        waived = (first_stage or {}).get("waived")
+        if waived and waived["head"] != head:
+            return None
         if v["review"] == "pending_final":
             if self.two_stage() and head and head != source.get("head"):
                 return self._repeat_final(rnd, prev, v, binding, snap, first_stage)
