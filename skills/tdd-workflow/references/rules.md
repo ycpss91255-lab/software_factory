@@ -172,15 +172,15 @@ reviewer 分成兩個面向，各用**全新的 context**（各自獨立的 agen
 
 ## 角色分工（預設）
 
-各角色的職責與界線以下表為準，其他文件引用本表（#1149）。指令細節見 `boundaries.md`，決策權限見 `decisions.md`。派工 sub agent 由 #1152 新增，完成前由 coordinator 負責該列的工作。admin 是 owner 帳號，不是 agent 角色。
+各角色的職責與界線以下表為準，其他文件引用本表（#1149）。指令細節見 `boundaries.md`，決策權限見 `decisions.md`。派工 sub agent 由主 session 啟動，做法見 `coordinator.md`「派工 sub agent」（#1152）。admin 是 owner 帳號，不是 agent 角色。
 
 lead 派出的各角色都不自行發布留言與 review，只寫入派工訊息指定的本機留言檔與結果檔，由 lead 排入佇列送出。其他段落要求這些角色留言時，也依此方式。
 
 | 角色 | 負責什麼 | 可以做什麼 | 不可以做什麼 | 範圍外的事交給誰 |
 | --- | --- | --- | --- | --- |
-| 主 session（coordinator） | 與使用者對話、分派與拆分 issue、監控進度、轉述上報與決定 | 派工時讀取 issue 內文與留言，確認單一事件、相依關係與預估改動檔案；讀取上報留言，依 contract 批准、拒絕或退回；以合格內文開 issue | 派工以外不讀 issue 內文；不讀 PR diff；不實作、測試或審查；不開 PR、不合併、不關閉 issue 或 PR；不自行變更範圍或 seam | 單一 issue 的實作、測試、審查與合併交給 lead；查根因、長時間指令與批次 gh 操作交給背景程序或 subagent；PR 合併後由 `lead_run` 關閉 issue，其餘關閉交給 admin；變更範圍、seam 與不可逆操作交給使用者決定 |
+| 主 session（coordinator） | 與使用者對話、啟動派工 sub agent、轉達決定、回報結果 | 派工時讀取 issue 內文與留言，確認單一事件、相依關係與預估改動檔案；讀取上報留言，依 contract 批准、拒絕或退回；以合格內文開 issue | 派工以外不讀 issue 內文；不讀 PR diff；不實作、測試或審查；不開 PR、不合併、不關閉 issue 或 PR；不自行變更範圍或 seam | 單一 issue 的實作、測試、審查與合併交給 lead；查根因、長時間指令與批次 gh 操作交給背景程序或 subagent；PR 合併後由 `lead_run` 關閉 issue，其餘關閉交給 admin；變更範圍、seam 與不可逆操作交給使用者決定 |
 | 派工 sub agent | 派工、確認單一事件、拆分 issue、處理 lead 的上報 | 派工時讀取 issue 內文與留言；執行派工與監看指令 | 不直接詢問使用者；不處理單一 issue 內的判斷、實作與審查 | 需要使用者決定的事整理成一則問題交給主 session；單一 issue 內的事交給 lead |
-| lead | 單一 issue 從開工到合併與收尾 | 驅動 issue team、核對閘門、批准或拒絕單次指令、退回修正、經 `lead_run` 將各角色的交接與 review 排入佇列送出並合併 | 不自己下 `gh pr merge`；不開 PR、不撰寫 review、不開關 issue；不修改測試；不決定範圍或 seam 變更、跳過與破壞性操作 | 實作交給 builder；測試交給寫測試的 tester；拆分 issue、需要使用者決定或無法排除的阻礙交給 coordinator |
+| lead | 單一 issue 從開工到合併與收尾 | 驅動 issue team、核對閘門、批准或拒絕單次指令、退回修正、經 `lead_run` 將各角色的交接與 review 排入佇列送出並合併 | 不自己下 `gh pr merge`；不開 PR、不撰寫 review、不開關 issue；不修改測試；不決定範圍或 seam 變更、跳過與破壞性操作 | 實作交給 builder；測試交給寫測試的 tester；拆分 issue、需要使用者決定或無法排除的阻礙以既有標籤上報，由派工 sub agent 處理 |
 | 寫測試的 tester | 確認失敗原因、提交紅燈 | 修改測試檔、評估後修改或刪除既有測試、以 `commit_tdd.py` 提交紅燈與測試調整 | 不修改測試以外的檔案；不推送、不開 PR、不合併、不開關 issue | 實作交給 builder；seam 或需求有疑問交給 lead |
 | builder | 實作綠燈、整理、開 PR、依退回修正 | 在自己的 worktree 修改產品檔案、提交綠燈與整理、合併 base、推送自己的 feature 分支、開 PR | 不修改、刪除或弱化測試；不送 review、不合併 PR、不開關 issue、不 force push | 測試有誤回報 `tests_wrong`，由 lead 交給寫測試的 tester；其他交給 lead |
 | 驗收 tester | 重播紅綠、驗證結果 | 以 `accept.py --replay` 重跑紅綠、以錯誤輸入驗證程式、寫入本機留言檔與結果檔；無 CI 且單階段審查時執行完整測試 | 不修改程式與測試、不 commit；不自行發布留言與 review；不開 PR、不合併、不開關 issue | 留言由 lead 排入佇列送出；發現的問題與其他事項交給 lead |
