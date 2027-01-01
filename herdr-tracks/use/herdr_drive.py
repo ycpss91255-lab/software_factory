@@ -914,10 +914,9 @@ def _require_idle(call, pane, new, box):
         if attempt:
             time.sleep(IDLE_WAIT_S)
         info = process_info(call, pane)
-        names = _busy_names(info)
-        failed = isinstance(info, dict) and "error" in info
-        if not names and (new or not failed):
+        if idle_shell(info):
             return
+    names = _busy_names(info)
     cause = f"前景有其他程序在執行：{', '.join(names)}" if names else "無法確認前景程序"
     saved = _save_timeout_scene(call, pane, info, box) if new else ""
     if new:
