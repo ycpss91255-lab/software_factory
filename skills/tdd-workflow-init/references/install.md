@@ -8,6 +8,8 @@
 
 使用者可在終端機以 `python3 -I <clone>/herdr-tracks/init/init.py --ws <ws> --grant-upgrade` 建立委託，改用 `--revoke-upgrade` 即可撤回。委託只涵蓋程式、skill、hook 註冊與說明檔，不含重新信任。coordinator 使用 `--delegated-upgrade` 從設定的整合分支升級。程式先備份並印出還原指令，使用者可在終端機執行該指令並確認還原。
 
+三家 hook 設定檔逐項合併（#1157）。升級會補上、更新或移除標準 hook，保留你自己的 hook 與其他設定，不再詢問。舊的整檔保留記錄會自動改用這個方式。`AGENTS.md` 等其他檔案仍以整檔比對，內容與同意時不同就停止。設定檔含 `disableAllHooks` 或無法解析時也會停止。
+
 安裝程式以 `guided.is_agent()` 檢查 `HERDR_TRACKS_AGENT`，拒絕標記為下層角色的執行者。這個標記只用來避免誤用，無法防止執行者刻意清除標記。lead 與 coordinator 的環境都沒有這個標記，安裝程式無法區分兩者。政策只允許 coordinator 執行委託升級，成功紀錄 `<ws>/.herdr-tracks/upgrades.jsonl` 中的 `actor=coordinator` 表示委託角色，無法單憑這個欄位確認執行者身分。
 
 ## 安裝位置

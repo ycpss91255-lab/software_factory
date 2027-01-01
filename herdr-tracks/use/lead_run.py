@@ -1880,6 +1880,7 @@ class Runner:
                 f"worktree：{self.wt_path}（已建立；分支 {self.branch}；只在這裡修改與 commit，不動 src）。\n"
                 f"開一個 PR 到 {self.base}，描述含 Closes #{self.n}。{self._open_pr()}")
         body = (f"\n\n第 {self.fix_rounds() + self.sync_rounds() + int(new_sync)} 次退回修正。本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在留言檔回覆理由；修正完 push 新 commit）：\n{feedback}\n"
+                "回饋中要求重跑的完整測試由最後把關負責。builder 只跑相關測試，按失敗檔名逐檔執行，沒有完整測試結果不算未完成。\n"
                 "修正一律以新增 commit 完成：不得改寫、重排、刪除或合併既有 commit（含既有的紅綠 commit 對），不 force push；"
                 "新的行為仍各自先紅後綠；新增的 commit 對照以留言補充，不編輯 PR 描述。"
                 if feedback else "")
@@ -2025,7 +2026,12 @@ class Runner:
             ready = []
             for step in done:
                 try:
-                    path = self.ctx.get("writer_results", {})[step["name"]]
+                    path = self.ctx.get("writer_results", {}).get(step["name"])
+                    if path is None:
+                        state = herdr_drive.load_state(Path(self.box, f"{step['name']}.state.json"))
+                        if state.get("phase") != "done":
+                            continue
+                        path = Path(self.box, f"{step['name']}.{state['hash']}.result.json")
                     if json.loads(path.read_text(encoding="utf-8")).get("status") == "done":
                         ready.append(step)
                 except (KeyError, OSError, ValueError, AttributeError):
@@ -3322,6 +3328,7 @@ class Runner:
                 return {"gates_ok": False, "review": "return", "feedback": fb}
             if not self.ctx["pr"]:
                 return self._stop("builder 沒有回報可辨識的 PR", "coordinator_decision")
+            self.retire_writers(self.ctx.get("writer_cycle", 1), require_result=True)
             attempted = set()
             push = round_restart.read_state(self.box, self.n).get("pending_merge_push")
             while True:
@@ -3797,7 +3804,22 @@ class Runner:
         result = data["suite"]
         if result["exit_code"] or not full_suite.passed(row) or not full_suite.passed(result["status"]):
             output = result["output"]
-            names = re.findall(r"^(?:(?:FAIL|ERROR): .+|(?:FAILED|ERROR) \S+::.+)$", output, re.M)
+            names = re.findall(r"^(?:(?:FAIL|ERROR|TIMEOUT): .+|(?:FAILED|ERROR) \S+::.+)$", output, re.M)
+            files = set()
+            for name in names:
+                path = re.match(r"^\w+:? (\S+\.py)(?:\s|::|$)", name)
+                if path:
+                    files.add(path[1])
+                elif setup := re.search(r"(?:setUp|tearDown)Class \((?:\w+\.)*(\w+)\.\w+\)", name):
+                    files.add(setup[1] + ".py")
+                elif setup := re.search(r"(?:setUp|tearDown)Module \((?:\w+\.)*(\w+)\)", name):
+                    files.add(setup[1] + ".py")
+                elif broken := re.search(r"\(unittest\.loader\._FailedTest\.(?:\w+\.)*(\w+)\)", name):
+                    files.add(broken[1] + ".py")
+                elif module := re.search(r"\((?:\w+\.)*(\w+)\.\w+\.\w+\)", name):
+                    files.add(module[1] + ".py")
+            if files:
+                names.insert(0, "相關測試檔：" + "、".join(sorted(files)))
             tail = output[-3000:]
             summary = "\n".join([name for name in names if name not in tail] + [tail])
             failure = f"full-suite 失敗 (exit {result['exit_code'] or 1})\n{summary}"
