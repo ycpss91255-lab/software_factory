@@ -16,6 +16,17 @@ def waiting():
 
 
 class ActivationQueue(Env):
+    def test_expand_prioritizes_activation_blocker(self):
+        self.CAP = 0
+        self.gh = FakeGh({10: issue(10), 790: waiting(), 801: issue(801)})
+        rc, out, err = self.batch("10,790,801")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.launched, [])
+        self.CAP = 1
+        rc, out, err = self.call("expand", "--state", self.state, "--dry-run")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.summary(out)["ready"], [801])
+
     def test_status_lists_waiting_feature_and_blocker(self):
         self.gh = FakeGh({790: issue(790)})
         rc, out, err = self.batch("790")
