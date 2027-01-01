@@ -58,6 +58,15 @@ def _entry_problem(e):
         return "fingerprint is not a non-empty string"
     if "paths" in e and not (isinstance(e["paths"], list) and e["paths"] and all(isinstance(p, str) and p for p in e["paths"])):
         return "paths is not a non-empty list of strings"
+    if "baseline" in e:
+        b = e["baseline"]
+        if not isinstance(b, dict):
+            return "baseline is not an object"
+        v = b.get("version")
+        if not isinstance(v, int) or isinstance(v, bool) or v < 1:
+            return "baseline version is missing or not an integer >= 1"
+        if "fingerprint" in b and not (isinstance(b["fingerprint"], str) and b["fingerprint"]):
+            return "baseline fingerprint is not a non-empty string"
     return None
 
 
@@ -94,4 +103,6 @@ def load_marker(ws):
                 out["items"][name]["fingerprint"] = e["fingerprint"]
             if "paths" in e:
                 out["items"][name]["paths"] = list(e["paths"])
+            if "baseline" in e:
+                out["items"][name]["baseline"] = {k: e["baseline"][k] for k in ("version", "fingerprint") if k in e["baseline"]}
     return out
