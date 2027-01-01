@@ -80,6 +80,7 @@
 | `_repeat_final:self._stop` | coordinator | 最後把關角色衝突 |
 | `_verdict_result:self._stop` | coordinator | 同一問題第二次退回 |
 | `sync_base:self._hold` | coordinator | 同步驅動失敗 |
+| `fix:self._hold` | coordinator | 補件期間 head 連續變動，留言沒有送出 |
 | `fix:self._hold` | coordinator | 補件驅動失敗 |
 | `fix:self._hold` | coordinator | 修正驅動失敗 |
 | `run_locked:lead._escalate` | coordinator | 遠端持續失敗 |

@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 import _paths
+from fake_herdr import idle_pane
 import herdr_drive as drive
 from test_drive_login_screen import AGY_IDLE
 from test_no_prompt_suggestion import box_screen
@@ -43,6 +44,8 @@ class QuotaDrive:
         command, out = argv[1:3], "{}"
         if command == ["agent", "start"]:
             self.started = True
+        elif command == ["pane", "process-info"]:
+            out = json.dumps(idle_pane())
         elif command == ["pane", "split"]:
             out = json.dumps({"result": {"pane": {"pane_id": "p9"}}})
         elif command == ["agent", "prompt"]:
@@ -172,7 +175,7 @@ class QuotaDriveTest(unittest.TestCase):
         command = run.command
 
         def with_worker(argv, **kwargs):
-            if argv[:3] == ["herdr", "pane", "process-info"]:
+            if run.started and argv[:3] == ["herdr", "pane", "process-info"]:
                 info = {"foreground_processes": [{"name": "agy", "pid": worker.pid}]}
                 out = json.dumps({"result": {"process_info": info}})
                 return subprocess.CompletedProcess(argv, 0, out, "")
