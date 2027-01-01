@@ -61,7 +61,11 @@ python3 -I .herdr-tracks/app/use/usage.py --ws . --median
 
 指令唯讀掃描 `~/.claude/projects` 和 `~/.codex/sessions`，依紀錄中的工作目錄篩選工作區。若已有 `.box/usage-sessions.jsonl`，每行以 `kind` 與 `session_id` 對應 `issue` 和 `role`。沒有對應時依任務檔名、Claude 自訂名稱或 worktree 編號歸類。無法辨識角色時列為「未歸類」。無 issue 的用量與 coordinator 分別另計。只有 agy 派工紀錄的角色顯示「沒有資料」。
 
-每列列出有呼叫的 session 數和呼叫次數。Claude 依訊息編號去重，非快取輸入含寫快取。Codex 逐筆扣除前次累計，包含範圍開始前的基準，重複累計不算呼叫。平均輸入以每次呼叫的非快取輸入加讀快取計算，平均開場只取每個 session 在範圍內的首次輸入。總量為兩類輸入加輸出。損毀行會略過，統計只涵蓋本機可讀紀錄，無法核對供應商帳單。
+每列列出有呼叫的 session 數和呼叫次數。Claude 依訊息編號去重，非快取輸入含寫快取。Codex 逐筆扣除前次累計，包含範圍開始前的基準，重複累計不算呼叫。平均輸入以每次呼叫的非快取輸入加讀快取計算，平均開場只取每個 session 在範圍內的首次輸入。總量為兩類輸入加輸出。
+
+對話占比是對話文字占輸出 token 的估計百分比，不含工具參數與思考內容。紀錄沒有對話文字的 token 數，因此先從輸出扣除紀錄中的思考 token，再依對話文字與工具參數的 UTF-8 位元組比例分配。沒有思考 token 數時，改以可見的思考文字一併分配，思考文字也不可見時占比會偏高。`--json` 另以 `chat_output`、`other_output` 列出對話與其他輸出的 token 數，`chat_share` 為占比。
+
+損毀行會略過，統計只涵蓋本機可讀紀錄，無法核對供應商帳單。
 
 ## References 索引
 
