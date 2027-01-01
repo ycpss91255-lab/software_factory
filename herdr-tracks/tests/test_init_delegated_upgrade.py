@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import threading
+from unittest.mock import patch
 
 from init_helpers import WsCase, complete_marker, snapshot, trust_codex_hooks
 
@@ -160,6 +161,31 @@ class DelegatedUpgrade(WsCase):
         self.assertRegex(output, r"(?i)delegat|委託")
         self.assertRegex(output, r"(?i)skills|技能")
         self.assertRegex(output, r"(?i)docs|文件")
+
+    def test_combined_upgrade_accepts_the_agent_draft_with_one_yes(self):
+        import guided
+        import init
+
+        self.complete_settings()
+        with self.config.open("a") as stream:
+            stream.write('[roles]\ncoding = "claude"\nfinal_review = "claude"\n')
+        draft = "其他工具本週額度已用完"
+        with patch.dict(os.environ, HERDR_TRACKS_CONFIG=str(self.config),
+                        HERDR_TRACKS_SAME_VENDOR_REASON_DRAFT=draft):
+            chain = next(item for item in init.items() if item.name == "role-chain")
+            for question in chain.questions:
+                path = self.root / f".herdr-tracks/settings/{question.key}.json"
+                path.write_text(json.dumps({"key": question.key, "value": guided.default_for(question, self.ws)}))
+            output = self.cli("--apply", "--grant-upgrade", agent=False, terminal=True, success=None,
+                              answers="yes\n/skip\n")
+        asked, prompt, result = output.partition("輸入 yes 確認")
+        self.assertTrue(prompt, output)
+        self.assertIn(draft, asked)
+        self.assertRegex(asked, r"不同意|拒絕")
+        self.assertNotRegex(asked, r"final_review≠coding|指紋|sha256")
+        self.assertNotIn("輸入 yes 確認", result)
+        self.assertRegex(result, r"(?:已確認|已寫入|已記錄|已儲存|已允許|完成).*" + draft)
+        self.assertNotRegex(result, r"失敗|未確認")
 
 
     def refuse_combined(self, step, problem):
@@ -378,6 +404,17 @@ class DelegatedUpgrade(WsCase):
         before = self.state()
         self.cli("--delegated-upgrade", agent=True, success=False)
         self.assertEqual(self.state(), before)
+
+    def test_init_done_after_delegated_upgrade(self):
+        path = self.root / ".herdr-tracks/init.json"
+        marker = json.loads(path.read_text())
+        marker["items"]["ws-harness"].setdefault("fingerprint", "a" * 64)
+        path.write_text(json.dumps(marker))
+        self.grant()
+        self.cli("--delegated-upgrade")
+        self.assertEqual((self.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
+        plan = json.loads(self.cli("--only", "ws-harness", "--json", agent=False))
+        self.assertEqual([(r["name"], r["state"]) for r in plan["items"]], [("ws-harness", "done")])
 
     def test_upgrade_records_delegated_actor_and_changes(self):
         record = self.grant()

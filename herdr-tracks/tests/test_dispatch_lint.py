@@ -53,6 +53,20 @@ class TopicAccessTest(unittest.TestCase):
                     "--cwd", self.tmp, "--state", state_file(self.tmp)],
                    gh=gh, launcher=self.launch, now=100)
 
+    @patch.dict(os.environ, HERDR_TRACKS_ROLE="dispatcher")
+    def test_dispatcher_handles_topic_before_launch(self):
+        rc, out = self.topic("no", agent="1")
+        self.assertEqual(rc, 0, out)
+        rc, out = self.dispatch()
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("拆分", out)
+        self.launch.assert_not_called()
+        rc, out = self.topic("yes", agent="1")
+        self.assertEqual(rc, 0, out)
+        rc, out = self.dispatch()
+        self.assertEqual(rc, 0, out)
+        self.launch.assert_called_once()
+
     def test_agent_cannot_override_coordinator_topic(self):
         rc, out = self.topic("no")
         self.assertEqual(rc, 0, out)

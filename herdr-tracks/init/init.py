@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 import argparse
+from contextvars import ContextVar
 import dataclasses
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -9,6 +11,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import tomllib
 from typing import Callable, Optional
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -43,6 +46,13 @@ class Status:
     diff: str = ""
     fingerprint: str = ""
     paths: tuple = ()
+    installed_fingerprint: str = ""
+    plain: str = ""
+
+
+def content_fingerprint(hashes):
+    data = json.dumps(hashes, sort_keys=True, separators=(",", ":"))
+    return "sha256:" + hashlib.sha256(data.encode()).hexdigest()
 
 
 @dataclasses.dataclass
@@ -70,6 +80,7 @@ class Context:
     home: str
     consent: Optional[bool] = None
     options: dict = dataclasses.field(default_factory=dict)
+    _locked_version: Optional[int] = dataclasses.field(default=None, init=False)
 
 
 EXIT_PENDING = 3
@@ -114,16 +125,116 @@ def _write_text(self, path, text, overwrite=False, executable=False):
     ensure_outside_git(path)
     if os.path.exists(path) and not overwrite:
         raise InitError(tr("init.exists_no_overwrite", path=path))
-    _atomic_write(path, text, executable)
+    if self._locked_version is not None and os.path.isfile(path):
+        with open(path, "rb") as current:
+            if current.read() != text.encode("utf-8"):
+                raise InitError(tr("init.version_required", version=self._locked_version))
+    token = _active_item.set(None)
+    try:
+        _atomic_write(path, text, executable)
+    finally:
+        _active_item.reset(token)
     return path
 
 
 Context.write_text = _write_text
 
+_active_item = ContextVar("init_item", default=None)
+
+
+def _protected_global(path, home):
+    return path in [os.path.join(home, folder) for folder in (".claude", ".codex", ".gemini")] \
+        or _protected_item(path, home)
+
+
+def _protected_item(path, home):
+    for folder in (".claude", ".codex", ".gemini", ".agents"):
+        literal = os.path.join(home, folder)
+        for base in (literal, os.path.realpath(literal)):
+            if path.startswith(base + os.sep):
+                rel = os.path.relpath(path, base).split(os.sep)
+                if rel == ["settings.json"] or any(p in ("skills", "hooks", "hooks.json") for p in rel):
+                    return True
+        for name in ("settings.json", "hooks.json", "hooks", "skills"):
+            target = os.path.realpath(os.path.join(home, folder, name))
+            if path == target or path.startswith(target + os.sep):
+                return True
+    return False
+
+
+def _crosses_global_link(path, root, home):
+    pending = [path]
+    seen = set()
+    while pending:
+        current = pending.pop()
+        while current not in seen:
+            seen.add(current)
+            parent, name = os.path.split(current)
+            if os.path.islink(current):
+                directory = os.path.realpath(parent)
+                link = os.path.join(directory, name)
+                if not link.startswith(root + os.sep) and _protected_item(link, home):
+                    return True
+                pending.append(os.path.join(directory, os.readlink(current)))
+            current = parent
+    return False
+
+
+def _guard_write(event, args):
+    active = _active_item.get()
+    if active is None:
+        return
+    ctx, callback = active
+    if event == "open" and args[2] & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC):
+        paths = args[:1]
+    elif event in ("os.rename", "os.link"):
+        paths = args[:2]
+    elif event == "os.symlink":
+        paths = args[1:2]
+    elif event in ("os.remove", "os.rmdir", "os.truncate", "os.chmod"):
+        paths = args[:1]
+    else:
+        return
+    for path in paths:
+        if isinstance(path, int):
+            continue
+        path = os.fsdecode(path)
+        if not os.path.isabs(path):
+            if event in ("os.remove", "os.rmdir") and callback is getattr(sys.modules.get("init_sandbox_image"), "apply", None):
+                continue
+            raise InitError(tr("init.direct_write", path=path))
+        root = os.path.realpath(ctx.ws)
+        home = os.path.realpath(ctx.home)
+        if event in ("open", "os.truncate", "os.chmod"):
+            followed = path
+            real = os.path.realpath(path)
+        else:
+            followed, name = os.path.split(path.rstrip(os.sep) or os.sep)
+            real = os.path.join(os.path.realpath(followed), name)
+        if _crosses_global_link(followed, root, home):
+            raise InitError(tr("init.direct_write", path=path))
+        if real.startswith(root + os.sep):
+            if event in ("os.symlink", "os.remove") and callback is getattr(sys.modules.get("init_harness"), "apply", None):
+                continue
+            if callback is getattr(sys.modules.get("init_sandbox_image"), "apply", None):
+                parts = os.path.relpath(real, root).split(os.sep)
+                if len(parts) >= 2 and parts[0] == ".box" and (parts[1] == "sandbox-image" or parts[1].startswith("dl-")):
+                    continue
+            raise InitError(tr("init.direct_write", path=path))
+        if _protected_global(real, home):
+            raise InitError(tr("init.direct_write", path=path))
+
+
+sys.addaudithook(_guard_write)
+
 
 def apply_item(item, ctx):
     require_consent(ctx.consent)
-    return item.apply(ctx)
+    token = _active_item.set((ctx, item.apply))
+    try:
+        return item.apply(ctx)
+    finally:
+        _active_item.reset(token)
 
 
 def register(item, registry=None):
@@ -204,6 +315,14 @@ def _now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 
 
+def _install_baseline(entry):
+    if not entry:
+        return None
+    if entry["state"] != "done":
+        return entry.get("baseline")
+    return {k: entry[k] for k in ("version", "fingerprint") if k in entry}
+
+
 def _next_marker(prev, rows, now):
     items = dict(prev["items"])
     for r in rows:
@@ -221,6 +340,9 @@ def _next_marker(prev, rows, now):
             items[r["name"]]["fingerprint"] = fp
         if paths:
             items[r["name"]]["paths"] = paths
+        baseline = _install_baseline(old)
+        if baseline and r["state"] != "done":
+            items[r["name"]]["baseline"] = baseline
     return {"schema": SCHEMA, "skill_version": skill_version(), "items": items}
 
 
@@ -249,7 +371,11 @@ def write_marker(ctx, marker, now=None):
 
 def evaluate(item, ctx):
     try:
-        st = item.check(ctx)
+        token = _active_item.set((ctx, item.check))
+        try:
+            st = item.check(ctx)
+        finally:
+            _active_item.reset(token)
         if not isinstance(st, Status) or st.state not in STATES:
             raise ValueError(tr("init.unknown_state", state=getattr(st, 'state', st)))
     except Exception as e:  # noqa: BLE001
@@ -269,7 +395,20 @@ def _action(item, st):
 def _row(item, st):
     return {"name": item.name, "version": item.version, "state": st.state, "detail": st.detail, "diff": st.diff,
             "question": item.question, "action": _action(item, st), "fingerprint": st.fingerprint,
-            "paths": list(st.paths)}
+            "paths": list(st.paths), "installed_fingerprint": st.installed_fingerprint, "plain": st.plain}
+
+
+def _check_version(item, row, prev):
+    baseline = _install_baseline(prev["items"].get(item.name))
+    if item.name == "ws-harness" or item.manual_only or not baseline or item.version > baseline["version"]:
+        return
+    fingerprint = baseline.get("fingerprint") or row["installed_fingerprint"]
+    if not fingerprint:
+        return
+    comparable = row["state"] == "done" or bool(row["fingerprint"])
+    if item.version < baseline["version"] or (comparable and row["fingerprint"] != fingerprint):
+        row.update(version_error=True, action="failed", state="conflict",
+                   detail=tr("init.version_required", version=baseline["version"]))
 
 
 def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, only=None, now=None, apply_only=None):
@@ -295,11 +434,16 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
     plan = {"applied": False, "ws": ws, "items": rows, "skill_version": skill_version(),
             "marker": {"path": prev["path"], "status": prev["status"], "reason": prev["reason"],
                        "problems": prev["problems"], "changed": False, "written": False}}
+    for item, row in zip(chosen, rows):
+        _check_version(item, row, prev)
+    if any(i.name in ("ws-harness", "issue-pr-templates") for i in chosen):
+        import init_items
+        plan["warnings"] = init_items.target_warnings(ws)
     if dry_run:
         plan["marker"]["changed"] = _marker_changed(prev, _next_marker(prev, rows, now))
         return plan
     require_consent(consent)
-    plan["applied"], plan["failed"] = True, False
+    plan["applied"], plan["failed"] = True, any(r.get("version_error") for r in rows)
     for item, row in sorted(zip(chosen, rows), key=lambda pair: pair[0].name == "trust"):
         if ctx.options.get("grant") and row["state"] != "done" and (
                 row["state"] == "conflict" or item.name not in apply_only):
@@ -313,6 +457,10 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
         if apply_only is not None and item.name not in apply_only:
             row["action"] = "declined"
             continue
+        baseline = _install_baseline(prev["items"].get(item.name))
+        if (item.name != "ws-harness" and baseline and baseline.get("fingerprint")
+                and not row["fingerprint"] and item.version == baseline["version"]):
+            ctx._locked_version = item.version
         try:
             apply_item(item, ctx)
             row["action"] = "applied"
@@ -320,10 +468,16 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
             raise
         except Exception as e:  # noqa: BLE001
             row["action"], row["detail"], plan["failed"] = "failed", tr("init.write_failed", error=e), True
+        finally:
+            ctx._locked_version = None
         st = evaluate(item, ctx)
         row["state"], row["diff"], row["fingerprint"], row["paths"] = st.state, st.diff, st.fingerprint, list(st.paths)
         if row["action"] == "applied":
             row["detail"] = st.detail
+        if row["action"] == "applied" or st.state == "done":
+            _check_version(item, row, prev)
+            if row.get("version_error"):
+                plan["failed"] = True
         if ctx.options.get("grant") and (plan["failed"] or st.state != "done"):
             raise InitError(tr("upgrade.trust_failed" if item.name == "trust" else "upgrade.install_failed",
                                error=row["detail"]))
@@ -352,10 +506,11 @@ def one_line(text):
 
 def render(plan, footer=True):
     lines = [tr("init.workspace", ws=plan['ws'], version=plan['skill_version'])]
+    lines.extend(plan.get("warnings", []))
     for r in plan["items"]:
         lines.append(f"{ICON[r['state']]} {r['name']} v{r['version']}  {tr(LABEL_KEY[r['state']])}  → {tr(ACTION_KEY[r['action']])}")
-        if one_line(r["detail"]):
-            lines.append(f"    {one_line(r['detail'])}")
+        if text := one_line(r["plain"] or r["detail"]):
+            lines.append(f"    {text}")
     m = plan["marker"]
     if m["status"] == "corrupt":
         lines.append(tr("init.marker_corrupt", path=m['path'], reason=m['reason']))
@@ -423,7 +578,7 @@ def _preview(out, plan, items, answers, ws):
         r = by[it.name]
         out.write(f"  [{it.name}] {one_line(r['detail'])}\n")
     for q, v in answers:
-        out.write(f"  {guided.settings_path(ws, q.key)}  ←  {v}\n")
+        out.write(guided.answer_line(ws, q, v, "←"))
     out.write(f"  {marker_path(ws)}  <-  {tr('init.preview_marker')}\n")
 
 
@@ -490,6 +645,8 @@ def interact(ws, inp, out, home=None, registry=None, only=None, env=None, option
 def _plan_once(out, plan, ws, bulk, values, risky, excluded, done):
     by = {r["name"]: r for r in plan["items"]}
     out.write(tr("init.workspace", ws=plan["ws"], version=plan["skill_version"]) + "\n")
+    for warning in plan.get("warnings", []):
+        out.write(warning + "\n")
     m = plan["marker"]
     if m["status"] == "corrupt":
         out.write(tr("init.marker_corrupt", path=m["path"], reason=m["reason"]) + "\n")
@@ -499,8 +656,13 @@ def _plan_once(out, plan, ws, bulk, values, risky, excluded, done):
     if writes:
         out.write("\n" + tr("init.once_plan") + "\n")
     for it in bulk + risky + values:
-        tag = tr("init.once_risky") if it in risky else ""
-        out.write(f"  [{it.name}] {by[it.name]['detail']}{tag}\n")
+        tag = ""
+        if it in risky:
+            tag = tr("init.once_risky")
+        elif it in bulk and it.explicit_consent:
+            tag = tr("init.once_risky_combined")
+        row = by[it.name]
+        out.write(f"  {row['plain']}\n" if row["plain"] else f"  [{it.name}] {row['detail']}{tag}\n")
     if writes:
         out.write(f"  {marker_path(ws)}  <-  {tr('init.preview_marker')}\n")
     if excluded:
@@ -510,6 +672,25 @@ def _plan_once(out, plan, ws, bulk, values, risky, excluded, done):
             out.write(f"  [{r['name']}] {label}: {r['detail']}\n")
     if done:
         out.write(tr("init.once_done", n=done) + "\n")
+
+
+def _ask_model(config, inp, out):
+    path = config or os.environ.get("HERDR_TRACKS_CONFIG")
+    if path:
+        try:
+            with open(path, "rb") as f:
+                agents = tomllib.load(f).get("agents", {})
+        except (OSError, ValueError):
+            return
+        if isinstance(agents, dict) and any(isinstance(a, dict) and (a.get("model") or a.get("effort"))
+                                            for a in agents.values()):
+            return
+    out.write(tr("init.model_choice"))
+    out.flush()
+    answer = inp.readline().strip().lower()
+    out.write("\n")
+    if answer not in ("", "y", "yes"):
+        raise InitError(tr("init.model_config"))
 
 
 def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, options=None, now=None, config=None,
@@ -531,7 +712,7 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
             excluded.append(row)
         elif item.questions:
             values.append(item)
-        elif item.explicit_consent:
+        elif item.explicit_consent and not grant_prompt:
             risky.append(item)
         else:
             bulk.append(item)
@@ -543,14 +724,23 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
         row = excluded[0]
         raise InitError(tr("upgrade.preview_failed" if row["name"] == "trust" else "upgrade.install_failed",
                            error=row["detail"]))
+    if registry is None and only is None and grant_prompt is None:
+        _ask_model(config, inp, out)
     approved, answers, skipped = list(bulk), [], []
-    if values or risky:
+    drafted = None
+    if risky or any(not guided.draft_for(q, ws, env) for item in values for q in item.questions):
         out.write("\n" + tr("init.once_answers", hint=guided.skip_once()) + "\n")
     for item in values:
         for q in item.questions:
             state, old = guided._load(ws, q)
             editing = only and item.name in only and item.name in ("role-switch", "role-chain")
             if state != "absent" and not editing:
+                continue
+            if draft := guided.draft_for(q, ws, env):
+                out.write("\n")
+                guided.show_draft(q, draft, ws, out)
+                answers.append((q, draft))
+                drafted = item, q
                 continue
             default = old if editing and state == "ok" else guided.default_for(q, ws)
             v = guided._ask_one(q, inp, out, None if item.explicit_consent else default, ws, env)
@@ -575,16 +765,26 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
         elif answers:
             out.write("\n" + tr("init.will_write") + "\n")
             for q, v in answers:
-                out.write(f"  {guided.settings_path(ws, q.key)}  ←  {v}\n")
+                out.write(guided.answer_line(ws, q, v, "←"))
         if grant_prompt:
             for row in plan["items"]:
                 if row["state"] == "missing":
                     for path in row["paths"]:
                         out.write(f"  {path}\n")
-        out.write("\n" + (grant_prompt or tr("init.once_confirm")))
-        out.flush()
-        answer = inp.readline().strip().lower()
-        out.write("\n")
+        prompt, answer = grant_prompt or tr("init.once_confirm"), None
+        if drafted:
+            item, q = drafted
+            answer = guided.confirm_draft(q, ws, inp, out, prompt, "yes" if grant_prompt else "y", answers)
+            if answer == guided.SKIP and not grant_prompt:
+                answers = [(a, v) for a, v in answers if a is not q]
+                res["answered"].remove(q.id)
+                res["skipped"] = sorted({*skipped, item.name})
+                answer = None if approved or answers else ""
+        if answer is None:
+            out.write("\n" + prompt)
+            out.flush()
+            answer = inp.readline().strip().lower()
+            out.write("\n")
         if grant_prompt and answer != "yes":
             raise InitError(tr("upgrade.cancel"))
         if answer == "e":

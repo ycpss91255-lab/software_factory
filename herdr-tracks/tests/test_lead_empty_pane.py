@@ -68,6 +68,12 @@ def command():
     if key == "pane rename":
         h.labels[args[2]] = args[3]
         rc, out = 0, '{"result":{"type":"ok"}}'
+    if key == "pane process-info":
+        refused = h.calls[-2][:2] == ["agent", "start"]
+        pid, name = (2, "sleep") if refused else (1, "fish")
+        rc, out = 0, json.dumps({"result": {"process_info": {
+            "shell_pid": 1, "foreground_process_group_id": pid,
+            "foreground_processes": [{"pid": pid, "name": name}]}}})
     if key == "agent start":
         pane = args[args.index("--pane") + 1]
         h.starts.append((args[2], pane, h.labels.get(pane)))

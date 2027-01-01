@@ -499,6 +499,57 @@ class WatchTest(unittest.TestCase):
         forge = forge_state.GitHubForge("o/r", lambda *args: json.dumps(snapshot), ["lead"])
         return forge, handoff_comment, message
 
+    def test_dispatcher_relays_one_complete_question_to_main(self):
+        from unittest.mock import patch
+
+        config = Path(self.ws, "sf.toml")
+        config.write_text('[coordinator]\nname="sf-coordinator"\n', encoding="utf-8")
+        forge, _, message = self.lead_thread()
+        url = message(90, "needs-decision", "sf-coordinator", "問題：保留舊格式嗎？選項：保留兩版、只留新版")
+        with patch.dict(os.environ, HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ROLE="dispatcher"):
+            first = self.poll(100, "--config", str(config), forge=forge)
+            self.assertEqual(self.poll(101, "--config", str(config), forge=forge), "")
+        for part in ("sf-coordinator", "保留舊格式嗎", "保留兩版", "只留新版", url):
+            self.assertEqual(first.count(part), 1, first)
+
+    def test_dispatcher_receives_lead_split_request_without_main(self):
+        from unittest.mock import patch
+
+        forge, _, message = self.lead_thread()
+        url = message(91, "needs-coordinator", "sf-coordinator", "[split_issue] 匯入與匯出需拆分")
+        with patch.dict(os.environ, HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ROLE="dispatcher"):
+            task = self.poll(100, forge=forge)
+            self.assertEqual(self.poll(101, forge=forge), "")
+        self.assertIn(url, task)
+        self.assertIn("[split_issue]", task)
+        self.assertIn("匯入與匯出需拆分", task)
+        self.assertNotIn("sf-coordinator", task)
+
+    def lead_request(self, number, result):
+        import lead
+        from test_lead import FakeIO
+
+        url = f"https://example.invalid/o/r/issues/7#issuecomment-{number}"
+        io_ = FakeIO([result])
+        lead.run_issue(7, io_)
+        snapshot = {"state": "OPEN", "labels": [{"name": x[1]} for x in io_.log if x[0] == "label"],
+                    "comments": [{"author": {"login": "lead"}, "url": url, "body": x} for x in io_.comments]}
+        return forge_state.GitHubForge("o/r", lambda *args: json.dumps(snapshot), ["lead"]), url
+
+    def test_dispatcher_relays_lead_decision_request_to_main(self):
+        from unittest.mock import patch
+
+        config = Path(self.ws, "sf.toml")
+        config.write_text('[coordinator]\nname="sf-coordinator"\n', encoding="utf-8")
+        forge, url = self.lead_request(92, {"decision": {
+            "kind": "scope_change", "question": "要一併支援舊格式嗎？", "recommendation": "先不支援",
+            "options": [{"name": "支援兩版", "impact": "多一組測試"}, {"name": "只留新版", "impact": "舊檔無法讀取"}]}})
+        with patch.dict(os.environ, HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ROLE="dispatcher"):
+            first = self.poll(100, "--config", str(config), forge=forge)
+            self.assertEqual(self.poll(101, "--config", str(config), forge=forge), "")
+        for part in ("sf-coordinator", "要一併支援舊格式嗎", "支援兩版", "只留新版", url):
+            self.assertEqual(first.count(part), 1, first)
+
     def test_same_escalation_after_retry_without_decision(self):
         forge, handoff_comment, message = self.lead_thread()
         for number in (80, 82):

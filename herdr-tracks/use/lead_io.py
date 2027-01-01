@@ -659,7 +659,7 @@ class LeadIO:
                     self._read_item(path)
                 except ValueError as exc:
                     print(f"failed-outbox/{path.name} 損毀：{exc}", file=sys.stderr)
-            result = ""
+            result, outdated = "", False
             for path in sorted(folder.iterdir()):
                 if not path.is_file():
                     continue
@@ -687,9 +687,10 @@ class LeadIO:
                     path.replace(rejected / path.name)
                     print(f"{owner}：{exc}，原文保留於 {rejected.name}/{path.name}", file=sys.stderr)
                     result = ""
+                    outdated |= path == current and isinstance(exc, StaleVerificationError)
                     continue
                 path.unlink()
-            return result
+            return False if outdated else result
 
     def _check_public_body(self, body):
         if not self.privacy_config:

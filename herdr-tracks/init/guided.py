@@ -47,6 +47,10 @@ class Question:
     ws_validate: Optional[Callable] = None
     ws_prompt: Optional[Callable] = None
     create_space: Optional[str] = None
+    explain: Optional[Callable] = None
+    show: Optional[Callable] = None
+    more: Optional[Callable] = None
+    draft_env: Optional[str] = None
 
 
 def prompt_for(q, ws=None):
@@ -204,6 +208,7 @@ def _pending(ws, home, items):
 
 
 SKIP = "/skip"
+MORE = "?"
 SKIPPED = object()
 
 
@@ -215,7 +220,50 @@ def _ask_line(q, default, ws=None):
         parts.append(tr("guided.ask_choices", choices="/".join(q.choices)))
     if q.explicit_consent:
         parts.append(tr("guided.ask_typed"))
+    if q.more:
+        parts.append(tr("guided.ask_more", key=MORE))
     return "".join(parts) + " > "
+
+
+def draft_for(q, ws, env=None):
+    if not q.draft_env:
+        return None
+    text = (os.environ if env is None else env).get(q.draft_env, "").strip()
+    if not text.isprintable() or text.startswith("{"):
+        return None
+    try:
+        return _check(q, text, ws)
+    except ValueError:
+        return None
+
+
+def show_draft(q, draft, ws, out):
+    if q.explain:
+        out.write(q.explain(ws) + "\n")
+    out.write(tr("guided.draft", text=q.show(draft)) + "\n")
+
+
+def confirm_draft(q, ws, inp, out, prompt, key, answers):
+    while True:
+        out.write("\n" + tr("guided.draft_hint", key=key, more=MORE, skip=SKIP) + "\n" + prompt)
+        out.flush()
+        reply = inp.readline().strip()
+        out.write("\n")
+        if reply == MORE:
+            out.write(q.more(ws) + "\n")
+            continue
+        if reply.lower() == SKIP:
+            return SKIP
+        try:
+            value = _check(q, reply, ws)
+        except ValueError:
+            return reply.lower()
+        answers[:] = [(a, value if a is q else v) for a, v in answers]
+        out.write(answer_line(ws, q, value, "←"))
+
+
+def answer_line(ws, q, value, arrow):
+    return f"  {q.show(value)}\n" if q.show else f"  {settings_path(ws, q.key)}  {arrow}  {value}\n"
 
 
 def skip_once():
@@ -249,7 +297,14 @@ def _ask_one(q, inp, out, default=None, ws=None, env=None):
         out.write(tr("items.space_list", names=", ".join(str(r["label"]) for r in rows if r.get("label"))) + "\n")
     if q.explicit_consent:
         default = None
+    draft = draft_for(q, ws, env)
+    if draft:
+        show_draft(q, draft, ws, out)
+    elif q.explain:
+        out.write(q.explain(ws) + "\n")
     while True:
+        if draft:
+            out.write(tr("guided.draft_hint", key="y", more=MORE, skip=SKIP) + "\n")
         out.write(_ask_line(q, default, ws))
         out.flush()
         line = inp.readline()
@@ -258,6 +313,11 @@ def _ask_one(q, inp, out, default=None, ws=None, env=None):
         line = line.strip()
         if line == SKIP:
             return SKIPPED
+        if line == MORE and q.more:
+            out.write(q.more(ws) + "\n")
+            continue
+        if draft and line.lower() in ("y", "yes"):
+            return draft
         if line == "" and default is not None:
             line = default
         try:
@@ -316,7 +376,7 @@ def session(ws, inp, out, home=None, items=None, only=None, env=None, config=Non
         return res
     out.write("\n" + tr("init.will_write") + "\n")
     for q, v in answers:
-        out.write(f"  {settings_path(ws, q.key)}  <-  {v}\n")
+        out.write(answer_line(ws, q, v, "<-"))
     out.write(tr("guided.confirm"))
     out.flush()
     ok = inp.readline().strip().lower() in ("y", "yes")

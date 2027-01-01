@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from init_helpers import WsCase, complete_marker, fake_gh_login, state_file, topic_record
+from fake_herdr import idle_pane
 from test_use_check_coordinator import CFG
 from test_swap_admission import sample
 
@@ -34,6 +35,8 @@ class SpaceCase(WsCase):
             if isinstance(argv, list) and os.path.basename(argv[0]) == "herdr":
                 if argv[1] != "workspace":
                     result = {}
+                    if argv[1:3] == ["pane", "process-info"]:
+                        result = idle_pane()["result"]
                     if argv[1:3] == ["tab", "list"]:
                         result = {"tabs": []}
                     if argv[1:3] == ["tab", "create"]:

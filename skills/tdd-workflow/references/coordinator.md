@@ -4,6 +4,31 @@
 
 **啟動：** 工作區有代號時，以 `claude -n <代號>-coordinator` 啟動，例如 `claude -n sf-coordinator`。lead 會向這個名稱上報。可省略 `[coordinator] name`，若名稱不同，預檢與派工會提示移除或修正設定。無代號時必填 `[coordinator] name`，並以 `claude -n <name>` 啟動。coordinator 與 lead 暫定限 claude（`[coordinator] cli`、`[roles] supervise` 不是 claude 就是設定錯誤，#380）。使用者只與 coordinator 和各 issue 的 lead 互動，不直接操作 builder、tester、reviewer、researcher 的 pane；下層需要人介入一律是規則或工具缺陷，lead 以 `needs-coordinator` 上報，由 coordinator 依下節查重並派工修正規則或工具。
 
+## 派工 sub agent（#1152）
+
+主 session 只與使用者對話、轉達決定、回報結果。派工、確認單一事件、拆分 issue 與 lead 的上報交給一個在背景執行的派工 sub agent。本檔其他段落由 coordinator 執行的派工與上報處理，都由它負責。
+
+1. 主 session 啟動一個背景 sub agent，交代設定檔、工作區與狀態檔的路徑。同一時間只啟動一個。
+2. sub agent 執行的每個 `coordinator.py` 指令，前面都加上 `HERDR_TRACKS_ROLE=dispatcher`。
+3. 首次派工前依「禁止」一節逐筆執行 `topic`，再以 `dispatch --issues` 排入佇列。
+4. 在工作區根目錄的前景重複執行以下指令，每輪間隔 30 秒。加上角色變數的監看不能放在背景執行，監看 hook 會擋下。
+
+```sh
+HERDR_TRACKS_ROLE=dispatcher python3 -I .herdr-tracks/app/use/coordinator.py watch --all --stuck --once --state .box/coord/state.json --ws .
+```
+
+每輪先輸出上報，再派出佇列中可開工的 issue。等待使用者決定時，其他 issue 照常派出。同一狀態檔只能有一個監看，主 session 不另外執行 `watch --all`。
+
+| 輸出 | sub agent 的處理 |
+|---|---|
+| `#<n> 需 coordinator 決定 <連結> <內容>` | 依 contract 決定並以 `decide` 記錄。內容以 `[split_issue]` 開頭時拆分 issue。contract 決定不了的，整理成一則問題交給主 session |
+| `#<n> … 請轉交 <主 session 名稱>：<內容>` | 將問題、選項與連結原樣交給主 session，只送一次 |
+| `expand` 摘要含 `failed` | 依同輪輸出的原因處理，再以 `dispatch --issues` 重新排入 |
+
+主 session 詢問使用者後，以 `decide --by owner` 記錄決定，再交給 sub agent 轉給 lead。主 session 收到 lead 的 `needs-coordinator` session message 時不處理，sub agent 會從 GitHub 讀到同一則上報。
+
+sub agent 中斷時，以相同的狀態檔重新啟動一個。已派出的 issue 會略過，佇列中剩下的由下一輪監看派出。上報只通知一次，重新啟動後先執行 `status --state .box/coord/state.json`，核對「需要決定」「需要人處理」「需 coordinator 決定」的 issue 是否已經轉交或處理。
+
 ## 發現異常時先追蹤缺陷（#1038）
 
 1. 自己發現異常或收到上報時，先交由背景程序或 subagent 查根因，再對照預期行為判斷是否為缺陷。請使用者同意副作用前，先確認副作用本身是否合理。
@@ -73,7 +98,7 @@ python3 -I .herdr-tracks/app/use/coordinator.py resume --queue --state .box/coor
 
 `pause` 必須提供非空白原因。單一議題可選填 `--basis`，整個佇列必填。未知議題、空白原因或缺少必要依據時回傳非零結束碼，保留原紀錄。`pauses` 列出有效暫停的 JSON 陣列，包含範圍、原因及已填寫的依據，沒有暫停時輸出 `[]`。批次派工與展開期間，暫停及解除會等候同一狀態目錄的寫入鎖。
 
-單一議題暫停時，批次展開、Stop 提醒、單筆與持續監看都略過該議題。整體暫停只阻止展開和 Stop 提醒，已派工議題仍受監看。兩種暫停分別解除。解除後下一輪監看會檢查最新上報，下一次 expand 會重新判斷派工條件。
+單一議題暫停時，批次展開、Stop 提醒、單筆與持續監看都略過該議題。整體暫停只阻止展開和 Stop 提醒，已派工議題仍受監看。兩種暫停分別解除。對已派工且暫停中的議題執行 `resume --issue` 會以原命令啟動 lead，不必再執行 `dispatch`。lead 已在執行時，`dispatch` 只回報「已在執行」並以 0 結束（#1165）。解除後下一輪監看會檢查最新上報，下一次 expand 會重新判斷派工條件。
 
 舊派工紀錄可能缺少啟動指令 `lead_command`（#1169）。這時 `pause` 會提示並以非零結束，不記錄暫停，也不關閉隊伍。請確認該議題原本的 slug 與分支類型，用以下指令補上。
 
@@ -103,7 +128,7 @@ python3 -I .herdr-tracks/app/use/coordinator.py status --refresh --state .box/co
   - 未標示測試機時，名額只算派工所在的主機（本機）的 `recommended_parallel`，不再減去進行中的 issue 數，以 `[resources]` 的 `per_job_cores`（預設 2）與 `per_job_mem_mb`（預設 4096）估算。匯入或收集失敗時沿用本機總量估算，至少一個名額再扣進行中數。
   - 在每筆測試機的 `[[resources.hosts]]` 設定唯一的 `name` 代稱、`ssh_target` 與布林值 `test_host = true`（預設 false）。本機改用 `[resources]` 的 `per_agent_cores` 與 `per_agent_mem_mb`，各自省略時沿用對應的 per_job 值，用量都須為正數。測試機仍用 per_job。若本機可容納 6、兩台測試機各可容納 1 和 2，則 `capacity.slots` 為 min(6, 1 + 2) = 3。取樣失敗時不以本機估算放行。
   - 依設定順序分配各機名額，狀態表 `test_host` 與 lead 簡報只帶代稱。測試機名額耗盡時，`deferred.reason` 例如 `capacity:build-a,build-b`。lead 仍在本機啟動，dispatch 暫不支援 `--machine`（#497），遠端執行另見 #814、#787。
-- **Stop hook（`hooks/coordinator_stop.py`）** 由 init 自動安裝，只對 coordinator session 生效。仍有可派工的 issue 時，第一次停止會被擋下並提示執行 `expand`。詳見 `hooks.md`。
+- **Stop hook（`hooks/coordinator_stop.py`）** 由 init 自動安裝，只對 coordinator session 生效。主 session 只收到討論記錄提醒，派工角色仍有可派工的 issue 時，第一次停止才會被擋下並提示執行 `expand`（#1152）。詳見 `hooks.md`。
 - **`--warn-panes` 只警告、不阻擋：** `team_layout` 的 pane 數警示門檻只印警告並照常建立，不得以此為由延後派工或減少同時進行的 issue；真正的上限只有上面的資源名額。
 
 ## 狀態表
@@ -142,8 +167,8 @@ forge 上的上報標籤（`needs-decision`、`needs-info`、`ready-for-human`�
 
 首次派工前逐筆確認單一事件（#982），批次入列前也要做。已有 `<box>/lead-<n>.state.json` 或已有對應 PR 的 issue 視為已開工。重派、恢復與中斷接續時略過單一事件核對，新增留言也不必更新紀錄。
 
-1. coordinator 讀完整 issue 內文與所有留言，確認只有一個根因與一個修法後，執行 `python3 -I <ws>/.herdr-tracks/app/use/coordinator.py topic --config <設定檔> --ws <ws> --issue <n> --single yes --reason "判斷原因"`。只有 coordinator 可執行，環境變數 `HERDR_TRACKS_AGENT` 存在時一律拒絕。指令讀取當下內容，在 `<ws>/.box/i<n>-single-topic.json` 只保存判斷、原因、內文與留言的 SHA-256 摘要及時間。派工指定 `--box` 時，記錄也要指定相同目錄。
-2. 多件事用 `--single no` 記錄，派工會被拒絕。由 coordinator 拆成不同 issue，各自判斷、記錄後再派工。收到 lead 的 `needs-coordinator` 上報時，若問題以 `[split_issue]` 開頭，依留言列出的範圍與驗收條件拆分。
+1. coordinator 讀完整 issue 內文與所有留言，確認只有一個根因與一個修法後，執行 `python3 -I <ws>/.herdr-tracks/app/use/coordinator.py topic --config <設定檔> --ws <ws> --issue <n> --single yes --reason "判斷原因"`。只有 coordinator 與派工角色（`HERDR_TRACKS_ROLE=dispatcher`）可執行，其他帶環境變數 `HERDR_TRACKS_AGENT` 的角色一律拒絕。指令讀取當下內容，在 `<ws>/.box/i<n>-single-topic.json` 只保存判斷、原因、內文與留言的 SHA-256 摘要及時間。派工指定 `--box` 時，記錄也要指定相同目錄。
+2. 多件事用 `--single no` 記錄，派工會被拒絕。由派工 sub agent 拆成不同 issue（開 issue 交給 admin），各自判斷、記錄後再派工。收到 lead 的 `needs-coordinator` 上報時，若問題以 `[split_issue]` 開頭，依留言列出的範圍與驗收條件拆分。
 3. 首次派工時若讀不到內容、紀錄缺漏或損壞、內文或留言摘要不符，先停下，重新讀取、判斷並執行 `topic`。編號小於 `issue_lint_since` 的舊 issue 只豁免 Test seams 與格式檢查。首次派工即使指定 `--no-behavior` 或 `--skip-issue-lint` 也要核對紀錄。
 
 單筆派工從內文擷取前置編號。批次 `expand` 擷取 `Blocked by`，並從標題與內文取路徑字樣預估改動檔案（#317）。批次沿用原有的相依判斷，不追加單筆的 PR 合併檢查。

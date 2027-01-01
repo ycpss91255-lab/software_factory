@@ -151,7 +151,7 @@ def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="
             if getattr(forge, "running", False):
                 observe("running")
                 return 5, json.dumps({"status": "running", "agent_status": "working"})
-        elif "builder" in name and len(drive.tasks.get(name, [])):
+        elif "builder" in name and (getattr(forge, "resumed", False) or len(drive.tasks.get(name, []))):
             forge.events.append("builder")
             observe("builder")
             forge.advance()

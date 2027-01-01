@@ -7,6 +7,7 @@ import unittest
 from unittest import mock
 
 import _paths  # noqa: F401
+from fake_herdr import idle_pane, recording_herdr
 import coordinator  # noqa: E402
 import herdr_drive as hd  # noqa: E402
 import lead  # noqa: E402
@@ -51,7 +52,7 @@ class LaunchPathsTest(unittest.TestCase):
                                   gh_user="u", cwd="/w", workspace="w1", model=None, effort=None)
         calls = []
         with mock.patch.object(hd, "agent_status", return_value=None), \
-                mock.patch.object(hd, "herdr", side_effect=lambda *x, **k: calls.append(x) or {}), \
+                mock.patch.object(hd, "herdr", side_effect=recording_herdr(calls)), \
                 mock.patch.object(hd.time, "sleep"):
             hd.ensure_agent(a)
         start = [c for c in calls if c[:2] == ("agent", "start")][0]
@@ -64,6 +65,8 @@ class LaunchPathsTest(unittest.TestCase):
 
         def h(*argv, **kw):
             calls.append(argv)
+            if argv[:2] == ("pane", "process-info"):
+                return idle_pane()
             if argv[:2] == ("agent", "read"):
                 return {"raw": COMPOSER["claude"]}
             j = " ".join(argv)
@@ -83,6 +86,8 @@ class LaunchPathsTest(unittest.TestCase):
         def run(argv):
             calls.append(list(argv))
             j = " ".join(argv)
+            if "pane process-info" in j:
+                return 0, json.dumps(idle_pane())
             if "tab list" in j:
                 return 0, '{"result":{"tabs":[]}}'
             if "tab create" in j:
@@ -105,6 +110,8 @@ class LaunchPathsTest(unittest.TestCase):
         def run(argv):
             calls.append(list(argv))
             j = " ".join(argv)
+            if "pane process-info" in j:
+                return 0, json.dumps(idle_pane())
             if "tab list" in j:
                 return 0, '{"result":{"tabs":[]}}'
             if "tab create" in j:
@@ -228,6 +235,8 @@ class ClearInputTest(unittest.TestCase):
 
             def h(*argv, **kw):
                 calls.append(argv)
+                if argv[:2] == ("pane", "process-info"):
+                    return idle_pane()
                 j = " ".join(argv)
                 if "tab list" in j:
                     return {"result": {"tabs": []}}
@@ -257,6 +266,8 @@ class ClearInputTest(unittest.TestCase):
         def run(argv):
             calls.append(list(argv))
             j = " ".join(argv)
+            if "pane process-info" in j:
+                return 0, json.dumps(idle_pane())
             if "tab list" in j:
                 return 0, '{"result":{"tabs":[]}}'
             if "tab create" in j:
