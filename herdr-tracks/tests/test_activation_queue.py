@@ -15,13 +15,45 @@ def waiting():
     return data
 
 
+class WaitingGh(FakeGh):
+    def __call__(self, *args):
+        out = super().__call__(*args)
+        if args[:3] == ("issue", "view", "790"):
+            return json.dumps(waiting())
+        data = json.loads(out)
+        node = data.get("data", {}).get("repository", {}).get("issue", {})
+        for key in ("labels", "comments"):
+            if key in node:
+                node[key] = {"nodes": node[key]}
+        return json.dumps(data)
+
+
 class ActivationQueue(Env):
+    def refreshed(self, data, now):
+        def read(*args):
+            if args[:2] == ("pr", "view"):
+                return json.dumps({"state": "MERGED"})
+            return json.dumps([data] if args[1] == "list" else data)
+
+        stream = io.StringIO()
+        with redirect_stdout(stream):
+            rc = coordinator.main(["status", "--state", self.state, "--refresh"], run=self.herdr,
+                                  forge=forge_state.GitHubForge("o/r", read, {"lead-acct"}), now=now)
+        self.assertEqual(rc, 0, stream.getvalue())
+        return stream.getvalue()
+
     def test_expand_prioritizes_activation_blocker(self):
-        self.CAP = 0
-        self.gh = FakeGh({10: issue(10), 790: waiting(), 801: issue(801)})
-        rc, out, err = self.batch("10,790,801")
+        self.gh = FakeGh({790: issue(790)})
+        rc, out, err = self.batch("790")
         self.assertEqual(rc, 0, out + err)
-        self.assertEqual(self.launched, [])
+        self.assertEqual(self.launched, [790])
+        self.refreshed(waiting(), 101)
+        self.CAP = 0
+        self.gh = WaitingGh({10: issue(10), 20: issue(20, blocked_by=[(10, "OPEN")]), 790: waiting(),
+                             801: issue(801), 900: issue(900)})
+        rc, out, err = self.batch("10,20,801,900")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.launched, [790])
         self.CAP = 1
         rc, out, err = self.call("expand", "--state", self.state, "--dry-run")
         self.assertEqual(rc, 0, out + err)
