@@ -68,6 +68,26 @@ class IdleTeam(Base):
     def pause(self):
         self.cli("pause", "--issue", "7", "--reason", "等待決定")
 
+    def test_pause_reports_stopped_for_idle_team(self):
+        self.start_team()
+        rc, output = self.capture_action("pause", "--reason", "資源不足")
+        self.assertEqual(rc, 0, output)
+        self.released()
+        self.assertRegex(output, r"已停|已暫停|stopped|paused")
+
+    def test_pause_identifies_working_builder_before_stop(self):
+        self.start_team()
+        for agent in self.fh.agents:
+            if agent["pane_id"] == self.slots["builder"]:
+                agent["agent_status"] = "working"
+        with open(Path(self.box) / "lead-7.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            rc, output = self.capture_action("pause", "--reason", "資源不足")
+        self.assertEqual(rc, 0, output)
+        self.assertRegex(output, r"等待|等候|waiting|pending|pausing")
+        self.assertIn("builder", output)
+        self.assertNotRegex(output, r"已停下|已暫停|\"stopped\"\s*:\s*true")
+
     def preserved(self):
         for path, content in self.files.items():
             self.assertEqual(path.read_text(), content)
