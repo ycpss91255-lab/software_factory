@@ -18,6 +18,20 @@ class GateTest(unittest.TestCase):
         self.assertIn(sha[:7], result["detail"])
         self.assertIn(line, result["detail"])
 
+    def test_reports_only_the_commit_whose_subject_is_refused(self):
+        sha = "f3a37d58" * 5
+        for case, subject in (("主旨關閉他題", "docs: 引用 Closes #7（#1166）"),
+                              ("合併他題分支", "Merge branch 'fix/7-other' into fix/1166-demo")):
+            with self.subTest(case=case):
+                pr = {"body": "Closes #1166", "headRefName": "fix/1166-demo", "baseRefName": "agent",
+                      "commits": [{"sha": "b" * 40, "subject": "docs: 說明（#1166）", "body": "Closes #1166"},
+                                  {"sha": sha, "subject": subject, "body": "", "parents": ["c" * 40, "d" * 40]}]}
+                result = pr_gates.gate_closes(pr)
+                self.assertEqual(result["status"], "fail")
+                self.assertIn(sha[:7], result["detail"])
+                self.assertIn(subject, result["detail"])
+                self.assertNotIn("b" * 7, result["detail"])
+
     def test_closure_union(self):
         for refs, message, expected in (([7], "Fixes #7", "pass"), ([7], "Fixes #8", "fail"),
                                         ([7, 8], "", "fail")):
