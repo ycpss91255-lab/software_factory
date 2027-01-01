@@ -86,7 +86,7 @@ final_reviewer = "..."  # 必填（#432）：最後把關（#414）；與 builde
 
 [workspace]             # 可省略；有填 ws_dir 預檢才檢查佈局（唯讀）
 # ws_dir       = "<name>_ws"  # <name>_ws/src 只放 main；每個 issue 一個 <name>_ws/worktree/<issue>/<slug>
-# （舊的 worktree_dir 設定已不再生效：目錄固定為 <ws>/worktree，#238）
+# （舊的 worktree_dir 設定已不再生效，寫了預檢會警告：目錄固定為 <ws_dir>/worktree/<issue>/<slug>，見 worktree-tools/README.md，#238、#267）
 # default_branch = "main"     # 可省略；src 應在的預設分支。沒填就用 admin 帳號查 repo 的預設分支（#165）
 # 暫存（任務檔、結果檔、狀態檔）預設放 <ws_dir>/.box（herdr_drive.default_box），不放 src 或 worktree（#211）
 
