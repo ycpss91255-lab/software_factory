@@ -69,3 +69,17 @@ class RoleDuties(unittest.TestCase):
             with self.subTest(role=role):
                 result = self.hook(role, command)
                 self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_coordinator_delegates_issue_work(self):
+        for command, owner in (
+            (f"{GH} issue view 1 --json body", "lead|researcher|研究"),
+            (f"{GH} pr diff 3", "lead|reviewer|審查"),
+            ("echo x >> herdr-tracks/use/coordinator.py", "builder|實作|lead"),
+            (f"{GH} pr merge 3 --merge && {GH} pr merge 2 --merge", "lead|admin"),
+        ):
+            with self.subTest(command=command, interface="policy"):
+                self.policy("coordinator", command, False)
+            with self.subTest(command=command, interface="hook"):
+                result = self.hook("coordinator", command)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertRegex(result.stderr, owner)
