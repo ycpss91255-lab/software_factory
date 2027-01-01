@@ -7,7 +7,7 @@ import _paths  # noqa: F401
 import coordinator
 import herdr_drive as hd
 import lead
-from test_shell_ready import SlowShellHerdr
+from test_shell_ready import SlowShellHerdr, drive_args, run_ensure
 from test_coordinator_cli import Env, cli, setUpModule  # noqa: F401
 
 
@@ -123,3 +123,30 @@ class Launch(unittest.TestCase):
         with self.assertRaises(hd.ShellNotReady):
             self.launch(pane)
         self.assertEqual(pane.closed, {})
+
+
+class TokenScreen(Pane):
+    TOKEN = "gh" + "p_" + "A" * 36
+
+    def __call__(self, *args, **kwargs):
+        if args[:2] == ("pane", "read"):
+            return {"result": {"text": f"worker-trace {self.TOKEN}"}}
+        return super().__call__(*args, **kwargs)
+
+
+class Worker(unittest.TestCase):
+    def setUp(self):
+        self.ws = Path(_paths.tmpdir(), "demo_ws")
+        self.box = self.ws / ".box"
+        self.box.mkdir(parents=True)
+
+    def test_worker_timeout_saves_redacted_evidence_before_close(self):
+        pane = TokenScreen(self.box)
+        with self.assertRaises(hd.ShellNotReady) as error:
+            run_ensure(pane, drive_args(cwd=str(self.ws), box=str(self.box)))
+        files = pane.closed["pN"]
+        saved = "\n".join(files.values())
+        self.assertIn("worker-trace", saved)
+        self.assertIn("fish", saved)
+        self.assertNotIn(pane.TOKEN, saved)
+        self.assertTrue(any(str(p.relative_to(self.ws)) in str(error.exception) for p in files), str(error.exception))
