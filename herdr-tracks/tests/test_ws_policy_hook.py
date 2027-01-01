@@ -164,6 +164,19 @@ class WorkspacePolicyTest(WsCase):
             with self.subTest(command=command):
                 self.assertIsNone(self.denial("Bash", command=command))
 
+    def test_git_protected_literal_follows_command_directory(self):
+        target = ".herdr-tracks/harness.json"
+        for prefix, path in (
+            ("git", target),
+            ("git", "."),
+            ("git -C worktree", f"../{target}"),
+            ("git -C .herdr-tracks", "harness.json"),
+        ):
+            for verb in ("checkout --", "restore"):
+                command = f"{prefix} {verb} ':(literal){path}'"
+                with self.subTest(command=command):
+                    self.assert_protected(command)
+
     def test_sed_only_prints_numbered_lines(self):
         for command in (
             "sed -i '1d' src/README.md",
