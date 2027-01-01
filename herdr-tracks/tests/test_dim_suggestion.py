@@ -11,6 +11,7 @@ from unittest import mock
 import _paths
 import coordinator
 import herdr_drive as drive
+from fake_herdr import idle_pane
 from idle_screens import RULE
 
 
@@ -101,8 +102,11 @@ class ExistingClaudeTest(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 0, screen(cmd, self.body), "")
         elif cmd[:2] == ["agent", "start"]:
             self.agent = {"name": "n", "pane_id": "p", "agent_status": "idle"}
-        elif cmd[:2] == ["pane", "process-info"] and self.pid:
-            result = {"process_info": {"foreground_processes": [{"pid": self.pid, "name": "claude"}]}}
+        elif cmd[:2] == ["pane", "process-info"]:
+            if self.pid is None:
+                result = idle_pane()["result"]
+            else:
+                result = {"process_info": {"foreground_processes": [{"pid": self.pid, "name": "claude"}]}}
         return subprocess.CompletedProcess(argv, 0, json.dumps({"result": result}), "")
 
     def drive(self, task):

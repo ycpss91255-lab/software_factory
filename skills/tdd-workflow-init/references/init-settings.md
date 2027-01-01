@@ -152,7 +152,7 @@ init 的入口是 `python3 -I <clone>/herdr-tracks/init/init.py --ws <ws>`：逐
 **預設流程：一次說明、一次確認（#400，`init.interact_all`）：** 這些項目都是 tdd-workflow 必要的設定，不是選配，所以預設不逐項詢問：
 
 1. 先顯示精簡計畫：每個要寫入的項目只佔一行（`[項目] 寫入什麼、寫到哪裡`；高風險項目在同一行標註；#425 的豁免清單也在該項的那一行），不列原因、diff 或每題說明（#445），以及 `init.json` 標記。已完成的項目（例如沙箱未啟用時的沙箱項目）只計數、不列出；衝突與需要手動處理的項目（`manual_only`）另列在「不包含」，每項一行附上使用者要做的事，不算在全部套用裡。
-2. 需要數值的題目（例如 issue-lint-since）在同一輪詢問，每題一行：`題目 [預設]（可選值）> `，直接按 Enter 採用方括號內的預設，或輸入其他值；`/skip` 的說明只在回答區開頭列一次（#445）。驗證失敗才連同錯誤顯示該題規則並重問。高風險項目（`explicit_consent`）也在同一輪單獨詢問，一行 `[項目] 題目 [y/n/s] > `，必須親手輸入（Enter 不算），不會被最後的 y 代替。
+2. 需要數值的題目（例如 issue-lint-since）在同一輪詢問，每題一行：`題目 [預設]（可選值）> `，直接按 Enter 採用方括號內的預設，或輸入其他值；`/skip` 的說明只在回答區開頭列一次（#445）。驗證失敗才連同錯誤顯示該題規則並重問。高風險項目（`explicit_consent`）也在同一輪單獨詢問，一行 `[項目] 題目 [y/n/s] > `，必須親手輸入（Enter 不算），不會被最後的 y 代替。例外有兩種（#1146）：有原因草稿的 `same-vendor-override` 併入最後的確認；合併安裝與委託時，沒有題目的高風險項目（例如沙箱映像）在計畫的同一行標示高風險，與其他項目共用同一次親手輸入的 yes。分工、自動切換與同家兼任的題目，會先用三行列出現在的情況、同意後與不同意的後果，再顯示題目（#1146）。
 3. 最後只問一次「全部套用？[y/N]」：只有 y（或 yes）才寫入；Enter、N、EOF 與其他任何輸入都不寫入（結束碼 3）。輸入 `e` 改走下面的逐項確認流程（進階選項，行為與 #400 之前相同）；已輸入的數值不沿用，逐項流程會重新詢問。
 4. 非 TTY 與 `HERDR_TRACKS_AGENT` 在讀任何輸入前拒絕（與逐項流程相同）；無 TTY 時 `main` 只輸出 dry-run 與待回答清單。強制方式：`tests/test_init_single_confirm.py`（模擬 TTY 與真 pty；繞過測試：非 TTY 輸入 y、空輸入、N、EOF 皆不寫入）。
 
@@ -214,7 +214,7 @@ lang = "en"        # "zh_TW"（預設，沒寫就是它）或 "en"
 **流程：**
 
 1. 固定腳本檢查：每題的答案檔 `<ws>/.herdr-tracks/settings/<設定鍵>.json`（內容 `{"key", "value"}`）是否存在且通過驗證。齊全 → done，不再詢問（冪等）；缺少 → missing；壞檔或值不合格 → conflict，不覆蓋、由使用者處理。
-2. 有 TTY（stdin 與 stdout 都是 TTY）→ 逐題詢問：開頭列一次 Enter 與 `/skip` 的說明，之後每題一行 `題目 [預設]（可選值）> `（#445；角色鏈路題目的可選值是 claude/codex/agy，高風險同意題沒有預設並標註必須親手輸入）。答案經題目的 `validate` 驗證，格式錯誤才連同錯誤顯示該題說明（規則）並重問，不寫入。輸入 `/skip`（或輸入結束 EOF）跳過該題，該題維持缺少，下次再問；預設值不會因為跳過而被寫入。
+2. 有 TTY（stdin 與 stdout 都是 TTY）→ 逐題詢問：開頭列一次 Enter 與 `/skip` 的說明，之後每題一行 `題目 [預設]（可選值）> `（#445；角色鏈路題目的可選值是 claude/codex/agy，高風險同意題沒有預設並標註必須親手輸入）。有 `explain` 的題目會先列出三行說明（#1146）。答案經題目的 `validate` 驗證，格式錯誤才連同錯誤顯示該題說明（規則）並重問，不寫入。輸入 `/skip`（或輸入結束 EOF）跳過該題，該題維持缺少，下次再問；預設值不會因為跳過而被寫入。
 3. 全部問完後先顯示「將寫入的檔案與值」，使用者輸入 y 同意才寫入（沿用 init 的同意、不覆蓋、outside-git 規則，經 `Context.write_text`）；不同意或輸入結束就什麼都不寫。
 4. 沒有 TTY → 不猜、不套用預設，輸出「待回答的問題」清單（文字每題一行「- [項目] id: 題目 [預設] → 答案路徑」，預設僅供參考的說明只在清單開頭列一次、題目規則不列（#456）；或 `--json`：`pending`（含 help、default、path）、`exit_code`、`answer_with`）並以**結束碼 3** 結束，由使用者回答後再跑。管線輸入（`echo y | guided.py`）被忽略。
 5. `HERDR_TRACKS_AGENT=1`（agent 環境，`0`、空、未設不算）下，即使有 TTY 也**拒絕互動答題**：結束碼 2，說明原因並指向修正（把問題轉述給使用者，由使用者自己執行）；無 TTY 時仍可列出清單供 agent 轉述。
@@ -243,6 +243,8 @@ lang = "en"        # "zh_TW"（預設，沒寫就是它）或 "en"
 | `validate(原始字串)` | 驗證函式，回傳正規化後的值；格式錯誤丟 `ValueError`（訊息會顯示給使用者）。寫入前一定再驗證一次 |
 | `default` | 可選預設值，必須通過 `validate`；只在 TTY 詢問時按 Enter 採用 |
 | `explicit_consent` | 預設 false；true 為高風險同意，不接受 Enter、不套預設值（帶 `default` 註冊即拒絕），必須親手輸入（#290） |
+| `explain(ws)`、`show(值)`、`more(ws)` | 可選（#1146）。`explain` 在題目前列出情況、同意後與不同意三行；`show` 取代「將寫入」的路徑與原始值；`more` 是輸入 `?` 才顯示的細節 |
+| `draft_env` | 可選（#1146），提供 agent 草稿的環境變數名稱，須同時設定 `show` 與 `more`；草稿不是預設值，Enter 不採用 |
 
 註冊時 `guided.validate_questions` 檢查以上欄位與重複（`init.register` 呼叫），壞宣告一律丟 `InitError`。檢查函式（`guided.status`）由 `question_item` 內建：看答案檔是否存在且通過驗證；項目不需要、也不能自行寫 `apply`（`question_item` 的 apply 永遠拒絕）。成本上限、git 身分、ruleset、記憶、docker 等項目由後續 issue 以此介面掛入。答案寫完後使用者重跑 `init.py --ws <ws>`（互動模式）會把該項目記為 done 並更新標記。
 
@@ -296,8 +298,10 @@ agent 自行判斷（#305）的原則來源是目標 repo 的 `AGENTS.md`。layo
 
 依 #141 owner 決定的新 TDD 鏈路（鍵與規則見 tdd-workflow 的 `references/config.md`「新 TDD 鏈路的角色」）。程式在 `init/init_roles.py`，文字在 i18n 的 `[roles_item]`、`[override_item]`。
 
-- **項目 `role-chain` v1**：引導式項目，設定檔（`--config`）有 `[roles]` 時才詢問，沒有設定檔或沒有 `[roles]` 時為 done（沿用預設鏈路）。四題：`role_test_writers`（逗號分隔、依序、不重複）、`role_acceptance`、`role_code_review`、`role_final_review`；建議值由設定檔算出（含舊 `review` 鍵的對應）。在互動模式的一次確認（#400）中與其他數值一起列出，Enter 採用、輸入即修改，最後只問一次「全部套用」。答案寫到 `<ws>/.herdr-tracks/settings/role_<鍵>.json`，不覆蓋既有記錄；記錄不合法或與設定檔明確寫的鍵不同時為 conflict（init 不猜，請使用者移除設定檔的鍵或刪除記錄後重跑）。
-- **項目 `same-vendor-override` v1**：設定檔有 `[roles]`、角色鏈路已回答、且目前有角色組違反廠牌分離時才詢問（細節列出違規，例如 `final_review≠coding`），其他情況 done；`explicit_consent`：原因只能親手輸入（至少 4 字，Enter、y、yes 不算，沒有預設值）。記錄寫到 `<ws>/.herdr-tracks/settings/allow_same_vendor.json`，內容是原因、當時的違規清單（`waive`）與 `[roles]` 的指紋。設定檔出現 `[roles] allow_same_vendor`、記錄損壞、或記錄與目前設定不符（指紋不同或沒涵蓋目前的違規）都是 conflict，init 不覆蓋，請使用者刪除後重跑。
+- **項目 `role-chain` v1**：引導式項目，設定檔（`--config`）有 `[roles]` 時才詢問，沒有設定檔或沒有 `[roles]` 時為 done（沿用預設鏈路）。四題：`role_test_writers`（逗號分隔、依序、不重複）、`role_acceptance`、`role_code_review`、`role_final_review`；建議值由設定檔算出（含舊 `review` 鍵的對應）。在互動模式的一次確認（#400）中與其他數值一起列出，Enter 採用、輸入即修改，最後只問一次「全部套用」。畫面以白話稱呼各項工作，不列設定鍵名；`--json` 的 `detail` 保留鍵名（#1146）。答案寫到 `<ws>/.herdr-tracks/settings/role_<鍵>.json`，不覆蓋既有記錄；記錄不合法或與設定檔明確寫的鍵不同時為 conflict（init 不猜，請使用者移除設定檔的鍵或刪除記錄後重跑）。
+- **項目 `same-vendor-override` v1**：設定檔有 `[roles]`、角色鏈路已回答、且目前有角色組違反廠牌分離時才詢問，其他情況 done。畫面以白話列出現在的情況、同意後的改變與不同意的後果，情況只寫實際缺少的分工（最後審查、測試或兩者不是由另一家的工具負責），輸入 `?` 才顯示違規代號與記錄檔；`--json` 的 `detail` 保留代號（例如 `final_review≠coding`）。`explicit_consent`：沒有草稿時，原因只能親手輸入（至少 4 字，Enter、y、yes 不算，沒有預設值）。
+  - **原因草稿（#1146）**：agent 已知原因時，把 `HERDR_TRACKS_SAME_VENDOR_REASON_DRAFT='<原因>'` 放在請使用者執行的 init 指令最前面。畫面標明草稿由 agent 撰寫，使用者在終端機輸入 y（合併安裝與委託時為 yes）才寫入，直接輸入其他原因即取代草稿。Enter、n 與 `/skip` 都不採用。草稿少於 4 字、以 `{` 開頭或含控制字元時視為沒有草稿。
+  - **記錄**：寫到 `<ws>/.herdr-tracks/settings/allow_same_vendor.json`，內容是原因、當時的違規清單（`waive`）與 `[roles]` 的指紋。設定檔出現 `[roles] allow_same_vendor`、記錄損壞、或記錄與目前設定不符（指紋不同或沒涵蓋目前的違規）都是 conflict，init 不覆蓋，請使用者刪除後重跑。
 - **強制方式**：兩者都是引導式項目，`apply` 一律拒絕；`init.run`、`--apply --yes` 不寫；agent 環境與非 TTY 在任何讀寫前就被拒絕；政策禁止 agent 寫入 `<ws>/.herdr-tracks`。`use/roles.py` 只認點名目前違規、綁定目前 `[roles]` 的 init 記錄；設定檔的 `allow_same_vendor` 一律是設定錯誤，旗標永遠不能開啟例外。
 - **版本契約**：新增必備項目 `role-chain`、`same-vendor-override`，skill 版本升為 0.6.0；舊標記沒有這兩項，use 預檢會擋下並要求重跑 init 一次。
 - **不含**：`lead_run` 依新鏈路派工（#413 的後續 sub-issue）。

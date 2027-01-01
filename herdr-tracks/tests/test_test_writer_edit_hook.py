@@ -8,6 +8,7 @@ import unittest
 from unittest import mock
 
 import _paths  # noqa: F401
+from fake_herdr import recording_herdr
 import herdr_drive as hd  # noqa: E402
 from test_lead_run import make  # noqa: E402
 from test_red_by_tester_chain import CHAIN, chain_drive, val  # noqa: E402
@@ -105,7 +106,7 @@ class StartArgsTest(unittest.TestCase):
                                   cwd="/w", workspace="w1", model=None, effort=None, edit_guard=self.CMD)
         calls = []
         with mock.patch.object(hd, "agent_status", return_value=None), \
-                mock.patch.object(hd, "herdr", side_effect=lambda *x, **k: calls.append(x) or {}), \
+                mock.patch.object(hd, "herdr", side_effect=recording_herdr(calls)), \
                 mock.patch.object(hd.time, "sleep"):
             hd.ensure_agent(a)
         start = [c for c in calls if c[:2] == ("agent", "start")][0]

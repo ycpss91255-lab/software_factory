@@ -74,13 +74,14 @@ class TidePromptWorkerTest(unittest.TestCase):
             self.assert_first_start(fake)
 
     def test_remote_init_lines_do_not_touch_prompt(self):
-        fake = SlowShellHerdr(ready_at=0.0)
-        run_ensure(fake, machine="m1")
+        worker, remote_lead = SlowShellHerdr(ready_at=0.0), SlowShellHerdr(ready_at=0.0)
+        run_ensure(worker, machine="m1")
         with slot(True), tempfile.TemporaryDirectory() as box, \
                 mock.patch.object(hd, "prompt_agent", return_value={"result": {}}):
-            coordinator.dispatch(7, raw(fake), cwd="/w_ws", machine="m1", box=box)
-        self.assertEqual(len(fake.typed), 2, fake.typed)
-        for _, line in fake.typed:
+            coordinator.dispatch(7, raw(remote_lead), cwd="/w_ws", machine="m1", box=box)
+        typed = worker.typed + remote_lead.typed
+        self.assertEqual(len(typed), 2, typed)
+        for _, line in typed:
             self.assertNotIn("fish_prompt", line)
         self.assertNotIn("fish_prompt", hd.pane_init_cmd("u", "C:/w", remote=True))
 

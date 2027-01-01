@@ -47,6 +47,7 @@ class Status:
     fingerprint: str = ""
     paths: tuple = ()
     installed_fingerprint: str = ""
+    plain: str = ""
 
 
 def content_fingerprint(hashes):
@@ -394,7 +395,7 @@ def _action(item, st):
 def _row(item, st):
     return {"name": item.name, "version": item.version, "state": st.state, "detail": st.detail, "diff": st.diff,
             "question": item.question, "action": _action(item, st), "fingerprint": st.fingerprint,
-            "paths": list(st.paths), "installed_fingerprint": st.installed_fingerprint}
+            "paths": list(st.paths), "installed_fingerprint": st.installed_fingerprint, "plain": st.plain}
 
 
 def _check_version(item, row, prev):
@@ -508,8 +509,8 @@ def render(plan, footer=True):
     lines.extend(plan.get("warnings", []))
     for r in plan["items"]:
         lines.append(f"{ICON[r['state']]} {r['name']} v{r['version']}  {tr(LABEL_KEY[r['state']])}  → {tr(ACTION_KEY[r['action']])}")
-        if one_line(r["detail"]):
-            lines.append(f"    {one_line(r['detail'])}")
+        if text := one_line(r["plain"] or r["detail"]):
+            lines.append(f"    {text}")
     m = plan["marker"]
     if m["status"] == "corrupt":
         lines.append(tr("init.marker_corrupt", path=m['path'], reason=m['reason']))
@@ -577,7 +578,7 @@ def _preview(out, plan, items, answers, ws):
         r = by[it.name]
         out.write(f"  [{it.name}] {one_line(r['detail'])}\n")
     for q, v in answers:
-        out.write(f"  {guided.settings_path(ws, q.key)}  ←  {v}\n")
+        out.write(guided.answer_line(ws, q, v, "←"))
     out.write(f"  {marker_path(ws)}  <-  {tr('init.preview_marker')}\n")
 
 
@@ -655,8 +656,13 @@ def _plan_once(out, plan, ws, bulk, values, risky, excluded, done):
     if writes:
         out.write("\n" + tr("init.once_plan") + "\n")
     for it in bulk + risky + values:
-        tag = tr("init.once_risky") if it in risky else ""
-        out.write(f"  [{it.name}] {by[it.name]['detail']}{tag}\n")
+        tag = ""
+        if it in risky:
+            tag = tr("init.once_risky")
+        elif it in bulk and it.explicit_consent:
+            tag = tr("init.once_risky_combined")
+        row = by[it.name]
+        out.write(f"  {row['plain']}\n" if row["plain"] else f"  [{it.name}] {row['detail']}{tag}\n")
     if writes:
         out.write(f"  {marker_path(ws)}  <-  {tr('init.preview_marker')}\n")
     if excluded:
@@ -706,7 +712,7 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
             excluded.append(row)
         elif item.questions:
             values.append(item)
-        elif item.explicit_consent:
+        elif item.explicit_consent and not grant_prompt:
             risky.append(item)
         else:
             bulk.append(item)
@@ -721,13 +727,20 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
     if registry is None and only is None and grant_prompt is None:
         _ask_model(config, inp, out)
     approved, answers, skipped = list(bulk), [], []
-    if values or risky:
+    drafted = None
+    if risky or any(not guided.draft_for(q, ws, env) for item in values for q in item.questions):
         out.write("\n" + tr("init.once_answers", hint=guided.skip_once()) + "\n")
     for item in values:
         for q in item.questions:
             state, old = guided._load(ws, q)
             editing = only and item.name in only and item.name in ("role-switch", "role-chain")
             if state != "absent" and not editing:
+                continue
+            if draft := guided.draft_for(q, ws, env):
+                out.write("\n")
+                guided.show_draft(q, draft, ws, out)
+                answers.append((q, draft))
+                drafted = item, q
                 continue
             default = old if editing and state == "ok" else guided.default_for(q, ws)
             v = guided._ask_one(q, inp, out, None if item.explicit_consent else default, ws, env)
@@ -752,16 +765,26 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
         elif answers:
             out.write("\n" + tr("init.will_write") + "\n")
             for q, v in answers:
-                out.write(f"  {guided.settings_path(ws, q.key)}  ←  {v}\n")
+                out.write(guided.answer_line(ws, q, v, "←"))
         if grant_prompt:
             for row in plan["items"]:
                 if row["state"] == "missing":
                     for path in row["paths"]:
                         out.write(f"  {path}\n")
-        out.write("\n" + (grant_prompt or tr("init.once_confirm")))
-        out.flush()
-        answer = inp.readline().strip().lower()
-        out.write("\n")
+        prompt, answer = grant_prompt or tr("init.once_confirm"), None
+        if drafted:
+            item, q = drafted
+            answer = guided.confirm_draft(q, ws, inp, out, prompt, "yes" if grant_prompt else "y", answers)
+            if answer == guided.SKIP and not grant_prompt:
+                answers = [(a, v) for a, v in answers if a is not q]
+                res["answered"].remove(q.id)
+                res["skipped"] = sorted({*skipped, item.name})
+                answer = None if approved or answers else ""
+        if answer is None:
+            out.write("\n" + prompt)
+            out.flush()
+            answer = inp.readline().strip().lower()
+            out.write("\n")
         if grant_prompt and answer != "yes":
             raise InitError(tr("upgrade.cancel"))
         if answer == "e":
