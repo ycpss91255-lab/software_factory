@@ -605,7 +605,7 @@ def _reports(pr, cfg):
         if comment.get("author") not in trusted or block is None or handoff.validate(block):
             continue
         if (block["phase"], block["role"], block["status"]) == ("report", "supervisor", "blocked"):
-            yield comment.get("url"), [b for b in block["blockers"] if isinstance(b, str)]
+            yield comment, [b for b in block["blockers"] if isinstance(b, str)]
 
 
 def _check_blocker(item, comment, records, reports):
@@ -614,9 +614,18 @@ def _check_blocker(item, comment, records, reports):
     stopped, reason = _handoff_time(comment.get("createdAt"), "交接時間")
     gaps = [] if comment.get("url") else ["缺少交接網址"]
     gaps += [reason] if reason else []
-    found = [url for url, blockers in reports if any(item.strip() in b for b in blockers)]
-    gaps += [] if all(found) else ["缺少上報網址"]
-    urls = [url for url in (comment.get("url"), *found) if url]
+    confirmed = not gaps
+    urls = [comment["url"]] if comment.get("url") else []
+    for report, blockers in reports:
+        if not any(item.strip() in b for b in blockers):
+            continue
+        reported, reason = _handoff_time(report.get("createdAt"), "上報時間")
+        if reported and stopped and reported < stopped:
+            continue
+        gaps += [] if report.get("url") else ["缺少上報網址"]
+        gaps += [reason] if reason else []
+        if report.get("url") and reported:
+            urls.append(report["url"])
     deciders = {by for by, _ in decisions.DECIDERS.values()}
     for record in records:
         if record["by"] not in deciders or record.get("kind") not in ("approve", "return"):
@@ -624,7 +633,7 @@ def _check_blocker(item, comment, records, reports):
         if not any(re.search(re.escape(url) + r"(?![0-9A-Za-z])", record["basis"]) for url in urls):
             continue
         created, reason = _handoff_time(record["created"], "決定時間")
-        if created and stopped and created > stopped:
+        if confirmed and created and created > stopped:
             return True, []
         gaps += [reason] if reason else []
     return False, list(dict.fromkeys(gaps))
