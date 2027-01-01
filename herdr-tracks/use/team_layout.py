@@ -326,7 +326,8 @@ def _fit_window(h, box, pane):
 
 def _window_hint(h, target, width, height):
     rows = MIN_ROWS * max(sum(split_key(k)[1] == 1 for k in col) for col in target)
-    return f"（{WINDOW_SMALL}）" if not h.machine and (width < MIN_WIDTH or height < rows) else ""
+    small = width < MIN_WIDTH or height < min(rows, MIN_HEIGHT)
+    return f"（{WINDOW_SMALL}）" if small and not h.machine else ""
 
 
 def _column_ratio(ratio, width):
