@@ -71,6 +71,35 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(len(again), 1)
         self.assertIn("#7 被擋", again[0])
 
+    def test_blocked_after_decision_describes_screen_without_old_report(self):
+        import decisions
+
+        base = "https://example.invalid/o/r/issues/7#issuecomment-"
+        snapshot = {"state": "OPEN", "labels": [{"name": "needs-coordinator"}], "comments": []}
+        forge = forge_state.GitHubForge("o/r", lambda *args: json.dumps(snapshot), ["lead"])
+
+        def post(number, body):
+            url = base + str(number)
+            snapshot["comments"].append({"author": {"login": "lead"}, "url": url, "body": body})
+            return url
+
+        block = {"phase": "report", "role": "supervisor", "issue": 7, "pr": None,
+                 "head_sha": "", "status": "blocked", "decisions": [], "task_hash": "h70",
+                 "blockers": ["等待決定"], "next": "等待決定"}
+        old = post(70, handoff.render("等待決定", block))
+        self.assertEqual(self.poll(100, forge=forge), f"#7 需 coordinator 決定 {old}")
+        post(71, decisions.decision_comment("coordinator", "approve", old, "繼續執行", "2027-01-01"))
+        snapshot["labels"].clear()
+        notices = self.lead_samples("blocked", 110, 120, 130, 140, forge=forge)
+        self.assertEqual(len(notices), 1)
+        self.assertNotIn(old, notices[0])
+        self.assertIn("#7 被擋", notices[0])
+        self.assertRegex(notices[0], r"畫面.*(停|卡)")
+        snapshot["labels"].append({"name": "needs-coordinator"})
+        new = post(72, handoff.render("再次等待決定", dict(block, task_hash="h72")))
+        self.assertEqual(self.poll(150, forge=forge), f"#7 需 coordinator 決定 {new}")
+        self.assertEqual(self.poll(460, forge=forge), "")
+
     def test_prompt_requires_blocked_when_status_available(self):
         for status in ("blocked", None, "working"):
             with self.subTest(status=status):
