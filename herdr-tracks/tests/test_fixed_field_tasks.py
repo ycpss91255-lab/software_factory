@@ -37,3 +37,16 @@ class FixedFieldTasksTest(unittest.TestCase):
                 self.assertRegex(guidance, "第(?:二| 2 )次.*退回")
                 self.assertRegex(guidance, "更換做法|改用其他做法|改換做法")
                 self.assertRegex(guidance, "(不再|不得|禁止|不能).*(增加|補|追加|新增).*(字詞|關鍵字|詞彙)")
+
+    def second_writer_task(self, cycle):
+        runner, _, _ = make(_paths.tmpdir())
+        runner.ctx.update(pr=12, round=cycle, head="a" * 40)
+        return runner.writer_task({"order": 2, "gh_user": "tw"}, "w1")
+
+    def test_second_writer_flags_free_text_routing(self):
+        task = self.second_writer_task(1)
+        guidance = "\n".join(line for line in task.splitlines() if "自由文字" in line)
+        self.assertRegex(guidance, "(不得|禁止|不可|不能).*自由文字")
+        self.assertRegex(guidance, "指出|提出|回報")
+        self.assertRegex(guidance, "固定欄位|固定值")
+        self.assertIn("嚴格", guidance)
