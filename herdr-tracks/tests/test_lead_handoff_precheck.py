@@ -93,6 +93,33 @@ class LeadPrecheck(unittest.TestCase):
                 self.assertEqual(code, 2, io.records[-1:])
                 self.assertEqual(io.sent, [])
 
+    def test_every_role_corrects_gate_violations_before_publication(self):
+        from test_lead_run import ok
+        from test_two_stage_review import FINAL_PASS, TWO
+
+        for change in (dict(blockers=["Codex https://example.org/issues/7"]), dict(blockers=["缺少權限"]),
+                       dict(next="可能是設定錯誤")):
+            with self.subTest(change=change):
+                io, drive, valid = Inbox(), chain_drive(), {}
+                drive.on("review-final", ok(FINAL_PASS))
+
+                def dispatch(argv):
+                    reply = drive(argv)
+                    name = val(argv, "--name")
+                    task = drive.tasks[name][-1]
+                    block = handoff.parse(task)
+                    body = handoff.render(PROSE, block if name in valid else dict(block, **change))
+                    valid[name] = handoff.render(PROSE, block)
+                    reply_file(argv, task, reply, body)
+                    return reply
+
+                runner, _, _ = make(_paths.tmpdir(), drive=dispatch, io=io, resolved=TWO, patch_id_fn=lambda: io.head)
+                runner.bind(io)
+                lead.run_issue(7, io, max_failures=3)
+                for role in ("test-writer", "builder", "review-spec", "review-standards", "tester", "review-final"):
+                    self.assertTrue(any(role in name for name in valid), role)
+                self.assertEqual(io.sent, list(valid.values()))
+
 
 class MergeInbox(Inbox):
     def publish_bad(self):
