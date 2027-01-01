@@ -2,14 +2,17 @@ import json
 import multiprocessing
 import os
 from pathlib import Path
+import signal
 import time
 import unittest
+from unittest.mock import patch
 
 import test_final_gate_queue as gate
 import test_merge_pretest as pretest
 
 
 def run_lead(root, number, head, channel):
+    os.setsid()
     os.environ.update(PATH=str(root) + os.pathsep + os.environ["PATH"],
                       HOME=str(root), TMPDIR=str(root), GH_TOKEN="fixture")
     class Forge(gate.GitForge):
@@ -23,6 +26,22 @@ def run_lead(root, number, head, channel):
                 with (root / ".box/comments.jsonl").open("a") as log:
                     print(json.dumps([int(cmd[3]), kwargs.get("stdin", "")]), file=log)
             return super().__call__(cmd, *args, **kwargs)
+
+        def reply(self, cmd, env=None):
+            path = next((arg for arg in cmd if "/branches/" in arg), "")
+            if "/rules/branches/" in path:
+                return 0, "[]"
+            if path:
+                tip = (root / "base").read_text()
+                return 0, tip if "--jq" in cmd else json.dumps(dict(commit=dict(sha=tip)))
+            return super().reply(cmd, env)
+
+        def advance(self):
+            gate.git(self.wt, "commit", "--allow-empty", "-m", "fix")
+            gate.git(self.wt, "push", "-q", "origin", "HEAD")
+            self.head = gate.git(self.wt, "rev-parse", "HEAD")
+            path = root / str(number)
+            path.write_text(json.dumps(dict(json.loads(path.read_text()), headRefOid=self.head)))
 
     forge = Forge(number + 6, number, 0)
     forge.head = head
@@ -40,12 +59,18 @@ def run_lead(root, number, head, channel):
         if event == "final":
             channel.recv()
 
-    def run(issue, io, **kwargs):
-        runner = io.release_final.__self__
-        runner.config = str(root / "config.toml")
-        return gate.lead.run_issue(issue, io, **kwargs)
+    create = gate.lead_run.Runner
 
-    code, result = gate.execute(str(root), forge, observe, run_issue=run)
+    def runner(io, drive, shell, *args, **kwargs):
+        def run(argv, **options):
+            if any(str(arg).endswith("merge_pretest.py") for arg in argv):
+                return gate.lead_run._default_sh(argv, **options)
+            return shell(argv, **options)
+
+        return create(io, drive, run, *args, config=str(root / "config.toml"), **kwargs)
+
+    with patch.object(gate.lead_run, "Runner", runner):
+        code, result = gate.execute(str(root), forge, observe)
     channel.send((code, result, forge.events))
 
 
@@ -66,9 +91,16 @@ class AutoQueue(unittest.TestCase):
         child.close()
         self.addCleanup(parent.close)
         self.addCleanup(proc.join, 5)
-        self.addCleanup(proc.kill)
+        self.addCleanup(self.stop, proc)
         self.expect(parent, "spec")
         return parent
+
+    def stop(self, proc):
+        proc.kill()
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
 
     def expect(self, channel, event):
         self.assertTrue(channel.poll(10), f"未收到 {event}")
