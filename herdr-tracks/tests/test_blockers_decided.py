@@ -58,6 +58,22 @@ class BlockersDecidedTest(unittest.TestCase):
             self.assertEqual(records[0].get("createdAt"), record["createdAt"])
         check(self.snapshot(*records, comments=comments), 0)
 
+    def github_snapshot(self, key, row, *records):
+        pull = SnapshotPull(1)
+        pull.rows[key] = [dict(row, author={"login": row["author"]})]
+        pull.totals[key] = 1
+        comments = lead_run.fetch_snapshot(pull, "o/r", 8)["comments"]
+        data = json.dumps(dict(body="", comments=[dict(r, author={"login": r["author"]}) for r in records]))
+        io = lead_io.LeadIO("o/r", "lead", run=lambda cmd, env: (0, data if "issue" in cmd else "lead"))
+        return self.snapshot(*io.issue_comment_records(7, fresh=True), comments=comments)
+
+    def test_decision_on_report_from_github_snapshots(self):
+        items = [REASON, f"缺少測試資料（{ISSUE}）"]
+        stop = handoff("https://github.com/o/r/pull/8#issuecomment-101", blockers=items)
+        wrapped = f"builder 無法完成：{items[0]}；{items[1]}（needs_decision=none）（{ISSUE}）"
+        report = handoff(REPORT, 2, [wrapped], report=True)
+        check(self.github_snapshot("comments", stop, report, ruling(REPORT)), 0)
+
     def snapshot(self, *records, comments=None):
         return dict(pr(comments=comments or [handoff()]), createdAt=NEW, number=8, head_sha=G,
                     issue_decisions=list(records))
