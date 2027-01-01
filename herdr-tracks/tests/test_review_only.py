@@ -91,6 +91,9 @@ task = Path(value("--task-file")).read_text()
 head = os.environ["EXPECTED_HEAD"]
 base = os.environ["EXPECTED_BASE"]
 assert head in task and base in task
+if role == "reviewer-spec" and os.environ["SCENARIO"] == "move":
+    import subprocess
+    subprocess.run(["git", "-C", os.environ["REPO"], "branch", "-f", "candidate", base], check=True)
 result = dict(role=role, head_sha=head, base_sha=base, status="pass", blockers=[])
 print(json.dumps(dict(status="ok", result=result, pane_id=role)))
 """)
@@ -124,3 +127,11 @@ print(json.dumps(dict(status="ok", result=result, pane_id=role)))
             self.assertEqual(review["blockers"], [])
         self.assertEqual(self.git("status", "--porcelain"), "")
         self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
+
+    def test_moving_branch_keeps_original_sha(self):
+        summary = self.summary(self.review("candidate", "move"), 0)
+        self.assertIs(summary["branch_moved"], True)
+        self.assertEqual(self.git("rev-parse", "candidate"), self.base)
+        self.assertEqual(len(summary["review_files"]), 2)
+        for path in summary["review_files"]:
+            self.assertEqual(json.loads(Path(path).read_text())["head_sha"], self.head)
