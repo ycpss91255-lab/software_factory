@@ -298,6 +298,18 @@ class PacketUpgradeTest(unittest.TestCase):
         for body in bodies:
             self.assertIn("補充一段說明。", body)
 
+    def test_upgrade_reviewer_tasks_contain_changed_issue(self):
+        s = self.review.s
+        before = {name: set(sent) for name, sent in s.drive.tasks.items()}
+        s.io.body += "\n新增一項需求。\n"
+        self.cli()
+        for role in ("review-spec", "review-standards", "tester", "review-final"):
+            renewed = [task for name, sent in s.drive.tasks.items() if role in name
+                       for task in sent if task not in before.get(name, set())]
+            self.assertTrue(renewed, f"{role} 沒有收到新任務")
+            for task in renewed:
+                self.assertTrue("新增一項需求。" in task, f"{role} 的任務附錄仍是舊內文")
+
     def test_upgrade_records_new_minor_and_finishes(self):
         s = self.review.s
         s.io.body += "\n新增一項需求。\n"
