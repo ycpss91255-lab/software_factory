@@ -1290,8 +1290,6 @@ def _git_read_guard(pol, args, ctx, cwd, words):
             expanded.extend(matches)
         else:
             fixed_refs = re.sub(r"[@^]\{(?![^}]*\.\.)[\w./:+-]*\}", "", word)
-            if raw.endswith("$"):
-                fixed_refs = fixed_refs.removesuffix("$")
             if re.search(r"[$\x60{}*?\[]", fixed_refs):
                 return "deny", "Git 讀取參數含無法確認的展開"
         if word == "--":
@@ -1312,6 +1310,8 @@ def _git_read_guard(pol, args, ctx, cwd, words):
 _READ_LITERAL = str.maketrans("$\x60{}*?[]~", "\x02\x03\x04\x05\x06\x07\x08\x0b\x0e")
 _READ_RESTORE = {value: chr(key) for key, value in _READ_LITERAL.items()}
 _READ_GLOB = {key: glob.escape(value) for key, value in _READ_RESTORE.items()}
+_READ_EXPANSION = re.compile(r"(?:\\\n)*[A-Za-z0-9_{(@*#?$!-]")
+_READ_DOLLAR_QUOTE = re.compile(r"""(?:\\\n)*['"]""")
 
 
 def _read_words(body, outer_error):
@@ -1372,6 +1372,7 @@ def _read_words(body, outer_error):
                 raw.append("x")
                 word.append(os.path.expanduser("~").translate(_READ_LITERAL))
                 continue
+            literal = not (_READ_EXPANSION.match(body, i) or not quote and _READ_DOLLAR_QUOTE.match(body, i))
         if not literal and char == "~" and not raw and (i == len(body) or body[i] in "/ \t\n<>"):
             raw.append("x")
             word.append(os.path.expanduser("~").translate(_READ_LITERAL))
