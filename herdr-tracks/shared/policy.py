@@ -1545,7 +1545,8 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
             if result[0] == "deny":
                 return result
         return "uncovered", "環境變數請使用固定文字或完整單引號"
-    if htoks and len(htoks) >= 3 and htoks[:2] in (["gh", "issue"], ["gh", "pr"]) and re.match(r"^gh\s", body):
+    if (htoks and len(htoks) >= 3 and htoks[0] == "gh" and htoks[1] in ("issue", "pr")
+            and re.match(r"^gh\s", body)):
         raw = [word for _, word in _git_words(body)]
         argument_count = len(htoks) - 2
         body = " ".join(htoks[:2] + raw[-argument_count:])
