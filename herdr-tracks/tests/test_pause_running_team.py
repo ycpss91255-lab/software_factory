@@ -1,15 +1,18 @@
 import io
 import json
 from contextlib import redirect_stdout
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
 import _paths
 import coordinator
+import resources
 from init_helpers import complete_marker
 from test_approve_in_process import ApprovalCase, Screens
 from test_lead_run import ok
 from test_red_by_tester_chain import WROTE
+from test_swap_admission import sample
 
 
 class PausingScreens(Screens):
@@ -58,18 +61,23 @@ class PauseRunningTeam(ApprovalCase):
 
     def test_pause_during_swap_wait_defers_first_writer_until_resume(self):
         tmp = self.start(None)
+        low = [173]
 
-        def wait(sample, config):
-            self.coordinate("pause", "--reason", "資源不足")
-            return True, ""
+        def probe(config):
+            if not low:
+                return sample(4096, 820)
+            self.screen.pause()
+            return sample(4096, low.pop())
 
-        with patch("lead_run.resources.wait_until_admit", side_effect=wait) as admission:
+        timed = partial(resources.wait_until_admit, sleep=lambda seconds: None)
+        with patch("resources.local_sample", probe), patch("resources.wait_until_admit", timed):
             self.cli(tmp, flags=())
-        admission.assert_called_once()
+        self.assertEqual(low, [])
         self.assertEqual(self.screen.roles, [])
         self.resume()
         self.cli(tmp, flags=())
         self.assertEqual(self.screen.roles[0], "test-writer")
+        self.assertEqual(self.screen.roles.count("test-writer"), 1)
 
     def test_resume_continues_with_second_writer(self):
         tmp = self.start("test-writer")
