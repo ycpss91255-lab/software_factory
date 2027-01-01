@@ -67,6 +67,11 @@ class PremiseRed(unittest.TestCase):
             with self.subTest(replacement=replacement):
                 self.import_round(replacement, False)
 
+    def test_red_import_shadowing_name_from_other_statement_stops(self):
+        for name in ("calc", "unittest"):
+            with self.subTest(name=name):
+                self.import_round(f"from os.path import join as combine, basename, split as {name}", False)
+
     def mixed_round(self, adjust, resume, new_file=False):
         flow = premise.LocalPremiseTest()
         self.addCleanup(flow.doCleanups)
