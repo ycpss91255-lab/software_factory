@@ -85,6 +85,7 @@ class AutoQueue(unittest.TestCase):
         self.addCleanup(self.repo.doCleanups)
         self.repo.setUp()
         self.root = self.repo.root
+        self.procs = {}
         config = self.repo.config
         config.write_text(config.read_text().replace("demo/project", f"org/repo-{self.root.name}"))
 
@@ -93,6 +94,7 @@ class AutoQueue(unittest.TestCase):
         parent, child = ctx.Pipe()
         proc = ctx.Process(target=run_lead, args=(self.root, number, self.repo.heads[number], child))
         proc.start()
+        self.procs[number] = proc
         child.close()
         self.addCleanup(parent.close)
         self.addCleanup(proc.join, 5)
@@ -173,6 +175,19 @@ class AutoQueue(unittest.TestCase):
         (self.root / "base").write_text(self.repo.git("rev-parse", "HEAD"))
         self.wait_for(lambda: any({"item1", "item2", "item4"} <= files for files in self.contents()),
                       "目標分支更新後未以最新內容重新預測")
+
+    def test_interrupted_waiter_recomputes(self):
+        self.prepare()
+        owner, _, following = self.queue()
+        self.predict_waiting()
+        self.procs[1].kill()
+        self.procs[1].join(5)
+        self.wait_for(lambda: any("item2" in files and "item1" not in files for files in self.contents()),
+                      "前面的 PR 中斷離開後，後面的 PR 未重新預測")
+        self.assertFalse(following.poll(), "持有者仍在把關，後面的 PR 已派工")
+        self.finish(owner)
+        self.expect(following, "final")
+        self.finish(following)
 
     def finish(self, channel):
         channel.send("continue")
