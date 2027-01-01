@@ -89,6 +89,30 @@ python3 -I .herdr-tracks/app/use/lead_run.py --config <設定檔> --issue <n> --
 
 每項操作取得有效回應後，程式清除該項的累計等待時間。GitHub 回報沒有必要 CI 也算查詢成功。必要 CI 確定失敗時立即上報，即使檢查名稱含有 `network` 也不重試。合併回應遺失時先核對 PR，確認已合併後清除合併計時，再接續收尾。帳號與權限錯誤維持原有處理。
 
+## 只審查已完成的 commit（#844）
+
+程式與測試都已寫好，只缺兩份獨立審查時使用。不需要 PR，也不啟動 builder 與 tester。
+
+```
+python3 -I .herdr-tracks/app/use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --review-only <完整 SHA 或分支> --review-from <起點完整 SHA> [--dry-run]
+```
+
+- 分支在開始時解析成完整 SHA，先找本機分支，再找 `origin/<分支>` 的本機紀錄，不會先 fetch。短 SHA、不存在的 SHA、起點與對象相同、起點不是對象的祖先，都以結束碼 1 拒絕，不啟動 agent。
+- 只派 `reviewer-spec` 與 `reviewer-standards`。agent 種類、帳號、名稱、唯讀限制與核准政策由設定檔的角色解析，與一般流程相同。
+- 結果寫在 `<box>/review-only/<n>/<識別>/`，每次執行各有一個目錄。`reviewer-spec.json` 與 `reviewer-standards.json` 含 `role`、`head_sha`、`base_sha`、`status`、`blockers`，`summary.json` 是合併結果。標準輸出附 `summary_file` 路徑。
+- 兩份結果都是 `pass`、SHA 相符且沒有阻擋項目，合併結果才是 `pass`。任一位失敗、沒有結果或需要人處理時為 `fail`，原因列在 `blockers`。
+- 審查期間分支移動時，結果仍只對原 SHA 有效，`branch_moved` 為 `true`。
+- 結束時只關閉這次開的 pane，關不掉的列在 `unclosed_panes`。開始前已有同一 issue 的 reviewer pane 時拒絕執行，不關閉也不沿用。
+
+限制：
+
+- 不修改程式、不推送、不開 PR、不合併，也不在 issue 或 PR 留言。不能與 `--abandon`、`--decision`、`--ignore-pr`、`--skip-issue-lint` 併用。
+- 結果不寫入一般流程的審查輪次，不能當成已通過驗收。之後走一般流程仍要重新審查與把關。
+- 不執行完整測試。沒有本機分支指向審查對象時無法重跑紅綠，reviewer 會在 `summary` 註明。
+- 與一般流程共用同一個 issue 的執行鎖，不能同時執行。
+
+結束碼 0 為通過，1 為不通過或參數錯誤，4 為同一 issue 已在執行。預檢與沙箱的結束碼 6、7 與上表相同。
+
 ## 寫測試的 tester 與 builder 從綠燈開始（#426）
 `[forge.accounts] test_writer` 必填（#428）：`lead_run` 一律走新鏈路（#413 第一步）；沒有這個帳號時結束碼 1 拒絕執行（含 `--dry-run`），不退回 builder 自寫紅燈的舊流程。
 
@@ -126,7 +150,7 @@ python3 -I .herdr-tracks/app/use/lead_run.py --config <設定檔> --issue <n> --
   - `behind_base` 表示分支落後。lead 先用 `git fetch` 更新 `origin/<base>`，再用 `git rev-list --count <head>..origin/<base>` 確認落後筆數大於零。更新失敗會記入 `stages.base_fetch`。核實的落後不列入跨輪問題清單。
   - `full_suite` 表示完整測試失敗。lead 核對本輪 head 與指定帳號的完整測試狀態，須為失敗且結束碼非零。
   - `defect` 包括其他問題、原因不明及上述核對失敗的項目。lead 逐條將回饋交給 builder，依 `--max-failures` 限制修正次數，達上限時依 [達上限後的續派與上報表](#達上限後的續派與上報852) 判定續派或以 `coordinator_decision` 上報。
-- **程式把關（兩段審查由 lead_run 與合併閘門強制，#429）：** 開輪前 `final_review` 與 `coding` 同廠牌且沒有 init 同廠牌記錄就停下上報、不派任何 reviewer；最後把關派出後比對本輪第一段與驗收 tester 的 session，相同（沿用第一段的 agent）就不採用並上報。兩段結果分別寫入狀態檔該輪的 `stages`（寫入後不可改），合併前 `lead.run_issue` 呼叫 `Runner.merge_guard`：驗收對象 head 最近一輪（沿用的輪次追到來源）的 `verdict`、`code_review`、`final` 都是 `pass` 才合併，否則以 `coordinator_decision` 上報。最後把關仍在跑時重跑接續同一輪，不重派第一段，閘門保持關閉。
+- **程式把關（兩段審查由 lead_run 與合併閘門強制，#429）：** 開輪前使用者設定的 `final_review` 與 `coding` 同廠牌且沒有 init 同廠牌記錄就停下上報、不派任何 reviewer；依額度自動換人後，沒有不同家可用時可以同廠牌（#1147）。最後把關派出後比對 builder、寫測試的 tester、本輪第一段與驗收 tester 的 session，相同（沿用參與過本 PR 的 agent）就不採用並上報。兩段結果分別寫入狀態檔該輪的 `stages`（寫入後不可改），合併前 `lead.run_issue` 呼叫 `Runner.merge_guard`：驗收對象 head 最近一輪（沿用的輪次追到來源）的 `verdict`、`code_review`、`final` 都是 `pass` 才合併，否則以 `coordinator_decision` 上報。最後把關仍在跑時重跑接續同一輪，不重派第一段，閘門保持關閉。
 - **核准與交接：** 最後把關列在 `steps()`，停在核准畫面時一樣帶自己的 `approve_cmd`（#422）；交接區塊不合格時依內文 `final-r<n>` 退回該輪最後把關補交接。
 - #308 的 `coding≠review` 已退場：第一段可與 builder 同廠牌，廠牌分離由 `final_review≠coding` 負責（`config.md`）。
 

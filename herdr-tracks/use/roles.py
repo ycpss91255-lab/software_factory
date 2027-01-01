@@ -199,21 +199,13 @@ def violation_ids(cfg, ws=None):
 
 def same_vendor_override(cfg, ws=None):
     load_roles(cfg)
-    current = violation_ids(cfg, ws)
-    if not current or not ws:
+    if not ws or not violation_ids(cfg, ws):
         return None
     state, rec = role_chain.read_override(ws)
     if state == "absent":
         return None
-    fix = f"請使用者刪除該記錄後在終端機重跑 init：{INIT_COMMAND}"
     if state == "bad":
-        raise ValueError(f"init 的同廠牌確認記錄 {rec} 損壞或格式不符；{fix}")
-    table = (cfg or {}).get("roles") or {}
-    if rec["roles"] != role_chain.roles_fingerprint(table):
-        raise ValueError(f"init 的同廠牌確認記錄屬於不同的 [roles] 設定（設定在確認後改過），不得沿用；{fix}")
-    missing = [v for v in current if v not in rec["waive"]]
-    if missing:
-        raise ValueError(f"init 的同廠牌確認記錄只放行 {'、'.join(rec['waive'])}，沒有涵蓋目前的 {'、'.join(missing)}；{fix}")
+        raise ValueError(f"init 的同廠牌確認記錄 {rec} 損壞或格式不符；請使用者刪除該記錄後在終端機重跑 init：{INIT_COMMAND}")
     return rec["reason"]
 
 
@@ -361,15 +353,40 @@ def check_separation(cfg):
     return out
 
 
-def policy(ws):
+SWITCH_ORDER = ("codex", "claude", "agy")
+SWITCH_RESERVE = {"codex": 10, "claude": 5, "agy": 15}
+
+
+def default_policy(preferred=None):
+    priority = {}
+    complete = preferred is None or all(key in preferred for key in CHAIN_KEYS)
+    for key in (*CHAIN_KEYS, "coding", "research") if complete else ():
+        first = (preferred or {}).get(key) or []
+        first = first if isinstance(first, (list, tuple)) else [first]
+        priority[key] = list(dict.fromkeys([*first, *SWITCH_ORDER]))
+    return dict(priority=priority, reserve=dict(SWITCH_RESERVE), allow_unknown=["agy"], builtin=True)
+
+
+def policy(ws, preferred=None):
     path = Path(ws, ".herdr-tracks/settings/role_switch.json")
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return None
+        return default_policy(preferred)
     if not isinstance(record, dict) or record.get("key") != "role_switch" or not isinstance(record.get("value"), dict):
         raise ValueError("請使用者重新確認切換規則")
-    return role_chain.switch_policy(record["value"])
+    rules = role_chain.switch_policy(record["value"])
+    if not rules.get("enabled", True):
+        return None
+    return rules if "priority" in rules else default_policy(preferred)
+
+
+def switching(ws):
+    try:
+        record = json.loads(Path(ws, ".herdr-tracks/settings/role_switch.json").read_text(encoding="utf-8"))
+        return record["value"].get("enabled", True) is not False
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return True
 
 
 def journal(ws):
@@ -379,6 +396,7 @@ def journal(ws):
 @contextmanager
 def locked_journal(ws):
     import fcntl
+    journal(ws).parent.mkdir(parents=True, exist_ok=True)
     with journal(ws).with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
@@ -413,6 +431,19 @@ def last_switch(ws, issue=None, *, latest=False):
                                 row.pop("previous")
                 return row
     return {}
+
+
+def switches_since(ws, issue, stamp=None):
+    path = journal(ws)
+    groups = {}
+    for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else ():
+        row = json.loads(line)
+        if row.get("issue") != issue:
+            continue
+        if row["old"] != row["new"]:
+            groups.setdefault(row["time"], []).append(row)
+    times = list(groups)
+    return [groups[time] for time in (times[times.index(stamp) + 1:] if stamp in groups else times)]
 
 
 def record_switch(ws, before, changes, reason, quota, **metadata):
@@ -724,20 +755,34 @@ def manual_choices(ws, rules, quota):
         return pins
 
 
+def informed(rules, stats):
+    return not rules.get("builtin") or any(
+        status.get("limited") or role_chain.percent(status.get("remaining")) for status in stats.values())
+
+
+def can_switch(ws, key=None, *, box=None, preferred=None):
+    rules = policy(ws, preferred)
+    return bool(rules and (key is None or key in rules["priority"]) and informed(rules, weekly(ws, box)))
+
+
 def select_role(ws, issue, key, current, *, box=None, waiting=False, completed_writers=(), exhausted=(),
-                blocked_logins=(), quota_limited=()):
-    rules = policy(ws)
+                blocked_logins=(), quota_limited=(), preferred=None):
+    preferred = preferred or dict(current)
+    rules = policy(ws, preferred)
     if not rules or key not in rules["priority"]:
         return {}
     selected = last_switch(ws, issue).get("current", {})
     if key in selected:
         current[key] = selected[key]
     stats = weekly(ws, box)
+    known = informed(rules, stats)
+    if not known and current[key] == preferred.get(key, current[key]):
+        return {}
     for kind in exhausted:
         stats[kind] = dict(stats[kind], remaining=0, limited=True)
     quota = {k: s.get("remaining") if role_chain.percent(s.get("remaining")) else None for k, s in stats.items()}
     pins = manual_choices(ws, rules, quota)
-    unknown = set()
+    unknown = {}
 
     def can_resume(name):
         return not waiting or (name in blocked_logins and stats[name].get("logged_in") is True
@@ -757,15 +802,18 @@ def select_role(ws, issue, key, current, *, box=None, waiting=False, completed_w
             if any(quota[n] is None for n in prior):
                 if any(quota[n] is None and not can_resume(n) for n in prior):
                     return []
-                unknown.add(role)
+                unknown[role] = prior
             return prior
+        if not known:
+            wanted = preferred.get(role, old)
+            return [name for name in dict.fromkeys([*(wanted if isinstance(wanted, list) else [wanted]), *prior])
+                    if quota[name] is None and stats[name].get("logged_in") is True
+                    and stats[name].get("approval") is True]
         retained = [name for name in prior if can_resume(name) and quota[name] is None
                     and stats[name].get("logged_in") is not False and stats[name].get("approval") is not False]
         if retained:
-            unknown.add(role)
-            if role != "test_writers":
-                return retained
-        available = list(retained)
+            unknown[role] = retained
+        available = []
         for name in order:
             status = stats[name]
             if name in retained or status.get("logged_in") is not True or status.get("approval") is not True:
@@ -776,34 +824,48 @@ def select_role(ws, issue, key, current, *, box=None, waiting=False, completed_w
                     available.append(name)
             elif quota[name] > rules["reserve"][name]:
                 available.append(name)
-        return available
+        ahead = []
+        if retained and old != preferred.get(role, old):
+            limit = min((order.index(name) for name in retained if name in order), default=len(order))
+            ahead = [name for name in order[:limit] if name in available and quota[name] is not None]
+        return [*ahead, *retained, *(name for name in available if name not in ahead)]
 
     chosen = {}
     if key in ("coding", "test_writers"):
         finals = options("final_review")
         writers = options("test_writers") if key == "test_writers" else current["test_writers"]
-        count = len(current["test_writers"])
+        count = len((preferred if key == "test_writers" else current).get("test_writers") or writers)
         if completed_writers:
             writers = [*completed_writers, *(w for w in writers if w not in completed_writers)]
-        for builder in options("coding"):
-            final = next((a for a in finals if a != builder), None)
-            team = [w for w in writers if count > 1 or w != builder][:count]
-            if final and len(team) == count and any(w != builder for w in team):
+        best = None
+        for builder in options("coding") if finals and writers else ():
+            final = next((a for a in finals if a != builder), finals[0])
+            team = writers[:count] if count > 1 else ([w for w in writers if w != builder] or writers)[:1]
+            separated = (final != builder, any(w != builder for w in team), len(team))
+            if best is None or separated > best:
+                best = separated
                 chosen = dict(coding=builder, final_review=final)
                 if key == "test_writers":
                     chosen[key] = team
-                break
     else:
-        for name in options(key):
-            if key != "final_review" or name != current["coding"]:
-                chosen[key] = name
-                break
+        names = options(key)
+        if key == "final_review":
+            names = [name for name in names if name != current["coding"]] or names
+        if names:
+            chosen[key] = names[0]
     if not chosen:
+        if not known:
+            return {}
         raise NoCandidate(key, stats)
+    unknown = {k for k, names in unknown.items() if k in chosen
+               and any(name in names for name in (chosen[k] if isinstance(chosen[k], list) else [chosen[k]]))}
     changes = {k: v for k, v in chosen.items() if current[k] != v or k in unknown}
     if changes:
         with locked_journal(ws):
-            reason = "依週額度、優先順序與分工規則選派"
+            reason = ("依每週剩餘百分比、保留值、優先順序與分工規則選派" if known
+                      else "用完標記已到期，優先換回設定的人選")
+            if "final_review" in chosen and chosen["final_review"] == chosen.get("coding", current.get("coding")):
+                reason += "，沒有不同家可用，寫程式與最後審查由同一家擔任"
             if unknown:
                 reason += f"，{', '.join(sorted(unknown))} 額度未知，沿用目前角色"
             previous = {k: current[k] for k in changes if current[k] != changes[k]}

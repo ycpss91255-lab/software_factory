@@ -88,7 +88,7 @@ org 的 #82 規則 4 要求測試與實作合在同一個 commit，並在 PR 附
 - 理由：監督者（另一個 agent）能直接用紅 commit 驗證「測試在修正前確實失敗」，不必信任自述。
 - 這已是決議規則（#226）：紅綠分開 commit 取代 #82 規則 4，與 repo 根目錄 `AGENTS.md` 一致。
 - 新鏈路（#426、#428、#720）：紅燈與測試調整由寫測試的 tester 以必填的 `[forge.accounts] test_writer` 帳號提交，只能改測試檔。只有它能評估後修改或刪除既有測試。builder、reviewer 等其他角色不得修改、刪除或弱化測試。builder 從綠燈開始，認為測試有誤就回報 `tests_wrong`。流程見 `lead.md`「寫測試的 tester 與 builder 從綠燈開始（#426）」。
-- 兩段審查（#429，設定了 `final_reviewer` 帳號時）：第一段 code reviewer（Spec、Standards）通過後才由最後把關（`final_review`，全新 agent、與 builder 不同廠牌，除非 init 記錄豁免）看整個 PR 給 pass 或 fixes；fixes 退回 builder 後從第一段重跑；合併閘門要求本 head 兩段都有 pass 紀錄。流程見 `lead.md`「兩段審查（#429）」。
+- 兩段審查（#429，設定了 `final_reviewer` 帳號時）：第一段 code reviewer（Spec、Standards）通過後才由最後把關（`final_review`，全新 agent、與 builder 不同廠牌，除非 init 記錄豁免或依額度換人時沒有不同家可用）看整個 PR 給 pass 或 fixes；fixes 退回 builder 後從第一段重跑；合併閘門要求本 head 兩段都有 pass 紀錄。流程見 `lead.md`「兩段審查（#429）」。
 
 ### 紅綠、整理與測試調整 commit（#120、#720）
 

@@ -22,7 +22,13 @@ def percent(value):
 def switch_policy(raw):
     data = json.loads(raw) if isinstance(raw, str) else raw
     error = "請使用者確認角色優先順序 priority 與每家保留百分比 reserve"
-    if not isinstance(data, dict) or set(data) - {"allow_unknown"} != {"priority", "reserve"}:
+    if not isinstance(data, dict):
+        raise ValueError(error)
+    if "enabled" in data and type(data["enabled"]) is not bool:
+        raise ValueError("enabled 必須是 true 或 false")
+    if set(data) == {"enabled"}:
+        return data
+    if set(data) - {"allow_unknown", "enabled"} != {"priority", "reserve"}:
         raise ValueError(error)
     order, reserve = data["priority"], data["reserve"]
     if not isinstance(order, dict) or not order or not isinstance(reserve, dict):
