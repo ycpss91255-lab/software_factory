@@ -209,6 +209,28 @@ class Launch(unittest.TestCase):
         self.assertIn("sleep", str(error.exception))
         self.assertNotIn("負載過高", str(error.exception))
 
+    def test_busy_error_hides_foreground_token_before_init_and_at_timeout(self):
+        secret = "fixtureProcessValue123"
+
+        class SensitivePane(Pane):
+            def __call__(self, *args, **kwargs):
+                self.busy = self.busy or bool(self.typed)
+                response = super().__call__(*args, **kwargs)
+                if self.busy and args[:2] == ("pane", "process-info"):
+                    process = response["result"]["process_info"]["foreground_processes"][0]
+                    process["name"] = f"worker GH_TOKEN={secret}"
+                return response
+
+        for before_init in (True, False):
+            with self.subTest(before_init=before_init):
+                pane = SensitivePane(self.box, created=False, busy=before_init)
+                with self.assertRaises(hd.PaneBusy) as error:
+                    self.launch(pane)
+                self.assertEqual(len(pane.typed), 0 if before_init else 1)
+                message = str(error.exception)
+                self.assertIn("worker", message)
+                self.assertNotIn(secret, message)
+
     def test_program_found_at_timeout_is_named_without_retry(self):
         class LateProgram(Pane):
             def __call__(self, *args, **kwargs):
