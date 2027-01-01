@@ -71,6 +71,23 @@ class DefaultFallbackTest(ScriptedCase):
         self.assertIn(("review-standards", "codex"), self.calls)
         self.assertEqual(self.calls[-1], ("review-final", "codex"))
 
+    def test_two_available_vendors_stay_separated(self):
+        self.quota(0, 80, 70)
+        self.completed(self.tmp)
+        kinds = dict(self.calls)
+        self.assertNotIn("codex", kinds.values())
+        self.assertNotEqual(kinds["review-final"], kinds["builder"])
+
+    def test_two_available_vendors_supply_an_independent_writer(self):
+        self.quota(0, 80, 70)
+        self.screen.script.append(KeyboardInterrupt)
+        with self.assertRaises(KeyboardInterrupt):
+            self.cli(self.tmp, flags=())
+        *writers, (role, builder) = self.calls
+        self.assertEqual(role, "builder")
+        self.assertNotIn("codex", dict(self.calls).values())
+        self.assertTrue({kind for _, kind in writers} - {builder}, self.calls)
+
 
 class SwitchReportTest(AutoCase):
     def test_switches_report_reason_and_quota_on_issue(self):
