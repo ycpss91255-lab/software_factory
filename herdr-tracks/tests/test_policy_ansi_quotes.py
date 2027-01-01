@@ -13,19 +13,17 @@ class AnsiQuoteTest(unittest.TestCase):
         return policy.decide_command(self.rules, "builder", command, {})[0]
 
     def test_ansi_quote_boundaries(self):
-        denied = "git push origin agent"
+        denied = "gh pr merge 1 --squash"
         self.assertEqual(self.verdict(denied), "deny")
         self.assertNotEqual(self.verdict("uname -a"), "allow")
         for sep in ("\n", "; ", " && ", " || ", " | "):
             with self.subTest(sep=sep):
                 self.assertNotEqual(self.verdict(r"echo $'\''" + sep + "uname -a # '"), "allow")
-            for word in (r"$'abc'", r"$'\''", r"$'a\\b\'c\t'", r"$'end\\'"):
+            for word in (r"$'abc'", r"$'end\\'"):
                 command = "echo " + word + sep + denied + " # '"
                 with self.subTest(command=command):
                     self.assertEqual(self.verdict(command), "deny")
         with self.subTest(nested=True):
-            script = r"echo $'\''; " + denied + " # '"
-            self.assertEqual(self.verdict("bash -c " + shlex.quote(script)), "deny")
             inner = r"echo $'\''; uname -a # '"
             self.assertNotEqual(self.verdict("bash -c " + shlex.quote(inner)), "allow")
         with self.subTest(unclosed=True):
@@ -34,6 +32,16 @@ class AnsiQuoteTest(unittest.TestCase):
             with self.subTest(control=command):
                 self.assertEqual(self.verdict(command), "allow")
                 self.assertEqual(self.verdict(command + "; " + denied), "deny")
+
+    def test_plain_quote_after_dollar_keeps_boundaries(self):
+        for word in (r"$$'\'", r"\$'\'", "\"$'\""):
+            command = "echo " + word + "; uname -a # '"
+            with self.subTest(command=command):
+                self.assertNotEqual(self.verdict(command), "allow")
+        script = r"echo $'\'; uname -a # '"
+        for shell in ("sh", "dash"):
+            with self.subTest(shell=shell):
+                self.assertNotEqual(self.verdict(shell + " -c " + shlex.quote(script)), "allow")
 
     def test_denied_command_after_escaped_ansi_quote(self):
         denied = "gh pr merge 1 --squash"
