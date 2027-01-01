@@ -424,6 +424,23 @@ os.execv({shutil.which("git")!r}, sys.argv)
         self.assertEqual(code, 0, report)
         self.assertEqual(re.findall(r"紅 (\w+) 綠", report), reds, report)
 
+    def test_session_rechecks_cleanup_after_cut(self):
+        reds = [self.pair(1), self.pair(2)]
+        cut = r"""
+if "RESIDUE_DIR=" in cmd and len(list((root / "started").iterdir())) == 3 and not (root / "dropped").exists():
+    (root / "dropped").touch()
+    sys.exit(255)
+"""
+        marker = 'if cmd == "sh -s":'
+        (self.root / "ssh").write_text(SSH.replace(marker, cut + marker))
+        code, report = self.replay(1)
+        self.assertTrue((self.root / "dropped").exists(), report)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(re.findall(r"紅 (\w+) 綠", report), reds, report)
+        starts = [line.split()[1:3] for line in self.trace.read_text().splitlines() if line.startswith("start ")]
+        self.assertEqual(starts[:2], [["1", "0"], ["1", "1"]])
+        self.assertNotIn("1", [n for n, _ in starts[2:]])
+
     def test_remote_matches_local_verdict_and_failure_names(self):
         self.pair(1)
         self.pair(2, "test_other")
