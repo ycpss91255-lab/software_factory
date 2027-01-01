@@ -1438,6 +1438,12 @@ class Runner:
             if state.get("stalled_worker") == name and not state.get("role_waits"):
                 if "needs-coordinator" in self.clear_escalation("needs-coordinator"):
                     round_restart.update_state(self.box, self.n, remove=("stalled_worker",))
+        if rc == 0 and writes:
+            try:
+                round_restart.record_author(self.n, f"i{self.n}", self.box, "builder" if role == "coding" else role,
+                                            name, self.herdr_run, workspace=self.workspace)
+            except team_layout.TeamLayoutError as exc:
+                print(f"警告：無法記錄 {name} 的 session，最後把關無法與它比對：{exc}", file=sys.stderr)
         if rc == 0:
             result = data["result"]
             session_id = data.get("session_id")
