@@ -299,6 +299,18 @@ class NoEditGuardTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(run_hook(cmd)[0], 0)
 
+    def test_shell_characters_outside_removal_method_and_path_keep_api_calls_allowed(self):
+        token = "GH_TOKEN=$(gh auth token --user example) "
+        path = "repos/o/r/issues/5/labels"
+        for cmd in (f"{token}gh api {path}",
+                    f"{token}gh api -X POST {path} -f 'labels[]=bug'",
+                    f'gh api {path} -f "labels[]=$L"',
+                    f"gh api --method GET {path} --jq '.[] | {{name}}'",
+                    "gh api -X GET repos/$R/issues/5/labels",
+                    f"{token}gh api -X DELETE repos/o/r/git/refs/heads/x"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(run_hook(cmd)[0], 0)
+
     def test_label_removal_cannot_carry_content_edit(self):
         for cmd in ("gh issue edit 5 --remove-label bug --body x",
                     "gh pr edit 3 --remove-label bug --title x"):
