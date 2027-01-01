@@ -60,6 +60,21 @@ class WatchTest(unittest.TestCase):
         notices.extend(self.lead_samples("working", 120, 130, 140))
         self.assertEqual(notices, [])
 
+    def test_alternating_samples_never_confirm_blocked_or_recovery(self):
+        def alternate(start):
+            notices = []
+            for now in range(start, start + 120, 20):
+                notices.extend(self.lead_samples("working", now))
+                notices.extend(self.lead_samples("blocked", now + 10))
+            return notices
+
+        self.assertEqual(alternate(100), [])
+        self.assertEqual(self.lead_samples("working", 220, 230, 240, 250), [])
+        confirmed = self.lead_samples("blocked", 260, 270, 280, 290)
+        self.assertEqual(len(confirmed), 1, confirmed)
+        self.assertIn("#7 被擋", confirmed[0])
+        self.assertEqual(alternate(300), [])
+
     def test_only_sustained_recovery_rearms_blocked_alert(self):
         first = self.lead_samples("blocked", 100, 110, 120, 130)
         self.assertEqual(len(first), 1)
