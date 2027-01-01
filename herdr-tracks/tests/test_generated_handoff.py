@@ -25,9 +25,17 @@ ROLES = {
 SOURCE = "https://example.org/issues/7"
 
 
+class PublishedInbox(Inbox):
+    def worker_record(self, issue, pr, body, head, **kwargs):
+        super().worker_record(issue, pr, body, head, **kwargs)
+        if pr:
+            comment = dict(author=kwargs["author"], body=body)
+            self.snap = dict(self.snap, comments=[*self.snap["comments"], comment])
+
+
 class GeneratedHandoff(unittest.TestCase):
     def run_fields(self, change=None):
-        io, drive = Inbox(), chain_drive()
+        io, drive = PublishedInbox(), chain_drive()
         drive.on("review-final", ok(FINAL_PASS))
         attempts = []
 
