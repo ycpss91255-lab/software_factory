@@ -1,3 +1,4 @@
+import inspect
 import unittest
 
 from test_lead_run import PASS_CHECKS, finding
@@ -35,4 +36,31 @@ class ReviewChecks(unittest.TestCase):
         self.assertEqual(result["problems"], [])
         self.assertEqual(result["review_items"], [])
         self.assertTrue(any("no_internal_mock" in line and "需核對替換範圍" in line
+                            for line in result["suggestions"]))
+
+    def test_approve_waiver(self):
+        head = "a" * 40
+        decision = {"id": "coordinator-7ae330d2bf", "type": "approve", "pr": 797,
+                    "head": head, "checks": ["no_internal_mock"]}
+
+        def outcome(check="no_internal_mock", pr=797, sha=head, **changes):
+            context = {"pr": pr, "head": sha, "decisions": [{**decision, **changes}]}
+            params = inspect.signature(lead_run.review_outcome).parameters
+            return lead_run.review_outcome(reviews(check, severity="major"),
+                                           **{k: v for k, v in context.items() if k in params})
+
+        for check in EVIDENCE:
+            with self.subTest(check=check):
+                self.assertFalse(outcome(check, checks=[check])["ok"])
+        self.assertFalse(outcome(pr=798)["ok"])
+        self.assertFalse(outcome(sha="b" * 40)["ok"])
+        self.assertFalse(outcome(type="return")["ok"])
+        self.assertFalse(outcome("seam_only")["ok"])
+
+        result = outcome()
+        self.assertTrue(result["ok"], result["feedback"])
+        self.assertEqual(result["problems"], [])
+        self.assertEqual(result["review_items"], [])
+        original = ("no_internal_mock", "major", "需核對替換範圍", decision["id"])
+        self.assertTrue(any(all(value in line for value in original)
                             for line in result["suggestions"]))
