@@ -10,6 +10,39 @@ from test_red_by_tester_chain import names, val
 
 
 class PremiseRed(unittest.TestCase):
+    def mixed_round(self, adjust, resume):
+        flow = premise.LocalPremiseTest()
+        self.addCleanup(flow.doCleanups)
+        dispatch = flow.dispatch
+
+        def respond(argv):
+            if "test-writer" in val(argv, "--name") and flow.due() and not flow.adjusted:
+                flow.adjusted = True
+                path = flow.root / "tests/test_calc.py"
+                original = path.read_text(encoding="utf-8")
+                red = ("\n    def test_limit(self):\n"
+                       "        self.assertEqual(calc.add(99, 1), 100)\n"
+                       "        self.assertEqual(calc.add(100, 1), 100)\n")
+                path.write_text(original + red, encoding="utf-8")
+                flow.git("commit", "-qam", red_message(DISCOVER, "FAIL: test_limit"))
+                updated = adjust(original + red)
+                self.assertNotEqual(updated, original + red)
+                path.write_text(updated, encoding="utf-8")
+                flow.git("commit", "-qam", premise.PREMISE)
+            return dispatch(argv)
+
+        flow.dispatch = respond
+        result, _ = flow.by_reviewer()
+        self.assertTrue(flow.adjusted)
+        self.assertEqual(names(flow.drive).count(premise.BUILDER), 3 if resume else 2, result)
+        self.assertEqual(lead_run.exit_code(result["status"]), 0 if resume else 2, result)
+        return flow.io.issue_comments(7)
+
+    def test_passing_guard_after_red_resumes_builder(self):
+        guard = ("\n    def test_zero(self):\n"
+                 "        self.assertEqual(calc.add(0, 3), 3)\n")
+        self.mixed_round(lambda source: source + guard, True)
+
     def test_only_new_reds_resume_builder_but_existing_test_edits_stop(self):
         for edit in (False, True):
             with self.subTest(edit=edit):
