@@ -4,7 +4,7 @@ from pathlib import Path
 
 from test_lead_auto_roles import AutoCase
 from test_lead_restart import ScriptedCase
-from test_lead_run import ok
+from test_lead_run import finding, ok
 from test_red_by_tester_chain import WROTE
 
 
@@ -87,6 +87,23 @@ class DefaultFallbackTest(ScriptedCase):
         self.assertEqual(role, "builder")
         self.assertNotIn("codex", dict(self.calls).values())
         self.assertTrue({kind for _, kind in writers} - {builder}, self.calls)
+
+    def test_next_builder_returns_to_first_choice_after_recovery(self):
+        self.quota(0, 0, 91)
+        answer = self.answer
+        item = dict(file="x.py", issue="漏報", fix="補上", severity="major", role="builder", needs_decision="none",
+                    repro=dict(command="python3 -I x.py", output="AssertionError", sha="a" * 7))
+
+        def recover(argv):
+            if not argv[argv.index("--name") + 1].endswith("-review-spec"):
+                return answer(argv)
+            self.answer = answer
+            self.quota(95, 90, 91)
+            return 0, json.dumps(ok(finding("spec", [item]))[1])
+
+        self.answer = recover
+        self.cli(self.tmp)
+        self.assertEqual([kind for role, kind in self.calls if role == "builder"], ["agy", "codex"])
 
 
 class SwitchReportTest(AutoCase):
