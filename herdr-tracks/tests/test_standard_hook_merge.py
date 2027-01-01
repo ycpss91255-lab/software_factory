@@ -64,6 +64,24 @@ class StandardHooks(unittest.TestCase):
         self.cli("--delegated-upgrade")
         self.assert_merged(self.claude, "hooks", expected)
 
+    def test_manifest_only_merges_codex_and_agy(self):
+        manifest = json.loads((self.case.root / ".herdr-tracks/harness.json").read_text())
+        self.assertNotIn("accepted", json.loads(self.record.read_text()))
+        for relative, section, args, agent in (
+                (".agents/hooks.json", "herdr-tracks", ("--delegated-upgrade",), None),
+                (".codex/hooks.json", "hooks", ("--only", "ws-harness", "--apply", "--yes"), False)):
+            with self.subTest(relative=relative):
+                self.assertIn(relative, manifest["files"])
+                path = self.case.root / relative
+                expected = json.loads(path.read_text())
+                expected[section]["PreToolUse"].append(
+                    {"matcher": "Local", "hooks": [{"type": "command", "command": "echo local"}]})
+                data = json.loads(json.dumps(expected))
+                data[section]["PreToolUse"][0]["hooks"].pop()
+                path.write_text(json.dumps(data))
+                self.cli(*args, agent=agent)
+                self.assert_merged(relative, section, expected)
+
     def test_restore_after_revocation_keeps_delegation_revoked(self):
         self.missing_stop()
         before = self.settings.read_bytes()
