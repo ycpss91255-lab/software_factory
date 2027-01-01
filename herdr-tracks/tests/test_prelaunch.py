@@ -320,6 +320,35 @@ class Prelaunch(unittest.TestCase):
             rc, status = self.call("status", "--ws", str(self.team.ws))
             self.assertIn("| #7 | 完成 |", status)
 
+    def test_sandbox_blocked_dispatch_can_be_closed_once_recorded(self):
+        config = self.team.ws / "c.toml"
+        config.write_text(config.read_text(encoding="utf-8") +
+                          '\n[sandbox]\nenabled = true\nbase_image = "proj:devel"\n', encoding="utf-8")
+        external = self.team.external
+
+        def run(argv, **kwargs):
+            if str(argv[0]) == "docker":
+                raise FileNotFoundError("docker")
+            return external(argv, **kwargs)
+
+        self.team.external = run
+        rc, out = self.call("dispatch", *self.team.args)
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("sandbox-preflight-failed", out)
+        self.assertEqual(self.team.effects, [], out)
+        close = ("sweep", "--done", "7", "--close", "--ws", str(self.team.ws))
+        with self.subTest(record="none"):
+            rc, out = self.call(*close)
+            self.assertNotEqual(rc, 0, out)
+            self.assertIn("--abandon", out)
+        self.team.comments = [{"author": {"login": "lead-acct"}, "body": abandon_notice(7)}]
+        with self.subTest(record="abandoned"):
+            rc, out = self.call(*close)
+            self.assertEqual(rc, 0, out)
+            rc, status = self.call("status", "--ws", str(self.team.ws))
+            self.assertEqual(rc, 0, status)
+            self.assertIn("| #7 | 完成 |", status)
+
     def test_following_ignore_pr_hint_unblocks_dispatch(self):
         self.keep_comments()
         self.team.prs = [fixtures.pr(2824, "CLOSED", self.team.branch)]
