@@ -262,3 +262,11 @@ class ReviewOnlyTest(unittest.TestCase):
                 summary = self.summary(self.review(self.head, case, role), 1)
                 self.assertNotEqual(summary["status"], "pass")
                 self.assertTrue(summary["blockers"])
+
+    def test_normal_flow_still_starts_from_builder_after_review_only(self):
+        self.summary(self.review(self.head), 0)
+        reviewed = len(self.dispatched())
+        result = self.run_cli("--no-behavior")
+        self.assertNotEqual(json.loads(result.stdout)["status"], "done")
+        self.assertEqual([c["role"] for c in self.dispatched()[reviewed:]][:1], ["builder"])
+        self.assertNotRegex(self.gh_log.read_text(), r"(?m)^pr merge\b")
