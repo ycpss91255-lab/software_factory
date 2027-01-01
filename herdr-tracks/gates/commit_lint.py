@@ -12,12 +12,15 @@ __doc__ = """commit 訊息格式檢查（#226）：紅、綠、整理三種 comm
 結束碼：0 通過；1 有錯誤（輸出錯誤與範例）。範本見 .agents/skills/tdd-workflow/templates/commit-*.txt。
 """
 import argparse
+import fnmatch
 import json
 import os
 import re
+import shlex
 import sys
 from pathlib import Path
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import bounded_run  # noqa: E402
 import single_issue  # noqa: E402
@@ -196,6 +199,36 @@ def check_before_push(message):
                    for line in single_issue.foreign_lines(text, own)]
 
 
+def root_errors(message, changed):
+    from accept import hint_options
+    try:
+        commands = red_message.replay_commands(_clean(message))
+    except ValueError:
+        return []
+    errs = []
+    for line, (where, _, argv) in commands:
+        found = hint_options(argv)
+        if not found:
+            continue
+        start = os.path.normpath(os.path.join(where, found[0]["start"]))
+        pattern = found[0].get("pattern", "test*.py")
+        if any((start == "." or path.startswith(start + "/")) and fnmatch.fnmatchcase(os.path.basename(path), pattern)
+               for path in changed):
+            continue
+        tests = [path for path in changed if fnmatch.fnmatchcase(os.path.basename(path), "test*.py")]
+        fixes = [shlex.join(["python3", "-I", "-m", "unittest", "discover", "-s", os.path.dirname(path) or ".",
+                             "-p", os.path.basename(path)]) for path in tests]
+        errs.append(f"從 repo 根目錄執行「{line}」，{start} 下找不到本次修改且符合 {pattern} 的測試檔。"
+                    + (f"正確寫法：{'；'.join(fixes)}" if fixes else "請改為本次修改的測試檔所在目錄") + "（#798）")
+    return errs
+
+
+def _changed_files(repo, sha):
+    out = bounded_run.run(["git", "-C", repo, "diff-tree", "-r", "--root", "--no-commit-id", "--name-only", "--no-renames",
+                          "--diff-filter=d", "-z", sha], capture_output=True, text=True, check=True).stdout
+    return [path for path in out.split("\0") if path]
+
+
 def _report(label, message, errs):
     k = kind(message)
     print(f"✗ {label}（{k}）")
@@ -213,6 +246,8 @@ def check_range(repo, rng):
             continue
         sha, _, msg = rec.strip("\n").partition("\x1f")
         errs = check_before_push(msg)
+        if kind(msg) == "red":
+            errs += root_errors(msg, _changed_files(repo, sha.strip()))
         if errs:
             bad.append((sha.strip(), msg, errs))
     return bad
