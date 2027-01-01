@@ -475,6 +475,23 @@ class CheckerBypassTest(unittest.TestCase):
     def test_fixture_passes(self):
         self.assertEqual(check(self.root), [])
 
+    def test_merged_issue_rule_ids(self):
+        row = FIXTURE_MAP.splitlines()[-1]
+        for ids, expected in (
+            (("R1050-1", "R1044-1", "R1050-2"), None),
+            (("R1050-1", "R1050-1"), "ID 重複"),
+            (("R0-1",), "R0-1"),
+            (("Rabc-1",), "Rabc-1"),
+            (("R1050-0",), "R1050-0"),
+        ):
+            with self.subTest(ids=ids):
+                additions = "".join(row.replace("| R2 |", f"| {rid} |") + "\n" for rid in ids)
+                self.write(MAP_REL, FIXTURE_MAP.replace("| R2 |", "| R140 |") + additions)
+                if expected is None:
+                    self.assertEqual(check(self.root), [])
+                else:
+                    self.assertFails(expected)
+
     def test_reworded_rule_fails(self):
         self.edit("../skills/tdd-workflow/references/rules.md", "不得直接推送 main", "請勿直接推送 main")
         self.assertFails("找不到錨點原文")
