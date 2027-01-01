@@ -85,3 +85,12 @@ class LeadStartStatusTest(unittest.TestCase):
         self.assertIn("index940 unreadable", prompt)
         self.assertIn("OPEN", prompt)
         self.assertIn(self.head[:8], prompt)
+
+    def test_long_report_links_to_complete_data(self):
+        report = "檔案明細940\n" * 20000 + "最後一項940"
+        prompt = self.prompt(extra=report)
+        self.assertLess(len(prompt.encode()), 131072)
+        self.assertIn("摘要", prompt)
+        files = [p for p in self.root.rglob("*") if p.is_file()
+                 and (str(p) in prompt or str(p.relative_to(self.root)) in prompt)]
+        self.assertTrue(any(report in p.read_text() for p in files), prompt[:500])
