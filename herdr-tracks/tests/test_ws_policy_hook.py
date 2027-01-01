@@ -131,6 +131,19 @@ class WorkspacePolicyTest(WsCase):
             with self.subTest(command=command):
                 self.assertIsNone(self.denial("Bash", command=command))
 
+    def test_git_pathspecs_reaching_protected_files_are_denied(self):
+        for command in (
+            "git restore ':/'",
+            "git checkout -- ':/'",
+            "git restore ':(top).herdr-tracks'",
+            "git restore '*.json'",
+            "git checkout -- '*.json'",
+            "git restore --pathspec-from-file=.box/list",
+            "git checkout --pathspec-from-file .box/list",
+        ):
+            with self.subTest(command=command):
+                self.assert_protected(command)
+
     def test_sed_only_prints_numbered_lines(self):
         for command in (
             "sed -i '1d' src/README.md",
