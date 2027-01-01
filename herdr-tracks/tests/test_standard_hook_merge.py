@@ -90,6 +90,21 @@ class StandardHooks(unittest.TestCase):
         events["PreToolUse"][1]["hooks"][0]["command"] += " --new"
         self.assert_merged(self.claude, "hooks", expected)
 
+    def test_agy_receives_new_matcher_and_drops_retired_matcher(self):
+        relative, section = ".agents/hooks.json", "herdr-tracks"
+        expected = self.legacy(relative, section, lambda events: None)
+        module = self.case.app / "shared/ws_harness.py"
+        source = module.read_text()
+        changed = source.replace('("write_file", "edit_file")', '("write_file", "new_edit_tool")')
+        self.assertNotEqual(source, changed)
+        module.write_text(changed)
+        self.case.release("1.2.0")
+        self.cli("--delegated-upgrade")
+        for group in expected[section]["PreToolUse"]:
+            if group["matcher"] == "edit_file":
+                group["matcher"] = "new_edit_tool"
+        self.assert_merged(relative, section, expected)
+
     def inspect(self):
         import use_check
 
