@@ -73,7 +73,17 @@ python3 -I .herdr-tracks/app/use/coordinator.py resume --queue --state .box/coor
 
 `pause` 必須提供非空白原因。單一議題可選填 `--basis`，整個佇列必填。未知議題、空白原因或缺少必要依據時回傳非零結束碼，保留原紀錄。`pauses` 列出有效暫停的 JSON 陣列，包含範圍、原因及已填寫的依據，沒有暫停時輸出 `[]`。批次派工與展開期間，暫停及解除會等候同一狀態目錄的寫入鎖。
 
-單一議題暫停時，批次展開、Stop 提醒、單筆與持續監看都略過該議題。整體暫停只阻止展開和 Stop 提醒，已派工議題仍受監看。兩種暫停分別解除。對已派工的議題執行 `resume --issue` 會以原命令啟動 lead，不必再執行 `dispatch`。lead 已在執行時，`dispatch` 只回報「已在執行」並以 0 結束（#1165）。解除後下一輪監看會檢查最新上報，下一次 expand 會重新判斷派工條件。暫停期間可在前景查詢最新上報，以下指令也會處理已完成隊伍的關閉。
+單一議題暫停時，批次展開、Stop 提醒、單筆與持續監看都略過該議題。整體暫停只阻止展開和 Stop 提醒，已派工議題仍受監看。兩種暫停分別解除。對已派工且暫停中的議題執行 `resume --issue` 會以原命令啟動 lead，不必再執行 `dispatch`。lead 已在執行時，`dispatch` 只回報「已在執行」並以 0 結束（#1165）。解除後下一輪監看會檢查最新上報，下一次 expand 會重新判斷派工條件。
+
+舊派工紀錄可能缺少啟動指令 `lead_command`（#1169）。這時 `pause` 會提示並以非零結束，不記錄暫停，也不關閉隊伍。請確認該議題原本的 slug 與分支類型，用以下指令補上。
+
+```sh
+python3 -I .herdr-tracks/app/use/coordinator.py resume --issue 771 --slug <slug> --branch-type <分支類型> --state .box/coord/state.json
+```
+
+尚未暫停時只寫回指令，補完再執行 `pause`。已經暫停的議題會接回隊伍，成功後寫回指令，之後不必再補。已有指令時沿用原指令，不採用這兩個參數。重建的指令不含原派工的 `--base`、`--no-behavior`、`--skip-issue-lint` 與測試主機，目標分支改用設定檔 `[workspace] default_branch`，未設定時用 repo 預設分支。紀錄缺少 `config` 時，`pause` 同樣不關閉隊伍，請先在狀態表補回設定檔路徑。
+
+暫停期間可在前景查詢最新上報，以下指令也會處理已完成隊伍的關閉。
 
 ```sh
 python3 -I .herdr-tracks/app/use/coordinator.py status --refresh --state .box/coord/state.json --ws .
