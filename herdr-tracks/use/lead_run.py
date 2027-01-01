@@ -42,6 +42,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 sys.path.insert(0, os.path.join(HERE, "..", "gates"))
 import approvals  # noqa: E402
+import auto_pretest  # noqa: E402
 from agent_temp import issue_dir
 import usage  # noqa: E402
 from file_runner import configured_command, file_command  # noqa: E402
@@ -754,6 +755,11 @@ class Runner:
 
     autonomous = False
     test_host = None
+    final_guard = threading.Lock()
+    final_deadline = final_manual = None
+    final_expired = final_merging = False
+    final_started = final_retry = 0
+    final_limit = auto_pretest.TIMEOUT
 
     @functools.cached_property
     def code(self):
@@ -3075,6 +3081,7 @@ class Runner:
 
     def _poll_while_locked(self, operation, *args):
         while True:
+            self._check_final()
             try:
                 return operation(*args)
             except (GitHubWaiting, lead_io.TemporaryGhError) as exc:
@@ -3230,7 +3237,9 @@ class Runner:
             try:
                 result = self._poll_while_locked(self._verify, issue)
                 if result.get("review") == "pass" and "final_lock" not in self.ctx:
-                    self._enter_final((result.get("binding") or {}).get("head_sha"))
+                    failure = self._enter_final((result.get("binding") or {}).get("head_sha"))
+                    if failure:
+                        return dict(result, review="return", feedback=failure)
                 return result
             except lead_io.StaleBaseError as stale:
                 self._poll_while_locked(self.io.update_branch, stale, self.ctx["head"])
@@ -3631,6 +3640,7 @@ class Runner:
             poll_s = ROUND_SLICE_S if len(pending) > 1 else left
             if left < max(1, poll_s * len(pending)):
                 if "final_lock" in self.ctx:
+                    self._check_final()
                     left = ROUND_POLL_S
                     continue
                 raise Waiting("running", "、".join(s["name"] for s in running) + " 仍在工作")
@@ -3998,13 +4008,75 @@ class Runner:
 
     def release_final(self):
         lock = self.ctx.pop("final_lock", None)
+        with self.final_guard:
+            expired = self.final_expired
+            self.final_expired = self.final_merging = False
+            self.final_deadline = None
         if lock:
             lock.close()
-            round_restart.update_state(self.box, self.n, remove=("active_final",))
+            round_restart.update_state(self.box, self.n,
+                                       remove=("active_final", "final_arrival") if expired else ("active_final",))
+        if expired:
+            self._notify_final(f"PR #{self.ctx['pr']} 占住最後把關順位逾時（上限 {self.final_limit:g} 秒），"
+                               "已移出並讓後面的 PR 繼續。程式會自動排到隊尾，不需重跑。")
 
-    @staticmethod
-    def _serve_final(lock, pr):
+    def _notify_final(self, text, details=()):
+        lines = [f"結論：{text}", "", f"依據：{self.issue_link()}", *(f"- {line}" for line in details)]
+        try:
+            lead_io.send_generated(self.io, self.n, herdr_drive.redact("\n".join(lines)))
+        except Exception as exc:  # noqa: BLE001
+            print(f"警告：移出排隊的通知未送出：{type(exc).__name__}", file=sys.stderr)
+
+    def _without_merge_queue(self):
+        if not self.config:
+            return False
+        if self.final_manual is None and time.monotonic() >= self.final_retry:
+            self.final_retry = time.monotonic() + 30
+            try:
+                status = self.io._merge_status(self.ctx["pr"], self.base)
+            except lead_io.GhError:
+                status = None
+            if status:
+                self.final_manual = not status["queue"]
+        return self.final_manual is True
+
+    def _check_final(self):
+        if "final_lock" not in self.ctx:
+            return
+        if self.final_deadline is None and self._without_merge_queue():
+            self.final_deadline = self.final_started + self.final_limit
+        if self.final_expired:
+            self.release_final()
+            raise Waiting("running", "占住最後把關順位逾時，重新排隊")
+
+    def extend_final(self, seconds):
+        with self.final_guard:
+            self.final_started += seconds
+            if self.final_deadline is not None:
+                self.final_deadline += seconds
+
+    def _claim_merge(self):
+        with self.final_guard:
+            if not self.final_expired:
+                self.final_merging = True
+        self._check_final()
+
+    def _expire_final(self, lock):
+        with self.final_guard:
+            if (self.ctx.get("final_lock") is not lock or self.final_deadline is None or self.final_merging
+                    or time.monotonic() < self.final_deadline):
+                return False
+            self.final_expired = True
+            lock.close()
+            return True
+
+    def record_merged(self, pr):
+        round_restart.update_state(self.box, self.n, final_merged=pr)
+
+    def _serve_final(self, lock, pr):
         while lock.fileno() >= 0:
+            if self._expire_final(lock):
+                return
             try:
                 conn, _ = lock.accept()
             except TimeoutError:
@@ -4018,27 +4090,72 @@ class Runner:
                     continue
 
     def _acquire_final(self, head=None):
-        if "final_lock" in self.ctx:
-            return
+        self._check_final()
         key = hashlib.sha256(f"{self.repo.lower()}:{self.base}".encode()).hexdigest()
-        lock = socket.socket(socket.AF_UNIX)
-        try:
-            final_queue.acquire(lock, key, self.box, self.n, self.ctx["pr"], head)
-            lock.settimeout(0.2)
-            threading.Thread(target=self._serve_final, args=(lock, self.ctx["pr"]), daemon=True).start()
-        except BaseException:
-            lock.close()
-            raise
-        self.ctx["final_lock"] = lock
+        while "final_lock" not in self.ctx:
+            self.final_manual, self.final_retry = None, 0
+            self.final_limit = auto_pretest.timeout(self.config) if self.config else auto_pretest.TIMEOUT
+            pretest = auto_pretest.Pretest(self.box, key, self.config, self.sh, self.wt_path, self.base)
+            lock = socket.socket(socket.AF_UNIX)
+            try:
+                final_queue.acquire(lock, key, self.box, self.n, self.ctx["pr"], head,
+                                    lambda number: self._without_merge_queue() and pretest(number))
+                lock.settimeout(0.2)
+                self.final_started = time.monotonic()
+                self.ctx["final_lock"] = lock
+                threading.Thread(target=self._serve_final, args=(lock, self.ctx["pr"]), daemon=True).start()
+            except auto_pretest.Evicted as exc:
+                lock.close()
+                pretest.close()
+                failure = self._leave_queue(key, exc.row)
+                if failure:
+                    return failure
+            except BaseException:
+                lock.close()
+                raise
+            finally:
+                pretest.close()
+        self._check_final()
+        return None
+
+    def _leave_queue(self, key, row):
+        round_restart.update_state(self.box, self.n, remove=("final_ticket", "final_arrival"),
+                                   waiting_for_pr=None, waiting_pid=None)
+        ahead = row["ahead"]
+        names = "、".join(f"#{item['pr']}" for item in ahead)
+        details = [f"PR head：{row['head']}", f"目標分支：{row['base']}"]
+        if names:
+            details.append(f"疊在前面的 PR：{names}")
+        details += [f"失敗測試：{name}" for name in row["failed_tests"][:20]]
+        conflict = row["status"] == "conflict"
+        after = ("退回 builder 修正，通過審查後重新排隊。" if row["alone"] else
+                 "只疊在目標分支上時沒有問題，等前面的 PR 離開後重新處理。")
+        self._notify_final(f"PR #{row['pr']} 預合併結果為 {row['status']}，已移出排隊。{after}", details)
+        if not row["alone"]:
+            while auto_pretest.remaining(key, ahead):
+                time.sleep(0.5)
+            if not conflict or not auto_pretest.merged(self.box, ahead):
+                return None
+        if conflict:
+            raise lead_io.MergeConflictError(row["pr"], self.base,
+                                             f"PR #{row['pr']} 預合併時與 {self.base} 或前面的 PR {names} 衝突")
+        return "預合併的完整測試失敗，已移出排隊，請修正後重新驗收。\n" + "\n".join(details)
 
     def _enter_final(self, head):
         if head and hasattr(self.io, "require_current_base"):
-            self._acquire_final(head)
+            failure = self._acquire_final(head)
+            if failure:
+                return failure
             self.io.require_current_base(self.ctx["pr"], self.base, head, retry_transient=True)
+        return None
 
     def _final_review(self, step, rnd, results, o, head):
         row = {}
-        self._enter_final(head)
+        failure = self._enter_final(head)
+        if failure:
+            round_restart.record_stage(self.box, self.n, rnd, "final", "fixes")
+            round_restart.record_stage(self.box, self.n, rnd, "return_reasons", ["defect"])
+            return self._check_outcome(failure, o)
         problem = self._align_review_head(head)
         if problem:
             raise DriveFailed(problem)
@@ -4138,6 +4255,12 @@ class Runner:
         return "最後把關退回（修正後從第一段審查重跑）：\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(items, 1))
 
     def merge_guard(self, issue, binding=None):
+        problem = self._merge_problem(binding)
+        if not problem:
+            self._claim_merge()
+        return problem
+
+    def _merge_problem(self, binding):
         state = round_restart.read_state(self.box, self.n)
         if state.get("premise_pending"):
             return "測試前提尚未完成驗證"
@@ -4976,6 +5099,7 @@ class Runner:
         io.decision_authors = sorted(self.trusted_authors())
         io.merge_guard = self.merge_guard
         io.release_final = self.release_final
+        io.record_merged = self.record_merged
         return io
 
 
@@ -5183,6 +5307,7 @@ def main(argv=None, run=None, home=None, *, wait_for_quota=False):
         resolved = resolve_retries(cfg, a.ws, round_restart.read_state(box, a.issue))
         if not isinstance(cfg.get("merge", {}), dict):
             raise ValueError("[merge] 必須是表格")
+        auto_pretest.timeout(a.config)
     except (OSError, ValueError, tomllib.TOMLDecodeError) as e:
         print(json.dumps({"error": f"設定檔有誤：{e}"}, ensure_ascii=False))
         return 1
@@ -5343,6 +5468,7 @@ def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reas
             return False
         delay = min(60, remaining)
         print(f"{herdr_drive.redact(detail)}，{delay} 秒後重試", file=sys.stderr, flush=True)
+        runner.extend_final(delay)
         time.sleep(delay)
         io.github_waits.setdefault(io.failed_operation, 0)
         for operation in io.github_waits:

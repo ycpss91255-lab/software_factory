@@ -51,6 +51,8 @@ name = "example-coordinator"   # 換成 coordinator 的 session 名稱；與 cla
 # queue_runs_tests 只接受布林值，預設為 false。設為 true 且目標分支有 merge queue 時，會略過落後檢查。
 # 僅在佇列確實對合併結果執行完整測試時啟用，否則落後的 PR 可能在合併結果未經測試時就合入。
 queue_runs_tests = false
+# 目標分支沒有 merge queue 時，lead 會自動提前測試排隊中的 PR，失敗、衝突或逾時就移出。
+# 占住最後把關順位的上限寫在 [forge] 的 final_timeout_s，單位為秒，預設 3600。
 # 可省略；lead 合併時的等待秒數，只接受正整數，預設 900。PR 仍在 merge queue 時會繼續等待，不算逾時。
 # merge_timeout = 900
 

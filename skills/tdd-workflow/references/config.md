@@ -64,6 +64,7 @@ type = "github"         # github | gitlab（gitlab 尚未實作）
 host = "github.com"
 repo = "owner/repo"
 # full_suite_command = "python3 -I -m unittest discover -s tests"
+# final_timeout_s = 3600  # 沒有 merge queue 時，占住最後把關順位的秒數上限
 # full_suite_ci_check = "full-suite"  # 有 CI 負責完整測試才啟用，commit status 的 context 固定為 full-suite
 # full_suite_ci_account = "github-actions[bot]"  # CI 寫入 commit status 的帳號
 # separation = [["admin", "builder"]]  # 可省略；只能加嚴：與預設相對組合併，不能移除預設配對
@@ -246,6 +247,16 @@ Dockerfile 的 devel stage 與 glibc 基底由 `tests/test_sf_devel_dockerfile.p
 只有確認佇列會對合併結果執行完整測試，且測試失敗會阻止合併，才可設為 `true`。此時目標分支有佇列，PR 只是落後就不同步，直接對目前的 head 執行完整測試與最後把關（#1168）。完整測試期間只有目標分支前進時，仍照測試結果發布成功或失敗，沒有佇列、無法確認或設定不是 `true` 時發布 `error`（#1187）。有衝突、沒有佇列或無法確認時，最後把關前落後仍會先同步，衝突交給 builder。合併時有佇列就略過比較，沒有佇列仍會比較。程式信任這項宣告，不查核工作流程。若測試停用或只驗證 PR head，請將設定改回 `false`，避免未驗證的合併結果進入目標分支。
 
 同一個 repo 與目標分支一次只有一個 PR 進行最後把關。設為 `true` 時，lead 查到 PR 已在佇列中，就讓下一個 PR 開始把關，再繼續等待合併（#1167）。PR 被移出佇列後要重新把關時，須重新排隊。設為 `false` 或目標分支沒有佇列時，要等 PR 合併或退回，下一個 PR 才能開始。
+
+### 沒有 merge queue 時的自動排隊（#1153）
+
+`lead_run.py` 以 GraphQL 讀取目標分支的 `mergeQueue`。有 merge queue 時不啟用本節的行為。讀不到時每 30 秒重讀，確認沒有之前不提前測試，也不計時。
+
+- **提前測試**：排隊中的一個 lead 會自動執行 `merge_pretest.py`，把持有順位的 PR 與等待中的 PR 依序疊在最新的目標分支上測試。持有者自己會跑完整測試，只在後面的 PR 失敗且原因不明時才重測。目標分支、PR head 或前面的 PR 改變時，停止進行中的測試並重新計算。執行測試的 lead 中斷時，由下一個等待者接手。平行數取自主機負載，本機負載過高時一次測試一個。
+- **失敗或衝突**：自動移出排隊，並在該 issue 留言。單獨疊在目標分支上就有問題時，退回 builder，修好並通過審查後排到隊尾。只有疊上前面的 PR 才有問題時，等那些 PR 離開後再處理。
+- **占住順位逾時**：`[forge]` 的 `final_timeout_s` 設定上限，單位為秒，須為正數，預設 3600。逾時就讓出順位、留言並排到隊尾。等待 GitHub 恢復的時間不計入。已開始合併的 PR 不會因逾時移出，由合併等待上限處理。
+
+提前測試通過後，輪到該 PR 且內容相同時，`full_suite.py` 會沿用結果。審查與合併閘門不變。
 
 ## 合併的等待時限（#1170）
 
