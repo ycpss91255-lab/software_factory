@@ -804,7 +804,8 @@ def output_mask(rcfg, name=None):
     if account:
         labels[account] = "遠端帳號"
     if key := rcfg.get("ssh_key"):
-        labels[key] = labels[os.path.expanduser(key)] = "本機金鑰"
+        expanded = os.path.expanduser(key)
+        labels[key] = labels[expanded] = labels[os.path.abspath(expanded)] = "本機金鑰"
     keys = sorted(labels, key=len, reverse=True)
     pattern = re.compile("|".join(f"({re.escape(key)})" for key in keys), re.IGNORECASE)
 
