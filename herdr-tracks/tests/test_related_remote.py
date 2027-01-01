@@ -19,6 +19,7 @@ root = Path(__file__).parent
 if "-G" in sys.argv:
     print("user demo", "hostname demo.invalid", sep="\\n")
 elif (root / "offline").exists():
+    (root / "offline").unlink()
     print("Connection refused", file=sys.stderr)
     sys.exit(255)
 elif sys.argv[-1] == "sh -s":
@@ -110,6 +111,17 @@ fi
         self.assertEqual(self.review.tasks(), [])
         self.assertNotIn("related", self.review.events)
         self.assertFalse(self.base.exists() and any(self.base.iterdir()))
+
+    def test_remote_recovers_after_connection_refused_without_local_fallback(self):
+        self.remote()
+        offline = Path(self.review.s.tmp) / "offline"
+        offline.touch()
+        result = self.review.verify_with_restarts()
+        self.assertFalse(offline.exists(), "未嘗試遠端連線")
+        self.assertNotIn("related", self.review.events)
+        self.assertEqual(result.get("review"), "pass", result)
+        self.assertEqual(self.uploads.read_text().splitlines(), ["2"])
+        self.assertEqual(self.review.events.count("replay"), 1)
 
     def test_interrupted_local_review_reuses_only_same_head(self):
         for changed in (False, True):
