@@ -229,6 +229,19 @@ class RegistryGuard(RegistryCase):
         with self.subTest(command=command):
             self.check_hook("Bash", "lead", command=command)
 
+    def test_release_download_cannot_overwrite_registered_tool(self):
+        download = "GH_TOKEN=$(gh auth token --user example) gh release download v1 --clobber"
+        commands = (download + " -D tools", "cd tools && " + download)
+        for command in commands:
+            with self.subTest(command=command, state="unregistered"):
+                self.check_hook("Bash", "lead", command=command)
+        self.register()
+        for command in commands:
+            with self.subTest(command=command, state="registered"):
+                self.check_hook("Bash", "lead", r"\S", command=command)
+        with self.subTest(target="spare"):
+            self.check_hook("Bash", "lead", command=download + " -D spare")
+
     def test_registration_covers_only_the_original_location(self):
         other = self.root / "other"
         (other / "tools").mkdir(parents=True)
