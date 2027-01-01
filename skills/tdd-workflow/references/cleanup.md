@@ -85,7 +85,9 @@ issue 的 PR 關閉（**合併或關閉未合併，兩者相同**）後，由 le
 位置表漏記時（#1244），關閉與殘留檢查會核對隊伍分頁內實際的 pane。
 
 - 同隊名稱的 agent 所在的 pane 一併關閉。
-- 沒有 agent 或名稱不屬於本隊的 pane 保留，列為殘留。分頁內有其他隊伍或未命名的 agent 時，漏記的 pane 都保留並列為殘留。
+- 沒有 agent 或名稱不屬於本隊的 pane 保留，列為殘留。分頁內有其他隊伍的 agent 時，逐 pane 判斷，只關閉同隊的 pane。
+- 手動執行 `sweep --close` 較保守。分頁內有其他隊伍或未命名的 agent 時，漏記的 pane 都保留並列為殘留。
+- 沒有位置表時，`watch --all` 也會核對分頁內實際的 pane。`status --refresh` 與 `sweep` 只看 agent 清單，不會列出沒有 agent 的 pane。
 - 同工作區其他分頁的同隊 agent 只列為殘留。其他工作區不受影響。
 
 | 時機 | 誰關 | 關什麼 |
