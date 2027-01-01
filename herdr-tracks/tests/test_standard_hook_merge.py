@@ -77,3 +77,15 @@ class StandardHooks(unittest.TestCase):
         stop["command"] = stop["command"].replace(old, new)
         events["PreToolUse"][1]["hooks"][0]["command"] += " --new"
         self.assertEqual(json.loads(self.settings.read_text()), expected)
+
+    def preflight(self):
+        import use_check
+
+        result = use_check.check(self.case.ws, config=str(self.case.config))
+        return "\n".join(result["warnings"] + result["problems"] + [result["hint"]])
+
+    def test_missing_standard_reports_item_and_repair_command(self):
+        self.missing_stop()
+        report = self.preflight()
+        self.assertIn("coordinator_stop.py", report)
+        self.assertRegex(report, r"init\.py .*--(?:delegated-upgrade|apply)")
