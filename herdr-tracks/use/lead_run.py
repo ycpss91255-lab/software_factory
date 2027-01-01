@@ -171,6 +171,7 @@ FIND_SCHEMA = {
         "checks": {"type": "array", "items": {"type": "object", "properties": {
             "needs_decision": DECISION_FIELD,
             "id": {"type": "string"}, "pass": {"type": "boolean"}, "reason": {"type": "string"},
+            "probes": {"type": "array", "items": RERUN_RUN},
             "rerun": {"type": "object", "properties": {side: RERUN_RUN for side in ("red", "green")}}},
             "required": ["id", "pass", "reason", "needs_decision"]}},
     },
@@ -194,7 +195,7 @@ FINAL_SCHEMA = {
 REQUIRED_CHECKS = {
     "spec": ("requirements_met", "evidence_verified", "single_event"),
     "standards": ("seam_only", "no_internal_mock", "independent_expected", "red_reason_match", "slice_pairs"),
-    "tester": (),
+    "tester": ("probe",),
 }
 
 
@@ -416,6 +417,25 @@ def rerun_gaps(check):
     return gaps
 
 
+_PROBE_COMMAND = re.compile(r"python3 -I \S*/tools/probe\.py(?:\s|$)")
+
+
+def probe_gaps(check):
+    runs = check.get("probes")
+    if not isinstance(runs, list) or not runs:
+        return ["缺 probes（每次反例的指令、結束碼、輸出摘要）"]
+    gaps = []
+    for number, run in enumerate(runs, 1):
+        run = run if isinstance(run, dict) else {}
+        if not _PROBE_COMMAND.match(str(run.get("command") or "").strip()):
+            gaps.append(f"第 {number} 個反例的 command 不是 tools/probe.py")
+        if type(run.get("exit_code")) is not int:
+            gaps.append(f"第 {number} 個反例缺整數 exit_code")
+        if not str(run.get("output") or "").strip():
+            gaps.append(f"第 {number} 個反例缺 output")
+    return gaps
+
+
 _HEX_SHA = re.compile(r"[0-9a-fA-F]{7,40}")
 
 
@@ -481,6 +501,9 @@ def review_outcome(results, pr_shas=(), need_rerun=True):
             elif need_rerun and axis == "spec" and c["id"] == "evidence_verified" and rerun_gaps(c):
                 sources[len(lines)] = "spec:evidence_verified"
                 lines.append(f"[major] (spec:evidence_verified) 重跑產物不齊，不算通過：{'；'.join(rerun_gaps(c))}")
+            elif axis == "tester" and c["id"] == "probe" and probe_gaps(c):
+                sources[len(lines)] = "tester:probe"
+                lines.append(f"[major] (tester:probe) 沒有反例執行結果，不算通過：{'；'.join(probe_gaps(c))}")
         for f in r.get("findings", []):
             kind, why = classify_finding(f, pr_shas)
             if kind == "blocking":
@@ -2008,6 +2031,18 @@ class Runner:
                 "退出碼與輸出末行，結束碼 0 全部通過、1 有不通過。照原樣單獨執行這一行；不要自己用 mktemp、git worktree add、"
                 "git archive 建快照或串成多行 shell（政策拒絕）。某組印出「無法重跑」就照實回報該組，不改用其他方式重跑。\n")
 
+    def _probe(self):
+        script = os.path.normpath(os.path.join(HERE, os.pardir, "tools", "probe.py"))
+        parts = ["python3", "-I", script, "--worktree", self.wt_path, "--head", self.ctx.get("head") or "<審查對象的40位SHA>",
+                 "--timeout", "60"]
+        cmd = " ".join(shlex.quote(x) if re.search(r"[^\w@%+=:,./-]", x) else x for x in parts)
+        return (f"執行反例一律用固定入口（#1223）：\n{cmd} <<'PY'\n<反例的 Python 程式>\nPY\n"
+                "反例從標準輸入提供，在這個 head 的一次性副本內執行，目前目錄是副本根目錄，要載入 repo 的模組就自行加入 sys.path。"
+                "秒數可改為 1 到 600，指令前後不接其他指令，不另外寫檔。反例的 assert 失敗或例外會得到非 0 結束碼，末行印出結束碼。"
+                "124 是逾時，125 是反例沒有執行，修正後重跑，不可當成執行結果。\n"
+                "checks 填一項 id 為 probe，pass 填驗收是否通過，reason 說明試了哪些反例與結論，probes 逐次列出 command（執行的第一行指令）、"
+                "exit_code（印出的結束碼）、output（輸出摘要，個資用佔位）。沒有執行反例時不得回報通過，pass 填 false 並在 reason 寫明原因。\n")
+
     def review_task(self, axis, pr):
         acct = self.account_of(axis)
         common = (f"{self._rules(self.reviewer_name(axis, self.ctx['round']))}\n\n你是 PR #{pr}（issue #{self.n}，repo {self.repo}）的 "
@@ -2049,7 +2084,7 @@ class Runner:
                     "在 box 下的拋棄式快照依序檢出重跑，確認紅 commit 的測試確實失敗、綠 commit 後同一指令通過；"
                     "快照取代原本的拋棄式 worktree，不要自己另開 worktree。"
                     "結果、指令與輸出（個資用佔位）寫入留言檔，不編輯任何既有留言或描述。"
-                    "另試至少三個 builder 沒涵蓋的邊界或反例；只讀不改。axis 填 tester，checks 填空陣列。\n" + self._replay())
+                    "另試至少三個 builder 沒涵蓋的邊界或反例；只讀不改。axis 填 tester。\n" + self._probe() + self._replay())
         tester = axis == "tester"
         common += self._suite_task(axis, pr)
         return self._with_handoff(common + duty, "test" if tester else "review", "tester" if tester else "reviewer", pr,
