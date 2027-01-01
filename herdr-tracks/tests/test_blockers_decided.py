@@ -185,6 +185,17 @@ class BlockersDecidedTest(unittest.TestCase):
         report = handoff(REPORT, 2, [wrapped], report=True)
         self.assertIn("builder blockers[0]", check(self.snapshot(report, ruling(REPORT)), 1))
 
+    def test_decision_cites_report_in_lead_formats(self):
+        several = f"缺少測試環境；缺少測試資料（{ISSUE}）"
+        for case, item, text in (
+            ("more basis", REASON, f"builder 無法完成：{REASON} 、herdr-tracks/gates/pr_gates.py:623。解法是改用本機環境。"),
+            ("redispatched", REASON, f"builder 依決定 coordinator-0123456789 重新派工後仍無法完成：{REASON}"),
+            ("separator inside", several, f"builder 無法完成：{several}"),
+        ):
+            with self.subTest(case=case):
+                report = handoff(REPORT, 2, [f"{text}（needs_decision=none）（{ISSUE}）"], report=True)
+                check(self.snapshot(report, ruling(REPORT), comments=[handoff(blockers=[item])]), 0)
+
     def test_untrusted_report_cannot_clear_blocker(self):
         report = dict(handoff(REPORT, 2, report=True), author="guest")
         self.assertIn("builder blockers[0]", check(self.snapshot(report, ruling(REPORT)), 1))
@@ -205,6 +216,7 @@ class BlockersDecidedTest(unittest.TestCase):
         for case, snapshot in (
             ("missing", self.snapshot()),
             ("early", self.snapshot(ruling(minute=0))),
+            ("same time", self.snapshot(ruling(minute=1))),
             ("guest", self.snapshot(ruling(author="guest"))),
             ("lead", self.snapshot(ruling(role="lead"))),
             ("skip", self.snapshot(ruling(kind="skip"))),
