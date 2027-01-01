@@ -109,3 +109,12 @@ class ReusedReviewTest(unittest.TestCase):
         with self.assertRaises(KeyboardInterrupt):
             queue.execute(self.ws, forge, stop, patch_id_fn=lambda: "same")
         self.assertEqual(self.events(forge), ["suite-a", "final-a", "sync", "suite-b", "builder"])
+
+    def test_diff_changed_before_merge_rejects_reused_review(self):
+        forge = queue.Forge(7, 12, 1)
+        _, result = queue.execute(
+            self.ws, forge, patch_id_fn=lambda: "changed" if "suite-b" in forge.events else "same")
+        events = self.events(forge)
+        self.assertEqual(events[:4], ["suite-a", "final-a", "sync", "suite-b"], result)
+        if forge.merged:
+            self.assertIn("final-b", events[:events.index("merge")], "差異已改變，卻以原審查結果合併")
