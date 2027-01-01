@@ -47,24 +47,29 @@ class TurnFailDrive(SentDrive):
     def __init__(self, screen_text, reply=None, status="working"):
         super().__init__(reply)
         self.turn_screen, self.turn_status = screen_text, status
+        self.started = False
+
+    def herdr(self, *a, check=True):
+        if a[:2] == ("agent", "start"):
+            self.started = True
+        return super().herdr(*a, check=check)
 
     def screen(self, name, lines=80):
         return self.turn_screen if self.prompts else super().screen(name, lines)
 
     def status(self, name):
-        return self.turn_status
+        return self.turn_status if self.started else None
 
-    def run_polling(self):
+    def run(self, poll_s=0):
         argv = ["herdr_drive.py", "--name", self.name, "--task-file", self.task, "--schema-file", self.schema,
-                "--tab", "i7", "--kind", "codex", "--box", self.box, "--cwd", self.tmp, "--poll-s", "30",
+                "--use-pane", "pW", "--gh-user", "tester", "--kind", "codex", "--box", self.box,
+                "--cwd", self.tmp, "--poll-s", str(poll_s),
                 "--role", "tester"]
         out, code = io.StringIO(), None
         with mock.patch.object(sys, "argv", argv), mock.patch.object(sys, "stderr", io.StringIO()), \
-                mock.patch.object(hd, "ensure_agent"), \
                 mock.patch.object(hd, "herdr", side_effect=self.herdr), \
                 mock.patch.object(hd, "agent_status", side_effect=self.status), \
                 mock.patch.object(hd, "screen", side_effect=self.screen), \
-                mock.patch.object(hd, "box_in_worktree", return_value=False), \
                 mock.patch.object(hd.time, "sleep"), \
                 redirect_stdout(out):
             try:
@@ -107,7 +112,7 @@ class CodexTurnStartFailureTest(unittest.TestCase):
 
     def test_idle_agent_with_codex_turn_error_is_not_resubmitted(self):
         d = TurnFailDrive(PILOT_SCREEN, status="idle")
-        code, data = d.run_polling()
+        code, data = d.run(poll_s=30)
         self.assertEqual(code, 4, data)
         self.assert_turn_failure(data)
         self.assertEqual(len(d.prompts), 1)
