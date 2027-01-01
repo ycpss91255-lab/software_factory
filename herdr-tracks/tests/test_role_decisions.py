@@ -145,3 +145,65 @@ class RoleDecisions(unittest.TestCase):
         self.assertEqual([[]], [block["decisions"] for block in delivered])
         self.assertEqual(1, runner.ctx["round"])
         self.assertFalse(runner.io.calls.count(("comment", 7)))
+
+    def retry_tester(self, *, posted=False):
+        import hashlib
+        import json
+        from pathlib import Path
+
+        import test_lead_run as fixture
+
+        box = Path(_paths.tmpdir())
+        calls, delivered, published = [], [], []
+
+        class Inbox(fixture.lead_io.LeadIO):
+            def pr_snapshot(self, pr):
+                return dict(fixture.SNAP, comments=[dict(body=b, author="tst") for b in published])
+
+            def issue_comments(self, issue, fresh=False):
+                return published if issue == 12 else []
+
+            def worker_record(self, issue, pr, body, head, **kwargs):
+                delivered.append(handoff.parse(body))
+
+        def worker(argv):
+            name = argv[argv.index("--name") + 1]
+            task = Path(argv[argv.index("--task-file") + 1]).read_text()
+            schema = json.loads(Path(argv[argv.index("--schema-file") + 1]).read_text())
+            digest = hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
+            source = f"{name}.{digest}.comment.md"
+            calls.append((name, task))
+            self.assertLessEqual(len(calls), 2)
+            record = handoff.parse(task)
+            record["decisions"] = ["測試說明"] if len(calls) == 1 else []
+            title = "結論：tester-r1 測試說明 https://example.org/issues/7"
+            body = handoff.render(title, record)
+            if posted and len(calls) == 1:
+                key = hashlib.sha256(json.dumps([7, 12, "pr", "tst", source]).encode()).hexdigest()
+                published.append(body.replace(title, f"{title}\n\n<!-- outbox:{key} -->"))
+            (box / source).write_text(body)
+            result = fixture.finding("tester")
+            (box / f"{name}.{digest}.result.json").write_text(json.dumps(result))
+            return 0, json.dumps(dict(fixture.ok(result)[1], cached=len(calls) == 1))
+
+        io = Inbox("o/r", "lead-acct", box=str(box), run=self.fail)
+        runner, _, _ = fixture.make(str(box), box=str(box), io=io, drive=worker)
+
+        def resume():
+            runner.ctx.update(pr=12, head="a" * 40, round=1, gate_redo=[
+                dict(axis="tester", round=1, head="a" * 40, errors=["缺欄位"])])
+            runner.fix(7, "補交接")
+
+        return runner, resume, calls, delivered
+
+    def test_cached_tester_corrects_only_unpublished_handoff(self):
+        for posted in (True, False):
+            with self.subTest(posted=posted):
+                runner, resume, calls, delivered = self.retry_tester(posted=posted)
+                resume()
+                self.assertIsNone(runner.ctx["blocker"])
+                self.assertEqual(1 if posted else 2, len(calls))
+                if not posted:
+                    self.assertEqual(calls[0][0], calls[1][0])
+                    self.assertIn("decisions", calls[1][1][len(calls[0][1]):])
+                    self.assertEqual([[]], [block["decisions"] for block in delivered])
