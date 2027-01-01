@@ -191,6 +191,20 @@ class WorkspacePolicyTest(WsCase):
         (self.root / "stage" / name / ".herdr-tracks/identity").mkdir(parents=True)
         self.assert_protected(f"cp -r stage/{name} ..")
 
+    def test_changing_directory_that_contains_workspace_state_is_denied(self):
+        (self.root / ".box/old").mkdir(parents=True)
+        for command in (
+            f"rm -rf {self.ws}",
+            f"rm -rf ../{self.root.name}",
+            f"mv {self.ws} {self.ws}.bak",
+            "chmod -R a-w .",
+        ):
+            with self.subTest(command=command):
+                self.assert_protected(command)
+        for command in ("rm -rf .box/old", "mv .box/old .box/new", "chmod -R u+w .box"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.denial("Bash", command=command))
+
     def test_link_created_in_same_command_is_followed(self):
         (self.root / ".herdr-tracks/identity").mkdir(exist_ok=True)
         (self.root / ".box").mkdir(exist_ok=True)
