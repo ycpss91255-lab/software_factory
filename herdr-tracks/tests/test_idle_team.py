@@ -249,6 +249,15 @@ class IdleTeam(Base):
         self.cli("resume", "--issue", "7")
         self.assertEqual([entry[4] for entry in self.launched], [command, command])
 
+    def test_resume_rebuilds_command_with_working_directory(self):
+        self.pause()
+        self.remove_command()
+        result, message = self.capture_action("resume", "--slug", "demo", "--branch-type", "fix")
+        self.assertEqual(result, 0, message)
+        tokens = shlex.split(self.launched[0][4])
+        self.assertIn("--cwd", tokens)
+        self.assertTrue(Path(tokens[tokens.index("--cwd") + 1]).is_dir())
+
     def test_resume_lists_missing_options(self):
         self.start_team()
         self.pause()
