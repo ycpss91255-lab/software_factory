@@ -146,6 +146,22 @@ class StandardHooks(unittest.TestCase):
         self.assertIn("coordinator_stop.py", report)
         self.assertRegex(report, r"init\.py .*--(?:delegated-upgrade|apply)")
 
+    def test_missing_codex_and_agy_standards_are_reported_by_matcher(self):
+        codex, agy = ".codex/hooks.json", ".agents/hooks.json"
+        edited = {codex: self.legacy(codex, "hooks", lambda events: None),
+                  agy: self.legacy(agy, "herdr-tracks", lambda events: None)}
+        bash = edited[codex]["hooks"]["PreToolUse"][0]["hooks"]
+        bash[:] = [hook for hook in bash if "policy_guard.py" not in hook["command"]]
+        groups = edited[agy]["herdr-tracks"]["PreToolUse"]
+        groups[:] = [group for group in groups if group["matcher"] != "edit_file"]
+        for relative, data in edited.items():
+            (self.case.root / relative).write_text(json.dumps(data))
+        report = self.preflight()
+        for item in ("policy_guard.py", "edit_scope_guard.py", "edit_file"):
+            self.assertIn(item, report)
+        self.assertNotIn("write_file", report)
+        self.assertRegex(report, r"init\.py .*--(?:delegated-upgrade|apply)")
+
     def disable(self, script):
         grant = json.loads(self.record.read_text())
         entry = grant["accepted"][self.claude]
