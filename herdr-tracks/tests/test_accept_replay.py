@@ -152,6 +152,28 @@ class BatsReplayTest(unittest.TestCase):
                 self.assertIn("綠 退出碼 0", log)
                 self.assertEqual(status, expected, log)
 
+    def test_bats_replay_removes_only_the_note_after_a_parenthesized_name(self):
+        path = "test/bats/unit/a_spec.bats"
+        for failed, expected in (("name A（本機）", 0), ("name A", 1)):
+            with self.subTest(failed=failed):
+                r = ReplayRepo(self)
+                r.write(path, '@test "name A" { false; }\n@test "name A（本機）" { false; }\n', r.wt)
+                red = r.commit(red_message(f"just test bats-path {path}",
+                                           "not ok 2 name A（本機）（沒有對應的步驟）"), r.wt)
+                r.green(red, rel="fixed", body="done\n")
+                r.write("just", (
+                    "#!/bin/sh\n"
+                    f'[ "$*" = "test bats-path {path}" ] || exit 2\n'
+                    f"if [ -f fixed ]; then echo 'ok 2 {failed}'; exit 0; fi\n"
+                    f"echo 'not ok 2 {failed}'\nexit 1\n"
+                ), r.root)
+                Path(r.root, "just").chmod(0o755)
+                with mock.patch.dict(os.environ, {"PATH": r.root + os.pathsep + os.environ["PATH"]}):
+                    status, log = r.replay()
+                self.assertIn("紅 退出碼 1", log)
+                self.assertIn("綠 退出碼 0", log)
+                self.assertEqual(status, expected, log)
+
     def test_bats_replay_matches_literal_failed_case_without_number_or_timing(self):
         path = "test/bats/unit/run_sh_spec.bats"
         command = f"just test bats-path {path}"
