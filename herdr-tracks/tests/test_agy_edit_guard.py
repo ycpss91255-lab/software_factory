@@ -24,7 +24,7 @@ WS = "/w/demo_ws"
 
 def agy_edit_argv(tool):
     entry = ws_harness.agy_hooks(WS)[ws_harness.AGY_HOOK_NAME]["PreToolUse"]
-    hooks = [h for g in entry if g["matcher"] == tool for h in g["hooks"] if "edit_scope_guard.py" in h["command"]]
+    hooks = [h for g in entry if g["matcher"] == tool for h in g["hooks"]]
     if not hooks:
         raise AssertionError(f"<ws>/.agents/hooks.json 沒有 {tool} 的 hook")
     argv = shlex.split(hooks[0]["command"])
@@ -37,8 +37,7 @@ class AgyHooksFileTest(unittest.TestCase):
         entry = ws_harness.agy_hooks(WS)[ws_harness.AGY_HOOK_NAME]["PreToolUse"]
         for tool in ("write_file", "edit_file"):
             with self.subTest(tool=tool):
-                cmds = [h["command"] for g in entry if g["matcher"] == tool for h in g["hooks"]
-                        if "edit_scope_guard.py" in h["command"]]
+                cmds = [h["command"] for g in entry if g["matcher"] == tool for h in g["hooks"]]
                 self.assertEqual(len(cmds), 1, entry)
                 argv = shlex.split(cmds[0])
                 self.assertEqual(argv[:2], ["python3", "-I"])
