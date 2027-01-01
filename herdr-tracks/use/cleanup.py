@@ -8,7 +8,7 @@ lead 與 i<issue> tab 不關，由 coordinator 在收到 done 回報後關閉。
 安全：PR 必須已合併才清（--closed-unmerged 例外：PR 已關閉未合併且本機 tip 已在遠端、無未提交內容，#217）；只動屬於該 issue 的資源（agent 名稱 i<issue>-<agent>-<任務>、tab 標籤 i<issue>）；
 預設只 dry-run，加 --execute 才動手；單項失敗不中止其餘項目；未提交變更的 worktree 由 worktree-prune.sh 保留。
 
-用法：cleanup.py --issue N --pr M --repo ORG/REPO --gh-user 帳號 --ws <name>_ws --branch 分支 --prune <worktree-prune.sh>
+用法：cleanup.py --issue N --pr M --repo ORG/REPO --gh-user 帳號 --ws <工作區路徑：絕對，或相對於目前目錄> --branch 分支 --prune <worktree-prune.sh>
                  [--machine 標籤 --ssh-target user@host --ssh-key 私鑰 --remote-box 遠端暫存目錄(相對家目錄)]
                  [--remote-worktree 遠端 worktree 路徑(相對家目錄，須是 worktree\\<issue>\\<slug>，或過渡期的 .worktree 底下)]
                  [--box 本機暫存目錄] [--comment-out 檔案] [--execute]
@@ -364,6 +364,14 @@ def _rel(text, ws):
     return out.replace(ws.rstrip("/") + "/", "") if ws else out
 
 
+def missing_src(ws):
+    src = target.path(ws)
+    if os.path.exists(os.path.join(src, ".git")):
+        return []
+    return [f"在 --ws 解析後的工作區找不到 {_rel(os.path.abspath(src), ws)}（需要 git 工作樹；路徑相對於該工作區）。"
+            "--ws 是路徑，相對路徑依目前目錄（cwd）解析，請確認目前目錄或改用絕對路徑"]
+
+
 def render_comment(issue, pr, head_sha, result, ws):
     lines = [f"結論：workflow 完成後的清理結果（issue #{issue}，{f'PR #{pr}' if pr else '尚無 PR'}）。"]
     names = {"worktree": "本機 worktree 與分支", "tab": "herdr tab", "pane": "herdr pane／agent",
@@ -499,8 +507,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--issue", type=int, required=True)
     ap.add_argument("--pr", type=int, default=0, help="PR 編號；0＝尚無 PR（放棄 issue，需搭配 --closed-unmerged；#243）")
-    for a in ("repo", "gh-user", "ws", "branch", "prune"):
+    for a in ("repo", "gh-user", "branch", "prune"):
         ap.add_argument(f"--{a}", required=True)
+    ap.add_argument("--ws", required=True, help="工作區路徑（絕對，或相對於目前目錄）")
     for a in ("machine", "ssh-target", "ssh-key", "remote-box", "remote-worktree", "box", "comment-out", "trust-script"):
         ap.add_argument(f"--{a}")
     ap.add_argument("--closed-unmerged", action="store_true",
@@ -546,6 +555,8 @@ def main(argv=None):
     gone = closing and local_branch_gone(a.ws, a.branch, _step_run)
     merged_problems = (merge_problems(a.ws, a.branch, pr, lambda c: _run(c, env=env), fast_forward=a.execute)
                        if pr["state"] == "MERGED" and a.phase != "agents" else ())
+    if merged_problems:
+        merged_problems = missing_src(a.ws) or merged_problems
     try:
         agents, tabs = collect(_json_run, a.machine)
         list_error = ""

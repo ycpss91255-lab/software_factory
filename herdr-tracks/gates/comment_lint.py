@@ -103,6 +103,9 @@ ICON = {"pass": "✓", "fail": "✗", "warn": "!", "skip": "-"}
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] in (["-h"], ["--help"]):
+        print(__doc__)
+        return 0
     cfg, refs = {}, {"previous_comments": []}
     path = None
     i = 0

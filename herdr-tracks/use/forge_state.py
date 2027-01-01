@@ -33,6 +33,7 @@ def _final_handoff(block, issue):
 def classify(snapshot, issue, trusted, pr_state=None, pr_head=None, current_branch=None):
     trusted = set(trusted or ())
     final, url = None, None
+    text = ""
     candidates = ()
     for c in snapshot.get("comments") or []:
         author = ((c.get("author") or {}).get("login")) if isinstance(c, dict) else None
@@ -44,12 +45,14 @@ def classify(snapshot, issue, trusted, pr_state=None, pr_head=None, current_bran
             if message[1] in report.ESCALATION_LABELS and report.comment_issue(c.get("url")) == issue:
                 candidates = (message[1],)
                 url = c["url"]
+                text = body[message.end():]
             continue
         b = handoff.parse(body)
         if not b or handoff.validate(b) or b.get("issue") != issue:
             continue
         blocked_report = b["phase"] == "report" and b["status"] == "blocked" and b["role"] == "supervisor"
         candidates = report.ESCALATION_LABELS if blocked_report else ()
+        text = handoff.before_block(body, handoff.blocks(body)[-1])
         url = c.get("url") or url
         if _final_handoff(b, issue):
             final = (b, c.get("url"), _posted_at(c))
@@ -81,7 +84,7 @@ def classify(snapshot, issue, trusted, pr_state=None, pr_head=None, current_bran
     names = [report.canonical_label(str((x or {}).get("name") or "")) for x in snapshot.get("labels") or []]
     for label in candidates:
         if label in names:
-            out["kind"] = label
+            out.update(kind=label, text=text)
             break
     return out
 
