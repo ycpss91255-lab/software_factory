@@ -104,3 +104,30 @@ class AutoQueue(unittest.TestCase):
 
         self.wait_for(tested, "把關期間未自動測試兩個等待中的 PR")
         self.assertFalse(any(channel.poll() for channel in (first, second, third)))
+
+    def finish(self, channel):
+        channel.send("continue")
+        self.assertTrue(channel.poll(10), "未完成合併")
+        code, result, events = channel.recv()
+        self.assertEqual(code, 0, result)
+        self.assertEqual(events.count("merge"), 1)
+
+    def notice(self, number, reason):
+        log = self.root / ".box/comments.jsonl"
+        for line in log.read_text().splitlines():
+            issue, body = json.loads(line)
+            if issue == number + 6 and f"PR #{number}" in body and reason in body:
+                self.assertNotIn("排隊位置不變", body)
+                return True
+        return False
+
+    def test_failed_waiter_yields(self):
+        self.prepare()
+        (self.root / "fail").touch()
+        owner, failed, following = self.queue()
+        self.wait_for(lambda: self.notice(1, "failed"), "未通知 issue 7 預測失敗")
+        self.finish(owner)
+        self.expect(following, "final")
+        self.finish(following)
+        if failed.poll():
+            self.assertNotEqual(failed.recv(), "final")
