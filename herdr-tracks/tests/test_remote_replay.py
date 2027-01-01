@@ -173,6 +173,23 @@ if not socket or "-M" in options or "ControlMaster=yes" in options:
         self.assertEqual(re.findall(r"紅 (\w+) 綠", report), reds, report)
         self.assertLessEqual(len(set((self.root / "connections").read_text().splitlines())), 4)
 
+    def test_session_retry_interrupted_pair(self):
+        reds = [self.pair(1), self.pair(2)]
+        cut = r"""
+    if len(list((root / "started").iterdir())) == 3 and not (root / "dropped").exists():
+        (root / "dropped").touch()
+        sys.exit(255)
+"""
+        marker = '    if (root / "disconnect").exists():'
+        (self.root / "ssh").write_text(SSH.replace(marker, cut + marker))
+        code, report = self.replay(1)
+        self.assertTrue((self.root / "dropped").exists())
+        self.assertEqual(code, 0, report)
+        self.assertEqual(re.findall(r"紅 (\w+) 綠", report), reds, report)
+        starts = [line.split()[1:3] for line in self.trace.read_text().splitlines() if line.startswith("start ")]
+        self.assertEqual(starts, [["1", "0"], ["1", "1"], ["2", "1"], ["2", "2"]])
+        self.assertEqual(len(list((self.root / "verified").iterdir())), 5)
+
     def test_remote_matches_local_verdict_and_failure_names(self):
         self.pair(1)
         self.pair(2, "test_other")
