@@ -164,6 +164,15 @@ class ClaudePolicyGuardTest(WsCase):
                     self.assertEqual(result.returncode, 2, result.stderr)
                     self.assertRegex(result.stderr, "coordinator|主控")
 
+    def test_dispatch_subagent_of_main_session_is_allowed(self):
+        prefix = f"HERDR_TRACKS_ROLE=dispatcher python3 -I {self.app}/use/coordinator.py"
+        for action in ("watch --all --stuck --once --state .box/coord/state.json --ws .",
+                       "topic --config sf.toml --ws . --issue 1 --single yes --reason demo",
+                       "dispatch --config sf.toml --issues 1:demo --ws . --cwd src --state .box/coord/state.json"):
+            with self.subTest(action=action):
+                result = self.check_command(None, f"{prefix} {action}", agent=False)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_missing_role_never_grants_dispatch_to_others(self):
         dispatch = (f"python3 -I {self.app}/use/coordinator.py dispatch --config sf.toml "
                     "--issues 1:demo --ws . --cwd src --state .box/coord/state.json")
@@ -178,6 +187,24 @@ class ClaudePolicyGuardTest(WsCase):
             for prefix in ("", "env -u HERDR_TRACKS_AGENT_NAME ", "HERDR_TRACKS_ROLE=coordinator "):
                 with self.subTest(role=role, prefix=prefix, session="unknown"):
                     result = self.check_command(role, prefix + dispatch, issue="1", name="i1-builder")
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertRegex(result.stderr, f"{missing}[^。]{{0,20}}{subject}|{subject}[^。]{{0,20}}{missing}")
+
+    def test_missing_role_never_grants_dispatcher_actions_to_others(self):
+        script = f"python3 -I {self.app}/use/coordinator.py"
+        prefix = f"HERDR_TRACKS_ROLE=dispatcher {script}"
+        watch = "watch --all --stuck --once --state .box/coord/state.json --ws ."
+        topic = "topic --config sf.toml --ws . --issue 1 --single yes --reason demo"
+        missing = "(?:缺少|沒有|未設定|未提供)"
+        subject = "(?:角色|HERDR_TRACKS_ROLE)"
+        for role in (None, ""):
+            for command in (f"{prefix} {watch}", f"{prefix} {topic}", f"{script} {topic}"):
+                with self.subTest(role=role, command=command, session="lead"):
+                    result = self.check_command(role, command, issue="1")
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertRegex(result.stderr, r"coordinator(?!\.py)|主控")
+                with self.subTest(role=role, command=command, session="unknown"):
+                    result = self.check_command(role, command, issue="1", name="i1-builder")
                     self.assertEqual(result.returncode, 2, result.stderr)
                     self.assertRegex(result.stderr, f"{missing}[^。]{{0,20}}{subject}|{subject}[^。]{{0,20}}{missing}")
 

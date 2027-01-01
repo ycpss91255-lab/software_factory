@@ -66,7 +66,8 @@ class ApiQuotaTest(test_expand.Env):
         Path(self.state).write_text("{}")
         stdin = io.StringIO('{"hook_event_name":"Stop","session_name":"coord-main","stop_hook_active":false}')
         stdout, stderr = io.StringIO(), io.StringIO()
-        with mock.patch.object(sys, "argv", ["coordinator_stop.py", "--state", self.state]), \
+        with mock.patch.dict("os.environ", HERDR_TRACKS_ROLE="dispatcher"), \
+                mock.patch.object(sys, "argv", ["coordinator_stop.py", "--state", self.state]), \
                 mock.patch.object(sys, "stdin", stdin), redirect_stdout(stdout), redirect_stderr(stderr):
             rc = coordinator_stop.main()
         self.assertEqual((rc, stderr.getvalue()), (0, ""))
