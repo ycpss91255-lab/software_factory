@@ -54,6 +54,17 @@ class RedCommandRoot(unittest.TestCase):
         self.assertNotEqual(rc, 0, out)
         self.assertIn("pkg/tests", out)
 
+    def commit_go(self, command):
+        Path(self.wt, "pkg/tests/x_test.go").write_text("package tests\n", encoding="utf-8")
+        self.git(self.wt, "add", "pkg/tests/x_test.go")
+        text = message(command).replace("ERROR: test_commit_tdd (unittest.loader._FailedTest)", "--- FAIL: TestX (0.00s)")
+        return self.commit(text, "red.txt")
+
+    def test_missing_go_package_suggests_correct_path(self):
+        rc, out = self.commit_go("go test ./tests")
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("pkg/tests", out)
+
     def test_refusal_creates_no_commit(self):
         before = self.git(self.wt, "rev-parse", "HEAD")
         rc, out = self.commit(message(LOCAL), "red.txt")
