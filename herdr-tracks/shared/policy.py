@@ -1380,6 +1380,9 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
             checked_config(expected, supplied)
         except (IndexError, ValueError, OSError) as exc:
             return "deny", f"重跑設定檔核對失敗：{exc}"
+    probe = re.match(r"^python3\s+-I\s+\S*/tools/probe\.py\s+--worktree\s+(\S+)", canon)
+    if role == "tester" and probe and probe[1] != ctx.get("worktree"):
+        return "deny", "反例須使用派工指定的工作樹"
     redirected = _redirect(pol, seg, ctx, cwd)
     if redirected:
         return redirected
