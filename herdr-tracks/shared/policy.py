@@ -1564,9 +1564,10 @@ def _closing(text, i, end):
     return -1
 
 
-def _extract_substitutions(text):
+def _extract_substitutions(text, arithmetic=False):
     if text.count("(") + text.count("`") > _MAX_SUBSTITUTIONS:
         return text, []
+    openers = () if arithmetic else ("<(", ">(", "((")
     bodies, kept, quoted, i = [], [], False, 0
     while i < len(text):
         ch = text[i]
@@ -1577,15 +1578,22 @@ def _extract_substitutions(text):
             kept.append(text[i:end])
             i = end
             continue
-        if ch == "`" or text.startswith("$(", i) or not quoted and text.startswith(("<(", ">("), i):
-            start = i + (1 if ch == "`" else 2)
+        if ch == "`" or text.startswith("$(", i) or not quoted and text.startswith(openers, i):
+            start = i + (1 if ch in "`(" else 2)
             end = _closing(text, start, "`" if ch == "`" else ")")
             if end < 0:
                 kept.append(text[i:] if quoted else "")
                 break
             body = text[start:end]
-            bodies.append(re.sub(r"\\([\\$`])", r"\1", body) if ch == "`" else body)
-            kept.append("SUBST")
+            if ch in "$(" and body.startswith("(") and _closing(body, 1, ")") == len(body) - 1:
+                bodies += _extract_substitutions(body[1:-1], arithmetic=True)[1]
+            elif ch == "(":
+                kept.append(ch)
+                i += 1
+                continue
+            else:
+                bodies.append(re.sub(r"\\([\\$`])", r"\1", body) if ch == "`" else body)
+            kept.append("()" if ch == "(" else "SUBST")
             i = end + 1
             continue
         if ch == '"':
