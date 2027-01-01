@@ -27,3 +27,13 @@ class FixedFieldTasksTest(unittest.TestCase):
                 self.assertRegex(guidance, "缺少|缺漏|缺失")
                 self.assertRegex(guidance, "不合格|無效|不合法")
                 self.assertIn("嚴格", guidance)
+
+    def test_second_return_requires_replacing_pattern(self):
+        for role, task in self.tasks(3).items():
+            with self.subTest(role=role):
+                guidance = "\n".join(line for line in task.splitlines() if "漏字" in line)
+                self.assertIn("漏字", guidance)
+                self.assertRegex(guidance, "同一.*比對樣式")
+                self.assertRegex(guidance, "第(?:二| 2 )次.*退回")
+                self.assertRegex(guidance, "更換做法|改用其他做法|改換做法")
+                self.assertRegex(guidance, "(不再|不得|禁止|不能).*(增加|補|追加|新增).*(字詞|關鍵字|詞彙)")
