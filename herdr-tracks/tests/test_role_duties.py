@@ -159,6 +159,18 @@ class RoleDuties(unittest.TestCase):
                 self.assertEqual(hook.returncode, 2, hook.stderr)
                 self.assertRegex(hook.stderr, OWNER)
 
+    def test_lead_cannot_build_dispatcher_role_with_braces(self):
+        for command in (f"export HERDR_TRACKS_ROLE=dispatche{{r,r}}; {WATCH}",
+                        f"env HERDR_TRACKS_ROLE=dispatche{{r,r}} {WATCH}",
+                        f"export HERDR_TRACKS_{{ROLE,NOTE}}=dispatcher; {WATCH}"):
+            for role in ("lead", "coordinator"):
+                with self.subTest(role=role, command=command), tempfile.TemporaryDirectory() as ws:
+                    Path(ws, ".box").mkdir()
+                    hook, _ = self.decisions(role, command.replace("/w", ws), ws)
+                    self.assertEqual(hook.returncode, 0 if role == "coordinator" else 2, hook.stderr)
+                    if role == "lead":
+                        self.assertRegex(hook.stderr, OWNER)
+
     def test_watch_without_dispatcher_role_stays_allowed(self):
         for role in ("lead", "supervisor", "builder", "tester", "reviewer", "researcher", "test_writer"):
             with self.subTest(role=role, interface="policy"):
