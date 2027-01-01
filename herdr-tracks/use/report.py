@@ -30,7 +30,7 @@ _ACTIVATION = re.compile(
 _ACTIVATION_RESULT = re.compile(
     r"^(?:結論[:：][ \t]*)?(?:部署後由[ \t]*coordinator[ \t]*)?實測結果[:：][ \t]*"
     r"執行[ \t]*`(?!<[^`\n]*>[ \t]*`)[^`\s][^`\n]*`[，,][ \t]*"
-    r"輸出[:： \t][ \t]*(?!<[^<>\n]*>)[^\s:：。，、；.,;]", re.M)
+    r"輸出[:： \t][ \t]*(?:[0-9]|`(?![ \t]*<[^`\n]*>[ \t]*`)[^`\n]*[0-9A-Za-z][^`\n]*`)", re.M)
 _URL = re.compile(r"^https?://\S+$")
 _LINE = re.compile(r"^(\S+) #(\d+) (\S+)$")
 
