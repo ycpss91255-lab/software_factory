@@ -82,6 +82,17 @@ class GeneratedHandoff(unittest.TestCase):
                 if slot.startswith("review-") or slot == "tester":
                     self.assertEqual(block["head_sha"], io.head)
 
+    def test_reject_embedded_json(self):
+        for value in ("核對[1,2]", "核對{}"):
+            with self.subTest(value=value):
+                io, attempts, code = self.run_fields(lambda result: result.update(conclusion=value))
+                self.assertEqual(len(attempts), 2)
+                self.assertIn("conclusion", attempts[-1])
+                self.assertEqual(code, 0)
+                self.assertEqual(len(io.sent), len(ROLES))
+                self.assertFalse(any(value in body for body in io.sent))
+                self.assertTrue(any("核對完成（review-spec）" in body for body in io.sent))
+
     def test_only_corrected_fields_publish_with_one_failure_budget(self):
         for label, field, value in (
             ("模型", "conclusion", "使用 Codex 核對"),
