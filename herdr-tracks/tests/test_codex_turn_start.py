@@ -47,7 +47,6 @@ class TurnFailDrive(SentDrive):
     def __init__(self, screen_text, reply=None, status="working"):
         super().__init__(reply)
         self.turn_screen, self.turn_status = screen_text, status
-        self.started = False
 
     def herdr(self, *a, check=True):
         if a[:2] == ("agent", "start"):
@@ -58,9 +57,13 @@ class TurnFailDrive(SentDrive):
         return self.turn_screen if self.prompts else super().screen(name, lines)
 
     def status(self, name):
-        return self.turn_status if self.started else None
+        return self.turn_status
+
+    def run_polling(self):
+        return self.run(poll_s=30)
 
     def run(self, poll_s=0):
+        self.started = False
         argv = ["herdr_drive.py", "--name", self.name, "--task-file", self.task, "--schema-file", self.schema,
                 "--use-pane", "pW", "--gh-user", "tester", "--kind", "codex", "--box", self.box,
                 "--cwd", self.tmp, "--poll-s", str(poll_s),
@@ -68,7 +71,7 @@ class TurnFailDrive(SentDrive):
         out, code = io.StringIO(), None
         with mock.patch.object(sys, "argv", argv), mock.patch.object(sys, "stderr", io.StringIO()), \
                 mock.patch.object(hd, "herdr", side_effect=self.herdr), \
-                mock.patch.object(hd, "agent_status", side_effect=self.status), \
+                mock.patch.object(hd, "agent_status", side_effect=lambda n: self.status(n) if self.started else None), \
                 mock.patch.object(hd, "screen", side_effect=self.screen), \
                 mock.patch.object(hd.time, "sleep"), \
                 redirect_stdout(out):
@@ -112,7 +115,7 @@ class CodexTurnStartFailureTest(unittest.TestCase):
 
     def test_idle_agent_with_codex_turn_error_is_not_resubmitted(self):
         d = TurnFailDrive(PILOT_SCREEN, status="idle")
-        code, data = d.run(poll_s=30)
+        code, data = d.run_polling()
         self.assertEqual(code, 4, data)
         self.assert_turn_failure(data)
         self.assertEqual(len(d.prompts), 1)
