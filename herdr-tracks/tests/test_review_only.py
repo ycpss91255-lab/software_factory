@@ -198,7 +198,7 @@ class ReviewOnlyTest(unittest.TestCase):
                 result = self.cli(start, target)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertTrue(json.loads(result.stdout)["error"])
-                self.assertFalse(list(self.box.rglob("*.result.json")))
+                self.assertEqual(self.dispatched(), [])
 
     def review(self, target, scenario="ok", bad_role="reviewer-standards"):
         return self.cli(self.base, target, scenario=scenario, bad_role=bad_role)
@@ -302,13 +302,6 @@ class ReviewOnlyTest(unittest.TestCase):
         self.assertIn("reviewer-spec", [c["role"] for c in self.dispatched()[reviewed:]], result.stdout + result.stderr)
         self.assertNotEqual(json.loads(result.stdout)["status"], "done")
         self.assertNotRegex(self.gh_log.read_text(), r"(?m)^pr merge\b|^api .*/pulls/17/merge\b|\bmutation\b")
-
-    def test_rejected_range_starts_no_agent(self):
-        for start, target in ((self.base, self.head[:8]), (self.base, "b" * 40),
-                              (self.head, self.head), (self.head, self.base)):
-            with self.subTest(start=start, target=target):
-                self.assertEqual(self.cli(start, target).returncode, 1)
-                self.assertEqual(self.dispatched(), [])
 
     def test_review_only_keeps_branches_and_pull_requests_unchanged(self):
         refs = ("for-each-ref", "--format=%(refname) %(objectname)", "refs/heads")
