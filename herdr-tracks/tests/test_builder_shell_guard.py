@@ -45,14 +45,13 @@ class BuilderShellHookTest(unittest.TestCase):
 
 
 class ClaudeBuilderWiringTest(unittest.TestCase):
-    def test_claude_builder_is_started_with_a_builder_shell_guard_only(self):
+    def test_claude_builder_is_started_with_a_builder_shell_guard(self):
         resolved = json.loads(json.dumps(CHAIN))
         resolved["roles"]["coding"] = "claude"
         r, d, _ = make(_paths.tmpdir(), drive=chain_drive(), resolved=resolved)
         r.verify(7)
         calls = {val(c, "--name"): c for c in d.calls}
         argv = calls[AGENT]
-        self.assertIsNone(val(argv, "--edit-guard"))
         guard = val(argv, "--shell-guard")
         self.assertTrue(guard)
         g = shlex.split(guard)

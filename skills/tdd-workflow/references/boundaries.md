@@ -27,6 +27,8 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 
 ## 指令（依角色）
 
+角色的職責與界線以 `rules.md`「角色分工（預設）」的角色表為準，本節只列指令層級的判定。
+
 允許（節錄，完整見政策檔）：
 
 | 類別 | 指令 | 角色 |
@@ -92,7 +94,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
   1. `git add <paths>` 暫存要提交的內容；
   2. 用 CLI 內建的編輯功能（codex 為 `apply_patch`）把訊息寫進 `<ws>/.box/<檔名>`（範本 `templates/commit-*.txt`）；
   3. `python3 -I <ws>/.herdr-tracks/app/use/commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔名>`（任務文字已帶入實際路徑）。
-- claude builder 的 Bash 由 `hooks/edit_scope_guard.py --role builder` 以政策判定，政策 deny（例如直接 `git commit`）即擋下（#470）。codex builder 的 PreToolUse hook 由 `hooks/policy_guard.py` 套用政策，同樣拒絕直接提交。以 merge commit 改紅燈測試（含改名移走，以改名前的檔名比對）由 PR 閘門 `builder_no_red_test_change` 擋（#469、#525）；取不到 merge commit 的 base 端變更清單（compare 失敗或達 300 檔上限）時按未知處理，改到紅燈測試檔即擋，並由 `merge_red_test_overlap` 警告原因（#575）。
+- claude builder 的 Bash 由 `hooks/edit_scope_guard.py --role builder` 以政策判定，政策 deny（例如直接 `git commit`）即擋下（#470）。Write、Edit 也由同一支 hook 判定，只能改 worktree 的非測試檔與 `<box>` 的非控制檔，另可寫自己這一輪的結果檔（#1151）。codex builder 的 PreToolUse hook 由 `hooks/policy_guard.py` 套用政策，同樣拒絕直接提交。以 merge commit 改紅燈測試（含改名移走，以改名前的檔名比對）由 PR 閘門 `builder_no_red_test_change` 擋（#469、#525）；取不到 merge commit 的 base 端變更清單（compare 失敗或達 300 檔上限）時按未知處理，改到紅燈測試檔即擋，並由 `merge_red_test_overlap` 警告原因（#575）。
 - `commit_tdd.py` 只收這兩個參數：訊息檔必須在 `<ws>/.box` 底下（`<ws>` 由 worktree 的 git 共用目錄 `<ws>/src/.git` 推得；不收 worktree 內的檔案，免得被誤加進 commit，也不收 git 目錄內的檔案，`<ws>/src` 禁止 agent 寫入），先過 `commit_lint`；身分以 `lead_run` 啟動 builder 前寫入的身分記錄 `<ws>/.herdr-tracks/identity/i<issue>-builder.json` 為準（帳號、noreply 信箱、設定檔路徑；帳號須等於設定檔 `[forge.accounts] builder`，記錄壞掉或不符就拒絕；codex 互動模式的指令可能看不到 pane 環境變數，#408），此時 pane 的 `GIT_AUTHOR_*`／`GIT_COMMITTER_*` 只做一致性檢查，有設定而不符就拒絕；沒有記錄才用 pane 預設的 noreply 信箱（`GIT_AUTHOR_*`，由 `herdr_drive.py --git-name／--git-email` 設定，來源是 `lead_run`）；不帶 `--amend`、`--no-verify`、`-a`、`--allow-empty`，沒有暫存內容就拒絕；不在 `agent`、`main` 或 detached HEAD 上提交。
 - builder 啟動時預先授權 `<ws>/src/.git` 與 `<ws>/.box`（`--add-dir`），commit 與寫訊息檔不必逐次核准。
 - **禁止** `git -c user.name=…／-c user.email=…`（政策 deny）；不要改 `git config`，也不要自己設環境變數。
@@ -114,8 +116,9 @@ policy.summary(pol)                              # 預檢顯示用的一行摘�
 
 - `ctx`＝`{"worktree", "box", "ws", "skill", "config_dir", "issue", "herdr_ids"}`；缺的鍵對應的路徑根會被略過。`issue` 是自己的 issue 編號，來源是環境變數 `HERDR_TRACKS_ISSUE`（由 `lead.launch` 與 `herdr_drive.py` 啟動 pane 時設定，`herdr_drive` 依 tab 標籤 `i<n>` 推得）；`herdr_ids` 是自己的 tab、pane id 清單，hook 取自 herdr 在 pane 內提供的 `HERDR_TAB_ID`、`HERDR_PANE_ID`。**`issue` 缺漏或不是數字時，非 coordinator／admin 角色的 herdr 指令一律 deny（fail-closed）**；hook（#253）負責從環境變數組出 ctx。`decide_trust` 的 ctx 用 `{"ws"}`，另有 `remove` 參數（`[trust_remove]` 只在移除時適用）；`worktree_dir` 不再生效（#238）。
 - `role` 為 `coordinator`、`admin`、`lead`、`supervisor`（舊別名）、`builder`、`tester`、`reviewer`、`researcher`、`test_writer`，未知角色丟 `ValueError`。
-- 最後把關（`final_review`，#429）沿用 `reviewer` 政策角色（核准指令帶 `--role reviewer`）：唯讀，檔案編輯只放行自己這一輪的結果檔與留言檔；以 `final_reviewer` 帳號留審查與交接留言（`--body-file` 帶留言檔，#530）。
-- 驗收 tester（政策角色 `tester`，#603）：與 reviewer 相同唯讀，符合任務的「只讀不改」。檔案編輯（codex 編輯提示、claude 的 `edit_scope_guard.py --role tester`）只放行自己這一輪的結果檔與留言檔，worktree 與 `<box>` 的其他檔案（含 `<box>/replay`）一律拒絕；shell 寫檔、`git` 寫入（`add`、`commit`、`checkout`、`restore`、`stash`、`reset`、`clean` 等）與 `commit_tdd.py` 都拒絕。重跑紅綠只經 `accept.py --replay`（快照由它建在 `<box>/replay`），結果以留言檔 `gh pr comment --body-file` 送出。claude 的驗收 tester 與 reviewer 由 `edit_scope_guard.py --role tester|reviewer` 的 Bash hook 強制唯讀 shell 規則，與 codex 指令核准提示同一判定，不靠 auto 權限模式（#609）。寫測試的 tester 是另一個政策角色 `test_writer`，寫入權不受影響。
+- 以下各政策角色列的是工具權限。政策放行留言或 `post_review.py`，不代表派工授權該角色自行發布。留言與 review 由誰送出，以 `rules.md`「角色分工（預設）」為準。
+- 最後把關（`final_review`，#429）沿用 `reviewer` 政策角色（核准指令帶 `--role reviewer`）：唯讀，檔案編輯只放行自己這一輪的結果檔與留言檔。審查與交接寫入留言檔，由 lead 排入佇列，以 `final_reviewer` 帳號送出（#530）。
+- 驗收 tester（政策角色 `tester`，#603）：與 reviewer 相同唯讀，符合任務的「只讀不改」。檔案編輯（codex 編輯提示、claude 的 `edit_scope_guard.py --role tester`）只放行自己這一輪的結果檔與留言檔，worktree 與 `<box>` 的其他檔案（含 `<box>/replay`）一律拒絕；shell 寫檔、`git` 寫入（`add`、`commit`、`checkout`、`restore`、`stash`、`reset`、`clean` 等）與 `commit_tdd.py` 都拒絕。重跑紅綠只經 `accept.py --replay`（快照由它建在 `<box>/replay`），結果只寫入本機留言檔與結果檔，由 lead 依 `rules.md` 的角色表排入佇列送出。claude 的驗收 tester 與 reviewer 由 `edit_scope_guard.py --role tester|reviewer` 的 Bash hook 強制唯讀 shell 規則，與 codex 指令核准提示同一判定，不靠 auto 權限模式（#609）。寫測試的 tester 是另一個政策角色 `test_writer`，寫入權不受影響。
 - `test_writer`（寫測試的 tester，#426）：可 `git add`、以 `commit_tdd.py` 提交紅燈、留言；不得 push、`git commit`、合併、開或關 issue、傳 session message。codex 檔案編輯提示只放行 worktree 內的測試檔（與 PR 閘門共用 `pr_gates.TEST_RX`）與 `<box>`（自己的結果檔、commit 訊息檔），實作檔一律拒絕；claude 寫測試者由 `hooks/edit_scope_guard.py` 在 Write／Edit 時套用同一判定（#428）。shell 寫檔（重新導向、`tee`、`rm`、`mv`、`cp`、`touch`、`sed -i` 等）的目標同樣只能是測試檔或 `<box>`：codex 的指令核准提示與 claude 的 Bash hook 共用 `approvals.test_writer_shell`（#433）。`git` 只允許 `add` 與唯讀指令，`reset`、`checkout`、`restore`、`rm`、`mv`、`stash`、`clean`、`switch`、`merge`、`pull` 等一律拒絕（#428）。
 - 命令列：`python3 -I .herdr-tracks/app/shared/policy.py check-command --role builder --cwd <路徑> --worktree <路徑> "<指令>"`；結束碼 0＝allow、2＝deny、3＝uncovered，理由寫到 stderr。hook 只要呼叫這個函式或命令列即可，不需要自己解析政策檔。
 
