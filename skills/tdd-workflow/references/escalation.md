@@ -40,6 +40,7 @@
 | `_builder:self._hold` | coordinator | 實作受阻或缺分類 |
 | `_hold_tests_wrong:self._hold` | coordinator | 前提檢查無法放行 |
 | `_tests_wrong:self._hold_tests_wrong` | lead | 新增介面由 lead 判斷，重大或重複才上報 |
+| `_tests_wrong:self._hold_tests_wrong` | coordinator | tester 核對輸入更正不通過，停止續派 |
 | `_hold:self._stop` | coordinator | 保留阻擋原因 |
 | `_held:self._stop` | coordinator | 回傳既有阻擋 |
 | `resume_cap:self._hold` | coordinator | 退回已達上限 |
