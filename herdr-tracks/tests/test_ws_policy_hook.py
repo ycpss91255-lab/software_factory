@@ -136,6 +136,13 @@ class WorkspacePolicyTest(WsCase):
         with self.subTest(command="echo x#y > .box/note"):
             self.assertIsNone(self.denial("Bash", command="echo x#y > .box/note"))
 
+    def test_comment_line_does_not_change_the_decision(self):
+        path = ".herdr-tracks/identity/i762-builder.json"
+        with self.subTest(command="cat"):
+            self.assertIsNone(self.denial("Bash", command=f"# 查看身分記錄\ncat {path}"))
+        with self.subTest(command="cp"):
+            self.assert_protected(f"# 查看身分記錄\ncp a.json {path}")
+
     def test_quoted_redirect_character_is_a_search_pattern(self):
         path = ".herdr-tracks/app/use/lead_run.py"
         for command in (f"grep '>' {path}", f"rg -n '>' {path}"):
