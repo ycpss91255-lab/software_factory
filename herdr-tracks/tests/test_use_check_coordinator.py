@@ -123,8 +123,9 @@ class PassTest(Env):
         os.makedirs(home)
         complete_marker(self.ws, home=home)
         import launch_env
+        config = CFG.replace("[roles]\n", '[roles]\ncode_review="claude"\n')
         with open(self.cfg, "w", encoding="utf-8") as f:
-            f.write(launch_env.prepare(self, CFG, self.ws, home))
+            f.write(launch_env.prepare(self, config, self.ws, home))
         rc, out, err = self.dispatch(env={"HOME": home})
         self.assertEqual(rc, 0)
         self.assertEqual(json.loads(out)["agent"], "i7-claude-lead")
