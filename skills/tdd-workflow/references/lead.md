@@ -123,8 +123,8 @@ python3 -I .herdr-tracks/app/use/lead_run.py --config <設定檔> --issue <n> --
 - **第一段：** spec、standards 改用 `[roles] code_review`（預設 codex）、reviewer 帳號，與驗收 tester 同時派出（#317 不變），照現行 `review_outcome` 判讀；不通過照舊退回 builder，不派最後把關。
 - **第二段（最後把關）：** 第一段通過後才派 `[roles] final_review`（預設 claude）、`final_reviewer` 帳號的全新 agent，名稱 `i<n>-<agent>-review-final`（第 2 輪起加 `-r<輪次>`），識別 `final-r<輪次>`，版面槽位 `reviewer-final`。任務附第一段與驗收 tester 的結構化結果，看整個 PR（diff、紅綠鏈、驗收結果、第一段結論），結果檔 `verdict` 為 `pass` 或 `fixes`。
 - **退回原因（#857）**　最後把關必填 `return_reasons`。通過填空陣列，退回至少一項，依 `fixes` 順序逐項填寫。筆數不同時要求重寫，重寫後仍不同就將所有修正列為 `defect`，保留每項全文供跨輪比對。
-  - `behind_base` 表示分支落後。lead 先用 `git fetch` 更新 `origin/<base>`，再用 `git rev-list --count <head>..origin/<base>` 確認落後筆數大於零。更新失敗會記入 `stages.base_fetch`。核實的落後不列入跨輪問題清單。
-  - `full_suite` 表示完整測試失敗。lead 核對本輪 head 與指定帳號的完整測試狀態，須為失敗且結束碼非零。
+  - `behind_base` 表示分支落後。lead 先用 `git fetch` 更新 `origin/<base>`，再用 `git rev-list --count <head>..origin/<base>` 確認落後筆數大於零。更新失敗會記入 `stages.base_fetch`。核實的落後不列入跨輪問題清單。退回原因只有核實的落後時不派 builder，lead 取得合併順位後同步，再對新 head 測試並重新審查（#1222）。
+  - `full_suite` 表示完整測試失敗。lead 核對本輪 head 與指定帳號的完整測試狀態，須為失敗且結束碼非零。測試期間目標分支前進而發布的 `error` 不算測試失敗，lead 直接同步並重測，不計入 `fix_rounds`（#1222）。
   - `defect` 包括其他問題、原因不明及上述核對失敗的項目。lead 逐條將回饋交給 builder，依 `--max-failures` 限制修正次數，達上限時依 [達上限後的續派與上報表](#達上限後的續派與上報852) 判定續派或以 `coordinator_decision` 上報。
 - **程式把關（兩段審查由 lead_run 與合併閘門強制，#429）：** 開輪前 `final_review` 與 `coding` 同廠牌且沒有 init 同廠牌記錄就停下上報、不派任何 reviewer；最後把關派出後比對本輪第一段與驗收 tester 的 session，相同（沿用第一段的 agent）就不採用並上報。兩段結果分別寫入狀態檔該輪的 `stages`（寫入後不可改），合併前 `lead.run_issue` 呼叫 `Runner.merge_guard`：驗收對象 head 最近一輪（沿用的輪次追到來源）的 `verdict`、`code_review`、`final` 都是 `pass` 才合併，否則以 `coordinator_decision` 上報。最後把關仍在跑時重跑接續同一輪，不重派第一段，閘門保持關閉。
 - **核准與交接：** 最後把關列在 `steps()`，停在核准畫面時一樣帶自己的 `approve_cmd`（#422）；交接區塊不合格時依內文 `final-r<n>` 退回該輪最後把關補交接。
