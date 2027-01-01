@@ -77,6 +77,26 @@ class WorkspacePolicyTest(WsCase):
                 self.assertIsNotNone(reason)
                 self.assertIn("保護路徑", reason)
 
+    def test_git_checkout_paths_without_separator_respect_protected_trees(self):
+        target = ".herdr-tracks/harness.json"
+        self.assertTrue((self.root / target).is_file())
+        for command in (
+            f"git checkout {target}",
+            f"git checkout HEAD {target}",
+            "git checkout .",
+            "git checkout HEAD .",
+        ):
+            with self.subTest(command=command):
+                reason = self.denial("Bash", command=command)
+                self.assertIsNotNone(reason)
+                self.assertIn("保護路徑", reason)
+        for command in (
+            "git checkout worktree/1/demo/README.md",
+            "git checkout HEAD worktree/1/demo/README.md",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(self.denial("Bash", command=command))
+
     def test_sed_only_prints_numbered_lines(self):
         for command in (
             "sed -i '1d' src/README.md",
