@@ -121,6 +121,7 @@ def queue_worker(ws, n, pipe):
         head = argv[argv.index("--head") + 1]
         proc, rows = suite(Path(ws, "suite"), "concurrent", repo=forge.repo, pr=forge.pr, head=head)
         forge.rows = [dict(row, sha=head, creator=dict(login="fin-acct")) for row in reversed(rows)]
+        forge.behind = 1
         pipe.send(rows[-1]["state"])
         return proc.returncode, proc.stdout + proc.stderr
 
