@@ -469,6 +469,22 @@ class EnvPrefixTest(unittest.TestCase):
                 result = self.hook(command, role)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_assignment_text_inside_words_with_command_substitution_keeps_decisions(self):
+        commands = (
+            "grep -r --include=*.md TODO `pwd`",
+            'demo --prefix="$(pwd)"',
+            'demo -Dname=1 "$(pwd)"',
+            'demo a.b=1 "$(pwd)"',
+            'demo "https://example.com/?q=1" "$(pwd)"',
+        )
+        for command in commands:
+            with self.subTest(interface="check-command", command=command):
+                result = self.cli(command)
+                self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+            with self.subTest(interface="hook", command=command):
+                result = self.hook(command, "lead")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_existing_decisions(self):
         cases = {
             DIFF: 0,
