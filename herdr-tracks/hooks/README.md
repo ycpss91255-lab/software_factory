@@ -16,7 +16,7 @@ init 安裝的 Claude Code、Codex 與 agy 預設命令 hook 已透過 `gh_expli
 
 init 也在 `<ws>/.claude/settings.json` 與 `<ws>/.codex/hooks.json` 直接註冊 `policy_guard.py`（#1044）。從 `<ws>` 啟動的 session 不需手動加入，角色判定見 [hooks.md](../../skills/tdd-workflow/references/hooks.md)。
 
-下列設定供 `<ws>` 以外的專案啟用 Git 與 GitHub 保護。沒有 `HERDR_TRACKS_AGENT=1` 的 session 也會套用 coordinator 的政策。
+下列設定供 `<ws>` 以外的專案啟用 Git 與 GitHub 保護，只在有 `HERDR_TRACKS_AGENT=1` 的 pane 生效。從 repo 路徑執行的 hook 不推斷管理角色。
 
 在 Claude Code 的使用者或專案 `settings.json` 中，將下列設定加入現有的 `hooks.PreToolUse` 陣列。把 `<repo>` 換成 repo 的絕對路徑，並保留其他 hook 規則。
 

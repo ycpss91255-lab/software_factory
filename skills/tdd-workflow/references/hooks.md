@@ -71,6 +71,8 @@ init 在 `<ws>/.claude/settings.json` 的 `PreToolUse`（matcher `Bash`）註冊
 3. 只有 `HERDR_TRACKS_ISSUE` 的是 `lead.launch` 啟動的 lead。
 4. 其餘視為 coordinator。
 
+第 3、4 點只在 hook 由 init 安裝於 `<ws>/.herdr-tracks/app/hooks/` 時適用。
+
 | 情況 | 結果 |
 |---|---|
 | 命中政策檔 deny、禁止路徑、`<box>` 控制檔或改寫歷史 | 擋下，結束碼 2，原因與可用的固定入口寫到 stderr |
