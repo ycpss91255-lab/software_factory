@@ -11,6 +11,35 @@ GUARD = Path(__file__).resolve().parents[1] / "hooks" / "policy_guard.py"
 
 
 class RolePolicyTest(unittest.TestCase):
+    def test_claude_writer_remote(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            tree = ws / "worktree/1227/example"
+            (tree / "tests").mkdir(parents=True)
+            box = ws / ".box"
+            box.mkdir()
+            config = ws / "config.toml"
+            config.write_text('[remote_test]\nssh_target="runner"\ntmp_dir="/tmp/suites"\n'
+                              'max_parallel=2\ntmpfs_mb=1024\nmemory_mb=512\n')
+            args = [sys.executable, "-I", GUARD.with_name("edit_scope_guard.py"),
+                    "--role", "test_writer", "--worktree", tree, "--ws", ws,
+                    "--box", box, "--agent", "sf-i1227-test-writer-r3"]
+            env = {"PATH": os.defpath, "HERDR_TRACKS_AGENT": "1",
+                   "HERDR_TRACKS_ROLE": "test_writer", "HERDR_TRACKS_ISSUE": "1227",
+                   "HERDR_TRACKS_WS": tmp, "HERDR_TRACKS_WORKTREE": str(tree),
+                   "HERDR_TRACKS_CONFIG": str(config)}
+            entry = f"python3 -I {ws}/.herdr-tracks/app/use/role_remote.py"
+            for command in ("python3 -I -m unittest discover -s tests -p test_sample.py -k chosen",
+                            "python3 -I -m pytest tests/test_sample.py -k chosen",
+                            "pytest tests/test_sample.py -k chosen"):
+                with self.subTest(command=command):
+                    payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                               "cwd": str(tree), "tool_input": {"command": command}}
+                    result = subprocess.run(args, cwd=tree, env=env, input=json.dumps(payload),
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn(f"{entry} --file tests/test_sample.py -k chosen", result.stderr)
+
     def test_remote_policy_compound(self):
         with tempfile.TemporaryDirectory() as tmp:
             ws = Path(tmp)
