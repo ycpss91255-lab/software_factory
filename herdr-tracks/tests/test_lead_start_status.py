@@ -17,7 +17,7 @@ NEW_HEAD = "dcaf321097b6e4f15a8c02d3e9674b1f20d85ac7"
 
 
 class LeadStartStatusTest(unittest.TestCase):
-    def prompt(self, error=None, extra="", stale=False, offline=None):
+    def prompt(self, error=None, extra="", stale=False, offline=None, changes=" M draft940.py"):
         io = CapIO()
         io.head = OLD_HEAD
         statuses = io.gh
@@ -72,7 +72,7 @@ class LeadStartStatusTest(unittest.TestCase):
             if argv[0] == "git" and "rev-list" in argv and "--count" in argv:
                 return 0, "37"
             if argv[0] == "git" and "status" in argv and any("tester" in k for k in drive.tasks):
-                return (1, error) if error else (0, " M draft940.py")
+                return (1, error) if error else (0, changes)
             return shell(argv, *args, **kwargs)
 
         runner.sh = query
@@ -129,6 +129,16 @@ class LeadStartStatusTest(unittest.TestCase):
         files = [p for p in self.root.rglob("*") if p.is_file()
                  and (str(p) in prompt or str(p.relative_to(self.root)) in prompt)]
         self.assertTrue(any(report in p.read_text().replace("\\n", "\n") for p in files), prompt[:500])
+
+    def test_long_change_list_links_to_complete_data(self):
+        names = [f"part{n:05d}.py" for n in range(20000)]
+        prompt = self.prompt(changes="\n".join(f"?? {name}" for name in names))
+        self.assertLess(len(prompt.encode()), 131072)
+        self.assertIn("摘要", prompt)
+        files = [p for p in self.root.rglob("*") if p.is_file()
+                 and (str(p) in prompt or str(p.relative_to(self.root)) in prompt)]
+        texts = [p.read_text() for p in files]
+        self.assertTrue(any(all(name in text for name in names) for text in texts), prompt[:500])
 
     def test_old_suite_success_is_not_current(self):
         prompt = self.prompt(stale=True)
