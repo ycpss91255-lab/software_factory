@@ -40,6 +40,7 @@
 | `_builder:self._hold` | coordinator | 實作受阻或缺分類 |
 | `_hold_tests_wrong:self._hold` | coordinator | 前提檢查無法放行 |
 | `_tests_wrong:self._hold_tests_wrong` | lead | 新增介面由 lead 判斷，重大或重複才上報 |
+| `_tests_wrong:self._hold_tests_wrong` | coordinator | tester 核對輸入更正不通過，停止續派 |
 | `_hold:self._stop` | coordinator | 保留阻擋原因 |
 | `_held:self._stop` | coordinator | 回傳既有阻擋 |
 | `resume_cap:self._hold` | coordinator | 退回已達上限 |
@@ -136,7 +137,7 @@
 
 兩類都須可還原、在範圍內、不碰閘門且無推送與留言以外的對外寫入。issue 留言列出類別與逐項指令、結果，末行為 `[decision:lead-<雜湊>]`，由 final review 核對。政策缺漏、腳本失敗、證據不全、留言失敗或再次退回都上報。詳見 [lead 的操作規則](lead.md)。
 
-對 `strengthen_tests`，程式核對修改種類、敘述保留情形與修改前後的逐項實跑結果。既有測試方法內可任意插入敘述，只有賦值、import 與 pass 可以改動或刪除。其餘敘述若內容、順序或所在區塊改變就上報。兩版 unittest 的探索與成功識別碼無法對應時也上報。
+對 `strengthen_tests`，程式核對修改種類、敘述保留情形與修改前後的逐項實跑結果。既有測試方法內可任意插入敘述，只有賦值、import 與 pass 可以改動或刪除。其餘敘述若內容、順序或所在區塊改變就上報。兩版 unittest 的探索與成功識別碼無法對應時也上報。既有案例只改輸入資料時，由全新的 tester 核對，通過就續派，不通過或預期值有變才上報（#1219）。
 
 最後把關時 reviewer 須對照 lead 的決定紀錄查看測試差異，核對賦值語意（包含別名改指向、右側呼叫被替換）、既有 import 的來源，以及測試是否改寫 unittest 或偽造結果。這些語意與結果可信度問題由 reviewer 判讀，不以程式能否偵測作為退回理由，也不另開 issue。
 

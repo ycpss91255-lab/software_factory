@@ -11,6 +11,13 @@ import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import lead_inputs  # noqa: E402
+
+
+class Unverified(ValueError):
+    pass
+
 
 def snapshot(root):
     files = {}
@@ -727,14 +734,98 @@ def verify_results(root, tests, tmp=None):
     runner = str(Path(__file__).resolve().with_name("lead_unittest.py"))
     for path in sorted({file for file, _, _ in tests}):
         expected = sorted(f"{Path(path).stem}.{owner}.{name}" for file, owner, name in tests if file == path)
-        result = accept.run_command([sys.executable, "-I", "-B", runner, path], cwd=root,
-                                    extra={"TMPDIR": tmp} if tmp else {}, hermetic=True,
-                                    timeout=accept.REPLAY_TIMEOUT)
+
+        def run(*options):
+            return accept.run_command([sys.executable, "-I", "-B", runner, path, *options], cwd=root,
+                                      extra={"TMPDIR": tmp} if tmp else {}, hermetic=True,
+                                      timeout=accept.REPLAY_TIMEOUT)
+
+        result = run()
         if result.returncode or json.loads(result.stdout) != expected:
-            raise ValueError
+            report = run("--reasons")
+            found = json.loads(report.stdout) if not report.returncode else dict(tests={}, module=[])
+            failed = [name for name in expected if found["tests"].get(name, found["module"] or ["未執行"])]
+            names = "、".join(name.rpartition(".")[2] for name in failed) or "探索到的案例"
+            raise Unverified(f"{path} {names}：執行結果不符，未全部通過或有略過")
 
 
-def evaluate(category, before, after, evidence, verify):
+def skip_calls(body, source):
+    helpers = {}
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, lead_inputs.FUNCTIONS):
+            helpers.setdefault(node.name, []).append(node)
+
+    def defined(call):
+        func = call.func
+        direct = isinstance(func, ast.Name) or isinstance(func, ast.Attribute) and (
+            isinstance(func.value, ast.Name) and func.value.id in ("self", "cls"))
+        return helpers.get(called_name(call), []) if direct else []
+
+    def skips(node, seen):
+        if not isinstance(node, ast.Call):
+            name = getattr(node, "attr", getattr(node, "id", ""))
+            return name not in helpers and name.lower() in ("skip", "skipif", "skiptest", "skipunless")
+        found = defined(node)
+        if not found:
+            return called_name(node).lower().startswith("skip")
+        return any(skips(item, (*seen, helper)) for helper in found if helper not in seen for item in ast.walk(helper))
+
+    return sum(called_name(node).lower().startswith("skip") and skips(node, ())
+               for item in body for node in ast.walk(item))
+
+
+def outside_methods(before, after):
+    kept = {ast.dump(node) for node in ast.walk(ast.parse(after)) if isinstance(node, ast.stmt)}
+    for node in ast.parse(before).body:
+        for item in node.body if isinstance(node, ast.ClassDef) else [node]:
+            if ast.dump(item) not in kept and not getattr(item, "name", "").startswith("test"):
+                return getattr(item, "name", "") or lead_inputs.short(item)
+    return "新增內容或類別宣告"
+
+
+def inspected(before, after):
+    normal, inputs, problems = dict(after), [], []
+    for path in sorted(before.keys() | after.keys()):
+        if before.get(path) == after.get(path) or not Path(path).match("test_*.py"):
+            continue
+
+        def problem(key, case, reason):
+            problems.append((key, f"{path} {case or '模組層級'}：{reason}"))
+
+        if path not in after:
+            problem("test_count", "全部案例", "刪除測試檔")
+            continue
+        try:
+            new, _, ignored = inventory(after, [path])
+            old, original, skips = inventory(before, [path] if path in before else [])
+            found = []
+            if path in before:
+                normal[path], changes, found = lead_inputs.compare(before[path], after[path])
+                inputs.extend(dict(change, file=path) for change in changes)
+            updated = inventory(normal, [path])[1]
+            kept = allowed_edits(before, normal, [path], old)
+        except (ValueError, SyntaxError) as exc:
+            raise Unverified(f"{path}：測試結構無法判讀") from exc
+        for key, case, reason in found:
+            problem(key, case, reason)
+        named = {name for _, case, _ in found for name in case.split("、")}
+        for key, body in original.items():
+            if key not in new:
+                problem("test_count", key[2], "刪除案例")
+                continue
+            added = skip_calls(updated[key], normal[path]) > skip_calls(body, before[path])
+            if added or any(item[0] == key for item in ignored - skips):
+                problem("skip", key[2], "新增略過")
+            if key[2] not in named and not preserves_block(body, updated[key]):
+                count = [sum(is_assertion(node) for item in block for node in ast.walk(item))
+                         for block in (body, updated[key])]
+                problem("assertions", key[2], "斷言減少" if count[1] < count[0] else "既有敘述改變，無法確認斷言保留")
+        if not kept and not any(text.startswith(f"{path} ") for _, text in problems):
+            problem("tests_only", "", f"測試方法以外的內容改變（{outside_methods(before.get(path, b''), normal[path])}）")
+    return normal, inputs, problems
+
+
+def evaluate(category, before, after, evidence, verify, inputs=None):
     checks = {}
 
     def check(key, passed, detail=""):
@@ -756,15 +847,23 @@ def evaluate(category, before, after, evidence, verify):
         check("restore", before == after)
         check("no_push", evidence["pushed_uncommitted"] is False and "push" not in writes)
     elif category == "strengthen_tests":
+        normal, changes, problems = inspected(before, after)
+        if inputs is not None:
+            inputs.extend(changes)
+        located = {}
+        for key, text in problems:
+            located[key] = located.get(key, "") + f"；{text}"
         old, original, skips = inventory(before, before.keys() & paths)
-        new, updated, ignored = inventory(after, after.keys() & paths)
+        new, updated, ignored = inventory(normal, normal.keys() & paths)
         check("tests_only", before.keys() <= after.keys() and all(
             "tests" in Path(p).parts[:-1] and Path(p).match("test_*.py") for p in paths)
-            and allowed_edits(before, after, paths, old))
-        check("test_count", new and old <= new, f"（{old.total()} → {new.total()}）")
+            and allowed_edits(before, normal, paths, old), located.get("tests_only", ""))
+        check("test_count", new and old <= new and "test_count" not in located,
+              f"（{old.total()} → {new.total()}）{located.get('test_count', '')}")
         preserved = sum(key in updated and preserves_block(body, updated[key]) for key, body in original.items())
-        check("assertions", preserved == len(original), f"（保留敘述順序與區塊 {preserved}/{len(original)} 個方法）")
-        check("skip", ignored <= skips)
+        check("assertions", preserved == len(original) and "assertions" not in located,
+              f"（保留敘述順序與區塊 {preserved}/{len(original)} 個方法）{located.get('assertions', '')}")
+        check("skip", ignored <= skips and "skip" not in located, located.get("skip", ""))
         names, replay = evidence["red_names"], evidence["replay"]
         current, _, _ = inventory(after, [p for p in after if Path(p).match("test_*.py")])
         runnable = {name for _, _, name in current}
@@ -781,7 +880,7 @@ def evaluate(category, before, after, evidence, verify):
     return checks
 
 
-def verified_change(args):
+def verified_change(args, inputs):
     tools = Path(__file__).resolve().parents[1] / "tools"
     sys.path.insert(0, str(tools))
     import accept
@@ -791,9 +890,13 @@ def verified_change(args):
     def git(*cmd):
         return accept.git_in(args.worktree, *cmd)
 
-    def clean():
-        return (git("branch", "--show-current") == args.branch and not git("status", "--porcelain")
-                and git("rev-parse", "HEAD") == head)
+    def moved():
+        entries = git("status", "--porcelain", "-z", "--no-renames").split("\0")[:-1]
+        if entries:
+            return "工作樹有變動的檔案：" + "、".join(entry[3:] for entry in entries)
+        if git("branch", "--show-current") != args.branch or git("rev-parse", "HEAD") != head:
+            return "分支或 HEAD 已變動"
+        return ""
 
     def rejected(key, sha, reason):
         return {key: dict(command=f"git show --stat {sha}", result=f"{reason}（{sha}）", passed=False)}
@@ -810,8 +913,8 @@ def verified_change(args):
         return rejected("pr_head", prior, "PR HEAD 與遠端分支不符")
     if git("branch", "--show-current") != args.branch:
         return rejected("branch", head, "目前分支與指定分支不符")
-    if git("status", "--porcelain") or git("rev-parse", "HEAD") != head:
-        return rejected("worktree", head, "工作樹不乾淨或 HEAD 已變動")
+    if changed := moved():
+        return rejected("worktree", head, changed)
     if prior == head:
         return rejected("prior", head, "起點等於 HEAD，沒有新提交")
     try:
@@ -857,6 +960,26 @@ def verified_change(args):
         return rejected("tests_only", head, "測試檔格式不符")
     if set(paths) != {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}:
         return rejected("scope", head, "檔案內容與變更範圍不符")
+
+    @functools.lru_cache(maxsize=None)
+    def examined(sha):
+        try:
+            return inspected(before, contents(sha))[1:]
+        except Unverified as exc:
+            return [], [("tests_only", str(exc))]
+        except ValueError:
+            return [], []
+
+    def first(index, item):
+        return next((sha for sha in commits if item in examined(sha)[index]), head)
+
+    weakened = {}
+    for key, text in examined(head)[1]:
+        sha = first(1, (key, text))
+        weakened.setdefault(key, []).append(f"{text}（{sha}）")
+    if weakened:
+        return {key: dict(command=f"git diff {prior} {head}", result="拒絕；" + "；".join(texts), passed=False)
+                for key, texts in weakened.items()}
     try:
         config = dispatched_config(args.box, args.worktree)
         if config:
@@ -869,7 +992,7 @@ def verified_change(args):
     except ValueError:
         return rejected("replay", head, "無法建立重播配對")
     paired = {red for red, _, ordered in pairs if ordered}
-    names = []
+    named = {}
     for sha in git("rev-list", f"{base}..{head}").splitlines():
         message = git("log", "-1", "--format=%B", sha)
         if accept.commit_lint.kind(message) == "red":
@@ -878,15 +1001,26 @@ def verified_change(args):
                 return rejected("replay", sha, "紅燈缺少配對綠燈")
             if not failures:
                 return rejected("red_names", sha, "缺少失敗測試名稱")
-            names.extend(failures)
+            named[sha] = failures
+
+    def replayed(output):
+        return re.findall(r"^紅 ([0-9a-f]+) 綠 ([0-9a-f]+)(?:（附diff）)?：(通過|不通過|已由 premise 撤回)", output, re.M)
+
     cmd = [sys.executable, "-I", str(tools / "accept.py"), "--replay", "--worktree", args.worktree,
            "--branch", args.branch, "--base", base, "--box", args.box, "--head", head]
     if config:
         cmd.extend(["--config", config])
     try:
         output = subprocess.check_output(cmd, text=True, stderr=subprocess.STDOUT)
-    except subprocess.CalledProcessError:
-        return rejected("replay", head, "重播失敗")
+    except subprocess.CalledProcessError as exc:
+        active = [pair for pair in replayed(exc.output) if not pair[2].startswith("已由")]
+        broken = [f"紅 {red} 綠 {green}" for red, green, result in active if result == "不通過"]
+        if not broken:
+            return rejected("replay", head, "重播失敗，沒有可列出的配對")
+        return rejected("replay", head, f"重播不通過：預期 {len(active)} 組通過，實際 {len(active) - len(broken)} 組，"
+                                        f"不通過的是{'、'.join(broken)}")
+    active = [red for red, _, result in replayed(output) if result == "通過"]
+    names = [name for sha, failures in named.items() if any(sha.startswith(red) for red in active) for name in failures]
     seen = [name for group in re.findall(r"^  紅燈原因：符合（([^）]+)）$", output, re.M)
             for name in group.split("、")]
 
@@ -896,16 +1030,23 @@ def verified_change(args):
                 clone = str(Path(directory) / sha)
                 git("clone", "--shared", "--no-checkout", "-q", str(Path(args.worktree).resolve()), clone)
                 accept.git_in(clone, "checkout", "-q", "--detach", sha)
-                verify_results(clone, tests, directory)
+                try:
+                    verify_results(clone, tests, directory)
+                except Unverified as exc:
+                    raise Unverified(str(exc), sha) from exc
 
-    if not clean() or len(re.findall(r"^  紅燈原因：符合", output, re.M)) != len(pairs):
-        return rejected("replay", head, "工作樹變動或重播數量不符")
+    if changed := moved():
+        return rejected("replay", head, changed)
     evidence = dict(scope=scope, reversible=git("merge-base", prior, head) == prior,
                     external_writes=["comment"], red_names=names, replay=dict(red=seen, green=True))
     try:
-        checks = evaluate(args.category, before, after, evidence, verify)
+        checks = evaluate(args.category, before, after, evidence, verify, inputs)
+    except Unverified as exc:
+        return rejected("replay", exc.args[-1], exc.args[0])
     except (ValueError, SyntaxError, subprocess.SubprocessError):
-        return rejected("tests_only", head, "測試結構或執行結果不符")
+        return rejected("tests_only", head, "無法完成測試結構與執行結果的檢查")
+    for change in inputs:
+        change["commit"] = first(0, change)
     failed = {key for key, item in checks.items() if not item["passed"]}
     for sha in commits:
         if not failed:
@@ -919,8 +1060,8 @@ def verified_change(args):
             if not partial[key]["passed"]:
                 checks[key]["result"] += f"（{sha}）"
                 failed.remove(key)
-    if not clean():
-        return rejected("reversible", head, "工作樹已變動")
+    if changed := moved():
+        return rejected("reversible", head, changed)
     for key, item in checks.items():
         item["command"] = f"lead_decision.py --category {args.category} --worktree <workdir> --branch {args.branch} --base {base} --box <box>"
     checks["external_writes"]["result"] += "（只授權 issue 留言）"
@@ -929,7 +1070,7 @@ def verified_change(args):
     checks["replay"]["command"] = f"accept.py --replay --base {base} --head {head}"
     if all(item["passed"] for item in checks.values()):
         checks["replay"]["command"] += f"（{prior} 與 {head} 分別執行 python3 -I -B lead_unittest.py <測試檔>）"
-        checks["replay"]["result"] += f"（{len(pairs)} 組，{len(paths)} 個變更檔的測試識別碼與通過紀錄相符）"
+        checks["replay"]["result"] += f"（{len(active)} 組，{len(paths)} 個變更檔的測試識別碼與通過紀錄相符）"
     return checks
 
 
@@ -945,21 +1086,28 @@ def main():
     parser.add_argument("--base")
     parser.add_argument("--box")
     args = parser.parse_args()
+    inputs = []
     try:
         if args.worktree:
-            checks = verified_change(args)
+            checks = verified_change(args, inputs)
         elif args.before and args.after:
             def verify(old, new):
                 verify_results(args.before, old)
                 verify_results(args.after, new)
 
-            checks = evaluate(args.category, snapshot(args.before), snapshot(args.after), json.load(sys.stdin), verify)
+            checks = evaluate(args.category, snapshot(args.before), snapshot(args.after), json.load(sys.stdin),
+                              verify, inputs)
         else:
             raise ValueError
+    except Unverified as exc:
+        checks = {"tests_only": dict(command="lead_decision.py", result=f"拒絕；{exc.args[0]}", passed=False)}
     except (ValueError, TypeError, KeyError, SyntaxError, OSError, RecursionError, subprocess.SubprocessError):
         checks = {"input": dict(command="lead_decision.py", result="證據不足或格式錯誤", passed=False)}
     allowed = all(item["passed"] for item in checks.values())
-    print(json.dumps(dict(category=args.category, allowed=allowed, checks=checks), ensure_ascii=False))
+    report = dict(category=args.category, allowed=allowed, checks=checks)
+    if allowed and inputs:
+        report["inputs"] = inputs
+    print(json.dumps(report, ensure_ascii=False))
     return 0 if allowed else 1
 
 
