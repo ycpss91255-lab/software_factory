@@ -203,6 +203,20 @@ class OverrideLeadRunTest(WsCase):
                 self.assertEqual(rc, 1, out)
                 self.assertIn("allow_same_vendor", out)
 
+    def test_changed_roles_do_not_block_dispatch(self):
+        cases = (("其他角色", {**LEAD_TABLE, "review": "codex"}, "", None),
+                 ("設定檔的測試作者", LEAD_TABLE, 'test_writers = ["codex"]\n', None),
+                 ("init 的測試作者", LEAD_TABLE, "", "codex"))
+        for name, table, extra, writers in cases:
+            with self.subTest(changed=name):
+                record(self.ws, table=table)
+                if writers:
+                    path = role_chain.setting_path(self.ws, "role_test_writers")
+                    with open(path, "w", encoding="utf-8") as f:
+                        json.dump({"key": "role_test_writers", "value": writers}, f)
+                rc, out, _ = self.run_lead(extra)
+                self.assertEqual(rc, 0, out)
+
     def test_no_record_is_refused_as_same_vendor(self):
         rc, out, _ = self.run_lead("")
         self.assertEqual(rc, 1, out)
