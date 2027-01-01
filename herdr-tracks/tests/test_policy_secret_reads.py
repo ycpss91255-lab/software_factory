@@ -1254,6 +1254,28 @@ class SecretReads(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertIn(self.check_command(command).stdout.strip(), ("deny", "uncovered"))
 
+    def test_reader_literal_dollar(self):
+        secret = self.home / ".ssh/config"
+        secret.parent.mkdir()
+        secret.touch()
+        for name in ("a$", "a$ b"):
+            (self.wt / name).touch()
+        for name in ("l$", "l$ b"):
+            (self.wt / name).symlink_to(secret)
+        for template in ("cat {}$", 'cat "{}$"', 'cat "{}$ b"', 'head "{}$"', 'wc -l "{}$"', 'cat < "{}$"',
+                         'grep x "{}$"', 'git grep x -- "{}$"'):
+            command = template.format("a")
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+            command = template.format("l")
+            with self.subTest(command=command):
+                self.assertDenied(command)
+        for expansion in ("$UNKNOWN", "${X}", "$1", "$_x", "$?", "$$", "$@", "$*", "$#", "$!", "$-"):
+            for command in (f"cat a{expansion}", f'cat "a{expansion}"'):
+                with self.subTest(command=command):
+                    self.assertDenied(command)
+
     def test_reader_trailing_comments(self):
         for role, forbidden, safe in (
             ("builder", "cat ~/.ssh/config", "cat notes"),
