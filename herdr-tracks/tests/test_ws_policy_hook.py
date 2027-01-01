@@ -226,6 +226,31 @@ class WorkspacePolicyTest(WsCase):
             with self.subTest(option=option, operation="set"):
                 self.assert_protected(f"{command} a.b c")
 
+    def test_git_config_changes_are_judged_by_target_file(self):
+        path = ".herdr-tracks/x.conf"
+        for args in (
+            f"--file={path} a.b c",
+            f"-f{path} a.b c",
+            f"--file {path} --add a.b c",
+            f"--file {path} --unset-all a.b",
+            f"--file {path} --rename-section a z",
+            f"--file {path} --remove-section a",
+            f"set --file {path} a.b c",
+            f"--file {path} a.b --get",
+        ):
+            with self.subTest(args=args):
+                self.assert_protected(f"git config {args}")
+        for args in (
+            "--file .box/x.conf a.b c",
+            f"--file {path} a.b",
+            f"--file {path} --list",
+            f"-f {path} -l",
+            f"get --file {path} a.b",
+            f"list --file {path}",
+        ):
+            with self.subTest(args=args):
+                self.assertIsNone(self.denial("Bash", command=f"git config {args}"))
+
     def test_github_download_options_count_as_write_targets(self):
         folder = ".herdr-tracks/identity"
         for command in (
