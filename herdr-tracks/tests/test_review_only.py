@@ -154,3 +154,14 @@ print(json.dumps(dict(status="ok", result=result, pane_id=role)))
                 summary = self.summary(self.review(self.head, case), 1)
                 self.assertNotEqual(summary["status"], "pass")
                 self.assertTrue(summary["blockers"])
+
+    def test_review_only_cannot_supply_normal_merge_evidence(self):
+        summary = self.summary(self.review(self.head), 0)
+        self.assertEqual(summary["status"], "pass")
+        normal = self.box / "lead-7.state.json"
+        results = [summary, *(json.loads(Path(p).read_text()) for p in summary["review_files"])]
+        if normal.exists():
+            results.append(json.loads(normal.read_text()))
+        evidence = [record for result in results for record in result.get("rounds", {}).values()
+                    if record.get("head") == self.head and isinstance(record.get("verdict"), dict)]
+        self.assertEqual(evidence, [])
