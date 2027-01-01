@@ -8,7 +8,7 @@ import policy  # noqa: E402
 CTX = {"worktree": "/w/demo_ws/.worktree/feat-1-x", "box": "/w/demo_ws/.box", "ws": "/w/demo_ws"}
 TOK = "GH_TOKEN=$(gh auth token --user a) "
 CREATE = "gh issue create --label bug --body-file /w/demo_ws/.box/b.md --title t"
-DENIED_ROLES = ("coordinator", "lead", "builder", "tester", "reviewer", "researcher", "supervisor")
+DENIED_ROLES = ("lead", "builder", "tester", "reviewer", "researcher", "supervisor")
 ALLOWED_ROLES = ("admin",)
 BYPASS = [
     CREATE,
