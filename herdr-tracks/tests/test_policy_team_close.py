@@ -59,7 +59,65 @@ class HerdrCloseTest(unittest.TestCase):
                     self.assertEqual(self.d(cmd, role)[0], "allow")
 
 
+class GhContentPolicyTest(unittest.TestCase):
+    def test_repo_before_action_preserves_content_restrictions(self):
+        for kind in ("issue", "pr"):
+            for action, reason in (("comment 5 --edit-last --body-file b.md", "留言"),
+                                   ("comment 5 --delete-last --yes", "留言"),
+                                   ("edit 5 --title changed", "標題")):
+                for option in ("-R o/r", "--repo o/r", "--repo=o/r"):
+                    with self.subTest(kind=kind, action=action, option=option):
+                        cmd = f"GH_TOKEN=$(gh auth token --user a) gh {kind} {option} {action}"
+                        rc, err = check(cmd, "builder")
+                        self.assertEqual(rc, 2, err)
+                        self.assertIn(reason, err)
+
+    def test_repo_before_action_preserves_inline_body_restriction(self):
+        for action in ("issue {}comment 5 --body x", "pr {}comment 5 --body x", "pr {}create --title t --body x"):
+            for option in ("", "-R o/r ", "--repo o/r ", "--repo=o/r "):
+                with self.subTest(action=action, option=option):
+                    rc, err = check("GH_TOKEN=$(gh auth token --user a) gh " + action.format(option), "builder")
+                    self.assertEqual(rc, 2, err)
+                    self.assertIn("不得以行內", err)
+
+    def test_repo_before_action_keeps_comment_and_label_edit_allowed(self):
+        for kind in ("issue", "pr"):
+            for action in ("comment 5 --body-file b.md", "edit 5 --add-label bug"):
+                for option in ("", "-R o/r ", "--repo o/r ", "--repo=o/r "):
+                    with self.subTest(kind=kind, action=action, option=option):
+                        rc, err = check(f"GH_TOKEN=$(gh auth token --user a) gh {kind} {option}{action}", "builder")
+                        self.assertEqual(rc, 0, err)
+
+    def test_repo_before_action_keeps_read_commands_allowed(self):
+        for role in ("builder", "coordinator", "admin"):
+            for kind in ("issue", "pr"):
+                for option in ("", "-R o/r ", "--repo o/r ", "--repo=o/r ", "-R o/close "):
+                    for action in ("view 5", "list", "status"):
+                        with self.subTest(role=role, kind=kind, option=option, action=action):
+                            rc, err = check(f"GH_TOKEN=$(gh auth token --user a) gh {kind} {option}{action}", role)
+                            self.assertEqual(rc, 0, err)
+
+
 class GhCloseHookTest(unittest.TestCase):
+    def test_repo_before_close_preserves_role_restriction(self):
+        for role in (*SCOPED, "test_writer", "coordinator", "admin"):
+            for kind in ("issue", "pr"):
+                with self.subTest(role=role, kind=kind):
+                    rc, err = check(f"GH_TOKEN=$(gh auth token --user a) gh {kind} -R o/r close 5", role)
+                    self.assertEqual(rc, 0 if role == "admin" else 2, err)
+                    if role != "admin":
+                        self.assertIn("關閉", err)
+
+    def test_long_repo_option_before_close_preserves_role_restriction(self):
+        for role, expected in (("builder", 2), ("coordinator", 2), ("admin", 0)):
+            for kind in ("issue", "pr"):
+                for option in ("", "--repo o/r ", "--repo=o/r "):
+                    with self.subTest(role=role, kind=kind, option=option):
+                        rc, err = check(f"GH_TOKEN=$(gh auth token --user a) gh {kind} {option}close 5", role)
+                        self.assertEqual(rc, expected, err)
+                        if expected:
+                            self.assertIn("只有 admin 可以關閉", err)
+
     def test_agents_closing_pr_or_issue_exit_2_with_reason_and_abandon_example(self):
         for role in ("lead", "builder", "coordinator"):
             for cmd in ("gh pr close 3", "gh issue close 5", "gh api repos/o/r/pulls/3 -f state=closed"):
