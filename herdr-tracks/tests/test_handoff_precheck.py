@@ -49,3 +49,11 @@ class DrivePrecheck(unittest.TestCase):
         self.assertEqual(code, 4, output)
         self.assertGreater(len(prompts), 1)
         self.assertIn("blockers", output["error"])
+
+    def test_repeated_missing_or_broken_block_exhausts_retries(self):
+        for body in (PROSE, BROKEN):
+            with self.subTest(body=body):
+                code, output, prompts = self.submit(*([body] * 12))
+                self.assertEqual(code, 4, output)
+                self.assertGreater(len(prompts), 1)
+                self.assertRegex(output["error"], "JSON|區塊")
