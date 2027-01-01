@@ -58,6 +58,15 @@ class WorkspacePolicyTest(WsCase):
                 results = self.hook_results(tool, **args)
                 self.assertTrue(any(reason is not None for reason in results))
 
+    def test_relative_write_after_cd_to_protected_directory_is_denied(self):
+        for command in (
+            "cd .herdr-tracks; touch x",
+            "cd .herdr-tracks\ntouch x",
+            "cd .herdr-tracks && touch x",
+        ):
+            with self.subTest(command=command):
+                self.assert_protected(command)
+
     def test_system_cat_by_absolute_path_can_read_workspace_state(self):
         self.assertIsNone(self.denial("Bash", command="/usr/bin/cat .herdr-tracks/app/use/lead_run.py"))
 
