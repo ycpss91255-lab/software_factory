@@ -57,6 +57,29 @@ class PremiseRed(unittest.TestCase):
         self.assertNotIn("超出測試檔範圍", body)
         self.assertRegex(body, r"斷言.{0,12}(減|少|不足)|刪除.{0,8}斷言")
 
+    def test_unsafe_premises_after_red_stop_before_builder(self):
+        old = "        self.assertEqual(value, 3)\n"
+        for before, after in (
+            ("calc.add(100, 1)", "calc.add(100, 0)"),
+            ("calc.add(100, 1)", "calc.missing(100, 1)"),
+            (old, "        self.assertTrue(value)\n"),
+            (old, ""),
+        ):
+            with self.subTest(before=before, after=after):
+                self.mixed_round(lambda source: source.replace(before, after), False)
+
+    def test_deleted_existing_test_after_red_stops_before_builder(self):
+        def delete_existing(source):
+            prefix, methods = source.split("    def test_add")
+            return prefix + "    def test_limit" + methods.split("    def test_limit")[1]
+
+        self.mixed_round(delete_existing, False)
+
+    def test_failing_guard_after_red_stops_before_builder(self):
+        guard = ("\n    def test_zero(self):\n"
+                 "        self.assertEqual(calc.add(0, 3), 4)\n")
+        self.mixed_round(lambda source: source + guard, False)
+
     def test_only_new_reds_resume_builder_but_existing_test_edits_stop(self):
         for edit in (False, True):
             with self.subTest(edit=edit):
