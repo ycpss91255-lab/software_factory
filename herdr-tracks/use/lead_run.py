@@ -482,6 +482,7 @@ def review_outcome(results, pr_shas=(), need_rerun=True, pr=None, head=None, dec
     by = {r["axis"]: r for r in results if r}
     writer_first = False
     lines, sugg, pre, minor, problems = [], [], [], [], []
+    used_waivers = []
     classifications = {}
     sources = {}
     for axis in ("spec", "standards"):
@@ -496,6 +497,7 @@ def review_outcome(results, pr_shas=(), need_rerun=True, pr=None, head=None, dec
             if not c["pass"]:
                 level, reason = check_severity(c), " ".join(c["reason"].split())
                 if c["id"] in waived:
+                    used_waivers.append(c["id"])
                     sugg.append(f"[{axis}] {c['id']}: {reason}（原判定 {level} 未通過，依決定 {waived[c['id']]} 豁免）")
                     continue
                 if level == "minor":
@@ -526,7 +528,7 @@ def review_outcome(results, pr_shas=(), need_rerun=True, pr=None, head=None, dec
     if lines and sugg:
         fb += "\n\n建議（不擋，可選擇處理）：\n" + "\n".join(f"- {x}" for x in sugg)
     return {"ok": not lines, "feedback": fb, "suggestions": sugg, "pre_existing": pre, "minor": minor,
-            "problems": problems, "writer_first": writer_first,
+            "problems": problems, "writer_first": writer_first, "used_waivers": used_waivers,
             "needs_decision": [classifications.get(i, "缺少欄位") for i in range(len(lines))],
             "review_items": [[sources.get(i, "review"), line] for i, line in enumerate(lines)]}
 
@@ -3586,14 +3588,17 @@ class Runner:
                 o = review_outcome(results, [c.get("sha", "") for c in snap.get("commits", [])],
                                    need_rerun=pr_gates.is_behavior_change(snap, self.gate_config()) and not self.no_red(),
                                    pr=self.ctx["pr"], head=head, decisions=decisions.waivers(found))
-                if final:
+                if final or o["used_waivers"]:
                     clean = bool(o["ok"] and not o["suggestions"] and not o["pre_existing"] and not o["minor"]
                                  and not any(r.get("findings") for r in results if r))
                     first_stage = {"round": rnd, "clean": clean}
                     for key in ("suggestions", "pre_existing"):
                         if o[key]:
                             first_stage[key] = o[key]
+                    if o["used_waivers"]:
+                        first_stage["waived"] = {"head": head, "checks": o["used_waivers"]}
                     round_restart.record_stage(self.box, self.n, rnd, "first_stage", first_stage)
+                if final:
                     round_restart.record_stage(self.box, self.n, rnd, "code_review", "pass" if o["ok"] else "return")
                     if o["ok"]:
                         round_restart.record_stage(self.box, self.n, rnd, "review_results", results)
@@ -4499,6 +4504,9 @@ class Runner:
         first_stage = self._first_stage(source)
         review_items = source.get("review_items", v.get("review_items"))
         head = self.ctx.get("head")
+        waived = (first_stage or {}).get("waived")
+        if waived and waived["head"] != head:
+            return None
         if v["review"] == "pending_final":
             if self.two_stage() and head and head != source.get("head"):
                 return self._repeat_final(rnd, prev, v, binding, snap, first_stage)
