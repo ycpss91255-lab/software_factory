@@ -1,8 +1,46 @@
 import json
+import os
+from pathlib import Path
+import shutil
 import unittest
+from unittest.mock import patch
 
 import _paths
+import remote_suite
 import test_shared_review_data as shared
+
+
+SSH = """#!/usr/bin/env python3
+import os
+from pathlib import Path
+import sys
+
+root = Path(__file__).parent
+if "-G" in sys.argv:
+    print("user demo", "hostname demo.invalid", sep="\\n")
+elif (root / "offline").exists():
+    print("Connection refused", file=sys.stderr)
+    sys.exit(255)
+elif sys.argv[-1] == "sh -s":
+    sys.stdin.read()
+    print("cpu_cores=8", "load_1m=0", "mem_total_kb=33554432",
+          "mem_available_kb=30000000", "docker=1", "probe_ok=1", sep="\\n")
+else:
+    os.execl("/bin/sh", "sh", "-c", sys.argv[-1])
+"""
+
+UNSHARE = """#!/bin/sh
+set -eu
+shift 9
+export HERDR_REMOTE_PARALLEL="$4"
+shift 7
+echo "$HERDR_REMOTE_PARALLEL" >> "$(dirname "$0")/uploads"
+cd "$(mktemp -d "$(dirname "$0")/repo.XXXXXX")"
+tar -xf - <&3
+echo 1 >&5
+exec 5>&-
+exec "$@"
+"""
 
 
 class RelatedRemoteTest(unittest.TestCase):
@@ -11,6 +49,56 @@ class RelatedRemoteTest(unittest.TestCase):
         self.review.setUp()
         self.names = [f"tests/test_case_{i}.py" for i in range(4)]
         self.runner = self.review.s.r
+
+    def remote(self, fail=None):
+        root = Path(self.review.s.tmp)
+        self.base = root / "runs"
+        self.uploads = root / "uploads"
+        git = f"""#!/bin/sh
+if [ "$3" = ls-files ]; then
+    cd "$2" && find tests -type f -print0
+else
+    exec "{shutil.which('git')}" "$@"
+fi
+"""
+        for name, script in (("ssh", SSH), ("unshare", UNSHARE), ("git", git)):
+            tool = root / name
+            tool.write_text(script)
+            tool.chmod(0o755)
+        env = patch.dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"])
+        env.start()
+        self.addCleanup(env.stop)
+        self.review.related_files(self.names, configured=False)
+        Path(self.runner.config).write_text(
+            f'[remote_test]\nssh_target="demo.invalid"\ntmp_dir={json.dumps(str(self.base))}\n'
+            'max_parallel=2\ntmpfs_mb=1024\nmemory_mb=512\n')
+        wt = Path(self.runner.wt_path)
+        for name in self.names + ["tests/test_unrelated.py"]:
+            (wt / name).write_text(
+                "import os, unittest\n"
+                "class Example(unittest.TestCase):\n"
+                "    def test_case(self):\n"
+                f"        print('ran {name}', os.environ['HERDR_REMOTE_PARALLEL'])\n"
+                f"        self.assertTrue({name in self.names and name != fail})\n")
+
+    def test_remote_batch_records_selected_files_and_cleans_up(self):
+        self.remote()
+        rcfg = remote_suite.load_config(self.runner.config)
+        remote_suite.run_remote(self.runner.wt_path, ["python3", "-V"], rcfg)
+        self.assertEqual(self.uploads.read_text().splitlines(), ["2"])
+        self.uploads.unlink()
+        result = self.review.verify_with_restarts()
+        self.assertNotIn("related", self.review.events)
+        self.assertEqual(result.get("review"), "pass", result)
+        self.assertEqual(self.uploads.read_text().splitlines(), ["2"])
+        self.assertFalse(self.base.exists() and any(self.base.iterdir()))
+        packet = json.loads(self.review.packet().read_text())
+        checks = [c for c in packet["checks"] if c["kind"] == "related"]
+        self.assertCountEqual([c["command"][-1] for c in checks], [Path(n).name for n in self.names])
+        for check in checks:
+            self.assertEqual(check["exit_code"], 0)
+            self.assertIn(f"ran tests/{check['command'][-1]} 2", check["output"])
+            self.assertEqual(check["output"].count("ran tests/"), 1)
 
     def test_interrupted_local_review_reuses_only_same_head(self):
         for changed in (False, True):
