@@ -153,6 +153,29 @@ class DefaultFallbackTest(ScriptedCase):
         self.cli(self.tmp)
         self.assertEqual([kind for role, kind in self.calls if role == "builder"], ["agy", "codex"])
 
+    def test_default_switch_and_return_report_quota_on_issue(self):
+        self.quota(0, 3, 91)
+        answer = self.answer
+
+        def recover(argv):
+            result = answer(argv)
+            self.answer = answer
+            self.quota(95, 88, 91)
+            return result
+
+        self.answer = recover
+        self.completed(self.tmp)
+        self.assertEqual(self.calls[0], ("builder", "agy"))
+        self.assertEqual(self.calls[-1], ("review-final", "claude"))
+        for stage, kinds, numbers in (("switch", ("codex", "agy"), {"0", "3", "91"}),
+                                      ("return", ("agy", "claude"), {"95", "88", "91"})):
+            with self.subTest(stage=stage):
+                self.assertTrue(any(
+                    all(kind in body.lower() for kind in kinds)
+                    and numbers <= set(re.findall(r"\b\d+\b", body, re.ASCII))
+                    and any(word in body.lower() for word in ("額度", "quota", "保留"))
+                    for body in self.screen.comments), self.screen.comments)
+
     def test_adjusted_policy_still_allows_the_only_vendor(self):
         self.quota(0, 0, 91)
         settings = self.root / "settings"
