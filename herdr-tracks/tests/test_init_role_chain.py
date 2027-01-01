@@ -210,6 +210,20 @@ class OverrideScreenTest(Base):
         self.assertRegex(screen, r"(?:已確認|已寫入|已記錄|已儲存|完成).*其他工具本週額度已用完")
 
 
+    def test_install_and_delegation_share_one_confirmation_with_the_draft(self):
+        out = io.StringIO()
+        prompt = "確認安裝並委託升級？"
+        try:
+            init.interact_all(self.ws, FakeTTY("n\n"), out, home=self.home,
+                              only=["trust", OVERRIDE], env=self.draft, grant_prompt=prompt)
+        except init.InitError:
+            pass
+        screen = out.getvalue()
+        self.assertEqual(screen.count(prompt), 1, screen)
+        self.assertIn("其他工具本週額度已用完", screen.split(prompt)[0])
+        self.assertNotRegex(screen, r"全部套用？|\[y/N\]|必須親手輸入")
+
+
     def test_explains_the_choice_in_three_plain_lines(self):
         _, screen = self.interact(f"{REASON}\nn\n", [OVERRIDE])
         self.assertRegex(
