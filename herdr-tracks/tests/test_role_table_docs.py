@@ -83,3 +83,14 @@ class RoleTableTest(unittest.TestCase):
             with self.subTest(role=row[0]):
                 target = row[header.index("範圍外的事交給誰")]
                 self.assertTrue(any(name in target for name in recipients), target)
+
+    def test_r58_cites_the_coordinator_row_of_the_role_table(self):
+        lines = (REFS / "enforcement-map.md").read_text(encoding="utf-8").splitlines()
+        anchors = [cells(line)[2] for line in lines if re.match(r"^\|\s*R58\s*\|", line)]
+        self.assertEqual(len(anchors), 1)
+        quotes = re.findall(r"`rules\.md`「([^「」]+)」", anchors[0])
+        self.assertTrue(quotes, f"R58 的錨點未引用 rules.md 的角色表：{anchors[0]}")
+        _, rows = role_table()
+        coordinator = [" | ".join(row) for row in rows if "coordinator" in row[0]]
+        self.assertEqual(len(coordinator), 1)
+        self.assertTrue(any(quote in coordinator[0] for quote in quotes), quotes)
