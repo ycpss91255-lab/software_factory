@@ -63,6 +63,10 @@ queue_runs_tests = false
 # 範例：["just", "test", "go-path"] 或 ["bash", "<workdir>/.track/go_test.sh"]
 # go_command = ["bash", "<workdir>/.track/go_test.sh"]
 
+# 可省略；沒有設定 [remote_test] 時，本機同時執行的角色測試數，所有工作區共用（#1234）。省略時為核心數除以 4，至少 1。
+# [local_test]
+# max_parallel = 4
+
 [forge]
 type = "github"          # github | gitlab（gitlab 尚未實作）
 host = "github.com"

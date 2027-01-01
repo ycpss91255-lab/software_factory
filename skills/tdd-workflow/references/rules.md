@@ -136,7 +136,7 @@ issue 開立時先在「## Test seams」欄位約定要測的公開介面，buil
 
 ### 測試範圍（#59、#295、#594、#696）
 
-開發時，寫測試的 tester 與 builder 只跑 `test --changed`。以 `git diff --name-only origin/<基底>...HEAD` 從上游分支的 merge-base 找出變更，加上未提交的修改，逐檔驗證本 issue 修改的測試與相關測試。使用 unittest 時執行 `python3 -I -m unittest discover -s <測試目錄> -p <檔名> -q`。設定 `[remote_test]` 時改用 `python3 -I <ws>/.herdr-tracks/app/use/role_remote.py --file <測試檔> [-k <名稱>]` 在遠端執行，結束碼 75 表示可重試，commit 記錄的測試指令格式不變（#1227）。審查時沿用 `accept.py --replay` 重現紅綠，範圍限於紅 commit 修改的測試。
+開發時，寫測試的 tester 與 builder 只跑 `test --changed`。以 `git diff --name-only origin/<基底>...HEAD` 從上游分支的 merge-base 找出變更，加上未提交的修改，逐檔驗證本 issue 修改的測試與相關測試。執行 `python3 -I <ws>/.herdr-tracks/app/use/role_remote.py --file <測試檔> [-k <名稱>]`。設定 `[remote_test]` 時在遠端執行，結束碼 75 表示可重試（#1227）。沒有設定時在本機執行，同時執行數達到上限會輸出原因並等待（#1234，見 `config.md`）。commit 記錄的測試指令格式不變，使用 unittest 時寫 `python3 -I -m unittest discover -s <測試目錄> -p <檔名> -q`。審查時沿用 `accept.py --replay` 重現紅綠，範圍限於紅 commit 修改的測試。
 
 合併前，每個 PR head 只跑一次完整測試。依以下順序選擇執行者。
 
