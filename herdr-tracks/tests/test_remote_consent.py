@@ -1,0 +1,88 @@
+import io
+import json
+from contextlib import redirect_stdout
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+import _paths
+import herdr_drive
+from idle_screens import COMPOSER
+from test_remote_suite import REMOTE
+
+RECORD = ".herdr-tracks/settings/remote_test_consent.json"
+DECISION = "https://github.com/o/r/issues/5#issuecomment-5"
+CONSENT = dict(date="2027-01-01", ssh_target=REMOTE["ssh_target"], scope="worktree-v1", source=DECISION)
+ROLES = ("test-writer", "builder", "tester", "review-spec", "review-standards", "review-final")
+
+
+def remote_config(**changes):
+    return "[remote_test]\n" + "".join(
+        f"{key}={json.dumps(value)}\n" for key, value in dict(REMOTE, **changes).items())
+
+
+def save_consent(ws, value):
+    record = Path(ws, RECORD)
+    record.parent.mkdir(parents=True, exist_ok=True)
+    if value is None:
+        record.unlink(missing_ok=True)
+    else:
+        record.write_text(value if isinstance(value, str) else json.dumps(value))
+
+
+class DispatchConsent(unittest.TestCase):
+    def setUp(self):
+        self.ws = Path(_paths.tmpdir())
+        self.box = self.ws / ".box"
+        self.box.mkdir()
+        self.config = self.ws / "project.toml"
+        self.config.write_text(remote_config())
+
+    def message(self, name="i7-codex-test-writer"):
+        task, schema = self.box / f"{name}.task.md", self.box / f"{name}.schema.json"
+        task.write_text("執行測試")
+        schema.write_text('{"type": "object"}')
+        sent = []
+
+        def herdr(*args, **kwargs):
+            if args[:2] == ("agent", "read"):
+                return {"raw": COMPOSER["claude"]}
+            if args[:2] == ("agent", "prompt"):
+                sent.append(next(arg for arg in args if ".result.json" in arg))
+            return {}
+
+        argv = ["herdr_drive.py", "--name", name, "--task-file", str(task), "--schema-file", str(schema),
+                "--tab", "i7", "--box", str(self.box), "--ws", str(self.ws), "--config", str(self.config),
+                "--cwd", str(self.ws), "--gh-user", "tester", "--poll-s", "0"]
+        with patch.object(sys, "argv", argv), patch.object(herdr_drive, "ensure_agent"), \
+                patch.object(herdr_drive, "herdr", side_effect=herdr), \
+                patch.object(herdr_drive, "agent_status", return_value="working"), \
+                patch.object(herdr_drive, "screen", return_value=""), \
+                patch.object(herdr_drive.time, "sleep"), redirect_stdout(io.StringIO()), \
+                self.assertRaises(SystemExit):
+            herdr_drive.main()
+        message, = sent
+        for path in self.box.glob("*.state.json"):
+            path.unlink()
+        return message
+
+    def granted(self, message):
+        return [part for part in message.split("。")
+                if "已授權" in part and ("遠端測試" in part or "role_remote.py" in part)]
+
+    def test_every_role_receives_grant_scope_and_record_location(self):
+        save_consent(self.ws, CONSENT)
+        for issue in (7, 8):
+            for role in ROLES:
+                with self.subTest(issue=issue, role=role):
+                    message = self.message(f"i{issue}-codex-{role}")
+                    self.assertTrue(self.granted(message), message)
+                    self.assertIn(RECORD, message)
+                    self.assertIn(DECISION, message)
+                    self.assertRegex(message, "工作樹|工作目錄")
+                    self.assertRegex(message, "程式[^。]*測試")
+                    self.assertRegex(message, "未提交[^。]*新檔")
+                    self.assertRegex(message, "(?:不含|排除|不送|不傳)[^。]*忽略|忽略[^。]*(?:不含|排除|不送|不傳)")
+                    self.assertRegex(message, "(?:只|僅)[^。]*主機")
+                    self.assertRegex(message, "執行後[^。]*(?:不留|清除|刪除|移除)")
