@@ -29,6 +29,10 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 
 角色的職責與界線以 `rules.md`「角色分工（預設）」的角色表為準，本節只列指令層級的判定。
 
+每段指令的前置環境變數名稱都必須列在政策檔的 `allowed_env_prefixes`（#1111）。自訂政策缺少此欄位時，所有前置名稱都不放行。既有禁止規則仍適用。
+前置變數掃描會將 `$'…'` 內的反斜線與下一個字元一起讀取。只有在引號外遇到 `$'…'` 或 `$"…"` 開頭的段落，才會額外去除指令開頭候選字詞的引號與反斜線，檢查未列名的賦值。這項檢查略過指令名稱後的一般參數。
+檢查時只有反斜線直接跳脫換行才合併兩行。引號外、字詞開頭的 `#` 開始註解，註解結尾的換行仍會分段。每段略過開頭的重新導向、目標與保留字，再核對連續的 `NAME=` 和 `NAME+=`。同一段的賦值之後要有指令名稱才核對，單獨的賦值（例如 `N=1; echo "$N"`）不算前置變數，維持其他規則的判定。同樣檢查 `sh -c` 與 `bash -c` 內的指令。`$(…)`、反引號、`<(…)` 與 `>(…)` 的內容以相同規則另行檢查，外層指令的一般參數不算前置變數。算術展開 `$((…))` 與算術指令 `((…))` 的內容是運算式，不從中找賦值，只檢查其中的 `$(…)` 與反引號。只有確定位於指令開頭的未列名賦值才會因這項檢查被拒絕。引號或括號沒有結束而無法拆解的部分，維持其他規則的判定。
+
 允許（節錄，完整見政策檔）：
 
 | 類別 | 指令 | 角色 |
@@ -45,7 +49,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | 開 issue | `gh issue create`（別名 `gh issue new` 相同，#254、#1210）。coordinator 必須帶 `--label` 與 `--body-file`，由 `hooks/policy_guard.py` 以 `body_lint` 檢查內文，不合格就 deny 並列出缺少的選項或段落。內文檔先寫好，開單指令單獨執行，不可串接其他指令、命令替換或重新導向（`2>&1` 除外）。以 `env`、`bash -c` 等包裝執行時，`--body-file` 用絕對路徑 | coordinator、admin；builder 等其他角色 deny，改在自己的 issue 留言上報（triage 角色與政策角色的對應待確認，確認前不放行） |
 | 關閉 | `gh pr close`、`gh issue close`（#254） | 只有 admin；其他角色 deny（含 `gh api` 以 `state=closed`、graphql `closeIssue`／`closePullRequest`） |
 | 合併 | `gh pr merge <n> --merge`（#254） | **只有 admin**；agent 角色（含 lead）一律 deny，由 `lead_run` 內部呼叫（程式呼叫 gh，不經 agent 的 Bash）合併 |
-| 測試與 lint | `python3 -m unittest／pytest`、`shellcheck`、`ruff`、`node`。相關測試用 `python3 -I -m unittest discover -s <測試目錄> -p <檔名> [-q]`，可接 `2>&1 \| tail -n <行數>`（`2>&1`、`&>` 等重新導向不算串接，#295） | 全部 |
+| 測試與 lint | `python3 -m unittest／pytest`、`shellcheck`、`ruff`、`node`。相關測試用 `python3 -I -m unittest discover -s <測試目錄> -p <檔名> [-q]`，可接 `2>&1 \| tail -n <行數>`（`2>&1`、`&>` 等重新導向不算串接，#295）。設定 `[remote_test]` 時，issue team 的角色改用 `python3 -I <ws>/.herdr-tracks/app/use/role_remote.py --file <測試檔> [-k <名稱>]`，不在 issue 的工作樹內執行時，`<測試檔>` 寫絕對路徑（#1227） | 全部 |
 | 完整測試（#696） | 無 CI 時使用任務指定的 `full_suite.py --pr <編號> --head <SHA> --worktree <工作樹> --config <設定檔>` | 最終驗證者 |
 | herdr | `herdr tab／pane／agent …`，只限自己 issue 的 issue team：tab 標籤 `i<n>`、agent 名稱 `i<n>-…`、自己的 pane id；`list`、`current` 不需指定目標（#254） | 除 coordinator、admin 外的角色；coordinator 與 admin 管理所有 issue。判定依據是環境變數 `HERDR_TRACKS_ISSUE`（見下）；沒有設定一律 deny |
 | 一般檔案 | `ls`、`cat`、`grep`、`diff` 等唯讀指令 | 全部 |
@@ -74,6 +78,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | 他人 issue 的 herdr 指令、沒有 `HERDR_TRACKS_ISSUE` 的 herdr 指令、`herdr server／workspace／session／config …` 等非 tab／pane／agent 子命令（#254） | 只限自己 issue 的 issue team，coordinator 與 admin 除外 |
 | `rm`／`rmdir` 指向 worktree 根、`.git`，或含 `.git` 檔的目錄（#254） | 移除 worktree 用 `git worktree remove` |
 | 測試加 `-W`（含 `-IW…`）、`PYTHONWARNINGS=`，或 pytest 的 `--disable-warnings`、`-p no:warnings`、`filterwarnings`（#295） | 不得隱藏警告；依角色執行相關測試或指定的完整測試腳本（`approvals.py` 送 `esc`，不上報） |
+| 設定 `[remote_test]` 時，builder、tester、test_writer、reviewer、researcher 直接在本機執行 unittest 或 pytest（#1227） | 測試改在遠端測試機執行，拒絕訊息附上改用的 `role_remote.py` 指令。流程程式自己啟動的測試與 `accept.py --replay` 不受影響 |
 | builder 的 `accept.py --pr`（不論目錄、`--pr=`、縮寫 `--p`，#295） | 會對真實 PR 操作，PR 的驗收不由 builder 執行 |
 | reviewer、tester 執行 `--replay` 固定形狀以外的 `accept.py`（含 `--pr`），或自己用 `mktemp`、`git worktree add`、`git archive` 建快照重跑紅綠（#572） | 重跑紅綠只經固定入口 `accept.py --replay`；自拼的多行快照指令會讓核准提示收合而無法判讀，PR 的驗收結果由 lead 回報 |
 | 自己拼 credential helper：`git -c credential.*`、`--config-env`、`GIT_CONFIG_*`／`GIT_ASKPASS`／`SSH_ASKPASS` 環境變數前綴、`git config … credential.*`（所有 agent 角色，#295） | 憑證只經 `push_branch.py` 以行程內方式提供；builder 推送改用該腳本 |

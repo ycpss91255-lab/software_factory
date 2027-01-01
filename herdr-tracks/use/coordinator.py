@@ -503,6 +503,7 @@ def decide(io, target, n, kind, basis, text, date=None, by="coordinator", accept
 
 
 BLOCKED_EXIT = 5
+STOP_WAIT_S = 10
 BLOCK_REASONS = (
     ("agent_not_ready", ("agent_not_ready", "blocked during startup"),
      "agent 啟動時被擋（常見：信任資料夾、登入或授權提示）；用 herdr pane read 看畫面，處理後重新 dispatch"),
@@ -1059,6 +1060,54 @@ def pause_commands(state, rows, run):
     return commands
 
 
+def request_stop(n, row):
+    import round_restart
+    box = row.get("box")
+    if not box or row.get("closed"):
+        return
+    request = Path(round_restart.pause_path(box, n))
+    if lead_running(box, n):
+        request.touch()
+    else:
+        request.unlink(missing_ok=True)
+
+
+def withdraw_stop(n, row):
+    import round_restart
+    box = row.get("box")
+    if not box:
+        return
+    Path(round_restart.pause_path(box, n)).unlink(missing_ok=True)
+    try:
+        os.unlink(round_restart.pause_path(box, n, "stopped"))
+    except FileNotFoundError:
+        return
+    deadline = time.monotonic() + STOP_WAIT_S
+    while lead_running(box, n):
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"#{n} 的流程正在停下，請稍後再執行 resume")
+        time.sleep(0.1)
+
+
+def pause_status(n, row, run):
+    box = row.get("box")
+    if not box or row.get("closed"):
+        return {}
+    try:
+        agents, _ = _live_team(n, run, None, box, herdr_space.box_code(box))
+        working = [team_layout.role_of_agent(agent.get("name")) or agent.get("name") for agent in agents
+                   if agent.get("agent_status") == "working"]
+    except (team_layout.TeamLayoutError, OSError, RuntimeError, ValueError, KeyError):
+        working = None
+    if working:
+        return {"status": "waiting", "detail": f"等待 {'、'.join(working)} 完成後停下"}
+    if lead_running(box, n):
+        return {"status": "waiting", "detail": "等待目前步驟完成後停下"}
+    if working is None:
+        return {"status": "unknown", "detail": "流程沒有在執行，無法確認角色是否仍在工作"}
+    return {"status": "stopped", "detail": "已停下"}
+
+
 def run_pause(a, run=None, launcher=None):
     import expand
     queue = expand.load_queue(a.state)
@@ -1092,12 +1141,14 @@ def run_pause(a, run=None, launcher=None):
         if problem:
             _emit({"error": problem})
             return 1
+        request_stop(a.issue, row)
     else:
         open_team = row.get("box") and not row.get("closed") and not expand.paused(target)
         rebuild = bool(row) and not row.get("lead_command") and bool(a.slug or a.branch_type or open_team)
         try:
             if rebuild:
                 row["lead_command"] = resume_command(a.issue, row, a.slug, a.branch_type)
+            withdraw_stop(a.issue, row)
             if row and expand.paused(target):
                 resume_lead(a.issue, row, launcher)
         except (team_layout.TeamLayoutError, OSError, RuntimeError, ValueError, KeyError) as exc:
@@ -1112,9 +1163,11 @@ def run_pause(a, run=None, launcher=None):
         if not a.queue and not target:
             del issues[a.issue]
     expand.save_queue(a.state, queue)
+    status = {}
     if row and a.cmd == "pause":
         release_idle(a.issue, row, run or _herdr_run, True)
-    _emit({**scope, "pause": target.get("pause")})
+        status = pause_status(a.issue, row, run or _herdr_run)
+    _emit({**scope, "pause": target.get("pause"), **status})
     return 0
 
 
@@ -1453,10 +1506,17 @@ def _suite_elapsed(suites, box, n, reader):
     return None
 
 
-def _watch_suppressed(entry, box, issue):
+def _stopped_by_pause(entry, box, issue):
     import expand
     import round_restart
-    return (expand.paused(entry) or entry.get("status") == "queued"
+    if not expand.paused(entry) or lead_running(box, issue):
+        return False
+    return not box or not os.path.exists(round_restart.pause_path(box, issue))
+
+
+def _watch_suppressed(entry, box, issue):
+    import round_restart
+    return (_stopped_by_pause(entry, box, issue) or entry.get("status") == "queued"
             or (lead_running(box, issue) and bool(round_restart.read_state(box, issue).get("lead_active"))))
 
 
@@ -1594,15 +1654,17 @@ def watch_all(a, run, now, git, forge, readers, launcher=None, gh=None, resource
             row["watch_alert"] = {"message": message, "at": ts}
         orphans = _orphan_candidates(table, run, a.machine)
         for n, row in table.rows.items():
-            if row["state"] != "完成" or expand.paused(issues.get(n, {})):
+            if row["state"] != "完成":
                 continue
             box = _team_box(a, row)
             if _cleanly_closed(row):
-                if (n in orphans and _has_orphans(n, run, a.machine, box)
+                if (n in orphans and not expand.paused(issues.get(n, {})) and _has_orphans(n, run, a.machine, box)
                         and StatusTable.load(a.state).rows.get(n) == original[n]):
                     res = close_verified(n, run, a.machine, box, check_panes=True)
                     table.on_closed(n, ts, res["closed"], res["residual"])
                     alerts[n] = "掃描到已完成的 issue 有殘留，" + close_summary(n, res)
+                continue
+            if n not in active and _stopped_by_pause(issues.get(n, {}), box, n):
                 continue
             if n not in active and unresolved_team(n, run, a.machine, box):
                 _emit({"error": f"#{n} 無法辨識工作區，請指定 --ws 或 --box"})
@@ -1805,7 +1867,8 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             print(os.getpid(), file=lock, flush=True)
             return watch_all(a, run or _herdr_run, now, git, forge, readers, launcher, gh, resources)
     if a.cmd == "watch":
-        if expand.paused(expand.load_queue(a.state)["issues"].get(a.issue, {})):
+        row = StatusTable.load(a.state).rows.get(a.issue)
+        if _stopped_by_pause(expand.load_queue(a.state)["issues"].get(a.issue, {}), _team_box(a, row), a.issue):
             return 0
     t = StatusTable.load(a.state)
     if forge is None and (a.cmd == "watch" or (a.cmd == "status" and a.refresh)):
@@ -2031,9 +2094,9 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         run = run or _herdr_run
         issues = expand.load_queue(a.state)["issues"]
         for n in sorted(t.rows):
-            if t.rows[n].get("closed") or expand.paused(issues.get(n, {})):
-                continue
             box = _team_box(a, t.rows[n])
+            if t.rows[n].get("closed") or _stopped_by_pause(issues.get(n, {}), box, n):
+                continue
             if unresolved_team(n, run, a.machine, box):
                 _emit({"error": f"#{n} 無法辨識工作區，請指定 --ws 或 --box"})
                 return 1

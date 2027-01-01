@@ -35,8 +35,9 @@ DEFAULT = os.path.join(HERE, "..", "policy.default.toml")
 POLICY_HINT = ("不要請人手動核准單一指令：改用政策允許的寫法，或在回報中指出政策檔"
                "（預設 herdr-tracks/policy.default.toml，或設定檔 [policy] file）要補哪一條規則")
 _TOKEN_SUBST = re.compile(r"\$\(\s*gh\s+auth\s+token\s+--user\s+[\w.@-]+\s*\)")
-_ASSIGN = re.compile(
-    r"""([A-Za-z_][A-Za-z_0-9]*)=(?:<tok>|'[^']*'|"\$[A-Za-z_][A-Za-z_0-9]*"|"""
+_ASSIGN_PREFIX = re.compile(r"([A-Za-z_][A-Za-z_0-9]*)(\+?=)")
+_ASSIGN_VALUE = re.compile(
+    r"""(?:<tok>|'[^']*'|"\$[A-Za-z_][A-Za-z_0-9]*"|"""
     r""""[^"$\x60\\]*"|[^\s'"$\x60\\<>~*?{}\[\]()]*)(?:[ \t]+|$)"""
 )
 
@@ -44,9 +45,12 @@ _ASSIGN = re.compile(
 def _assignments(seg):
     names = []
     pos = 0
-    while match := _ASSIGN.match(seg, pos):
+    while match := _ASSIGN_PREFIX.match(seg, pos):
+        value = _ASSIGN_VALUE.match(seg, match.end())
+        if match[2] == "+=" or not value:
+            break
         names.append(match[1])
-        pos = match.end()
+        pos = value.end()
     return names, seg[pos:]
 
 
@@ -101,6 +105,9 @@ def load(path=None):
             raise ValueError(f"政策檔不是合法 TOML：{e}")
     if raw.get("version") != 1:
         raise ValueError(f"不支援的政策版本：{raw.get('version')!r}（目前只支援 1）")
+    prefixes = raw.get("allowed_env_prefixes", [])
+    if not isinstance(prefixes, list) or not all(isinstance(name, str) for name in prefixes):
+        raise ValueError("allowed_env_prefixes 必須是字串清單")
     paths = raw.get("paths", {})
     for k in ("write", "read", "deny", "deny_write"):
         v = paths.get(k, [])
@@ -142,6 +149,7 @@ def load(path=None):
     whitelist = {name: rule for name, rule in rules.items()
                  if name in LEAD_CHECKS and rule == {"script": "lead_decision.py", "checks": LEAD_CHECKS[name]}}
     return {"version": 1, "source": path, "herdr": hcfg, "lead_whitelist": whitelist,
+            "allowed_env_prefixes": prefixes,
             "paths": {k: list(paths.get(k, [])) for k in ("write", "read", "deny", "deny_write")},
             "trust": {k: list(v) for k, v in trust.items()},
             "trust_remove": {k: list(v) for k, v in trust_rm.items()},
@@ -250,6 +258,9 @@ def _scan(cmd):
     return [s.strip() for s in segs if s.strip()], balanced
 
 
+_DOLLAR_QUOTE = re.compile(r"\$(?:\\\n)*(\$|'(?:[^'\\]|\\.)*')", re.S)
+
+
 def _ambiguous_segments(cmd, shell):
     if _hash_continuations(cmd):
         return True
@@ -289,10 +300,23 @@ def _ambiguous_segments(cmd, shell):
     return False
 
 
-def _scan_seps(cmd, continued=None, shell=None):
+def _scan_seps(cmd, continued=None, shell=None, *, dollar_parts=None):
+    for_prefixes = dollar_parts is not None
     segs, seps, buf, q, i, subst, unclear = [], [], [], None, 0, False, False
     while i < len(cmd):
         ch = cmd[i]
+        if for_prefixes and not q and ch == "$":
+            if cmd.startswith(("$'", '$"'), i):
+                dollar_parts.add(len(segs))
+            if match := _DOLLAR_QUOTE.match(cmd, i):
+                buf.append("$$" if match[1] == "$" else shlex.quote(match[1][1:-1]))
+                i = match.end()
+                continue
+        if for_prefixes and not q and ch == "#" and (not buf or buf[-1] in " \t()<>|&"):
+            i = cmd.find("\n", i)
+            if i == -1:
+                break
+            continue
         if q is None and cmd.startswith(("<(", ">("), i):
             subst = True
         elif q not in ("'", "$'") and (cmd.startswith("$(", i) or ch == "`"):
@@ -311,7 +335,7 @@ def _scan_seps(cmd, continued=None, shell=None):
         elif ch in "'\"":
             q = ch
             dollars = len(list(itertools.takewhile("$".__eq__, reversed(buf))))
-            if ch == "'" and dollars % 2:
+            if not for_prefixes and ch == "'" and dollars % 2:
                 unclear = unclear or bool(_ESCAPED_QUOTE.match(cmd, i))
                 if shell not in ("sh", "dash"):
                     q = "$'"
@@ -331,7 +355,8 @@ def _scan_seps(cmd, continued=None, shell=None):
             buf.append(ch)
         i += 1
     segs.append("".join(buf))
-    return segs, seps, q is None and not subst and not unclear and not _ambiguous_segments(cmd, shell)
+    ambiguous = not for_prefixes and (unclear or _ambiguous_segments(cmd, shell))
+    return segs, seps, q is None and not subst and not ambiguous
 
 
 _HEREDOC = re.compile(
@@ -372,7 +397,8 @@ def _split(cmd):
 
 
 _PIPEFAIL = re.compile(r"^\s*set\s+-o\s+pipefail[ \t]*(?:;|&&|\n)\s*(?=\S)")
-_TEST_RUN = re.compile(r"^(?:python3?(?:\s+-[IB]+)*\s+-m\s+(?:unittest|pytest)|pytest)\b")
+_TEST_RUN = re.compile(r"^(?:python3?(?:\s+-[IB]+)*\s+-m\s+(?:unittest|pytest)|pytest"
+                       r"|python3?\s+-I\s+\S*/\.herdr-tracks/app/use/role_remote\.py)\b")
 _TEST_FILTER = re.compile(r"^(?:rg|grep|tail)\b")
 
 
@@ -401,9 +427,9 @@ def _canon_tokens(seg, env_names=None):
     except ValueError:
         return None
     i = 0
-    while i < len(toks) and (toks[i] == "env" or re.match(r"^[A-Za-z_]\w*=", toks[i])):
+    while i < len(toks) and (toks[i] == "env" or _ASSIGN_PREFIX.match(toks[i])):
         if env_names is not None and toks[i] != "env":
-            env_names.append(toks[i].partition("=")[0])
+            env_names.append(_ASSIGN_PREFIX.match(toks[i])[1])
         i += 1
     toks = toks[i:]
     if toks and os.path.basename(toks[0]) == "gh":
@@ -1332,6 +1358,117 @@ def _local_suite(words, body, pytest_addopts):
     return _unittest_suite(args)
 
 
+REMOTE_TEST_ROLES = frozenset({"builder", "tester", "test_writer", "reviewer", "researcher"})
+
+
+def _remote_test_configured():
+    config = os.environ.get("HERDR_TRACKS_CONFIG")
+    if not config:
+        return False
+    try:
+        with open(config, "rb") as stream:
+            return tomllib.load(stream).get("remote_test") is not None
+    except (OSError, ValueError):
+        return False
+
+
+def _test_arguments(words):
+    program, args = os.path.basename(words[0]), words[1:]
+    if re.fullmatch(r"python[\d.]*", program):
+        while args and not (module := re.fullmatch(r"-[bBdEiIOPqRsSuvx]*m(.*)", args[0])):
+            if not args[0].startswith("-") or args[0] == "-c":
+                return None
+            args = args[2 if args[0] in ("-X", "-W") else 1:]
+        args = [*filter(None, [module[1]]), *args[1:]] if args else []
+        if not args:
+            return None
+        program, args = args[0].partition(".")[0], args[1:]
+    return (program, args) if program in ("unittest", "pytest") else None
+
+
+def _module_file(name, cwd):
+    if name.endswith(".py"):
+        return name
+    parts = name.split(".")
+    for end in range(len(parts), 0, -1):
+        path = os.path.join(*parts[:end]) + ".py"
+        if os.path.isfile(os.path.join(cwd, path)):
+            return path
+    return None
+
+
+def _test_selection(program, args, cwd):
+    if program == "pytest":
+        opts, rest = _PYTEST_PARSER.parse_known_args(args)
+        targets = [arg.split("::")[0] for arg in rest if not arg.startswith("-")]
+        return targets[0] if len(targets) == 1 else None, [opts.k] if opts.k else []
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
+    parser.add_argument("-k", action="append", default=[])
+    parser.add_argument("-s", "--start-directory", dest="start")
+    parser.add_argument("-p", "--pattern")
+    parser.add_argument("-t", "--top-level-directory")
+    parser.add_argument("--durations")
+    opts, rest = parser.parse_known_args(args)
+    targets = [arg for arg in rest if not arg.startswith("-")]
+    if targets[:1] == ["discover"]:
+        start, pattern = [*targets[1:3], None, None][:2]
+        pattern = opts.pattern or pattern
+        return pattern and os.path.join(opts.start or start or ".", pattern), opts.k
+    return _module_file(targets[0], cwd) if len(targets) == 1 and cwd else None, opts.k
+
+
+def _issue_worktree(ws, path):
+    if not ws or not path:
+        return None
+    parts = os.path.relpath(path, os.path.join(ws, "worktree")).split(os.sep)
+    return os.path.join(ws, "worktree", *parts[:2]) if len(parts) > 1 and os.pardir not in parts else None
+
+
+def _remote_test_command(program, args, ctx, cwd, origin):
+    ws = ctx.get("ws")
+    try:
+        name, patterns = _test_selection(program, args, cwd)
+    except argparse.ArgumentError:
+        name, patterns = None, []
+    target = None
+    if name and (cwd or os.path.isabs(name)) and not re.search(r"[*?\[$`]", name):
+        target = os.path.normpath(os.path.join(cwd or "", name))
+    root = ctx.get("worktree") or _issue_worktree(ws, cwd) or _issue_worktree(ws, target)
+    inside = root and origin and _under(os.path.normpath(origin), os.path.normpath(root))
+    path = "<測試檔>" if inside or not root else f"{shlex.quote(root)}/<測試檔>"
+    if target and root and target.endswith(".py") and _under(target, os.path.normpath(root)):
+        path = shlex.quote(os.path.relpath(target, root) if inside else target)
+    entry = shlex.quote(os.path.join(ws, ".herdr-tracks", "app", "use", "role_remote.py")) if ws else _tool("use/role_remote.py")
+    filters = "".join(f" -k {shlex.quote(pattern)}" for pattern in patterns)
+    return f"python3 -I {entry} --file {path}{filters}"
+
+
+def remote_test_denial(cmd, ctx, cwd, depth=0, origin=None):
+    if depth > 12 or not re.search(r"unittest|pytest", cmd) or not _remote_test_configured():
+        return None
+    origin = origin or cwd
+    for segment in _split(cmd):
+        words = _suite_words(segment)
+        if not words:
+            continue
+        if words[0] == "cd":
+            target = words[1] if len(words) == 2 else ""
+            known = cwd and target and target != "-" and not re.search(r"[$`*?\[{]", target)
+            cwd = os.path.normpath(os.path.join(cwd, os.path.expanduser(target))) if known else None
+            continue
+        inner = shell_command(words)
+        if inner:
+            denial = remote_test_denial(inner, ctx, cwd, depth + 1, origin)
+            if denial:
+                return denial
+            continue
+        found = _test_arguments(words)
+        if found:
+            return ("已設定遠端測試機，不得直接在本機執行 unittest 或 pytest。請改用："
+                    + _remote_test_command(*found, ctx, cwd, origin) + "（#1227）")
+    return None
+
+
 _SHELL_COMMAND = re.compile(r"^(?:\S*/)?(?P<shell>(?:ba|da|z)?sh)\s+-\w*c\w*\s+(\S.*)$", re.S)
 
 
@@ -1383,13 +1520,14 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
     redirected = _redirect(pol, seg, ctx, cwd)
     if redirected:
         return redirected
-    if re.match(r"^[A-Za-z_]\w*=", body):
+    if _ASSIGN_PREFIX.match(body):
         remaining = body
         try:
             for _, raw in _git_words(body):
-                if not re.match(r"^[A-Za-z_]\w*=", raw):
+                match = _ASSIGN_PREFIX.match(raw)
+                if not match:
                     break
-                has_token = has_token or raw.startswith("GH_TOKEN=")
+                has_token = has_token or (match[1] == "GH_TOKEN" and match[2] == "=")
                 remaining = remaining[len(raw):].lstrip(" \t")
         except ValueError:
             remaining = ""
@@ -1489,6 +1627,161 @@ def _compound_deny(pol, role, segs):
             if r["rx"].search(plain) or r["rx"].search(_canon(plain)):
                 return r["reason"]
     return None
+
+
+_PREFIX_WORD = re.compile(
+    r"""(?P<redirect>(?:\d+|\{\w+\})?(?:&>>?|<<<|<<-?|<>|>>|[<>]&|>\||[<>]))"""
+    r"""|(?P<group>[()])|(?P<word>(?:[^ \t'"\\<>()]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+)"""
+    r"""|(?P<invalid>[^ \t])""", re.S
+)
+
+
+_COMMENT = re.compile(r"(?<![^\s;|&()<>])#[^\n]*")
+_SINGLE_QUOTED = re.compile(r"'[^']*'")
+_BACKTICK_BODY = re.compile(r"(?:[^`\\]|\\.)*(?=`)", re.S)
+_MAX_SUBSTITUTIONS = 100
+
+
+def _closing(text, i, end):
+    if end == "`":
+        match = _BACKTICK_BODY.match(text, i)
+        return match.end() if match else -1
+    while i < len(text):
+        ch = text[i]
+        if ch == end:
+            return i
+        if ch == "\\":
+            i += 2
+            continue
+        bare = end != '"'
+        if bare and (match := _COMMENT.match(text, i)):
+            i = match.end()
+            continue
+        if text.startswith("$(", i):
+            i = _closing(text, i + 2, ")")
+        elif ch == "`":
+            i = _closing(text, i + 1, "`")
+        elif bare and (match := _DOLLAR_QUOTE.match(text, i)):
+            i = match.end() - 1
+        elif bare and ch == "'":
+            i = text.find("'", i + 1)
+        elif bare and ch in '("':
+            i = _closing(text, i + 1, ")" if ch == "(" else ch)
+        if i < 0:
+            return -1
+        i += 1
+    return -1
+
+
+def _extract_substitutions(text, arithmetic=False):
+    if text.count("(") + text.count("`") > _MAX_SUBSTITUTIONS:
+        return text, []
+    openers = () if arithmetic else ("<(", ">(", "((")
+    bodies, kept, quoted, i = [], [], False, 0
+    while i < len(text):
+        ch = text[i]
+        literal = None if quoted else (
+            _COMMENT.match(text, i) or _DOLLAR_QUOTE.match(text, i) or _SINGLE_QUOTED.match(text, i))
+        if ch == "\\" or literal:
+            end = literal.end() if literal else i + 2
+            kept.append(text[i:end])
+            i = end
+            continue
+        if ch == "`" or text.startswith("$(", i) or not quoted and text.startswith(openers, i):
+            start = i + (1 if ch in "`(" else 2)
+            end = _closing(text, start, "`" if ch == "`" else ")")
+            if end < 0:
+                kept.append(text[i:] if quoted else "")
+                break
+            body = text[start:end]
+            if ch in "$(" and body.startswith("(") and _closing(body, 1, ")") == len(body) - 1:
+                bodies += _extract_substitutions(body[1:-1], arithmetic=True)[1]
+            elif ch == "(":
+                kept.append(ch)
+                i += 1
+                continue
+            else:
+                bodies.append(re.sub(r"\\([\\$`])", r"\1", body) if ch == "`" else body)
+            kept.append("()" if ch == "(" else "SUBST")
+            i = end + 1
+            continue
+        if ch == '"':
+            quoted = not quoted
+        kept.append(ch)
+        i += 1
+    return "".join(kept), bodies
+
+
+def _unlisted_prefix(cmd, allowed):
+    if "=" not in cmd:
+        return None
+    text = _TOKEN_SUBST.sub("TOKEN", _mask_heredoc(cmd) if "<<" in cmd else cmd)
+    text, bodies = _extract_substitutions(text)
+    for body in bodies:
+        if name := _unlisted_prefix(body, allowed):
+            return name
+    dollar_parts = set()
+    parts = _scan_seps(text, dollar_parts=dollar_parts)[0]
+    commands = []
+    for index, part in enumerate(parts):
+        words = []
+        target = array = False
+        pending = None
+        previous = ""
+        for token in _PREFIX_WORD.finditer(part):
+            raw = token[0]
+            if token.lastgroup == "invalid":
+                break
+            if array:
+                array = raw != ")"
+                continue
+            if token.lastgroup == "redirect":
+                target = True
+            elif target:
+                target = False
+            elif token.lastgroup == "group":
+                if raw == "(" and previous.endswith("="):
+                    array = True
+                    previous = ""
+                    continue
+                if words:
+                    commands.append(words)
+                    words = []
+                pending = None
+            elif not words and not pending and raw in {"if", "then", "elif", "else", "while", "until", "do",
+                                                        "{", "}", "!", "time", "-p", "--", "coproc"}:
+                continue
+            elif not words and (match := _ASSIGN_PREFIX.match(raw)):
+                previous = raw
+                if match[1] not in allowed:
+                    pending = pending or match[1]
+            else:
+                if pending:
+                    return pending
+                if not words and index in dollar_parts:
+                    plain = re.sub(r"""\\\n|\$?['"]|\\""", "", raw)
+                    for word in re.split(r"[\s;&|()]+", plain):
+                        if (match := _ASSIGN_PREFIX.match(word)) and match[1] not in allowed:
+                            return match[1]
+                words.append(raw)
+        if words:
+            commands.append(words)
+    for words in commands:
+        try:
+            inner = shell_command(shlex.split(" ".join(words)))
+        except ValueError:
+            continue
+        if inner and (name := _unlisted_prefix(inner, allowed)):
+            return name
+    return None
+
+
+def prefix_denial(pol, cmd, denial=""):
+    name = _unlisted_prefix(cmd, pol["allowed_env_prefixes"])
+    reason = f"前置環境變數 {name} 未列入允許清單"
+    if not name or reason in denial:
+        return denial
+    return f"{denial}；{reason}" if denial else reason
 
 
 _SCRIPT_EXPANSION = re.compile(r"[$?*\[{~`]")
@@ -1667,6 +1960,9 @@ def _hash_continuations(cmd):
 def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_error=None):
     if role not in ROLES:
         raise ValueError(f"未知角色：{role!r}（可用：{', '.join(ROLES)}）")
+    remote = remote_test_denial(cmd, ctx, cwd) if role in REMOTE_TEST_ROLES else None
+    if remote:
+        return "deny", remote
     if role in {"builder", "test_writer"} and "#" in cmd:
         runner_text = cmd.replace("\\\n", "").translate(str.maketrans("", "", "'\"\\"))
         if re.search(r"(?<!\S)#", cmd) and re.search(r"\b(?:unittest|pytest|test-all)\b", runner_text):
@@ -1715,14 +2011,16 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
         error = "git 指令不可使用續行，請寫成一行" if i in continued else outer_error
         v, why = _segment(pol, role, seg, ctx, cwd, env_has_token, error)
         if v == "deny":
-            return v, why
+            worst = (v, why)
+            break
+        body = _assignments(_TOKEN_SUBST.sub("<tok>", seg))[1]
         for words, expanded_redirect in _init_invocations(seg):
             if expanded_redirect:
-                return "deny", "init 重導向目標必須為固定文字，不得含 shell 展開"
+                return "deny", prefix_denial(pol, cmd, "init 重導向目標必須為固定文字，不得含 shell 展開")
             denial = _init_denial(words, delegated)
             if denial:
-                return "deny", denial
-        if re.match(r"^cd\s", _assignments(seg)[1]):
+                return "deny", prefix_denial(pol, cmd, denial)
+        if re.match(r"^cd\s", body):
             go_cwd = ctx.get("go_cwd", cwd)
             target = re.fullmatch(r"""cd\s+(['"]?)([\w./-]+)\1""", seg)
             chained = v == "allow" and seps[i:i+1] == ["&&"] and all(s == "&&" for s in seps[:i])
@@ -1741,7 +2039,8 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
             ctx["add_prefix"]["blocked"] = True
         if rank[v] > rank[worst[0]]:
             worst = (v, why)
-    return worst
+    reason = prefix_denial(pol, cmd, worst[1] if worst[0] == "deny" else "")
+    return ("deny", reason) if reason else worst
 
 
 def main(argv=None):
