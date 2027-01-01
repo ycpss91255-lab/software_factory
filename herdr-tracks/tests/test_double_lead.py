@@ -150,3 +150,22 @@ class Worker(unittest.TestCase):
         self.assertIn("fish", saved)
         self.assertNotIn(pane.TOKEN, saved)
         self.assertTrue(any(str(p.relative_to(self.ws)) in str(error.exception) for p in files), str(error.exception))
+
+
+class DispatchTimeout(Env):
+    def test_dispatch_reports_saved_path_after_repeated_timeout(self):
+        ws = Path(self.tmp, "p_ws")
+        box = ws / ".box"
+        box.mkdir(exist_ok=True)
+        pane = Pane(box)
+
+        def launcher(*args, **kwargs):
+            return lead.launch(*args, herdr=pane, sleep=pane.sleep, **kwargs)
+        with mock.patch.object(lead.team_layout, "ensure_slot", side_effect=pane.slot), \
+                mock.patch.object(hd.time, "sleep", side_effect=pane.sleep):
+            rc, out = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo",
+                           "--ws", str(ws), "--cwd", self.tmp, "--state", self.state],
+                          launcher=launcher, run=mock.Mock(return_value=(0, "{}")), now=5)
+        self.assertEqual(rc, coordinator.BLOCKED_EXIT, out)
+        paths = [p for p in box.rglob("*") if p.is_file() and "screen-trace" in p.read_text()]
+        self.assertTrue(any(str(p.relative_to(ws)) in out for p in paths), out)
