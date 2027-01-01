@@ -1,7 +1,9 @@
 import json
 import unittest
+from unittest.mock import patch
 
 import _paths
+import final_queue
 import test_final_gate_queue as queue
 
 
@@ -34,10 +36,20 @@ class ParallelBaseTest(unittest.TestCase):
         self.assertEqual(code, 0, result)
 
     def test_behind_only_before_admission_syncs_then_reviews_changed_diff(self):
-        forge = queue.Forge(7, 12, 1)
+        ws = _paths.tmpdir()
+        forge = queue.GitForge(ws)
+        reviewed = forge.head
+        acquire = final_queue.acquire
+
+        def enter(*args):
+            acquire(*args)
+            forge.events.append("enter")
+
         behind = dict(verdict="fixes", summary="僅落後目標分支",
                       fixes=["分支落後 agent"], return_reasons=["behind_base"])
-        code, result = queue.execute(_paths.tmpdir(), forge, verdict=(behind, queue.FINAL_PASS))
-        events = [e for e in forge.events if e != "compare"]
-        self.assertEqual(events, ["suite-a", "final-a", "sync", "suite-b", "final-b", "merge"], result)
+        with patch.object(final_queue, "acquire", enter):
+            code, result = queue.execute(ws, forge, verdict=(behind, queue.FINAL_PASS))
+        events = [e.partition("-")[0] for e in forge.events if e != "compare"]
+        self.assertEqual(events, ["suite", "final", "enter", "sync", "suite", "final", "merge"], result)
+        self.assertEqual([head for head, _ in forge.dispatched], [reviewed, forge.head])
         self.assertEqual(code, 0, result)
