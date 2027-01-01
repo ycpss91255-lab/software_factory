@@ -91,3 +91,24 @@ class SyncLimitTest(unittest.TestCase):
         self.assertEqual([targets.count(target) for target in dict.fromkeys(targets)], [1, 1, 3], self.forge.message)
         self.assertIn('"cause": "sync_cap"', self.forge.message)
         self.assertFalse(self.forge.merged)
+
+    def test_five_targets_advancing_during_final_review_each_reverify(self):
+        self.forge.behind = 0
+        self.forge.target_count = 1
+        reviewed = []
+
+        def observe(event):
+            if event == "final":
+                reviewed.append(self.forge.head)
+                if len(reviewed) <= 5:
+                    git(self.forge.remote, "commit", "--allow-empty", "-m", "merged meanwhile")
+                    git(self.forge.wt, "fetch", "origin")
+                    self.forge.behind = 1
+
+        code, result = self.execute(observe)
+        self.assertEqual(len(set(self.forge.targets)), 5, self.forge.message)
+        self.assertEqual(code, 0, result)
+        self.assertEqual(len(set(reviewed)), 6)
+        self.assertEqual(reviewed[-1], self.forge.head)
+        self.assertEqual(self.forge.suited, self.forge.head)
+        self.assertTrue(self.forge.merged)
