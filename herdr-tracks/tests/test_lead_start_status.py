@@ -1,0 +1,80 @@
+import json
+import subprocess
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import _paths
+import lead_run
+from test_cap_decision import CapIO
+from test_lead_run import GOOD_BUILD, finding, make, ok
+from test_red_by_tester_chain import CHAIN, chain_drive
+
+
+class LeadStartStatusTest(unittest.TestCase):
+    def prompt(self, error=None, extra=""):
+        io = CapIO()
+        io.head = "bca98417" * 5
+        statuses = io.gh
+
+        def gh(*args):
+            if "/statuses" in str(args):
+                rows = json.loads(statuses(*args))
+                for row in rows[0]:
+                    row.update(sha=io.head, description="test --all (exit 0) tests=8421")
+                return json.dumps(rows)
+            return statuses(*args)
+
+        io.gh = gh
+        self.root = Path(_paths.tmpdir())
+        build = dict(GOOD_BUILD, summary="相關測試通過，核對分支輸出")
+        drive = chain_drive([ok(build)])
+        issue = dict(file="check.py", issue="漏查分支名稱", fix="補查", severity="minor",
+                     needs_decision="none")
+        drive.on("review-spec", ok(finding("spec", [issue])))
+        reason = "請核對 PR、分支落後與未提交檔案、相關及完整測試、各角色審查結果。" + extra
+        drive.on("tester", ok(dict(finding("tester"), status="stalled", blockers=[reason],
+                                   summary="驗收暫停", needs_decision="none")))
+        runner, _, _ = make(str(self.root), io=io, drive=drive, resolved=CHAIN,
+                            patch_id_fn=lambda: io.head)
+        runner.autonomous = True
+        runner.bind(io)
+        shell = runner.sh
+
+        def query(argv, *args, **kwargs):
+            if argv[0] == "git" and "rev-list" in argv and "--count" in argv:
+                return 0, "37"
+            if argv[0] == "git" and "status" in argv and any("tester" in k for k in drive.tasks):
+                return (1, error) if error else (0, " M draft940.py")
+            return shell(argv, *args, **kwargs)
+
+        runner.sh = query
+        prompts = []
+        run = subprocess.run
+
+        def launch(argv, *args, **kwargs):
+            if argv[:2] != ["claude", "-p"]:
+                return run(argv, *args, **kwargs)
+            prompts.append(argv[2])
+            return subprocess.CompletedProcess(argv, 1)
+
+        with patch("subprocess.run", launch):
+            result = runner.verify(7)
+        self.assertEqual(len(prompts), 1, result)
+        self.assertIn("請核對 PR", prompts[0])
+        self.head = io.head
+        self.branch = runner.branch
+        return prompts[0]
+
+    def test_review_stop_includes_current_status(self):
+        prompt = self.prompt()
+        self.assertIn("draft940.py", prompt)
+        self.assertIn(self.branch, prompt)
+        self.assertRegex(prompt, r"落後\D{0,12}37(?!\d)")
+        self.assertIn("OPEN", prompt)
+        self.assertGreaterEqual(prompt.count(self.head[:8]), 2)
+        self.assertRegex(prompt, r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d")
+        self.assertIn("相關測試通過", prompt)
+        self.assertIn("漏查分支名稱", prompt)
+        self.assertRegex(prompt, r"(完整測試|full-suite).*(通過|success|exit 0)")
+        self.assertIn("資料", prompt)
