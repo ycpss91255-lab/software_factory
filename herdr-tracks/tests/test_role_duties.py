@@ -12,6 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 WT = "/w/worktree/1/x"
 USE = "python3 -I /w/.herdr-tracks/app/use"
 DISPATCH = f"{USE}/coordinator.py dispatch --issue 1"
+DISPATCHER = "HERDR_TRACKS_ROLE=dispatcher"
+WATCH = f"{USE}/coordinator.py watch --all --stuck --once --state /w/.box/coord/state.json --ws /w"
+TOPIC = f"{USE}/coordinator.py topic --config sf.toml --ws /w --issue 1 --single yes --reason demo"
+OWNER = r"coordinator(?!\.py)|主控"
 GH = "GH_TOKEN=$(gh auth token --user example-agent) gh"
 
 
@@ -82,6 +86,108 @@ class RoleDuties(unittest.TestCase):
                               "--cwd", ws, "--ws", ws, "--box", f"{ws}/.box", command],
                              capture_output=True, text=True)
         return hook, cli
+
+    def test_dispatcher_prefix_respects_launch_role(self):
+        for action in ("watch --all --state /w/.box/coord/state.json --ws /w",
+                       "topic --config sf.toml --ws /w --issue 1 --single yes --reason demo"):
+            command = f"HERDR_TRACKS_ROLE=dispatcher {USE}/coordinator.py {action}"
+            for role in ("lead", "supervisor", "builder", "tester", "reviewer", "researcher",
+                         "test_writer", "coordinator"):
+                allowed = role == "coordinator"
+                with self.subTest(role=role, action=action, interface="policy"):
+                    self.policy(role, command, allowed)
+                with self.subTest(role=role, action=action, interface="hook"):
+                    result = self.hook(role, command)
+                    self.assertEqual(result.returncode, 0 if allowed else 2, result.stderr)
+
+    def test_watch_all_ignores_issue_in_trailing_comment(self):
+        command = f"{DISPATCHER} {WATCH} # --issue"
+        for role in ("lead", "supervisor", "builder", "tester", "reviewer", "researcher",
+                     "test_writer", "coordinator"):
+            allowed = role == "coordinator"
+            with self.subTest(role=role, interface="policy"):
+                self.policy(role, command, allowed)
+            with self.subTest(role=role, interface="hook"):
+                result = self.hook(role, command)
+                self.assertEqual(result.returncode, 0 if allowed else 2, result.stderr)
+
+    def test_watch_all_ignores_issue_text_the_script_never_receives(self):
+        for command in (f"{DISPATCHER} {WATCH} < --issue", f"{DISPATCHER} {WATCH} <<< --issue",
+                        f"bash -c '{DISPATCHER} {WATCH} # --issue'", f"{DISPATCHER} {WATCH} \\\n# --issue"):
+            for role in ("lead", "builder"):
+                with self.subTest(role=role, command=command, interface="policy"):
+                    self.policy(role, command, False)
+                with self.subTest(role=role, command=command, interface="hook"):
+                    result = self.hook(role, command)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertRegex(result.stderr, OWNER)
+            with self.subTest(role="coordinator", command=command):
+                result = self.hook("coordinator", command)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_topic_requires_coordinator(self):
+        for role in ("lead", "supervisor", "builder", "tester", "reviewer", "researcher", "test_writer"):
+            with self.subTest(role=role, interface="policy"):
+                self.policy(role, TOPIC, False)
+            with self.subTest(role=role, interface="hook"):
+                result = self.hook(role, TOPIC)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertRegex(result.stderr, OWNER)
+        self.policy("coordinator", TOPIC, True)
+        self.assertEqual(self.hook("coordinator", TOPIC).returncode, 0)
+
+    def test_dispatcher_prefix_cannot_hide_in_shell(self):
+        for action in (WATCH, TOPIC):
+            for command in (f"bash -c '{DISPATCHER} {action}'", f"{DISPATCHER} bash -c '{action}'",
+                            f"HERDR_TRACKS_ROLE='dispatcher' {action}", f"git status && {DISPATCHER} {action}"):
+                for role in ("lead", "builder"):
+                    with self.subTest(role=role, command=command, interface="policy"):
+                        self.policy(role, command, False)
+                    with self.subTest(role=role, command=command, interface="hook"):
+                        result = self.hook(role, command)
+                        self.assertEqual(result.returncode, 2, result.stderr)
+                        self.assertRegex(result.stderr, OWNER)
+
+    def test_lead_cannot_change_environment_to_dispatch(self):
+        for command in (f"env {DISPATCHER} {WATCH}", f"export {DISPATCHER} && {WATCH}",
+                        f"export {DISPATCHER}; {WATCH}", f"bash -c 'export {DISPATCHER}; {WATCH}'",
+                        f"env {DISPATCHER} {TOPIC}", f"env -u HERDR_TRACKS_AGENT {TOPIC}",
+                        f"export {DISPATCHER}; {TOPIC}"):
+            with self.subTest(command=command), tempfile.TemporaryDirectory() as ws:
+                Path(ws, ".box").mkdir()
+                hook, _ = self.decisions("lead", command.replace("/w", ws), ws)
+                self.assertEqual(hook.returncode, 2, hook.stderr)
+                self.assertRegex(hook.stderr, OWNER)
+
+    def test_lead_cannot_build_dispatcher_role_with_braces(self):
+        for command in (f"export HERDR_TRACKS_ROLE=dispatche{{r,r}}; {WATCH}",
+                        f"env HERDR_TRACKS_ROLE=dispatche{{r,r}} {WATCH}",
+                        f"export HERDR_TRACKS_{{ROLE,NOTE}}=dispatcher; {WATCH}"):
+            for role in ("lead", "coordinator"):
+                with self.subTest(role=role, command=command), tempfile.TemporaryDirectory() as ws:
+                    Path(ws, ".box").mkdir()
+                    hook, _ = self.decisions(role, command.replace("/w", ws), ws)
+                    self.assertEqual(hook.returncode, 0 if role == "coordinator" else 2, hook.stderr)
+                    if role == "lead":
+                        self.assertRegex(hook.stderr, OWNER)
+
+    def test_watch_without_dispatcher_role_stays_allowed(self):
+        for role in ("lead", "supervisor", "builder", "tester", "reviewer", "researcher", "test_writer"):
+            with self.subTest(role=role, interface="policy"):
+                self.policy(role, WATCH, True)
+            with self.subTest(role=role, interface="hook"):
+                result = self.hook(role, WATCH)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_dispatcher_prefix_keeps_single_issue_watch_allowed(self):
+        single = f"{DISPATCHER} {USE}/coordinator.py watch --issue 7 --once --state /w/.box/coord/state.json --ws /w"
+        for command in (single, single.replace("--issue 7", "--issue=7"), f"{single} # --all"):
+            for role in ("lead", "builder", "coordinator"):
+                with self.subTest(role=role, command=command, interface="policy"):
+                    self.policy(role, command, True)
+                with self.subTest(role=role, command=command, interface="hook"):
+                    result = self.hook(role, command)
+                    self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_only_coordinator_dispatches(self):
         for role in ("lead", "supervisor", "admin"):
