@@ -190,6 +190,14 @@ class PremiseRed(unittest.TestCase):
                        f"        {original}\n")
                 self.mixed_round(lambda source: source.replace(before, after), False, red_source=red)
 
+    def test_suppressed_assertion_after_failure_stops_builder(self):
+        later = "        self.assertEqual(calc.add(98, 1), 99)\n"
+        red = ("\n    def test_limit(self):\n"
+               "        import contextlib\n"
+               "        self.assertEqual(calc.add(100, 1), 100)\n" + later)
+        suppressed = "        with contextlib.suppress(AssertionError):\n    " + later
+        self.mixed_round(lambda source: source.replace(later, suppressed), False, red_source=red)
+
     def test_same_failure_keeping_short_circuit_operand_resumes_builder(self):
         red = ("\n    def test_limit(self):\n"
                "        ready = True\n"
