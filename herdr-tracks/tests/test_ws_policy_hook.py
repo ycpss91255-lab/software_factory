@@ -148,9 +148,7 @@ class WorkspacePolicyTest(WsCase):
         target = "./{worktree/*,.herdr-tracks/harness.json}"
         for command in (f"git checkout -- {target}", f"git restore {target}"):
             with self.subTest(command=command):
-                reason = self.denial("Bash", command=command)
-                self.assertIsNotNone(reason)
-                self.assertIn("保護路徑", reason)
+                self.assert_protected(command)
 
     def test_git_literal_pathspec_outside_protected_trees_is_allowed(self):
         target = "':(literal)worktree/1/demo/README.md'"
