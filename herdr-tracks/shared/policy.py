@@ -471,6 +471,16 @@ def investigates(words, ctx):
     return False
 
 
+SCRIPT_DUTY = ("coordinator 不改派工腳本，請交由 lead 派 builder 修改："
+               "先在 issue 寫明現象與原因，由團隊在 worktree 修改並開 PR（#1150）")
+_DISPATCH_SCRIPT = re.compile(r"/(?:herdr-tracks|herdr_tracks|\.herdr-tracks/app)/use/")
+
+
+def edits_dispatch_script(path, cwd):
+    full = os.path.abspath(os.path.join(cwd or "", os.path.expanduser(path)))
+    return any(_DISPATCH_SCRIPT.search(candidate) for candidate in (full, _real(full)))
+
+
 def shell_command(words):
     if not words:
         return None
@@ -1094,6 +1104,8 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
         return "deny", DISPATCH_DUTY
     if role == "coordinator" and investigates(_canon_tokens(body), ctx):
         return "deny", INVESTIGATE_DUTY
+    if role == "coordinator" and any(edits_dispatch_script(target, cwd) for target in _write_targets(seg) or []):
+        return "deny", SCRIPT_DUTY
     if role in ("reviewer", "tester") and re.match(r"^python3?\s+(?:-I\s+)?\S*accept\.py\s+--replay\s", canon):
         if HERE not in sys.path:
             sys.path.insert(0, HERE)
