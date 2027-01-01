@@ -1,5 +1,6 @@
 import hashlib
 import json
+from pathlib import Path
 import unittest
 
 import test_init_delegated_upgrade as fixtures
@@ -104,6 +105,31 @@ class StandardHooks(unittest.TestCase):
             if group["matcher"] == "edit_file":
                 group["matcher"] = "new_edit_tool"
         self.assert_merged(relative, section, expected)
+
+    def test_codex_standard_update_waits_for_trust_and_keeps_local_hooks(self):
+        relative = ".codex/hooks.json"
+        expected = self.legacy(relative, "hooks", lambda events: None)
+        fixtures.trust_codex_hooks(self.case.home, self.case.ws)
+        module = self.case.app / "shared/ws_harness.py"
+        source = module.read_text()
+        changed = source.replace("HOOK_TIMEOUT_S = 30", "HOOK_TIMEOUT_S = 31")
+        self.assertNotEqual(source, changed)
+        module.write_text(changed)
+        self.case.release("1.2.0")
+        before = self.case.state()
+        output = self.cli("--delegated-upgrade", success=False)
+        self.assertRegex(output, r"(?i)trust|信任")
+        self.assertEqual(self.case.state(), before)
+        self.cli("--only", "ws-harness", "--apply", "--yes", agent=False)
+        for group in expected["hooks"]["PreToolUse"]:
+            for hook in group["hooks"]:
+                if "timeout" in hook:
+                    hook["timeout"] = 31
+        self.assert_merged(relative, "hooks", expected)
+        (Path(self.case.home) / ".codex/config.toml").unlink()
+        fixtures.trust_codex_hooks(self.case.home, self.case.ws)
+        self.cli("--delegated-upgrade")
+        self.assert_merged(relative, "hooks", expected)
 
     def inspect(self):
         import use_check
