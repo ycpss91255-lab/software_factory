@@ -15,7 +15,7 @@ import herdr_drive as hd  # noqa: E402
 import lead  # noqa: E402
 import lead_run  # noqa: E402
 import team_layout as tl  # noqa: E402
-from fake_herdr import FakeHerdr  # noqa: E402
+from fake_herdr import FakeHerdr, idle_pane, recording_herdr  # noqa: E402
 from idle_screens import COMPOSER  # noqa: E402
 
 TOOLS = os.path.join(HERE, "..", "use")
@@ -33,7 +33,7 @@ class DriveUsesTeamLayoutTest(unittest.TestCase):
     def run_drive(self, a, pane="pX"):
         calls = []
         with mock.patch.object(hd, "agent_status", return_value=None), \
-                mock.patch.object(hd, "herdr", side_effect=lambda *x, **k: calls.append(x) or {}), \
+                mock.patch.object(hd, "herdr", side_effect=recording_herdr(calls)), \
                 mock.patch.object(hd.time, "sleep"), \
                 mock.patch.object(tl, "ensure_slot", return_value={"pane_id": pane, "tab_id": "t", "created": True,
                                                                      "warnings": []}) as ens:
@@ -98,6 +98,8 @@ class LaunchTest(unittest.TestCase):
 
         def herdr(*args):
             calls.append(args)
+            if args[:2] == ("pane", "process-info"):
+                return idle_pane()
             if args[:2] == ("tab", "list"):
                 return {"result": {"tabs": []}}
             if args[:2] == ("tab", "create"):

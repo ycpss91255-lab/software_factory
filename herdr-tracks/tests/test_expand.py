@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import shlex
 import shutil
 import sys
 import tempfile
@@ -12,6 +13,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import _paths  # noqa: F401
 import coordinator  # noqa: E402
 import expand  # noqa: E402
+from fake_herdr import FakeHerdr  # noqa: E402
 from init_helpers import complete_marker, topic_record  # noqa: E402
 
 CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
@@ -96,7 +98,215 @@ class Env(unittest.TestCase):
         return {n: r["state"] for n, r in coordinator.StatusTable.load(self.state).rows.items()}
 
 
+class LeadHerdr(FakeHerdr):
+    def __init__(self):
+        super().__init__()
+        self.commands = {}
+
+    def __call__(self, argv):
+        if argv[:2] == ["pane", "process-info"]:
+            pane = argv[argv.index("--pane") + 1]
+            process = {"pid": 1, "name": "fish", "argv": ["fish"], "cmdline": "fish"}
+            if pane in self.commands:
+                command = self.commands[pane]
+                process = {"pid": 2, "name": "python3", "argv": command, "cmdline": shlex.join(command)}
+            return 0, json.dumps({"result": {"process_info": {
+                "pane_id": pane, "shell_pid": 1, "foreground_processes": [process]}}})
+        if argv[:2] == ["pane", "run"] and "lead_run.py" in argv[3]:
+            self.commands[argv[2]] = shlex.split(argv[3])[1:]
+        return super().__call__(argv)
+
+
 class BatchDispatchTest(Env):
+    @mock.patch.dict(os.environ, HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ROLE="dispatcher")
+    def test_dispatcher_watch_resumes_ready_queue_once(self):
+        self.CAP = 0
+        self.gh = FakeGh({7: issue(7)})
+        rc, out, err = self.batch("7:demo")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.launched, [])
+        self.CAP = 2
+        for _ in range(2):
+            with redirect_stdout(io.StringIO()) as out:
+                rc = coordinator.main(["watch", "--all", "--stuck", "--once", "--state", self.state,
+                                       "--ws", self.ws, "--config", self.cfg],
+                                      run=self.herdr, launcher=self.launcher, gh=self.gh, resources=self.resources,
+                                      forge=lambda n: {}, now=101)
+            self.assertEqual(rc, 0, out.getvalue())
+            self.assertEqual(self.launched, [7])
+
+    def dispatcher_watch(self, now, forge=lambda n: {}):
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ROLE="dispatcher"), redirect_stdout(out):
+            rc = coordinator.main(["watch", "--all", "--stuck", "--once", "--state", self.state,
+                                   "--ws", self.ws, "--config", self.cfg],
+                                  run=self.herdr, launcher=self.launcher, gh=self.gh, resources=self.resources,
+                                  forge=forge, now=now)
+        self.assertEqual(rc, 0, out.getvalue())
+        return out.getvalue()
+
+    def test_dispatcher_keeps_dispatching_while_question_waits(self):
+        import forge_state
+        import session_message
+        from test_lead import FakeIO
+
+        self.CAP = 1
+        self.gh = FakeGh({7: issue(7), 8: issue(8)})
+        rc, out, err = self.batch("7:a,8:b")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.launched, [7])
+        lead_io = FakeIO([])
+        session_message.compose("needs-decision", 7, "coord-main", "coord-main", lead_io,
+                                text="問題：保留舊格式嗎？選項：保留兩版、只留新版")
+        url = "https://example.invalid/o/r/issues/7#issuecomment-90"
+        asked = json.dumps({"state": "OPEN", "labels": [{"name": "needs-decision"}],
+                            "comments": [{"author": {"login": "lead"}, "url": url, "body": lead_io.comments[0]}]})
+        quiet = json.dumps({"state": "OPEN", "labels": [], "comments": []})
+        forge = forge_state.GitHubForge("o/r", lambda *args: asked if args[2] == "7" else quiet, ["lead"])
+        self.CAP = 2
+        first = self.dispatcher_watch(101, forge)
+        self.assertIn(url, first)
+        self.assertEqual(self.launched, [7, 8])
+        self.assertNotIn(url, self.dispatcher_watch(102, forge))
+        self.assertEqual(self.launched, [7, 8])
+
+    def test_dispatcher_continues_interrupted_batch_without_duplicates(self):
+        class Killed(BaseException):
+            pass
+
+        start = self.launcher
+
+        def interrupted(n, *args, **kwargs):
+            if n == 8:
+                raise Killed
+            return start(n, *args, **kwargs)
+
+        self.gh = FakeGh({7: issue(7), 8: issue(8)})
+        with mock.patch.object(self, "launcher", interrupted), self.assertRaises(Killed):
+            self.batch("7:a,8:b")
+        self.assertEqual(self.launched, [7])
+        for now in (101, 102):
+            self.dispatcher_watch(now)
+            self.assertEqual(self.launched, [7, 8])
+
+    def test_dispatcher_resumes_lead_started_before_interruption(self):
+        import fcntl
+
+        class Killed(BaseException):
+            pass
+
+        start = self.launcher
+        box = os.path.join(self.ws, ".box")
+        os.makedirs(box, exist_ok=True)
+        lock = open(os.path.join(box, "lead-7.lock"), "w", encoding="utf-8")
+        self.addCleanup(lock.close)
+
+        def interrupted(n, *args, **kwargs):
+            start(n, *args, **kwargs)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            raise Killed
+
+        self.gh = FakeGh({7: issue(7)})
+        with mock.patch.object(self, "launcher", interrupted), self.assertRaises(Killed):
+            self.batch("7:a")
+        self.assertEqual(self.launched, [7])
+        self.assert_resumed_lead_report()
+
+    def test_dispatcher_resumes_live_lead_before_lock(self):
+        from test_coordinator_stuck import FakeHerdr, WORK
+
+        class Killed(BaseException):
+            pass
+
+        self.herdr = FakeHerdr({})
+        start = self.launcher
+
+        def interrupted(n, *args, **kwargs):
+            name = start(n, *args, **kwargs)
+            self.herdr.screens[name] = WORK
+            raise Killed
+
+        self.gh = FakeGh({7: issue(7)})
+        with mock.patch.object(self, "launcher", interrupted), self.assertRaises(Killed):
+            self.batch("7:a")
+        self.assertEqual(self.launched, [7])
+        self.assert_resumed_lead_report()
+
+    def interrupt_real_launch(self, after_command=None):
+        import lead
+
+        class Killed(BaseException):
+            pass
+
+        self.herdr = LeadHerdr()
+
+        def call(*argv):
+            if "lead_run.py" in argv[-1] and after_command is None:
+                raise Killed
+            rc, out = self.herdr(list(argv))
+            if rc:
+                raise RuntimeError(out)
+            if "lead_run.py" in argv[-1]:
+                self.launched.append(7)
+                after_command()
+                raise Killed
+            return json.loads(out)
+
+        def interrupted(*args, **kwargs):
+            return lead.launch(*args, herdr=call, sleep=lambda s: None, **kwargs)
+
+        self.gh = FakeGh({7: issue(7)})
+        with mock.patch.object(self, "launcher", interrupted), self.assertRaises(Killed):
+            self.batch("7:a")
+        self.assertEqual(self.launched, [7] if after_command else [])
+
+    def test_dispatcher_launches_lead_when_pane_has_no_command(self):
+        self.interrupt_real_launch()
+        self.assertEqual(len(self.herdr.tabs), 1)
+        self.assert_resumed_lead_report()
+
+    def test_dispatcher_launches_lead_despite_older_run_files(self):
+        import round_restart
+
+        box = os.path.join(self.ws, ".box")
+        round_restart.update_state(box, 7, issue_contract=["目標", "標準", "介面"], created_branch="feat/7-a")
+        lock = os.path.join(box, "lead-7.lock")
+        open(lock, "a", encoding="utf-8").close()
+        for path in (round_restart.state_path(box, 7), lock):
+            os.utime(path, (50, 50))
+        self.interrupt_real_launch()
+        self.assert_resumed_lead_report()
+
+    def test_dispatcher_resumes_lead_command_before_lock(self):
+        self.interrupt_real_launch(lambda: None)
+        self.assert_resumed_lead_report()
+
+    def test_dispatcher_resumes_lead_finished_before_restart(self):
+        import round_restart
+
+        box = os.path.join(self.ws, ".box")
+
+        def finished():
+            round_restart.update_state(box, 7, issue_contract=["目標", "標準", "介面"])
+            round_restart.update_state(box, 7, created_branch="feat/7-a")
+            open(os.path.join(box, "lead-7.lock"), "a", encoding="utf-8").close()
+            self.herdr.commands.clear()
+
+        self.interrupt_real_launch(finished)
+        self.assert_resumed_lead_report()
+
+    def assert_resumed_lead_report(self):
+        self.dispatcher_watch(101)
+        self.assertEqual(self.launched, [7])
+        url = "https://example.invalid/o/r/issues/7#issuecomment-9"
+        report = {"kind": "needs-coordinator", "handoff_url": url}
+        reports = lambda n: report if n == 7 else {}  # noqa: E731
+        alert = self.dispatcher_watch(102, reports)
+        self.assertEqual(self.launched, [7])
+        self.assertEqual(alert.count(url), 1, alert)
+        self.assertNotIn(url, self.dispatcher_watch(103, reports))
+        self.assertEqual(self.launched, [7])
+
     def test_independent_issues_all_start_at_once(self):
         self.gh = FakeGh({1: issue(1), 2: issue(2), 3: issue(3)})
         rc, out, err = self.batch("1:a,2:b,3:c")

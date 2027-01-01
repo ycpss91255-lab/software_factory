@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 import _paths
+from fake_herdr import idle_pane
 import herdr_drive as drive
 from test_agy_prompt import COMMAND, PROMPT
 from test_drive_login_screen import AGY_IDLE
@@ -39,6 +40,8 @@ def run_drive(visible_from_start, max_fixes, *, superseded=False):
         if superseded and command[1] == "send-keys":
             raise AssertionError(args)
         out = "{}"
+        if command == ["pane", "process-info"]:
+            out = json.dumps(idle_pane())
         if command == ["agent", "start"]:
             started = True
         elif command == ["agent", "prompt"]:
