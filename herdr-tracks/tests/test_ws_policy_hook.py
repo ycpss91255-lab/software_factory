@@ -50,6 +50,10 @@ class WorkspacePolicyTest(WsCase):
             with self.subTest(option=option):
                 self.assertIsNone(self.denial("Bash", command=f"git -C src grep {option} foo"))
 
+    def test_gh_repo_clone_to_protected_directory_is_denied(self):
+        command = "GH_TOKEN=$(gh auth token --user example) gh repo clone owner/repo .herdr-tracks/x"
+        self.assert_protected(command)
+
     def test_git_worktree_list_with_directory_is_allowed(self):
         for command in ("git worktree list", "git -C src log -1", "git -C src worktree list"):
             with self.subTest(command=command):
