@@ -1,6 +1,9 @@
 import json
+import os
 from pathlib import Path
 import shlex
+import subprocess
+import sys
 
 from init_helpers import WsCase, init
 
@@ -21,3 +24,32 @@ class ClaudePolicyGuardTest(WsCase):
             for hook in group["hooks"] if hook["type"] == "command"
         ]
         self.assertIn(str(self.guard), scripts)
+
+    def check_command(self, role, command, agent=True):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_TRACKS_")}
+        if agent:
+            env["HERDR_TRACKS_AGENT"] = "1"
+        if role:
+            env["HERDR_TRACKS_ROLE"] = role
+        data = {"tool_name": "Bash", "hook_event_name": "PreToolUse",
+                "cwd": self.ws, "tool_input": {"command": command}}
+        return subprocess.run([sys.executable, "-I", self.guard], cwd=self.ws, env=env,
+                              input=json.dumps(data), text=True, capture_output=True, timeout=10)
+
+    def test_forbidden_commands_by_launch_role(self):
+        close = "GH_TOKEN=$(gh auth token --user example) gh issue close 1"
+        for role, agent in (("lead", True), ("admin", True), ("coordinator", True),
+                            (None, True), (None, False)):
+            cases = [
+                ("git push --force origin fix/1-x", "強制|force"),
+                ("herdr pane send-keys p1 Enter", "approvals.py"),
+                ("git -C src reset --hard", "reset|src|工作樹"),
+                ("git status && LANG=C herdr pane send-keys p1 Enter", "approvals.py"),
+            ]
+            if role != "admin":
+                cases.append((close, "lead_run.py"))
+            for command, reason in cases:
+                with self.subTest(role=role, agent=agent, command=command):
+                    result = self.check_command(role, command, agent)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertRegex(result.stderr, reason)
