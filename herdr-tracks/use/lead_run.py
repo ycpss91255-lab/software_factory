@@ -2020,7 +2020,12 @@ class Runner:
             ready = []
             for step in done:
                 try:
-                    path = self.ctx.get("writer_results", {})[step["name"]]
+                    path = self.ctx.get("writer_results", {}).get(step["name"])
+                    if path is None:
+                        state = herdr_drive.load_state(Path(self.box, f"{step['name']}.state.json"))
+                        if state.get("phase") != "done":
+                            continue
+                        path = Path(self.box, f"{step['name']}.{state['hash']}.result.json")
                     if json.loads(path.read_text(encoding="utf-8")).get("status") == "done":
                         ready.append(step)
                 except (KeyError, OSError, ValueError, AttributeError):
@@ -3314,6 +3319,7 @@ class Runner:
                 return {"gates_ok": False, "review": "return", "feedback": fb}
             if not self.ctx["pr"]:
                 return self._stop("builder 沒有回報可辨識的 PR", "coordinator_decision")
+            self.retire_writers(self.ctx.get("writer_cycle", 1), require_result=True)
             attempted = set()
             push = round_restart.read_state(self.box, self.n).get("pending_merge_push")
             while True:
