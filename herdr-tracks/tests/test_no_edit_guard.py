@@ -89,6 +89,18 @@ class NoEditGuardTest(unittest.TestCase):
                 self.assertIn("coordinator.py decide", err)
                 self.assertIn("--remove-label", err)
 
+    def test_api_unresolved_method_on_labels_or_unresolved_path_is_rejected(self):
+        path = "repos/o/r/issues/5/labels/needs-decision"
+        for cmd in (f"gh api -X `echo DELETE` {path}",
+                    f"gh api --method $M {path}",
+                    f"gh api --method=$M {path}",
+                    "gh api -X $M $P"):
+            with self.subTest(cmd=cmd):
+                rc, err = run_hook(cmd)
+                self.assertEqual(rc, 2)
+                self.assertIn("coordinator.py decide", err)
+                self.assertIn("--remove-label", err)
+
     def test_api_delete_on_any_labels_path_is_rejected(self):
         for cmd in ("gh api -X DELETE repos/o/r/labels/needs-decision",
                     "gh api --method delete repos/o/r/labels/bug",
