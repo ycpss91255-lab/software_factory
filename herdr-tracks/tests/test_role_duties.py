@@ -124,6 +124,28 @@ class RoleDuties(unittest.TestCase):
                     hook, cli = self.decisions("coordinator", f"{GH} {command}", ws)
                     self.assertEqual((hook.returncode, cli.returncode), (0, 0), hook.stderr + cli.stderr)
 
+    def edit(self, role, tool, path):
+        env = dict(PATH=os.defpath, HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ROLE=role,
+                   HERDR_TRACKS_WS="/w", HERDR_TRACKS_WORKTREE=WT, HERDR_TRACKS_BOX="/w/.box")
+        data = dict(hook_event_name="PreToolUse", tool_name=tool, cwd="/w",
+                    tool_input={"file_path": path, "old_string": "a", "new_string": "b", "content": "b"})
+        return subprocess.run([sys.executable, "-I", ROOT / "hooks/policy_guard.py"],
+                              env=env, input=json.dumps(data), capture_output=True, text=True)
+
+    def test_coordinator_cannot_edit_dispatch_scripts_with_edit_tools(self):
+        for tool, path in (("Edit", f"{WT}/herdr-tracks/use/coordinator.py"),
+                           ("Write", "/w/src/herdr-tracks/use/expand.py"),
+                           ("Edit", "/w/.herdr-tracks/app/use/coordinator.py")):
+            with self.subTest(tool=tool, path=path):
+                result = self.edit("coordinator", tool, path)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertRegex(result.stderr, "builder|實作|lead")
+        for role, path in (("coordinator", "/w/.box/coord/HANDOFF.md"),
+                           ("builder", f"{WT}/herdr-tracks/use/coordinator.py")):
+            with self.subTest(role=role, path=path, allowed=True):
+                result = self.edit(role, "Write", path)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_coordinator_delegates_issue_work(self):
         for command, owner in (
             (f"{GH} pr diff 3", "lead|reviewer|審查"),
