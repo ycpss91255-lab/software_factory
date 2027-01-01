@@ -189,10 +189,16 @@ class BatchDispatchTest(Env):
         with mock.patch.object(self, "launcher", interrupted), self.assertRaises(Killed):
             self.batch("7:a")
         self.assertEqual(self.launched, [7])
-        for now in (101, 102):
-            self.dispatcher_watch(now)
-            self.assertEqual(self.launched, [7])
-        self.assertEqual(self.states(), {7: "進行中"})
+        self.assert_resumed_lead_report()
+
+    def assert_resumed_lead_report(self):
+        self.dispatcher_watch(101)
+        self.assertEqual(self.launched, [7])
+        url = "https://example.invalid/o/r/issues/7#issuecomment-9"
+        report = {"kind": "needs-coordinator", "handoff_url": url}
+        alert = self.dispatcher_watch(102, lambda n: report if n == 7 else {})
+        self.assertEqual(self.launched, [7])
+        self.assertIn(url, alert)
 
     def test_independent_issues_all_start_at_once(self):
         self.gh = FakeGh({1: issue(1), 2: issue(2), 3: issue(3)})
