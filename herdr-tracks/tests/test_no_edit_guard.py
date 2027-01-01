@@ -318,6 +318,14 @@ class NoEditGuardTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(run_hook(cmd)[0], 2)
 
+    def test_multiline_get_cannot_override_previous_api_method(self):
+        for first in ("gh api -X $M repos/o/r/issues/5/labels/needs-decision",
+                      "gh api -X DELETE $P"):
+            for separator in (" &&\n", ";\n", "\n\n"):
+                cmd = f"{first}{separator}gh api -X GET repos/o/r/issues/5"
+                with self.subTest(cmd=cmd):
+                    self.assertEqual(run_hook(cmd)[0], 2)
+
     def test_nested_substitution_cannot_hide_api_label_removal(self):
         for cmd in ("gh api -X $( (echo DELETE) ) repos/o/r/issues/5/labels/needs-decision",
                     "gh api $( (cat f) ) -X DELETE"):
