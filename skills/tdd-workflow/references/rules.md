@@ -64,8 +64,8 @@ GH_TOKEN=$GH_TOKEN gh api -X POST repos/<owner>/<repo>/issues/$pid/sub_issues -F
 
 1. **先記錄再做**：先開 issue（或在既有 issue 留言）寫清楚現象與目標，才開始改；先開 issue 再 push。
 2. **單一事件**：一個 issue、一個 PR 只處理一件事；順手發現的另開 issue。PR 以 `Closes #n` 引用 issue。
-3. **commit 最小單元**：一個行為、一次文件同步、一個清理步驟各一個 commit。訊息中文，結尾引用 issue，例如 `feat(herdr-tracks): ...（#90）`；不署名。
-4. **語言**：commit、PR、issue、留言以中文（zh-TW）為主；只有寫到 org 以外的 repo 才用英文。
+3. **commit 最小單元**：一個行為、一次文件同步、一個清理步驟各一個 commit。commit 訊息語言依下一條，結尾引用 issue，例如 `feat(herdr-tracks): ...（#90）`；不署名。
+4. **語言**：commit、PR、issue、留言依 `roles.resolve_all` 的 `language` 撰寫，預設中文（zh-TW）。組織外改用英文需設定 `internal_owners` 與 `external = "en"`（見 `config.md`）。撰寫者送出前對照預檢語言逐項核對，在 issue 交接留言記錄結果。
 5. **issue 與 PR 建立**：都必須帶 `--label` 與 `--body-file`（org #70、#703）。`open_pr.py` 依分支類型將 feat、fix、docs 分別對應到 enhancement、bug、documentation。其餘合法分支取對應 issue 的第一個非空標籤，沒有標籤就拒絕建立 PR。
 6. **建立後不編輯（#224）**：issue、PR、留言建立後**一律不編輯**。明文禁止：`gh issue edit`／`gh pr edit` 改內文或標題（`--title`、`--body`、`--body-file`）、`gh issue／pr comment` 的 `--edit-last`／`--delete-last`、`gh api` 以 PATCH／PUT／DELETE 改 issues／pulls／comments 的內容（含 graphql 的 update／delete mutation）、編輯或刪除任何留言。寫錯就關閉另開（關閉由 admin 執行，agent 不能 `gh pr close`／`gh issue close`），補充用新的留言。基底不算內容（#231）：`gh pr edit --base <分支>`（或 `-B`）只改目標分支，允許（疊 PR 時上一個合併後把基底改到預設分支用），但不得與 `--title`、`--body` 等內容旗標混用；`gh api` 改 PR 仍禁止。標籤、狀態、指派、里程碑不在此限（`--add-label`、`--remove-label`、`--add-assignee` 等仍允許，lead 需要）。強制方式：`policy.default.toml` 的 deny 規則與 `hooks/no_edit_guard.py`（見 `hooks.md`）。
 
@@ -128,7 +128,7 @@ issue 開立時先在「## Test seams」欄位約定要測的公開介面，buil
 
 合併前以 PR head 的 commit status 清單依建立者與固定 context 篩選，只採計最新一筆。必須為 `success`，描述格式為 `test --all (exit 0) tests=4250`，其中測試數換成實跑的正整數。查詢失敗、沒有符合的狀態、尚在執行或測試失敗均不得合併。留言、Check Run 與其他帳號的狀態均不能代替這筆紀錄。head 改變後須重新驗證。
 
-所有角色都不得用 `-W` 或 `PYTHONWARNINGS` 隱藏警告。過濾輸出時保留測試的退出碼。
+所有角色都不得用 `-W` 或 `PYTHONWARNINGS` 隱藏警告。過濾測試輸出時，執行者在同一次呼叫中先設 `set -o pipefail`，再執行測試管線。直接核對該次呼叫回傳的結束碼，並在 commit 證據或交接留言記錄完整指令與結束碼。
 
 ### 完成前的本機測試與紅綠證據（#118、#226）
 
@@ -172,23 +172,41 @@ reviewer 分成兩個面向，各用**全新的 context**（各自獨立的 agen
 
 ## 角色分工（預設）
 
-下表以工作區代號 `sf` 和 issue #680 為例。帳號欄位位於 `[forge.accounts]`。
+各角色的職責與界線以下表為準，其他文件引用本表（#1149）。指令細節見 `boundaries.md`，決策權限見 `decisions.md`。派工 sub agent 由 #1152 新增，完成前由 coordinator 負責該列的工作。admin 是 owner 帳號，不是 agent 角色。
 
-| 角色 | 工作 | 溝通對象 | agent 名稱 | 帳號欄位 |
+lead 派出的各角色都不自行發布留言與 review，只寫入派工訊息指定的本機留言檔與結果檔，由 lead 排入佇列送出。其他段落要求這些角色留言時，也依此方式。
+
+| 角色 | 負責什麼 | 可以做什麼 | 不可以做什麼 | 範圍外的事交給誰 |
 | --- | --- | --- | --- | --- |
-| coordinator | 分派 issue、彙整進度 | 使用者、各 lead | `sf-coordinator` | `lead`（讀取 GitHub） |
-| lead | 管理單一 issue、核對閘門 | coordinator、issue team | `sf-i680-lead` | `lead` |
-| 寫測試的 tester | 確認失敗原因、提交紅燈 | lead | `<代號>-i<issue>-test-writer` | `test_writer` |
-| builder | 實作綠燈、開 PR、修正 | lead | `sf-i680-builder` | `builder` |
-| 驗收 tester | 重播紅綠、驗證結果 | lead | `sf-i680-tester` | `acceptance`（未設定時用 `tester`） |
-| Spec reviewer | 核對驗收標準與證據 | lead | `sf-i680-review-spec` | `reviewer` |
-| Standards reviewer | 檢查規範與提交歷史 | lead | `sf-i680-review-standards` | `reviewer` |
-| 最後把關 | 第二階段審查整份 PR | lead | `sf-i680-review-final` | `final_reviewer` |
-| researcher | 查證資料、回報研究結果 | lead | `sf-i680-research` | `researcher` |
+| 主 session（coordinator） | 與使用者對話、分派與拆分 issue、監控進度、轉述上報與決定 | 派工時讀取 issue 內文與留言，確認單一事件、相依關係與預估改動檔案；讀取上報留言，依 contract 批准、拒絕或退回 | 派工以外不讀 issue 內文；不讀 PR diff；不實作、測試或審查；不開 PR、不合併、不開關 issue；不自行變更範圍或 seam | 單一 issue 的實作、測試、審查與合併交給 lead；查根因、長時間指令與批次 gh 操作交給背景程序或 subagent；開關 issue 交給 admin；變更範圍、seam 與不可逆操作交給使用者決定 |
+| 派工 sub agent | 派工、確認單一事件、拆分 issue、處理 lead 的上報 | 派工時讀取 issue 內文與留言；執行派工與監看指令 | 不直接詢問使用者；不處理單一 issue 內的判斷、實作與審查 | 需要使用者決定的事整理成一則問題交給主 session；單一 issue 內的事交給 lead |
+| lead | 單一 issue 從開工到合併與收尾 | 驅動 issue team、核對閘門、批准或拒絕單次指令、退回修正、經 `lead_run` 將各角色的交接與 review 排入佇列送出並合併 | 不自己下 `gh pr merge`；不開 PR、不撰寫 review、不開關 issue；不修改測試；不決定範圍或 seam 變更、跳過與破壞性操作 | 實作交給 builder；測試交給寫測試的 tester；拆分 issue、需要使用者決定或無法排除的阻礙交給 coordinator |
+| 寫測試的 tester | 確認失敗原因、提交紅燈 | 修改測試檔、評估後修改或刪除既有測試、以 `commit_tdd.py` 提交紅燈與測試調整 | 不修改測試以外的檔案；不推送、不開 PR、不合併、不開關 issue | 實作交給 builder；seam 或需求有疑問交給 lead |
+| builder | 實作綠燈、整理、開 PR、依退回修正 | 在自己的 worktree 修改產品檔案、提交綠燈與整理、合併 base、推送自己的 feature 分支、開 PR | 不修改、刪除或弱化測試；不送 review、不合併 PR、不開關 issue、不 force push | 測試有誤回報 `tests_wrong`，由 lead 交給寫測試的 tester；其他交給 lead |
+| 驗收 tester | 重播紅綠、驗證結果 | 以 `accept.py --replay` 重跑紅綠、以錯誤輸入驗證程式、寫入本機留言檔與結果檔；無 CI 且單階段審查時執行完整測試 | 不修改程式與測試、不 commit；不自行發布留言與 review；不開 PR、不合併、不開關 issue | 留言由 lead 排入佇列送出；發現的問題與其他事項交給 lead |
+| Spec reviewer | 核對需求、驗收標準與紅綠證據 | 讀取 issue 與 PR、以 `accept.py --replay` 重跑紅綠、將審查內容寫入本機留言檔與結果檔 | 不修改程式與測試、不 commit；不自行發布留言與 review；不開 PR、不合併、不開關 issue；不自行放行 | review 由 lead 排入佇列送出；發現的問題與其他事項交給 lead |
+| Standards reviewer | 檢查規範、提交歷史、測試與程式碼品質 | 讀取 issue 與 PR、以 `accept.py --replay` 重跑紅綠、將審查內容寫入本機留言檔與結果檔 | 不修改程式與測試、不 commit；不自行發布留言與 review；不開 PR、不合併、不開關 issue；不自行整理程式 | review 由 lead 排入佇列送出；整理需求、發現的問題與其他事項交給 lead |
+| 最後把關 | 第一階段通過後審查整份 PR | 讀取第一階段與驗收結果、以 `accept.py --replay` 重跑紅綠、判定 `pass` 或 `fixes`、將審查內容寫入本機留言檔與結果檔；無 CI 時執行完整測試 | 不修改程式與測試、不 commit；不自行發布留言與 review；不開 PR、不合併、不開關 issue | review 由 lead 排入佇列送出；需修正的項目與其他事項交給 lead |
+| researcher | 查證資料、回報研究結果 | 讀取資料、將研究結果寫入本機留言檔與結果檔 | 不修改其他檔案、不 commit；不自行發布留言與 review；不開 PR、不合併、不開關 issue | 留言由 lead 排入佇列送出；需要實作或決定的事交給 lead |
+
+下表列出溝通對象、agent 名稱與帳號，以工作區代號 `sf` 和 issue #680 為例。帳號欄位位於 `[forge.accounts]`。
+
+| 角色 | 溝通對象 | agent 名稱 | 帳號欄位 |
+| --- | --- | --- | --- |
+| coordinator | 使用者、各 lead | `sf-coordinator` | `lead`（讀取 GitHub） |
+| lead | coordinator、issue team | `sf-i680-lead` | `lead` |
+| 寫測試的 tester | lead | `<代號>-i<issue>-test-writer` | `test_writer` |
+| builder | lead | `sf-i680-builder` | `builder` |
+| 驗收 tester | lead | `sf-i680-tester` | `acceptance`（未設定時用 `tester`） |
+| Spec reviewer | lead | `sf-i680-review-spec` | `reviewer` |
+| Standards reviewer | lead | `sf-i680-review-standards` | `reviewer` |
+| 最後把關 | lead | `sf-i680-review-final` | `final_reviewer` |
+| researcher | lead | `sf-i680-research` | `researcher` |
 
 - 研究類 issue 由 lead 派 researcher 查證，結果貼回 issue。
 - 實作類 issue 由 lead 在工作區根目錄啟動流程。寫測試的 tester 先提交紅燈，builder 在 `<name>_ws/worktree/<issue>/<slug>` 提交綠燈並開 PR。若測試有誤，由 lead 退回原作者處理。
-- review：每個視角一個 reviewer，同時檢查 TDD 與 commit 是否乾淨，以固定入口 `python3 -I <ws>/.herdr-tracks/app/use/post_review.py --pr <n> --head <審查對象的 40 位 SHA> --body-file <留言檔>` 送出：它先確認 PR head 等於 `--head`，相符才以 `gh pr review --comment --body-file <留言檔>` 送出並印出 review 網址，不符就拒絕（結束碼 2），reviewer 停止並回報（#558）。留言檔為派工訊息指定的 `<box>/<agent>.<hash>.comment.md`；行內 `--body`／`-b` 政策拒絕（#530）；reviewer 把 `gh pr review` 與其他指令串成複合指令（`&&`、`||`、`;`、換行、管線、`sh -c`）政策拒絕（#558）；admin 以外的角色直接執行 `gh pr review`（任何旗標、單段或複合）一律拒絕，理由指向 `post_review.py`（#615）。
+- review：每個視角一個 reviewer，同時檢查 TDD 與 commit 是否乾淨。依派工分工，reviewer 只把審查內容寫入派工訊息指定的 `<box>/<agent>.<hash>.comment.md` 和結果檔，不自行發布。lead 將留言檔排入佇列，程式確認 PR head 等於審查對象後，以該 reviewer 的帳號送出，不符就不送。
+- review 的工具權限：政策只放行 reviewer 執行固定入口 `python3 -I <ws>/.herdr-tracks/app/use/post_review.py --pr <n> --head <審查對象的 40 位 SHA> --body-file <留言檔>`，這不代表派工授權 reviewer 自行發布。該入口先確認 PR head 等於 `--head`，相符才以 `gh pr review --comment --body-file <留言檔>` 送出並印出 review 網址，不符就拒絕（結束碼 2，#558）。行內 `--body`／`-b` 政策拒絕（#530）；reviewer 把 `gh pr review` 與其他指令串成複合指令（`&&`、`||`、`;`、換行、管線、`sh -c`）政策拒絕（#558）；admin 以外的角色直接執行 `gh pr review`（任何旗標、單段或複合）一律拒絕，理由指向 `post_review.py`（#615）。
 - 開 PR：builder 以固定入口 `python3 -I <ws>/.herdr-tracks/app/use/open_pr.py --config <設定檔> --worktree <worktree> --title-file <ws>/.box/i<n>-pr-title.txt --body-file <描述檔>` 開 PR：它先跑 `body_lint pr`，repo 與 base 取自設定檔、head 取自 worktree 的 HEAD 分支，建立後印出 PR 網址；已有開啟中的 PR 只回報網址不重開。builder 把 `gh pr create` 與其他指令串成複合指令政策拒絕（#563）。
 - 驗收 tester 與 Spec、Standards reviewer 同輪驗證。採兩階段審查時，第一階段通過後再派最後把關。遇到 blocker／major，由 lead 退回修正，修正後重新驗收與審查。
 - 明顯不可行就把原因記在 issue 並停止。
@@ -197,7 +215,7 @@ reviewer 分成兩個面向，各用**全新的 context**（各自獨立的 agen
 
 - 每個 gh 呼叫以 `GH_TOKEN=$(gh auth token --user <帳號>)` 在該行程內指定；絕不 `gh auth switch`／`gh auth login`、不改 git 全域設定。
 - token 不寫進任何檔案、不傳到遠端機器。
-- git commit 作者：`git -c user.name=<name> -c user.email=<id>+<name>@users.noreply.github.com commit ...`；`<id>` 用 `gh api user --jq .id` 取得。不使用私人 email。
+- 提交身分沿用角色的 noreply 設定，禁止用 `git -c user.*` 改身分。builder 透過 `commit_tdd.py` 提交（見 `boundaries.md`）。
 - builder 的 commit 只用固定參數的腳本（#303）：先 `git add <paths>`，用 CLI 內建的編輯功能（codex 為 `apply_patch`）把訊息寫進 `<ws>/.box` 的檔案，再執行
 
 ```

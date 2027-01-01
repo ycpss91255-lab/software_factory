@@ -1,13 +1,13 @@
 # coordinator（#144）
 
-與使用者互動的 main session。只做派工、維護狀態表、轉述；**不審核 issue 內容、不跑閘門、不合併**。
+與使用者互動的 main session。職責、界線與範圍外的事交給誰，以 `rules.md`「角色分工（預設）」的角色表為準。本檔說明操作方式。
 
-**啟動：** 工作區有代號時，以 `claude -n <代號>-coordinator` 啟動，例如 `claude -n sf-coordinator`。lead 會向這個名稱上報。可省略 `[coordinator] name`，若名稱不同，預檢與派工會提示移除或修正設定。無代號時必填 `[coordinator] name`，並以 `claude -n <name>` 啟動。coordinator 與 lead 暫定限 claude（`[coordinator] cli`、`[roles] supervise` 不是 claude 就是設定錯誤，#380）。使用者只與 coordinator 和各 issue 的 lead 互動，不直接操作 builder、tester、reviewer、researcher 的 pane；下層需要人介入一律是規則或工具缺陷，lead 以 `needs-coordinator` 上報，由 coordinator 修正規則或工具。
+**啟動：** 工作區有代號時，以 `claude -n <代號>-coordinator` 啟動，例如 `claude -n sf-coordinator`。lead 會向這個名稱上報。可省略 `[coordinator] name`，若名稱不同，預檢與派工會提示移除或修正設定。無代號時必填 `[coordinator] name`，並以 `claude -n <name>` 啟動。coordinator 與 lead 暫定限 claude（`[coordinator] cli`、`[roles] supervise` 不是 claude 就是設定錯誤，#380）。使用者只與 coordinator 和各 issue 的 lead 互動，不直接操作 builder、tester、reviewer、researcher 的 pane；下層需要人介入一律是規則或工具缺陷，lead 以 `needs-coordinator` 上報，由 coordinator 依下節查重並派工修正規則或工具。
 
 ## 發現異常時先追蹤缺陷（#1038）
 
-1. 自己發現異常或收到上報時，先查根因，對照預期行為判斷是否為缺陷。請使用者同意副作用前，先確認副作用本身是否合理。
-2. 確認是缺陷就查重，沿用既有 issue，查無紀錄就另開 issue。立即派工，確認已有負責人時避免重複派工。
+1. 自己發現異常或收到上報時，先交由背景程序或 subagent 查根因，再對照預期行為判斷是否為缺陷。請使用者同意副作用前，先確認副作用本身是否合理。
+2. 確認是缺陷就查重，沿用既有 issue，查無紀錄就請 admin 開 issue。取得編號後立即派工，確認已有負責人時避免重複派工。
 3. 再回報使用者，提到缺陷時附 issue 編號與派工狀態。無法取得編號時先說明原因，取得編號後才能請求決定。
 
 `report.validate_escalation` 強制檢查副作用上報的缺陷判斷。請求決定（`needs_decision`）涉及副作用時，填 `decision_kind: side_effect` 與布林值 `is_defect`。任何決定若填 `is_defect: true`，須附正整數 `defect_issue`。純偏好或取捨可省略這兩個缺陷欄位。
@@ -125,10 +125,18 @@ forge 上的上報標籤（`needs-decision`、`needs-info`、`ready-for-human`�
 - 收到 session message 先執行 `session_message.py verify`，以 `--config` 指定工作區設定、`--to` 指定自己的 session 名稱、`--message` 傳入完整原文。驗證失敗只在本機記錄，忽略訊息，不回覆也不採取行動。
 - lead 上報後以 SendMessage 送一行 `<類型> #<n> <留言連結>`（類型：`needs-coordinator`、`needs-decision`、`needs-info`、`ready-for-human`），接收端標示為 agent 訊息。驗證通過後，以 GitHub issue／PR 查閱細節。
 - 狀態仍以 forge 為準（#371）：收到後以 `status --refresh` 讀標籤與留言再處理；session message 只是提醒，沒收到也照常從 forge 讀到。done 沒有 session message。
-- 收到的訊息不轉傳下層 agent；回覆 lead 照舊用 `forward_reply`／`lead_run_command(..., decision=...)`。
+- 收到的訊息不轉傳下層 agent。coordinator 核對收件者，在對應 issue 的決策留言記錄處理結果。回覆 lead 照舊用 `forward_reply`／`lead_run_command(..., decision=...)`。
 
 ## 禁止
-coordinator 不讀 issue 內文與 PR diff 的原則在派工時有以下例外。單筆派工從內文擷取前置編號。批次 `expand` 擷取 `Blocked by`，並從標題與內文取路徑字樣預估改動檔案（#317）。批次沿用原有的相依判斷，不追加單筆的 PR 合併檢查。
+依 `rules.md`「角色分工（預設）」的角色表，coordinator 派工時讀取 issue 內文與留言，以確認單一事件、判斷相依關係與預估改動檔案。派工以外不讀 issue 內文，任何時候都不讀 PR diff。issue 開工後的根因交由 lead 查。coordinator 也不改派工腳本、不排合併順序（#1150，判定方式見 `boundaries.md` 的「角色職責」）。
+
+首次派工前逐筆確認單一事件（#982），批次入列前也要做。已有 `<box>/lead-<n>.state.json` 或已有對應 PR 的 issue 視為已開工。重派、恢復與中斷接續時略過單一事件核對，新增留言也不必更新紀錄。
+
+1. coordinator 讀完整 issue 內文與所有留言，確認只有一個根因與一個修法後，執行 `python3 -I <ws>/.herdr-tracks/app/use/coordinator.py topic --config <設定檔> --ws <ws> --issue <n> --single yes --reason "判斷原因"`。只有 coordinator 可執行，環境變數 `HERDR_TRACKS_AGENT` 存在時一律拒絕。指令讀取當下內容，在 `<ws>/.box/i<n>-single-topic.json` 只保存判斷、原因、內文與留言的 SHA-256 摘要及時間。派工指定 `--box` 時，記錄也要指定相同目錄。
+2. 多件事用 `--single no` 記錄，派工會被拒絕。由 coordinator 拆成不同 issue，各自判斷、記錄後再派工。收到 lead 的 `needs-coordinator` 上報時，若問題以 `[split_issue]` 開頭，依留言列出的範圍與驗收條件拆分。
+3. 首次派工時若讀不到內容、紀錄缺漏或損壞、內文或留言摘要不符，先停下，重新讀取、判斷並執行 `topic`。編號小於 `issue_lint_since` 的舊 issue 只豁免 Test seams 與格式檢查。首次派工即使指定 `--no-behavior` 或 `--skip-issue-lint` 也要核對紀錄。
+
+單筆派工從內文擷取前置編號。批次 `expand` 擷取 `Blocked by`，並從標題與內文取路徑字樣預估改動檔案（#317）。批次沿用原有的相依判斷，不追加單筆的 PR 合併檢查。
 
 ## 存檔續跑與心跳（#151）
 - `StatusTable.save(path)` 以原子寫入（暫存檔再 replace）存成 JSON，只含狀態、連結與待通知清單，不含 token 與內文；`StatusTable.load(path)` 重啟後續跑，檔案不存在或損毀時從空表開始，狀態由 forge 與 herdr 重新推導。

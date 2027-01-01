@@ -131,6 +131,23 @@ def complete_marker(ws, skill_version=None, drop=(), states=None, versions=None,
     return init.marker_path(ws)
 
 
+def topic_record(ws, number=7, body="", comments=(), single=True):
+    import json
+    from unittest.mock import patch
+    from test_coordinator_cli import CFG, cli
+
+    data = {"number": number, "body": body, "labels": [], "comments": comments}
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".toml", encoding="utf-8") as config, patch.dict(os.environ):
+        config.write(CFG)
+        config.flush()
+        os.environ.pop("HERDR_TRACKS_AGENT", None)
+        rc, out = cli(["topic", "--config", config.name, "--ws", str(ws), "--issue", str(number),
+                       "--single", "yes" if single else "no", "--reason", "單一需求" if single else "兩項需求"],
+                      gh=lambda *args: json.dumps(data))
+        if rc:
+            raise AssertionError(out)
+
+
 CHAIN_ACCOUNTS = {"lead": "lead-acct", "builder": "bld", "test_writer": "tw", "acceptance": "acc", "final_reviewer": "fin"}
 CHAIN_CFG = {"forge": {"accounts": dict(CHAIN_ACCOUNTS)}}
 CHAIN_TOML = "[forge.accounts]\n" + "".join(f'{k} = "{v}"\n' for k, v in CHAIN_ACCOUNTS.items())

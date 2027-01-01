@@ -14,7 +14,7 @@ import _paths  # noqa: F401
 import coordinator  # noqa: E402
 import expand  # noqa: E402
 import launch_env  # noqa: E402
-from init_helpers import complete_marker, state_file  # noqa: E402
+from init_helpers import complete_marker, state_file, topic_record  # noqa: E402
 
 CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
        '[coordinator]\nname="coord-main"\n[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nacceptance="acc"\nfinal_reviewer="fin"\nreviewer="rev"\n')
@@ -45,9 +45,12 @@ class FakeGh:
 
     def __call__(self, *args):
         self.calls.append(list(args))
-        n = int(next(a for a in args if a.startswith("number=")).split("=", 1)[1])
+        view = args[:2] == ("issue", "view")
+        n = int(args[2] if view else next(a for a in args if a.startswith("number=")).split("=", 1)[1])
         if n in self.fail or n not in self.issues:
             raise RuntimeError("gh 失敗")
+        if view:
+            return json.dumps({"body": self.issues[n]["body"], "labels": [], "comments": []})
         return json.dumps({"data": {"repository": {"issue": self.issues[n]}}})
 
 
@@ -82,6 +85,8 @@ class Env(unittest.TestCase):
         return {"slots": max(0, self.CAP - running), "source": "test"}
 
     def call(self, *argv):
+        for n, data in list(self.gh.issues.items()):
+            topic_record(self.ws, n, data["body"])
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
             rc = coordinator.main(list(argv), run=self.herdr, launcher=self.launcher, now=100, gh=self.gh,

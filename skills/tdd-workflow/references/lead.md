@@ -79,7 +79,7 @@ python3 -I .herdr-tracks/app/use/lead_run.py --config <設定檔> --issue <n> --
 | 4 | 短暫重試後仍無法取得同一 issue 的執行鎖 | 保留原程序，由它繼續工作。狀態刷新時的短暫鎖定解除後，重試即可取得鎖 |
 | 1 | 參數或設定錯誤 | 回報使用者 |
 | 6 | use 預檢未過：`<ws>/.herdr-tracks/init.json` 不存在、損毀、缺項或未完成（#251；`--dry-run` 也受管，沒有略過旗標） | 不啟動；stdout 的 JSON 列出缺項與修正指令，回報使用者，由使用者執行 init（見 `preflight.md`「use 預檢」） |
-| 7 | 沙箱預檢擋下（`[sandbox]` 已啟用但預檢未過，#280；`--dry-run` 也受管，沒有略過旗標） | 不啟動；把 stdout JSON 的 `report` 欄位（`blocked #<n> <issue 連結>`）以 SendMessage 原樣送給 coordinator session（見「上報」）；結束。要暫時不用沙箱由使用者自己改設定 |
+| 7 | 沙箱預檢擋下（`[sandbox]` 已啟用但預檢未過，#280；`--dry-run` 也受管，沒有略過旗標） | 不啟動。`report` 是本機診斷（`blocked #<n> <issue 連結>`），不符合 coordinator 接收的 session message 的標籤與留言連結格式。lead 在 issue 記錄遮蔽後的失敗原因，不轉送該欄位 |
 
 起始留言遇到 GitHub 暫時錯誤時，程式保留待送項目，核對留言標記後補送，送達才派工。額度用盡時依重置時間等待。進入共用重試流程後，程式持有執行鎖，每隔 60 秒從已保存的進度接續，不啟動 lead。連續等待上限為 `RATE_LIMIT_TIMEOUT`（3660 秒）。
 
@@ -216,7 +216,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 `verify、fix、record_decision、merge、cleanup、comment、add_label、issue_url`（#371 起沒有 `notify`：lead 不回傳 coordinator）。io 的真實實作是 `use/lead_io.py` 的 `LeadIO`（#151）：
 - 帳號：`gh auth token --user <lead 帳號>` 取得 token，只放進子行程環境的 `GH_TOKEN`；不用 `gh auth switch`，token 不進 argv、不寫檔、不出現在錯誤訊息。登入帳號與設定不符時丟 `AccountError`，拒絕執行。
 - 合併：只用 `gh pr merge <PR> --merge`（走 merge queue），輪詢到 `MERGED`；被拒、PR 關閉未合併（被移出 queue）、等待逾時（預設 900 秒）都丟 `MergeError`，由 lead 當作「無法恢復的阻礙」上報。PR 以內文的 `Closes／Refs #<n>` 找，必須唯一。
-- 合併前檢查與確認排入（#579）：比對驗收對象後、等必要 CI 前，以一次 `gh api graphql` 讀 PR 的 `mergeable`、`mergeStateStatus`、`mergeQueueEntry` 與 base 的 `mergeQueue`。`CONFLICTING`、`DIRTY`、`BEHIND` 不下 `gh pr merge`、不等待，丟 `MergeConflictError`；`lead.run_issue` 據此派 builder 修正輪（`git fetch origin` 後以固定入口 `merge_base.py --worktree <worktree>` 合併 `origin/<base>`（#582，等同 `git merge --no-edit origin/<base>` 並以 merge commit 提交；修正輪文字帶入 `Runner.merge_base_command` 的實際指令），跑測試後 push；不 rebase、不 force push。結束碼 3 且狀態為 `red_conflict` 時，builder 保留 merge，將 `files` 填入 `blockers` 並回報 `red_conflict`。lead 派寫測試的 tester 只解開並暫存指定紅燈檔，驗證交接成功才回派 builder 重跑固定入口（#755）。一般衝突由 builder 解開、`git add` 後重跑，提交時核對交接版本。固定入口拒絕時（例如無衝突刪改紅燈檔）才 `git merge --abort` 後回報 `blocked_real`，由 lead 上報），計入失敗上限，達上限依 #852 比對同步前後的 patch-id；head 改變後依 patch-id 與每輪重啟規則重審，builder 沒改 head 時由既有檢查停下。`mergeable` 是 GitHub 延遲計算的值，第一次常讀到 `UNKNOWN`：此時每隔一輪輪詢間隔重讀，最多 3 次；仍為 `UNKNOWN`，或為 `BLOCKED`、`UNSTABLE`、`CLEAN`、讀不到狀態時照舊合併，由合併後的狀態確認接手。`gh pr merge` 之後（含結束碼非 0 但印出「merge strategy … is set by the merge queue」）再讀狀態：已合併或已有 queue 項目就等待；PR 仍 OPEN、base 有 merge queue 而沒有項目時以 GraphQL `enqueuePullRequest`（帶 `expectedHeadOid` 綁定驗收的 head）排入，排入失敗帶 GraphQL 錯誤上報。等待中曾排入而項目消失、或項目為 `UNMERGEABLE`（PR 仍 OPEN）時立即上報「已被移出 merge queue」（衝突時改走上述修正輪），不等到逾時；剛排入時給一次輪詢的寬限。合併方式由 queue 設定決定，預檢 `check_merge_policy` 確認為 MERGE（#75）；合併後確認 `Closes` 的 issue 已關閉沿用 #500。
+- 合併前檢查與確認排入（#579）：比對驗收對象後、等必要 CI 前，以一次 `gh api graphql` 讀 PR 的 `mergeable`、`mergeStateStatus`、`mergeQueueEntry` 與 base 的 `mergeQueue`。`CONFLICTING`、`DIRTY`、`BEHIND` 不下 `gh pr merge`、不等待，丟 `MergeConflictError`（base 有 merge queue 且 `queue_runs_tests = true` 時，`BEHIND` 不算衝突，#1168）；`lead.run_issue` 據此派 builder 修正輪（`git fetch origin` 後以固定入口 `merge_base.py --worktree <worktree>` 合併 `origin/<base>`（#582，等同 `git merge --no-edit origin/<base>` 並以 merge commit 提交；修正輪文字帶入 `Runner.merge_base_command` 的實際指令），跑測試後 push；不 rebase、不 force push。結束碼 3 且狀態為 `red_conflict` 時，builder 保留 merge，將 `files` 填入 `blockers` 並回報 `red_conflict`。lead 派寫測試的 tester 只解開並暫存指定紅燈檔，驗證交接成功才回派 builder 重跑固定入口（#755）。一般衝突由 builder 解開、`git add` 後重跑，提交時核對交接版本。固定入口拒絕時（例如無衝突刪改紅燈檔）才 `git merge --abort` 後回報 `blocked_real`，由 lead 上報），計入失敗上限，達上限依 #852 比對同步前後的 patch-id；head 改變後依 patch-id 與每輪重啟規則重審，builder 沒改 head 時由既有檢查停下。`mergeable` 是 GitHub 延遲計算的值，第一次常讀到 `UNKNOWN`：此時每隔一輪輪詢間隔重讀，最多 3 次；仍為 `UNKNOWN`，或為 `BLOCKED`、`UNSTABLE`、`CLEAN`、讀不到狀態時照舊合併，由合併後的狀態確認接手。`gh pr merge` 之後（含結束碼非 0 但印出「merge strategy … is set by the merge queue」）再讀狀態：已合併或已有 queue 項目就等待；PR 仍 OPEN、base 有 merge queue 而沒有項目時以 GraphQL `enqueuePullRequest`（帶 `expectedHeadOid` 綁定驗收的 head）排入，排入失敗帶 GraphQL 錯誤上報。等待中曾排入而項目消失、或項目為 `UNMERGEABLE`（PR 仍 OPEN）時立即上報「已被移出 merge queue」（衝突時改走上述修正輪），不等到逾時；剛排入時給一次輪詢的寬限。合併方式由 queue 設定決定，預檢 `check_merge_policy` 確認為 MERGE（#75）；合併後確認 `Closes` 的 issue 已關閉沿用 #500。
 - 合併綁定驗收對象（#313）：`verify` 在閘門與審查前記下 repo、PR 編號、base、完整 head SHA（base 須為設定的 base、head 分支須為本 issue 的分支），合併時全部比對並帶 `--match-head-commit <sha>`；缺綁定一律拒絕。任一不符（驗收後新 commit、改 base、同分支名的另一個 PR、排隊中被 push）丟 `StaleVerificationError`，lead 回到驗收（計入失敗上限）；合併後的 head 不是驗收版本則上報。milestone → `main` 須人類核准，不由 agent 合併。預檢 `check_merge_policy` 另檢查目標分支 ruleset 要求 merge queue（MERGE）且 pull_request 只允許 merge。
 - label：缺少的 label 先建立再重試，已存在不算錯；其他失敗丟 `GhError`。狀態標籤（`needs-triage`、`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`）只留一個：`add_label` 先讀現有標籤，在同一個 edit 移除其他狀態標籤並回傳原因；`needs-triage` 不得套在已有決定狀態的 issue 上、舊標籤不得再套用（`ValueError`）。
 - 留言一律用 `--body-file` 暫存檔，用完即刪。決策記錄只接受 lead 能決定的類別（批准、拒絕、退回、合併），其餘拒絕。
@@ -228,7 +228,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 2. 開一個只改文件的小 issue（宣告 `lite` 前先用完整模式），影響範圍一個檔案。
 3. coordinator 以 `coordinator.dispatch(<n>, …)` 開 `i<n>` tab 與 `i<n>-claude-lead`，用 `watch` 等待。
 4. lead 以 `LeadIO(repo, <lead 帳號>, verifier=…, fixer=…, cleaner=…, coordinator=<coordinator agent 名稱>)` 跑 `lead.run_issue`。
-5. 檢查：PR 為 merge commit、issue 有最終交接留言、tab 與 agent 已關閉、coordinator 狀態表為「完成」，且 coordinator 全程沒有讀 issue 內文。
+5. 檢查：PR 為 merge commit、issue 有最終交接留言、tab 與 agent 已關閉、coordinator 狀態表為「完成」，且 coordinator 在派工以外沒有讀 issue 內文，也沒有讀 PR diff。
 6. 另跑一次故意讓閘門連續失敗，確認上報（`ready-for-human` label 加決策請求留言）。
 
 
@@ -278,10 +278,10 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 
 ## 上報清單（#986）
 
-lead 負責把 issue 做到結案。只有以下四種情況需要回報，前三種先在 issue 留言並加上對應標籤，再傳送留言連結給 coordinator。
+lead 的職責與界線以 `rules.md`「角色分工（預設）」的角色表為準。只有以下四種情況需要回報，前三種先在 issue 留言並加上對應標籤，再傳送留言連結給 coordinator。
 
 1. 需要使用者決定或核准，例如對外發布或不可還原的動作。列出待決事項與影響。
-2. issue 包含多件事，需要 coordinator 拆分。列出各自的範圍與驗收條件。
+2. 開工後發現 issue 包含多件事，停止實作並以固定類型 `split_issue` 上報（#982）。沿用 `kind=coordinator_decision` 與 `needs-coordinator` 標籤，問題欄以 `[split_issue]` 開頭，列出各自的根因、修法、範圍與驗收條件。lead 沒有開 issue 的權限，由 coordinator 拆分後重新派工。
 3. lead 自己處理後仍無法解決。附上試過的方法、結果與剩餘阻礙。
 4. 已完成或確定不做。在 forge 留最終交接，寫明結果或不做的理由，不另傳訊。
 

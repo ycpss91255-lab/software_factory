@@ -29,7 +29,8 @@ class ResolveAllTest(unittest.TestCase):
         self.assertEqual(r["roles"]["coding"], "codex")
         self.assertEqual(r["accounts"]["reviewer"], "s")
         self.assertEqual(r["separation_violations"], [])
-        self.assertEqual(r["start_args"]["codex"], ["-s", "workspace-write", "-a", "on-request", "--no-daemon", "-c", "check_for_update_on_startup=false"])
+        self.assertEqual(r["start_args"]["codex"], ["-s", "workspace-write", "-a", "on-request", "--no-daemon", "-c", "check_for_update_on_startup=false",
+                         "-c", "notice.hide_rate_limit_model_nudge=true"])
         self.assertEqual(r["start_args"]["claude"], ["--permission-mode", "auto", "-n", "{name}",
                                                   "--settings", '{"promptSuggestionEnabled":false}'])
         self.assertEqual(r["start_args"]["agy"], [])

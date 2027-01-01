@@ -13,6 +13,8 @@ lead 對 builder 的批准與拒絕（記錄指令類型與理由，不貼完整
 
 ## 決策權限
 
+角色的職責與界線以 `rules.md`「角色分工（預設）」的角色表為準，下表只列各角色可記錄的決定種類。
+
 | 角色 | 可決定 | 不可決定 |
 |---|---|---|
 | admin（owner） | 全部：`approve`、`reject`、`return`、`skip`、`scope_change`、`seam_change`、`destructive`、`merge` | — |
@@ -23,13 +25,15 @@ lead 對 builder 的批准與拒絕（記錄指令類型與理由，不貼完整
 沒有權限的人做的決定，稽核會標為 `unauthorized`。
 
 ## 決定的結構與決策留言
-交接區塊 `decisions` 的每一筆是物件，不能只是一句話：
+交接區塊的 `decisions` 是字串陣列。每筆字串摘要一項決定，沒有決定時填 `[]`。
 
 ```json
-{"id": "d1", "kind": "approve", "by": "supervisor", "summary": "核准 builder 在 worktree 內安裝測試相依"}
+["核准 builder 在 worktree 內安裝測試相依"]
 ```
 
-`decisions.format_comment` 依 `by` 欄位產生留言標題。此例中的 `supervisor` 是 lead 在決策協定中沿用的舊別名。
+稽核只將字串摘要計入 `string_count`。舊交接陣列中的決策物件仍可讀取，稽核會檢查欄位、決策權限與對應的決策留言。
+
+交接摘要不能取代決策留言。`decisions.format_comment` 依 `by` 欄位產生留言標題。下例中的 `supervisor` 是 lead 在決策協定中沿用的舊別名。
 
 ```text
 supervisor 決定（2026-12-03）
@@ -41,7 +45,7 @@ supervisor 決定（2026-12-03）
 [decision:d1]
 ```
 
-`[decision:<id>]` 是稽核用的標記。內容聚焦：決定、理由、依據連結；不貼冗長的對話或輸出。
+`[decision:<id>]` 是稽核用的標記。內容聚焦：決定、理由、依據連結；撰寫者送出前刪去冗長的對話或輸出，以連結指向證據，將核對後的摘要留在 issue 決策留言。
 
 ## coordinator 的決定與問使用者前的查詢（#377）
 使用者與 coordinator 在對話中討論；決定之後，coordinator 以 `coordinator.py decide` 把決定記錄到相關 issue 或 PR，只在對話裡的決定同樣視為沒發生。
@@ -64,7 +68,7 @@ lookup 只比對字面：語意相近但用詞不同的決議查不到，關鍵�
 
 ## 討論記錄（#858）
 
-coordinator 在回覆使用者的同一輪，將有意義的討論留在相關 issue。沒有相關 issue 就新開。引用原話前也要遮蔽姓名、信箱、家目錄路徑與憑證。
+coordinator 在回覆使用者的同一輪，將有意義的討論留在相關 issue。沒有相關 issue 就請 admin 開 issue 後再記錄。引用原話前也要遮蔽姓名、信箱、家目錄路徑與憑證。
 
 - 使用者的要求、偏好與優先順序要附原話。例如「請先做匯出」要記下匯出排在其他工作之前。
 - 記下決定、理由與放棄的選項。例如為了相容既有讀取器，保留舊格式，放棄直接替換。

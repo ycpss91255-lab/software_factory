@@ -8,7 +8,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from init_helpers import WsCase, complete_marker, fake_gh_login, state_file
+from init_helpers import WsCase, complete_marker, fake_gh_login, state_file, topic_record
 from test_use_check_coordinator import CFG
 from test_swap_admission import sample
 
@@ -63,6 +63,7 @@ class DispatchCase(SpaceCase):
         super().setUp()
         self.enterContext(patch("resources.local_sample", return_value=sample(0, 0)))
         complete_marker(self.ws, home=self.home)
+        topic_record(self.ws)
         cfg = Path(self.tmp, "config.toml")
         import launch_env
         cfg.write_text(launch_env.prepare(self, CFG, self.ws, self.home), encoding="utf-8")

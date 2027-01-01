@@ -13,7 +13,7 @@ import policy  # noqa: E402
 import preflight  # noqa: E402
 import role_chain  # noqa: E402
 import roles  # noqa: E402
-from init_helpers import complete_marker, state_file  # noqa: E402
+from init_helpers import complete_marker, state_file, topic_record  # noqa: E402
 from test_lead_io import FakeRun, mk  # noqa: E402
 
 REASON = "token 不足，本週 builder 與最後把關都用 codex"
@@ -300,6 +300,7 @@ class OverrideDispatchTest(WsCase):
         p = os.path.join(self.ws, "c.toml")
         with open(p, "w", encoding="utf-8") as f:
             f.write(launch_env.prepare(self, self.ROLES + extra + self.REST, self.ws))
+        topic_record(self.ws)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             rc = coordinator.main(["dispatch", "--config", p, "--issue", "7", "--slug", "demo", "--ws", self.ws,

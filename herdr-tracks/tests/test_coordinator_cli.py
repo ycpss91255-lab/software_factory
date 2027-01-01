@@ -6,7 +6,7 @@ import unittest
 from contextlib import redirect_stdout
 
 import _paths  # noqa: F401
-from init_helpers import complete_marker, state_file  # noqa: E402
+from init_helpers import complete_marker, state_file, topic_record  # noqa: E402
 import coordinator  # noqa: E402
 import report  # noqa: E402
 
@@ -35,6 +35,7 @@ class Env(unittest.TestCase):
         self.cfg = os.path.join(self.tmp, "c.toml")
         complete_marker(self.tmp)
         self.configure_workspace(self.tmp + self.workspace_suffix)
+        topic_record(self.tmp + "/p_ws")
         self.state = state_file(self.tmp + "/p_ws")
 
     def configure_workspace(self, ws, home=None):
@@ -76,6 +77,7 @@ class DispatchTest(Env):
         ws = os.path.join(home, "p_ws")
         complete_marker(ws, home=home)
         self.configure_workspace(ws, home)
+        topic_record(ws)
         with patch.dict(os.environ, HOME=home):
             rc, out = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo",
                            "--ws", "~/p_ws", "--cwd", self.tmp, "--state", state_file(ws)], launcher=launcher, now=1)
@@ -98,6 +100,26 @@ class DispatchTest(Env):
             if "graphql" in args:
                 return FakeGh({7: issue(7)})(*args)
             raise RuntimeError("gh 失敗")
+        rc, out = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo", "--ws", self.tmp + "/p_ws",
+                       "--cwd", self.tmp, "--state", self.state], launcher=launcher, now=1, gh=gh)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(calls, ["launch"])
+
+    def test_exempt_issue_is_dispatched_with_current_topic_record(self):
+        from test_expand import FakeGh, issue
+
+        body = "舊格式"
+        topic_record(self.tmp + "/p_ws", body=body)
+        calls = []
+
+        def launcher(issue, config_path, workspace, cwd, gh_user, **kw):
+            calls.append("launch")
+            return "x"
+
+        def gh(*args):
+            if "graphql" in args:
+                return FakeGh({7: issue(7, body=body)})(*args)
+            return json.dumps({"body": body, "labels": [], "comments": []})
         rc, out = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo", "--ws", self.tmp + "/p_ws",
                        "--cwd", self.tmp, "--state", self.state], launcher=launcher, now=1, gh=gh)
         self.assertEqual(rc, 0, out)

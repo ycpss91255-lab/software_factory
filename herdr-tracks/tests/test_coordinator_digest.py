@@ -12,7 +12,7 @@ from unittest.mock import patch
 import _paths  # noqa: F401
 import coordinator
 from fake_herdr import FakeHerdr
-from init_helpers import complete_marker, fake_gh_login, state_file
+from init_helpers import complete_marker, fake_gh_login, state_file, topic_record
 from test_coordinator_cli import CFG
 from test_coordinator_decide import FakeIO, URL
 from test_swap_admission import sample
@@ -94,6 +94,7 @@ class Digest(unittest.TestCase):
         complete_marker(str(ws))
         import launch_env
         config.write_text(launch_env.prepare(self, CFG, ws), encoding="utf-8")
+        topic_record(str(ws))
         self.herdr = FakeHerdr()
         self.herdr.add_tab("i8")
         real_run = subprocess.run

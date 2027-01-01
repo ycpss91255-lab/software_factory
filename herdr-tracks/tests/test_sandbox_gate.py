@@ -16,7 +16,7 @@ import lead_run  # noqa: E402
 import report  # noqa: E402
 import sandbox  # noqa: E402
 from fake_docker import FakeDocker, NoRealProcess  # noqa: E402
-from init_helpers import complete_marker, snapshot, state_file  # noqa: E402
+from init_helpers import complete_marker, snapshot, state_file, topic_record  # noqa: E402
 from sandbox_helpers import DOCKERFILE  # noqa: E402
 
 CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
@@ -192,6 +192,7 @@ class CoordinatorTest(Env):
         self.base_config = launch_env.prepare(self, CFG, self.ws)
         self.write_cfg(self.EXTRA_CFG)
         self.state = state_file(self.ws)
+        topic_record(self.ws)
         self.herdr_calls = []
         self.launcher = mock.Mock(return_value="i7-claude-lead")
 

@@ -102,6 +102,7 @@ class Base(unittest.TestCase):
         self.git("init", "-q", "-b", BRANCH)
         self.git("config", "user.name", "Test")
         self.git("config", "user.email", "test@example.invalid")
+        self.git("remote", "add", "origin", f"https://github.com/{REPO}.git")
         self.base = self.commit("README.md", "docs: 起點（#395）")
         for base in ("agent", "milestone/v2.0.0"):
             self.git("update-ref", "refs/remotes/origin/" + base, self.base)
@@ -321,6 +322,49 @@ class CreateTest(Base):
         self.assertEqual(result["status"], "exists")
         self.assertEqual(result["url"], OLD_URL)
         self.assertEqual(gh.creates(), [])
+
+    def test_fork_head_refused(self):
+        for existing in (False, True):
+            with self.subTest(existing=existing):
+                owner = REPO.split("/")[0] if existing else "fork-owner"
+                url = f"https://github.com/{owner}/software_factory_x.git"
+                self.git("config", "remote.origin.url", url)
+                self.git("update-ref", "refs/remotes/origin/" + BRANCH, self.green)
+                gh = FakeGh()
+
+                def run(argv, env=None):
+                    if existing and list(argv[:3]) == ["gh", "pr", "list"]:
+                        fields = argv[argv.index("--json") + 1].split(",")
+                        pr = {"url": OLD_URL, "isCrossRepository": True, "headRefName": BRANCH,
+                              "headRepositoryOwner": {"login": "fork-owner"},
+                              "headRepository": {"name": "software_factory_x"}}
+                        return 0, json.dumps([{k: pr[k] for k in fields if k in pr}]), ""
+                    return gh(argv, env)
+
+                rc, result, _ = self.run_main(self.argv(), run)
+                self.assertEqual(rc, 2, result)
+                self.assertEqual(result["status"], "refused")
+                self.assertEqual(gh.creates(), [])
+
+    def test_unverified_push_source_refused(self):
+        same = f"https://github.com/{REPO}"
+        fork = "https://github.com/fork-owner/software_factory_x.git"
+        for name, key, url, expected in (
+            ("same", "remote.origin.pushurl", same, 0),
+            ("fork_push", "remote.origin.pushurl", fork, 2),
+            ("fork_ssh_push", "remote.origin.pushurl", "ssh://github.com/fork-owner/software_factory_x.git", 2),
+            ("missing", None, None, 2),
+        ):
+            with self.subTest(source=name):
+                if key:
+                    self.git("config", key, url)
+                else:
+                    self.git("config", "--remove-section", "remote.origin")
+                gh = FakeGh()
+                rc, result, _ = self.run_main(self.argv(), gh)
+                self.assertEqual(rc, expected, result)
+                self.assertEqual(result["status"], "refused" if expected else "created")
+                self.assertEqual(len(gh.creates()), 0 if expected else 1)
 
     def test_existing_open_pr_is_reported_without_creating_another(self):
         gh = FakeGh(existing=[OLD_URL])

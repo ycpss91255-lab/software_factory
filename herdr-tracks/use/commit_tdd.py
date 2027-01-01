@@ -177,7 +177,7 @@ def read_message(path, box):
         raise Refused("訊息是空的（# 開頭的註解行不算）")
     if subject.startswith(("Merge ", "Revert ")):
         raise Refused("不以這支腳本建立 Merge／Revert commit")
-    errs = commit_lint.check(msg)
+    errs = commit_lint.check_before_push(msg)
     if errs:
         raise Refused("訊息沒有通過 commit_lint：" + "；".join(errs) + "。範本見 .agents/skills/tdd-workflow/templates/commit-*.txt")
     return msg, subject
@@ -206,6 +206,9 @@ def commit(wt, msg_file, run, environ):
         raise Refused("worktree 的 HEAD 不在任何分支上（detached HEAD），不提交")
     if branch in PROTECTED:
         raise Refused(f"不在 {branch} 上提交；一律在 feature branch")
+    rc, _, _ = run(["git", "-C", wt, "rev-parse", "--verify", "--quiet", "MERGE_HEAD"], env=env)
+    if rc != 1:
+        raise Refused("無法確認合併已結束，請先處理 MERGE_HEAD，不提交")
     rc, _, _ = run(["git", "-C", wt, "diff", "--cached", "--quiet"], env=env)
     if rc == 0:
         raise Refused("沒有暫存的內容：先 git add <paths>，腳本不帶 -a、不建立空 commit")

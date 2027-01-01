@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import _paths  # noqa: F401,E402
 import coordinator  # noqa: E402
 import lead  # noqa: E402
-from init_helpers import fake_gh_login, state_file  # noqa: E402
+from init_helpers import fake_gh_login, state_file, topic_record  # noqa: E402
 from test_coordinator_cli import Env, cli  # noqa: E402
 
 
@@ -58,6 +58,7 @@ class DispatchLeadCwdTest(Env):
         def launcher(issue, config_path, workspace, cwd, gh_user, **kw):
             seen["cwd"], seen["cmd"] = cwd, kw.get("cmd")
             return f"i{issue}-claude-lead"
+        topic_record(self.tmp)
         rc, _ = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo", "--ws", self.tmp,
                      "--cwd", cwd, "--state", state_file(self.tmp)], launcher=launcher, now=1)
         self.assertEqual(rc, 0)

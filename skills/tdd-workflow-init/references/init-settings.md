@@ -48,7 +48,7 @@
 - **項目 `target-repo` v1（引導式）**：目標 repo 是 `<ws>` 的哪個直接子目錄，答案寫在 `<ws>/.herdr-tracks/settings/target_dir.json`。`<ws>/src` 是 git repo 頂層時提示「發現 `<ws>/src`，是否使用它當目標 repo？」，Enter 採用，輸入其他名稱改用該目錄；沒有 `src` 時沒有預設、一定要輸入。值必須是 git repo 頂層、不得含 `..` 或 `/`，也不得是保留名稱（`worktree`、`.box`、`.herdr-tracks`、`.agents`、`.claude`、`.codex`、`.github`）；不合格在輸入時就拒絕，`write_answers` 也再驗一次。非 TTY 只列為待回答題目，不猜答案。其他程式一律以 `shared/target.py` 讀這份紀錄（沒有紀錄時為 `src`，紀錄不合法時報錯）：init、trust、use_check、lead_run、cleanup、`worktree-add.sh`／`worktree-prune.sh`、commit_tdd、preflight、herdr_drive；政策檔新增 `{target}` 佔位。
 - **項目 `ws-harness` v1**：寫入 `<ws>/AGENTS.md`（來源 `templates/ws/AGENTS.md`）與 `CLAUDE.md` 連結、`<ws>/.agents/skills/{tdd-workflow,tdd-workflow-init}` 與 `<ws>/.claude/skills` → `../.agents/skills`、`<ws>/.claude/settings.json`、`<ws>/.codex/hooks.json`（兩者都是 Bash matcher 的 PreToolUse）、`<ws>/.agents/hooks.json`（agy 的具名格式、matcher `run_command`），以及 `<ws>/.herdr-tracks/app/`（`hooks`、`gates`、`shared`、`use`、`tools`、`sandbox`、`init/i18n`、`VERSION`、`policy.default.toml`、`worktree-tools/scripts` 的副本與記錄 clone 位置的 `source.json`；來源可執行的檔案安裝後也可執行，#657）。hook 指令一律是 `python3 -I <ws>/.herdr-tracks/app/hooks/<hook>` 的絕對路徑，不用 `$CLAUDE_PROJECT_DIR`（worktree 中它是 worktree 本身）。安裝方式由 `shared/ws_harness.py` 的 `SKILL_INSTALL` 決定（預設 `copy`；改成 `link` 就改為連到 software_factory 的 `.agents/skills`）。你自己的同名檔內容不同時為 conflict，不覆蓋；`.herdr-tracks/app` 由 init 管理，落後時整份更新，安裝來源已沒有的檔案在 apply 時移除；`harness.json` 記錄 skill、hook 設定與 app 每個檔案的雜湊，沒記到的檔案讓項目維持未完成（#638）。use 預檢以同一份清單比對安裝內容，落後時回報 outdated（見 `tdd-workflow` 的 `references/preflight.md`）。
 - **升版（#628）**：apply 後把 init 管理的檔（非 app、非連結）的 sha256 與權限位元記在 `<ws>/.herdr-tracks/harness.json`。之後內容不同時，紀錄與目前檔案的雜湊、權限位元都相符（你沒改過）就在預覽列為「會更新」，同意後覆寫並更新紀錄；你改過的檔（或紀錄缺失、損毀、沒有該檔、權限位元不同）仍是 conflict，不覆蓋，`--json` 的 diff 附差異。被刪除的檔視為缺少並重新寫入。內容已是新版但沒有紀錄時只補紀錄（舊工作區重跑一次 init 即補上）。有任一 conflict 時整個項目停在 conflict，其他檔也先不更新。
-- **codex 的 hook 信任**：codex 要「資料夾信任＋hook 信任」兩關。資料夾信任由 trust 項目寫入；hook 信任以雜湊記在 `~/.codex/config.toml` 的 `hooks.state` 下，`gh_explicit_account.py` 和 `no_edit_guard.py` 的鍵依序為 `<ws>/.codex/hooks.json:pre_tool_use:0:0` 和 `<ws>/.codex/hooks.json:pre_tool_use:0:1`，init 與 agent 都不寫。init 在 `ws-harness` 的說明印出步驟：在終端機執行 `cd <ws> && codex --no-daemon -c 'project_root_markers=[".herdr-tracks"]'`，選 Trust all and continue；兩把鍵都有 `trusted_hash` 後提示消失。之後改寫 `.codex/hooks.json` 會讓 codex 要求重新審查。
+- **codex 的 hook 信任**：init 的 `trust` 項目列出新增或變更的產品 hook。使用者在終端機確認後，init 將 `trusted_hash` 寫入 `~/.codex/config.toml` 的 `hooks.state`。雜湊變更需重新確認，agent 不代為同意。
 - **信任範圍**：claude 寫 `<ws>` 與目標 repo；codex 只寫 `<ws>`（以 `project_root_markers` 啟動時 worktree 以 `<ws>` 判定）；agy 寫 `<ws>` 與目標 repo，worktree 照舊由 lead 逐一寫入。
 - **模板 `issue-pr-templates` v2**：寫到 `<ws>/.github/`，不建立分支或 worktree，也不對目標 repo 開 PR。已沒有任何項目設 `writes_repo`。
 - **版本契約**：新增必備項目 `target-repo`、`ws-harness`，模板項目升 v2，skill 版本升為 0.7.0；舊標記要重跑 init 一次。
@@ -96,12 +96,9 @@ claude、codex、agy 第一次在某個資料夾啟動都會問「是否信任�
 
 ## init 建立 issue 與 PR 模板（#228）
 
-模板是 skill 的交付物（來源 `.agents/skills/tdd-workflow-init/templates/github/`，說明與 gh 實測見 tdd-workflow skill 的 `references/templates.md`），由 init 在**目標 repo** 建立，只在使用者同意時寫入：
+init 以 `init_templates.py` 比對模板，dry-run 可預覽差異。即使套用（`--apply`），也不覆蓋本機修改，不動目標 repo 的預設分支或 org 預設模板。來源與 GitHub 使用方式見 tdd-workflow 的 `references/templates.md`。
 
-1. 預覽（dry-run，預設，不寫任何東西）：`python3 -I <clone>/herdr-tracks/init/init_templates.py --target <ws>/src`。列出 `.github/ISSUE_TEMPLATE/` 的三個 forms、`config.yml`、`pull_request_template.md` 各自是缺少、相同或內容不同（附 diff）。預檢也會提示目標 repo 是否已有模板。
-2. 問使用者是否同意；同意才加 `--apply`。只寫**缺少**的檔，已存在的檔**不覆蓋**（內容不同只列差異，由使用者決定要不要合併）。
-3. 寫入位置不是預設分支：目標在預設分支時，工具另建 worktree 與分支（預設 `chore/herdr-tracks-templates`，在 `<ws>/worktree/init/<slug>/`，沒有 issue 所以第一層用途名 `init`）再寫入；`--branch` 指到預設分支或分支已存在一律拒絕。工具**不 commit、不 push、不開 PR**，只印出下一步：檢查變更、用 commit 範本 commit、以 builder 帳號 push、`body_lint.py pr` 通過後開 PR。
-4. 與 org 標準的關係：這組模板不屬於 software_factory 或 org；是否提供給 software_factory 或放進 org 的 `.github` repo 當預設，由使用者決定，skill 不自行套用（見 tdd-workflow skill 的 `references/templates.md`）。
+使用者在終端機執行 `python3 -I <clone>/herdr-tracks/init/init.py --ws <ws>`，確認 `issue-pr-templates` 後，init 在 `<ws>/.github` 補齊缺檔並更新未經修改的舊版模板。若有本機修改，先列出衝突。安裝雜湊記在 `<ws>/.herdr-tracks/template-hashes.json`。這一步不建立工作分支或 PR。
 
 ## init 框架與標記（#250）
 
@@ -110,7 +107,7 @@ init 的入口是 `python3 -I <clone>/herdr-tracks/init/init.py --ws <ws>`：逐
 **行為規則：**
 - 冪等：只補**缺少**的項目；已完成的略過；已存在但內容不同的列為衝突並附差異，**不覆蓋**，由使用者決定。重跑一次沒有任何變更（包含標記檔本身不重寫）。
 - 一個項目寫入失敗不影響其他項目，結束碼為 1；拒絕或錯誤（未同意、ws 不存在、項目名稱不存在、ws 在 git 工作樹內）結束碼為 2。
-- skill 自己的設定、政策檔、hook 腳本、狀態一律放 `<ws>` 底下，**不進 repo 歷史**。只有 issue 表單與 PR 模板經 PR 進 repo（沿用 `init_templates.py`：另建 worktree 與分支，不 commit、不 push）。
+- skill 自己的設定、政策檔、hook 腳本、狀態一律放 `<ws>` 底下，**不進 repo 歷史**。
 
 **強制點（程式強制，不靠提示）：**
 
@@ -131,9 +128,9 @@ init 的入口是 `python3 -I <clone>/herdr-tracks/init/init.py --ws <ws>`：逐
 | `question` | 引導問題文字（逐項確認流程的單行提問；dry-run 不再逐項列出，#456） |
 | `apply(ctx)` | 寫入動作，只在 `missing` 且使用者同意後被呼叫。寫 `<ws>` 下的檔案一律用 `ctx.write_text(path, text)`（預設不覆蓋，自帶同意與位置檢查）；`ctx` 有 `ws`、`home`、`options` |
 | `questions` | 預設空。非空代表這個項目的值只能由使用者在 TTY 回答：`init.py` 把缺少的列為 `action: ask`、**不呼叫 apply、不代寫**，改由 `guided.py` 詢問（見下一節） |
-| `writes_repo` | 預設 False；只有經 PR 進 repo 的項目（issue-pr-templates）為 True，且它不經 `write_text`，走 `init_templates` 的工作分支 |
+| `writes_repo` | 預設 False，內建模板項目也使用這個預設值 |
 
-內建項目放在 `init/init_items.py` 的 `builtin_items()`：`trust`（沿用 `trust.py`，init 角色範圍）與 `issue-pr-templates`（沿用 `init_templates.py`；工作分支已建立但尚未合併時算 done 並註明待以 PR 提交，所以重跑不會報「分支已存在」）。其餘項目由後續 issue 掛入：在自己的模組寫一個回傳 `init.Item` 清單的函式，加進 `init_items.PROVIDERS`（唯一的載入點，命令列與註冊表都會看到，不改框架；名稱與既有項目重複會被拒絕）。`init.register(item, registry=清單)` 是底層介面，測試用它傳入隔離的清單；`init.reset_registry()` 讓全域註冊表在下次使用時重新載入 PROVIDERS。
+內建項目放在 `init/init_items.py` 的 `builtin_items()`：`trust`（沿用 `trust.py`，init 角色範圍）與 `issue-pr-templates`（以工作區檔案與安裝雜湊判斷狀態）。其餘項目由後續 issue 掛入：在自己的模組寫一個回傳 `init.Item` 清單的函式，加進 `init_items.PROVIDERS`（唯一的載入點，命令列與註冊表都會看到，不改框架；名稱與既有項目重複會被拒絕）。`init.register(item, registry=清單)` 是底層介面，測試用它傳入隔離的清單；`init.reset_registry()` 讓全域註冊表在下次使用時重新載入 PROVIDERS。
 
 **標記檔 `<ws>/.herdr-tracks/init.json`：**
 

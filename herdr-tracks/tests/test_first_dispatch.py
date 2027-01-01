@@ -11,7 +11,7 @@ import coordinator
 import launch_env
 import lead_run
 import round_restart
-from init_helpers import complete_marker, fake_gh_cli, state_file
+from init_helpers import complete_marker, fake_gh_cli, state_file, topic_record
 from test_expand import FakeGh, issue
 from test_lead_pr_branch import pr
 from test_lead_resume import _block, _comment
@@ -183,6 +183,7 @@ class FirstDispatch(unittest.TestCase):
         buf = io.StringIO()
         with redirect_stdout(buf), redirect_stderr(buf), patch("subprocess.run", self.command):
             if dispatch:
+                topic_record(self.ws, body=ISSUE, comments=self.comments)
                 args = ["dispatch", *self.args, "--state", state_file(str(self.ws))]
                 rc = coordinator.main(args, launcher=self.launch)
             else:

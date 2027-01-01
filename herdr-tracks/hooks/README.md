@@ -7,6 +7,8 @@
 | `herdr workspace create`，含 `--machine`、`bash -c` 與 `script -qec` 包裝 | 所有角色一律拒絕，即使沒有 `HERDR_TRACKS_AGENT=1`。請使用者自行在 init tab 回答。 |
 | 推送至 `agent` 或 `main`、可能涵蓋主線的批次推送、強制推送 | 拒絕 |
 | `gh pr merge` 使用 `--admin` | 拒絕 |
+| `coordinator.py dispatch`、`expand`，角色不是 coordinator 或缺少 `HERDR_TRACKS_ROLE` | 拒絕，交由 coordinator 派工（#1150） |
+| coordinator 以 `Edit`、`Write`、`MultiEdit`、`NotebookEdit` 改派工腳本 | 拒絕，交由 lead 派 builder 修改（#1150）。`matcher` 要包含這些工具才會檢查 |
 | `gh api` 寫入，或存取 ruleset、分支保護、設定端點 | 拒絕 |
 | 一般 feature branch 推送、`gh pr create`、`gh pr merge --merge` | 放行，其他 hook 與角色政策仍會各自判定 |
 
@@ -41,4 +43,4 @@ hook 會檢查 `exec`、`timeout`、`nice`、`stdbuf` 包裝，以及 `eval` 和
 
 未加引號的 Shell 群組與程序替換會被拒絕。動態展開的指令名稱或推送 refspec 同樣會被拒絕。引號中的括號可作為一般參數。
 
-claude 寫測試者的檔案編輯與 shell 寫檔限制、claude 驗收 tester 與 reviewer 的唯讀 shell 判定（`edit_scope_guard.py`，#428、#433、#609）不需安裝：由 `lead_run` 經 `herdr_drive.py --edit-guard`、`--shell-guard` 在啟動時帶入，見 [hooks.md](../../skills/tdd-workflow/references/hooks.md)。
+claude 各角色的檔案編輯限制、寫測試者的 shell 寫檔限制、builder 的指令政策判定，以及驗收 tester、reviewer 與 researcher 的唯讀 shell 判定（`edit_scope_guard.py`，#428、#433、#470、#609、#1151）不需安裝：由 `lead_run` 經 `herdr_drive.py --edit-guard`、`--shell-guard` 在啟動時帶入，見 [hooks.md](../../skills/tdd-workflow/references/hooks.md)。

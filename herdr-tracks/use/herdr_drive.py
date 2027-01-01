@@ -173,16 +173,17 @@ def is_hook_review(text):
 
 QUOTA = re.compile(r"(?im)^[ \t]*(?:[⚠■●]️?\s*)?You've (?:reached your Google AI \w+ quota limit|"
                    r"hit your (?:weekly|usage|session) limit)\b")
-RESET = re.compile(r"(?i)(?:resets|try again at)\s+((?:[a-z]{3} \d{1,2}, )?\d{1,2}(?::\d\d)?\s*[ap]m)"
+QUOTA_MENU = re.compile(r"\s*Antigravity CLI\s+quota limit reached\n(?s:.*)\besc close\s*\Z")
+RESET = re.compile(r"(?i)(?:resets|try again at)\s+((?:[a-z]{3} \d{1,2}(?:,| at) )?\d{1,2}(?::\d\d)?\s*[ap]m)"
                    r"(?:\s*\(([^)]+)\))?")
 
 
 def reset_timestamp(label, zone):
     try:
         now = datetime.now(ZoneInfo(zone) if zone else None)
-        dated = "," in label
-        fmt = ("%Y %b %d, " if dated else "") + ("%I:%M%p" if ":" in label else "%I%p")
-        value = re.sub(r"\s+([ap]m)$", r"\1", label.lower())
+        value = re.sub(r"\s+([ap]m)$", r"\1", label.lower().replace(" at ", ", "))
+        dated = "," in value
+        fmt = ("%Y %b %d, " if dated else "") + ("%I:%M%p" if ":" in value else "%I%p")
         for year in (now.year, now.year + 1):
             parsed = datetime.strptime(f"{year} {value}" if dated else value, fmt)
             if not dated:
@@ -196,23 +197,41 @@ def reset_timestamp(label, zone):
         return None
 
 
+def quota_menu(text):
+    lines = text.split("\n")
+    spans = _input_spans(lines)
+    match = QUOTA_MENU.match("\n".join(lines[spans[-1][1] + 1:])) if spans else None
+    return match and match[0]
+
+
 def quota_block(text):
     match = QUOTA.search(text or "")
     if not match:
         return None
     tail = text[match.end():]
-    if input_box(tail) is not None or codex_composer_start(tail.rstrip().splitlines()) is not None:
+    menu = quota_menu(tail)
+    if not menu and (input_box(tail) is not None
+                     or codex_composer_start(tail.rstrip().splitlines()) is not None):
         return None
-    reset = RESET.search(text, match.end())
+    reset = RESET.search(menu or "") or RESET.search(tail)
     stamp = reset_timestamp(*reset.groups()) if reset else None
     label = reset[0] if stamp is not None else "未知"
     return {"reason": "quota", "reset_at": stamp, "hint": f"額度用完，恢復時間 {label}"}
+
+
+def is_model_nudge(text):
+    frame = " ".join(text.split())
+    return (frame.endswith("enter select · esc back")
+            and "Approaching rate limits" in frame
+            and "Keep current model" in frame)
 
 
 def classify_block(text, ws=None, kind=None):
     quota = quota_block(text)
     if quota:
         return quota
+    if kind == "codex" and is_model_nudge(text):
+        return {"reason": "rate_limit_model_nudge", "hint": "額度偏低，停在換模型選單，請重新交派"}
     if is_hook_review(text):
         import ws_harness
         command = ws_harness.codex_trust_command(ws or "<ws>")
@@ -729,7 +748,8 @@ def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False,
                 print(f"警告：無法辨識 claude 下游角色 {name!r}，保留原工具設定", file=sys.stderr)
     elif kind == "codex":
         base = ["-s", "workspace-write", "-a", "on-request", "--no-daemon",
-                *(["-c", CODEX_MARKERS] if ws else []), "-c", CODEX_NO_UPDATE]
+                *(["-c", CODEX_MARKERS] if ws else []), "-c", CODEX_NO_UPDATE,
+                "-c", "notice.hide_rate_limit_model_nudge=true"]
         if worker and policy_network(ws, codex_role(name), config):
             base += ["-c", "sandbox_workspace_write.network_access=true"]
             if add_dirs and codex_role(name) in ("builder", "test_writer"):
@@ -1022,6 +1042,16 @@ def worker_args(a, settings_file=None):
                       config=_opt(a, "config"), cwd=_opt(a, "cwd"))
 
 
+def _read_proc_fields(path):
+    data = path.read_bytes()
+    for _ in range(2):
+        if data:
+            break
+        time.sleep(0.01)
+        data = path.read_bytes()
+    return os.fsdecode(data).rstrip("\0").split("\0")
+
+
 def dispatched_worker(a, pane):
     info = process_info(lambda *x: herdr(*x, check=False), pane)
     expected = worker_args(a)
@@ -1042,13 +1072,13 @@ def dispatched_worker(a, pane):
             if type(pid) is not int or pid <= 0:
                 continue
             root = Path("/proc") / str(pid)
-            argv = os.fsdecode((root / "cmdline").read_bytes()).rstrip("\0").split("\0")
+            argv = _read_proc_fields(root / "cmdline")
             if process.get("name") != a.kind and os.path.basename(argv[0]) != a.kind:
                 continue
             if expected and argv[-len(expected):] != expected:
                 continue
             env = dict(item.split("=", 1) for item in
-                       os.fsdecode((root / "environ").read_bytes()).split("\0") if "=" in item)
+                       _read_proc_fields(root / "environ") if "=" in item)
             if env.get("GH_TOKEN") and required.items() <= env.items():
                 return True
     except (OSError, KeyError, TypeError):
@@ -1058,9 +1088,14 @@ def dispatched_worker(a, pane):
 
 def ensure_agent(a):
     existing = agent_status(a.name) is not None
-    if existing and not MACHINE and _opt(a, "task_file"):
+    existing_task = existing and _opt(a, "task_file")
+    restart = False
+    if existing_task and a.kind == "codex":
+        current = screen(a.name)
+        restart = is_model_nudge(current) and not quota_block(current)
+    if existing_task and (not MACHINE or restart):
         pane = herdr("agent", "get", a.name)["result"]["agent"]["pane_id"]
-        if not dispatched_worker(a, pane):
+        if restart or not dispatched_worker(a, pane):
             if a.use_pane == pane:
                 a.use_pane = herdr("pane", "split", "--pane", pane, "--direction", "down",
                                    "--cwd", a.cwd, "--no-focus")["result"]["pane"]["pane_id"]
@@ -1132,6 +1167,32 @@ def ensure_agent(a):
         raise StartBlocked(c["reason"], c["hint"], text)
 
 
+def worktree_progress(root):
+    if MACHINE:
+        return None
+
+    def git(*args):
+        return subprocess.run(["git", "-C", root, *args], capture_output=True, timeout=10)
+
+    try:
+        head = git("rev-parse", "--verify", "HEAD")
+        changes = git("status", "--porcelain", "-z", "--no-renames", "-uall")
+        if changes.returncode:
+            return None
+        digest = hashlib.sha256(head.stdout)
+        for entry in changes.stdout.split(b"\0"):
+            if entry:
+                digest.update(entry)
+                try:
+                    stamp = os.lstat(os.path.join(root, os.fsdecode(entry[3:]))).st_mtime_ns
+                except FileNotFoundError:
+                    continue
+                digest.update(str(stamp).encode())
+        return digest.hexdigest()
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def main():
     try:
         run()
@@ -1166,8 +1227,8 @@ def run():
     ap.add_argument("--effort", help="agent 的 effort；未指定就用預設值（codex 的 effort 旗標未確認，不支援）")
     ap.add_argument("--add-dir", action="append", default=[], dest="add_dirs",
                     help="預先授權 agent 額外可寫的目錄（可重複；codex、claude 支援，agy 未知則忽略）")
-    ap.add_argument("--edit-guard", help="claude 的 PreToolUse 編輯 hook 指令（寫測試的 tester 用，#428）；併入 --settings")
-    ap.add_argument("--shell-guard", help="claude 的 PreToolUse Bash hook 指令（builder、寫測試的 tester、驗收 tester、reviewer 用，#433、#470、#609）；併入 --settings")
+    ap.add_argument("--edit-guard", help="claude 的 PreToolUse 編輯 hook 指令（lead_run 派出的 claude 角色都帶，#428、#1151）；併入 --settings")
+    ap.add_argument("--shell-guard", help="claude 的 PreToolUse Bash hook 指令（lead_run 派出的 claude 角色都帶，#433、#470、#609、#1151）；併入 --settings")
     ap.add_argument("--git-name", help="agent pane 的預設 commit 作者名稱（builder 用，#222）")
     ap.add_argument("--git-email", help="agent pane 的預設 commit 信箱（該帳號的 noreply 信箱）")
     ap.add_argument("--workspace", default=os.environ.get("HERDR_WORKSPACE_ID", "w4"))
@@ -1222,7 +1283,7 @@ def run():
                   "error": f"{a.name} 無法開始回合（codex：{reason}）；codex 以啟動當下的權限設定比對，"
                            f"重送任務不會成功，需重新啟動此 agent（#604）", "screen": redact(scr)}, 4)
 
-    def check_result(*, submitting_retry=False):
+    def check_result(*, retry_updates=None):
         if MACHINE:
             if scp_get(os.path.basename(result_path), result_path):
                 comment = result_path.removesuffix(".result.json") + ".comment.md"
@@ -1249,8 +1310,8 @@ def run():
                             data["fixes"] = [summary or "最後把關未通過"]
                         data["return_reasons"] = ["defect"] * len(data["fixes"])
                     else:
-                        if submitting_retry:
-                            state["rewrite_lengths"] = True
+                        if retry_updates is not None:
+                            retry_updates["rewrite_lengths"] = True
                         if not validate(data, schema):
                             return None, "$: fixes 至少需要 1 個非空白項目"
         errs = validate(data, schema)
@@ -1341,6 +1402,13 @@ def run():
             scr = redact(screen(a.name))
             emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd, a.kind), "screen": scr}, 3)
 
+    def observe_status(status):
+        if status == "working" and "fallback_since" in state:
+            state.pop("fallback_since")
+            state.pop("progress", None)
+            write_json_atomic(state_path, state)
+        return status
+
     if a.kind == "codex":
         scr = screen(a.name)
         check_screen(scr)
@@ -1380,16 +1448,20 @@ def run():
                 return
         emit({"status": "blocked", **block, "screen": redact(scr)}, 3)
 
-    deadline = time.time() + min(a.timeout_s, a.poll_s)
-    if resumed and agent_status(a.name) == "blocked":
+    last_activity = time.time()
+    deadline = last_activity + min(a.timeout_s, a.poll_s)
+    if resumed and observe_status(agent_status(a.name)) == "blocked":
         check_block()
     while time.time() < deadline:
         time.sleep(2)
+        was_working = a.kind == "agy" and observe_status(agent_status(a.name)) == "working"
         left_ms = max(5000, int((deadline - time.time()) * 1000))
         st = herdr("agent", "wait", a.name, "--timeout", str(left_ms), check=False)
         if "timeout" in json.dumps(st.get("error", "")):
             break
-        status = (st.get("result") or {}).get("agent", {}).get("agent_status") or agent_status(a.name)
+        status = observe_status((st.get("result") or {}).get("agent", {}).get("agent_status") or agent_status(a.name))
+        if was_working or status == "working":
+            last_activity = time.time()
         if status == "blocked":
             check_block()
             continue
@@ -1397,7 +1469,8 @@ def run():
             scr = screen(a.name) if a.kind == "agy" else None
             if scr and parse_prompt(scr, a.kind):
                 emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd, a.kind), "screen": redact(scr)}, 3)
-            data, err = check_result(submitting_retry=True)
+            retry_updates = {}
+            data, err = check_result(retry_updates=retry_updates)
             if data is not None:
                 state["phase"] = "done"
                 write_json_atomic(state_path, state)
@@ -1405,6 +1478,21 @@ def run():
             if scr is None:
                 scr = screen(a.name)
             check_screen(scr)
+            explanation = herdr("agent", "explain", a.name, "--json", check=False) if a.kind == "agy" else {}
+            if explanation.get("fallback_reason") == "default_known_agent_idle_fallback":
+                progress = worktree_progress(a.worktree or a.cwd)
+                now = time.time()
+                if "fallback_since" not in state:
+                    state.update(fallback_since=last_activity, progress=progress)
+                    write_json_atomic(state_path, state)
+                elif progress is not None and progress != state["progress"]:
+                    state.update(fallback_since=now, progress=progress)
+                    write_json_atomic(state_path, state)
+                if now - state["fallback_since"] >= a.timeout_s:
+                    emit({"status": "failed", "error": "無法判斷狀態，等待結果逾時", "screen": redact(scr)}, 4)
+                continue
+            state.pop("fallback_since", None)
+            state.pop("progress", None)
             fail_if_turn_not_started(scr)
             if state["fixes"] >= a.max_fixes:
                 emit({"status": "failed", "error": f"結果檔仍不合格：{err}", "screen": screen(a.name)}, 4)
@@ -1413,12 +1501,14 @@ def run():
             if MACHINE:
                 rb = a.remote_box.replace("/", "\\")
                 ssh_run(f'if exist "{rb}\\{os.path.basename(result_path)}" del /f /q "{rb}\\{os.path.basename(result_path)}"')
+            state.update(retry_updates)
             state["fixes"] += 1
             write_json_atomic(state_path, state)
             submit(f"（上一次結果不合格：{err}。請修正後重寫結果檔。）")
+            last_activity = time.time()
         if status is None:
             emit({"status": "failed", "error": "agent 已不存在"}, 4)
-    emit({"status": "running", "agent_status": agent_status(a.name)}, 5)
+    emit({"status": "running", "agent_status": observe_status(agent_status(a.name))}, 5)
 
 
 if __name__ == "__main__":
