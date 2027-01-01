@@ -417,7 +417,6 @@ class WatchTest(unittest.TestCase):
         lock = (box / "lead-7.lock").open("w")
         self.addCleanup(lock.close)
         fcntl.flock(lock, fcntl.LOCK_EX)
-        (box / "lead-7.state.json").write_text('{"lead_active":true}')
         self.save_pause({"reason": "資源不足"})
 
     def test_pending_pause_reports_completion(self):
