@@ -144,6 +144,23 @@ class WatchUnrecorded(unittest.TestCase):
         self.assertRegex(notice, rf"殘留.*{unknown}")
 
     @patch.dict("os.environ", HERDR_WORKSPACE_ID="w1")
+    def test_watch_without_layout_reports_foreign_agent_once(self):
+        state = running()
+        state.on_forge(7, {"kind": "done"}, 1)
+        state.on_closed(7, 2, ["tab t1"], [])
+        state.save(self.state)
+        self.ws = _paths.tmpdir()
+        configure_code(self.ws, "sf")
+        local = self.herdr
+        local.add_agent("sf-i7-tester-r15", self.pane)
+        foreign = add_foreign_agent(local, self.pane)
+        self.herdr = with_other_workspace(local, [])
+        notices = [self.poll(t) for t in (100, 130, 410)]
+        self.assertEqual([a["name"] for a in local.agents], ["sf-i8-tester"], notices)
+        self.assertRegex(notices[0], rf"#7.*殘留.*({foreign}|sf-i8-tester)")
+        self.assertNotIn("#7", "".join(notices[1:]))
+
+    @patch.dict("os.environ", HERDR_WORKSPACE_ID="w1")
     def test_watch_reports_unclosed_residual_once(self):
         state = running()
         state.on_forge(7, {"kind": "done"}, 1)
