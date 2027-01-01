@@ -9,6 +9,7 @@ import unittest
 from unittest import mock
 
 import _paths
+from fake_herdr import idle_pane
 import herdr_drive as drive
 from idle_screens import COMPOSER
 
@@ -34,6 +35,8 @@ class CodexPolicyWorktreeCliTest(unittest.TestCase):
                 result = {"agents": [agent] if agent else []}
             elif cmd[:2] == ["pane", "layout"]:
                 result = {"layout": {"panes": [{"pane_id": "anchor", "rect": {"width": 80, "height": 30}}]}}
+            elif cmd[:2] == ["pane", "process-info"]:
+                result = idle_pane()["result"]
             elif cmd[:2] == ["pane", "split"]:
                 result = {"pane": {"pane_id": "p1"}}
             elif cmd[:2] == ["pane", "run"]:

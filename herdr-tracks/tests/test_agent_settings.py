@@ -5,6 +5,7 @@ import unittest
 from unittest import mock
 
 import _paths  # noqa: F401
+from fake_herdr import recording_herdr
 import herdr_drive as hd  # noqa: E402
 import preflight  # noqa: E402
 import roles  # noqa: E402
@@ -54,7 +55,7 @@ class EnsureAgentTest(unittest.TestCase):
             setattr(a, k, v)
         calls = []
         with mock.patch.object(hd, "agent_status", return_value=None), \
-                mock.patch.object(hd, "herdr", side_effect=lambda *x, **k: calls.append(x) or {}), \
+                mock.patch.object(hd, "herdr", side_effect=recording_herdr(calls)), \
                 mock.patch.object(hd.time, "sleep"):
             hd.ensure_agent(a)
         return [c for c in calls if c[:2] == ("agent", "start")][0]
