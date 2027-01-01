@@ -94,7 +94,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 
 | 動作 | 可執行的角色 | 擋下後交給誰 |
 |---|---|---|
-| `coordinator.py dispatch`、`expand`、`topic`，以及指令內將 `HERDR_TRACKS_ROLE` 設為 `dispatcher` 的 `watch --all`（#1152） | coordinator 與它啟動的派工 sub agent | coordinator。角色以 hook 啟動時的身分為準，指令內設定的角色不提高權限。缺少 `HERDR_TRACKS_ROLE` 且推斷不出角色時也擋下，推斷方式見 `hooks.md`。不設定該角色的 `watch` 不派工，不受影響 |
+| `coordinator.py dispatch`、`expand`、`topic`，以及指令提到 `HERDR_TRACKS` 變數或含 shell 展開的 `watch`（#1152） | coordinator 與它啟動的派工 sub agent | coordinator。角色以 hook 啟動時的身分為準，指令內設定的角色不提高權限。缺少 `HERDR_TRACKS_ROLE` 且推斷不出角色時也擋下，推斷方式見 `hooks.md`。參數明確寫出 `--issue <編號>` 的 `watch` 不派工，維持放行 |
 | `git commit`、`commit_tdd.py` | 見下方「commit 的方式」 | builder |
 | 讀已開工 issue 的內文、讀 PR 改動（`gh pr diff`、`pulls/<n>/files`） | coordinator 以外的角色 | lead。`<box>/lead-<n>.state.json` 存在即視為已開工，讀狀態、標籤、留言與未開工 issue 的內文不受影響 |
 | 改 `herdr-tracks/use/` 或 `.herdr-tracks/app/use/` 的檔案（編輯工具、重新導向、`tee`） | 依各角色的寫入範圍，coordinator 不得改 | lead，由 lead 派 builder |
