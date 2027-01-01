@@ -84,6 +84,23 @@ class ActivationQueue(Env):
         self.assertIn("| #790 | 完成 |", out)
         self.assertNotIn("等待啟用", out)
 
+    def assert_closed_without_result_waits(self, comment=None):
+        data = self.after_final_handoff()
+        self.assertIn("等待啟用", self.refreshed(data, 101))
+        if comment:
+            data["comments"].append({"author": {"login": "lead-acct"}, "body": comment})
+        data.update(state="CLOSED", labels=[])
+        out = self.refreshed(data, 102)
+        self.assertNotIn("| #790 | 完成 |", out)
+        self.assertIn("等待啟用", out)
+        self.assertIn("#801", out)
+
+    def test_closed_without_result_still_waits(self):
+        self.assert_closed_without_result_waits()
+
+    def test_closed_with_only_done_still_waits(self):
+        self.assert_closed_without_result_waits("完成")
+
     def test_status_lists_waiting_feature_and_blocker(self):
         self.gh = FakeGh({790: issue(790)})
         rc, out, err = self.batch("790")
