@@ -950,7 +950,7 @@ def marker_cmd(marker, remote=False):
 
 def _busy_names(info):
     fg = _foreground(info)
-    return [] if idle_shell(info) else [str(p.get("name") or p.get("pid") or "未知程序") for p in fg]
+    return [] if idle_shell(info) else [_hide_secrets(p.get("name") or p.get("pid") or "未知程序") for p in fg]
 
 
 def _require_idle(call, pane, new, box):
