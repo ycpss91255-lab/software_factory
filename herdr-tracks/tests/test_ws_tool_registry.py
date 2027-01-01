@@ -202,6 +202,19 @@ class RegistryGuard(RegistryCase):
             with self.subTest(command=command):
                 self.check_hook("Bash", "lead", command=command)
 
+    def test_move_resolves_current_directory_and_wildcards(self):
+        spare = self.root / "spare"
+        spare.mkdir()
+        (spare / "remote_test.sh").write_text("echo replaced\n")
+        commands = ("cd tools && mv ../spare/remote_test.sh .", "mv spare/* tools/")
+        for command in commands:
+            with self.subTest(command=command, state="unregistered"):
+                self.check_hook("Bash", "lead", command=command)
+        self.register()
+        for command in commands:
+            with self.subTest(command=command, state="registered"):
+                self.check_hook("Bash", "lead", r"\S", command=command)
+
     def test_copy_with_parents_cannot_replace_registered_tool(self):
         spare = self.root / "spare"
         (spare / "tools").mkdir(parents=True)
