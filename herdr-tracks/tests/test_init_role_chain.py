@@ -262,6 +262,12 @@ class OverrideScreenTest(Base):
                     _, screen = self.interact(reply, [OVERRIDE])
                     self.assertNotRegex(screen, r"(?i)final_review|≠|指紋|fingerprint|sha256|\[roles\]")
 
+    def test_typed_reason_replaces_the_draft(self):
+        _, screen = self.interact("改用自己寫的說明\ny\n", [OVERRIDE], self.draft)
+        shown, _, result = screen.rpartition("其他工具本週額度已用完")
+        self.assertTrue(shown, screen)
+        self.assertRegex(result, r"(?:已確認|已寫入|已記錄|已儲存|已允許|完成).*改用自己寫的說明")
+
 
 class OverrideItemTest(Base):
     def answer_chain(self):
