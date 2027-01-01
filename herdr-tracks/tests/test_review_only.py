@@ -92,6 +92,39 @@ finish(0, status="ok", result=result, cached=False)
 """
 
 
+FAKE_PR_GH = """#!/usr/bin/env python3
+import json
+import os
+from pathlib import Path
+import sys
+
+root = Path(__file__).resolve().parent
+data = json.loads((root / "pr.json").read_text())
+args = sys.argv[1:]
+text = " ".join(args)
+if args[:2] == ["pr", "list"]:
+    reply = json.dumps([data["pr"]])
+elif args[:2] == ["pr", "view"]:
+    reply = json.dumps(data["pr"])
+elif args[:2] == ["pr", "diff"]:
+    reply = data["diff"]
+elif args[:2] == ["issue", "view"]:
+    reply = json.dumps(data["issue"])
+elif args[:2] == ["api", "graphql"] and "pullRequest(" in text:
+    pull = dict(headRefOid=data["pr"]["headRefOid"])
+    for key, nodes in data["rows"].items():
+        pull[key] = dict(totalCount=len(nodes), nodes=nodes, pageInfo=dict(hasNextPage=False, endCursor=None))
+    reply = json.dumps(dict(data=dict(repository=dict(pullRequest=pull))))
+elif args[:1] == ["api"] and "/commits/" in text:
+    reply = json.dumps(data["commit"])
+else:
+    os.execv(root / "gh-base", ["gh", *args])
+with (root / "gh.log").open("a") as log:
+    log.write(text + "\\n")
+print(reply)
+"""
+
+
 class ReviewOnlyTest(unittest.TestCase):
     ENTRY = USE / "lead_run.py"
 
@@ -227,21 +260,48 @@ class ReviewOnlyTest(unittest.TestCase):
                 self.assertNotEqual(summary["status"], "pass")
                 self.assertTrue(summary["blockers"])
 
-    def test_review_only_cannot_supply_normal_merge_evidence(self):
-        pr = dict(number=17, state="OPEN", body="Closes #7",
-                  headRefName="feat/7-demo", headRefOid=self.head)
+    def open_pr(self):
+        worktree = self.ws / "worktree" / "7" / "demo"
+        self.git("worktree", "add", "-q", "-b", "feat/7-demo", str(worktree), "topic")
+        (worktree / "guide.md").write_text("guide\n")
+        message = "docs(demo): 補充說明（#7）"
+        self.git("-C", str(worktree), "add", "guide.md")
+        self.git("-C", str(worktree), "commit", "-qm", message)
+        self.git("push", "-q", "origin", "feat/7-demo")
+        self.git("fetch", "-q", "origin")
+        self.base, self.head = self.head, self.git("rev-parse", "feat/7-demo")
+        handoff = dict(phase="build", role="builder", issue=7, pr=17, head_sha=self.head, status="ok",
+                       decisions=[], blockers=[], next="審查", task_hash="0" * 16)
+        comment = dict(author=dict(login="bld"), url="https://github.com/o/r/issues/7#issuecomment-1",
+                       createdAt="2026-12-30T00:00:00Z",
+                       body=f"結論：已完成 {self.head}，請審查。\n\n```json\n{json.dumps(handoff)}\n```")
+        file = dict(path="guide.md", additions=1, deletions=0, changeType="ADDED")
+        sections = ("事件", "Commit 對照表", "Test seams", "未涵蓋", "檢查結果")
+        body = "Closes #7\n\n" + "\n\n".join(f"## {name}\n{self.head}" for name in sections)
+        (self.ws / "pr.json").write_text(json.dumps(dict(
+            pr=dict(number=17, state="OPEN", title=message, body=body,
+                    baseRefName="topic", headRefName="feat/7-demo", headRefOid=self.head,
+                    createdAt="2026-12-30T00:00:00Z", closingIssuesReferences=[dict(number=7)]),
+            issue=dict(number=7, state="OPEN", title="t", body="補充說明", labels=[], comments=[comment]),
+            rows=dict(commits=[dict(commit=dict(oid=self.head))], files=[file], comments=[comment], reviews=[]),
+            commit=dict(sha=self.head, parents=[dict(sha=self.base)],
+                        commit=dict(message=message, author=dict(email="fixture@example.test")),
+                        files=[dict(filename="guide.md", status="added", additions=1, deletions=0, patch="@@ -0,0 +1 @@\n+guide")]),
+            diff=self.git("diff", self.base, self.head) + "\n")))
+        (self.ws / "gh").rename(self.ws / "gh-base")
         gh = self.ws / "gh"
-        gh.write_text(gh.read_text().replace("echo '[]'", f"echo '{json.dumps([pr])}'"))
+        gh.write_text(FAKE_PR_GH)
+        gh.chmod(0o755)
+
+    def test_review_only_cannot_supply_normal_merge_evidence(self):
+        self.open_pr()
         summary = self.summary(self.review(self.head), 0)
         self.assertEqual(summary["status"], "pass")
         reviewed = len(self.dispatched())
         result = self.run_cli("--no-behavior")
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertRegex(json.loads(result.stdout)["error"], r"feat/7-demo 已被使用.*PR #17")
-        calls = self.gh_log.read_text()
-        self.assertRegex(calls, r"(?m)^pr list .*--head feat/7-demo\b")
-        self.assertNotRegex(calls, r"(?m)^pr merge\b|^api .*/pulls/17/merge\b")
-        self.assertEqual(self.dispatched()[reviewed:], [])
+        self.assertIn("reviewer-spec", [c["role"] for c in self.dispatched()[reviewed:]], result.stdout + result.stderr)
+        self.assertNotEqual(json.loads(result.stdout)["status"], "done")
+        self.assertNotRegex(self.gh_log.read_text(), r"(?m)^pr merge\b|^api .*/pulls/17/merge\b|\bmutation\b")
 
     def test_rejected_range_starts_no_agent(self):
         for start, target in ((self.base, self.head[:8]), (self.base, "b" * 40),
