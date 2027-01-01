@@ -2,6 +2,8 @@ import io
 import json
 import os
 from pathlib import Path
+import re
+import shlex
 import subprocess
 import sys
 from unittest.mock import patch
@@ -86,6 +88,45 @@ class RegistryManagement(RegistryCase):
 
 class RegistryGuard(RegistryCase):
     command = "bash tools/remote_test.sh status"
+
+    def test_installed_guards_deny_registered_tool_writes(self):
+        self.register()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_TRACKS_")}
+        env.update(HERDR_TRACKS_AGENT="1", HERDR_TRACKS_WS=self.ws,
+                   HERDR_TRACKS_ROLE="lead", HERDR_TRACKS_AGENT_NAME="sf-i1225-lead")
+        for path in (self.runner, self.script):
+            command = f"echo x > {path}"
+            for tool in ("Bash", "run_command", "write_file", "edit_file"):
+                with self.subTest(tool=tool, path=path):
+                    event = dict(cwd=self.ws, hook_event_name="PreToolUse")
+                    if tool == "Bash":
+                        config = self.root / ".codex/hooks.json"
+                        group = "hooks"
+                        event.update(tool_name=tool, tool_input=dict(command=command))
+                    else:
+                        config = self.root / ".agents/hooks.json"
+                        group = "herdr-tracks"
+                        args = dict(CommandLine=command) if tool == "run_command" else dict(Path=str(self.root / path))
+                        event.update(toolCall=dict(name=tool, args=args))
+                    denied = False
+                    for entry in json.loads(config.read_text())[group]["PreToolUse"]:
+                        if not re.fullmatch(entry.get("matcher", ".*"), tool):
+                            continue
+                        for hook in entry["hooks"]:
+                            argv = shlex.split(hook["command"])
+                            if str(self.root / ".herdr-tracks/app/hooks/ws_policy_guard.py") not in argv:
+                                continue
+                            result = subprocess.run(argv, cwd=self.ws, env=env, input=json.dumps(event),
+                                                    capture_output=True, text=True)
+                            if tool == "Bash":
+                                self.assertIn(result.returncode, (0, 2), result.stderr)
+                                denied |= result.returncode == 2
+                            else:
+                                self.assertEqual(result.returncode, 0, result.stderr)
+                                if result.stdout.strip():
+                                    self.assertEqual(json.loads(result.stdout)["decision"], "deny")
+                                    denied = True
+                    self.assertEqual(denied, path == self.script)
 
     def check_hook(self, tool, role, reason=None, **data):
         guard = self.root / ".herdr-tracks/app/hooks/ws_policy_guard.py"
