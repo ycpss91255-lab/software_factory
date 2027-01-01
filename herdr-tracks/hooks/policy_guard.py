@@ -693,8 +693,8 @@ def command_policy(command, cwd, denial, role=None):
 EDIT_TOOLS = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 
 
-def edit_denial(data):
-    if os.environ.get("HERDR_TRACKS_AGENT") != "1" or os.environ.get("HERDR_TRACKS_ROLE") != "coordinator":
+def edit_denial(data, role):
+    if role != "coordinator":
         return None
     tool_input = data.get("tool_input")
     path = tool_input.get(EDIT_TOOLS[data["tool_name"]]) if isinstance(tool_input, dict) else None
@@ -715,7 +715,7 @@ def main():
         return agy_deny(reason) if reason else 0
     role = session_role()
     if isinstance(data, dict) and data.get("tool_name") in tuple(EDIT_TOOLS):
-        reason = edit_denial(data)
+        reason = edit_denial(data, role)
         if reason:
             print("已擋下：" + reason, file=sys.stderr)
         return 2 if reason else 0
