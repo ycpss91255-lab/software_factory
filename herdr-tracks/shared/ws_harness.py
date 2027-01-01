@@ -453,6 +453,8 @@ def hook_status(ws):
         try:
             local = json.loads(_read(os.path.join(ws, rel)))
             present = hook_merge.names(local.get(hook_section(rel), {}))
+        except FileNotFoundError:
+            present = set()
         except (OSError, *hook_merge.ERRORS):
             continue
         lacking += [(rel, item) for item in sorted(standard - off - present)]
