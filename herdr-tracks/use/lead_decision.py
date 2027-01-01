@@ -868,9 +868,13 @@ def verified_change(args, inputs):
     def git(*cmd):
         return accept.git_in(args.worktree, *cmd)
 
-    def clean():
-        return (git("branch", "--show-current") == args.branch and not git("status", "--porcelain")
-                and git("rev-parse", "HEAD") == head)
+    def moved():
+        entries = git("status", "--porcelain", "-z", "--no-renames").split("\0")[:-1]
+        if entries:
+            return "工作樹有變動的檔案：" + "、".join(entry[3:] for entry in entries)
+        if git("branch", "--show-current") != args.branch or git("rev-parse", "HEAD") != head:
+            return "分支或 HEAD 已變動"
+        return ""
 
     def rejected(key, sha, reason):
         return {key: dict(command=f"git show --stat {sha}", result=f"{reason}（{sha}）", passed=False)}
@@ -887,8 +891,8 @@ def verified_change(args, inputs):
         return rejected("pr_head", prior, "PR HEAD 與遠端分支不符")
     if git("branch", "--show-current") != args.branch:
         return rejected("branch", head, "目前分支與指定分支不符")
-    if git("status", "--porcelain") or git("rev-parse", "HEAD") != head:
-        return rejected("worktree", head, "工作樹不乾淨或 HEAD 已變動")
+    if changed := moved():
+        return rejected("worktree", head, changed)
     if prior == head:
         return rejected("prior", head, "起點等於 HEAD，沒有新提交")
     try:
@@ -966,7 +970,7 @@ def verified_change(args, inputs):
     except ValueError:
         return rejected("replay", head, "無法建立重播配對")
     paired = {red for red, _, ordered in pairs if ordered}
-    names = []
+    named = {}
     for sha in git("rev-list", f"{base}..{head}").splitlines():
         message = git("log", "-1", "--format=%B", sha)
         if accept.commit_lint.kind(message) == "red":
@@ -975,15 +979,26 @@ def verified_change(args, inputs):
                 return rejected("replay", sha, "紅燈缺少配對綠燈")
             if not failures:
                 return rejected("red_names", sha, "缺少失敗測試名稱")
-            names.extend(failures)
+            named[sha] = failures
+
+    def replayed(output):
+        return re.findall(r"^紅 ([0-9a-f]+) 綠 ([0-9a-f]+)(?:（附diff）)?：(通過|不通過|已由 premise 撤回)", output, re.M)
+
     cmd = [sys.executable, "-I", str(tools / "accept.py"), "--replay", "--worktree", args.worktree,
            "--branch", args.branch, "--base", base, "--box", args.box, "--head", head]
     if config:
         cmd.extend(["--config", config])
     try:
         output = subprocess.check_output(cmd, text=True, stderr=subprocess.STDOUT)
-    except subprocess.CalledProcessError:
-        return rejected("replay", head, "重播失敗")
+    except subprocess.CalledProcessError as exc:
+        active = [pair for pair in replayed(exc.output) if not pair[2].startswith("已由")]
+        broken = [f"紅 {red} 綠 {green}" for red, green, result in active if result == "不通過"]
+        if not broken:
+            return rejected("replay", head, "重播失敗，沒有可列出的配對")
+        return rejected("replay", head, f"重播不通過：預期 {len(active)} 組通過，實際 {len(active) - len(broken)} 組，"
+                                        f"不通過的是{'、'.join(broken)}")
+    active = [red for red, _, result in replayed(output) if result == "通過"]
+    names = [name for sha, failures in named.items() if any(sha.startswith(red) for red in active) for name in failures]
     seen = [name for group in re.findall(r"^  紅燈原因：符合（([^）]+)）$", output, re.M)
             for name in group.split("、")]
 
@@ -998,8 +1013,8 @@ def verified_change(args, inputs):
                 except Unverified as exc:
                     raise Unverified(str(exc), sha) from exc
 
-    if not clean() or len(re.findall(r"^  紅燈原因：符合", output, re.M)) != len(pairs):
-        return rejected("replay", head, "工作樹變動或重播數量不符")
+    if changed := moved():
+        return rejected("replay", head, changed)
     evidence = dict(scope=scope, reversible=git("merge-base", prior, head) == prior,
                     external_writes=["comment"], red_names=names, replay=dict(red=seen, green=True))
     try:
@@ -1023,8 +1038,8 @@ def verified_change(args, inputs):
             if not partial[key]["passed"]:
                 checks[key]["result"] += f"（{sha}）"
                 failed.remove(key)
-    if not clean():
-        return rejected("reversible", head, "工作樹已變動")
+    if changed := moved():
+        return rejected("reversible", head, changed)
     for key, item in checks.items():
         item["command"] = f"lead_decision.py --category {args.category} --worktree <workdir> --branch {args.branch} --base {base} --box <box>"
     checks["external_writes"]["result"] += "（只授權 issue 留言）"
@@ -1033,7 +1048,7 @@ def verified_change(args, inputs):
     checks["replay"]["command"] = f"accept.py --replay --base {base} --head {head}"
     if all(item["passed"] for item in checks.values()):
         checks["replay"]["command"] += f"（{prior} 與 {head} 分別執行 python3 -I -B lead_unittest.py <測試檔>）"
-        checks["replay"]["result"] += f"（{len(pairs)} 組，{len(paths)} 個變更檔的測試識別碼與通過紀錄相符）"
+        checks["replay"]["result"] += f"（{len(active)} 組，{len(paths)} 個變更檔的測試識別碼與通過紀錄相符）"
     return checks
 
 

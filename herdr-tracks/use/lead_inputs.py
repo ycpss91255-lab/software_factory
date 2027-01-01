@@ -345,7 +345,7 @@ class Flow:
             yield "unknown"
         elif root(func) in self.modules:
             yield "input"
-        elif isinstance(func, ast.Name) or isinstance(func.value, ast.Name) and func.value.id in ("self", "cls"):
+        elif not isinstance(func, (ast.Attribute, ast.Subscript)) or isinstance(func.value, ast.Name) and func.value.id in ("self", "cls"):
             yield "unknown"
         elif isinstance(func.value, ast.Name) and self.plain(func.value.id, func):
             if name in MUTATORS:
