@@ -1,5 +1,6 @@
 import json
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import _paths
@@ -34,6 +35,22 @@ class ParallelBaseTest(unittest.TestCase):
         events = [e for e in forge.events if e != "compare"]
         self.assertEqual(events, ["suite-a", "sync", "suite-b", "final-b", "merge"], result)
         self.assertEqual(code, 0, result)
+
+    def test_base_advance_during_suite_does_not_use_review_limit(self):
+        ws = _paths.tmpdir()
+        forge = AdvancedForge(7, 12, 0)
+
+        def suite(argv):
+            forge.suited = queue.val(argv, "--head")
+            if forge.suited == "a" * 40:
+                forge.behind = 1
+                return 1, "驗證期間 repo 或 base 已變更"
+            return 0, "test --all (exit 0) tests=42"
+
+        queue.execute(ws, forge, run_suite=suite)
+        self.assertTrue(forge.merged)
+        state = json.loads(Path(ws, ".box/lead-7.state.json").read_text())
+        self.assertEqual(state.get("fix_rounds", 0), 0)
 
     def test_behind_only_before_admission_syncs_then_reviews_changed_diff(self):
         ws = _paths.tmpdir()
