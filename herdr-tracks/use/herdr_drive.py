@@ -385,6 +385,7 @@ CLEAR_INPUT_KEY = {"claude": "ctrl+u"}
 _RULE = re.compile(r"^\s*─{20,}\s*$")
 _NAMED_TOP = re.compile(r"^\s*(?=─.{19,})─+ [A-Za-z0-9][A-Za-z0-9._-]{0,63} ─\s*$")
 _INPUT = re.compile(r"^\s*[❯>](?!\s*\d+\.)")
+_NUMBERED_INPUT = re.compile(r"^\s*[❯>](?=\s*\d+\.)")
 _ESCAPE = re.compile(r"(\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)))")
 INPUT_MAX_LINES = 40
 CLEAR_MAX = 30
@@ -501,10 +502,13 @@ def without_suggestion(styled):
     for line in lines:
         marks.append(dims[start:start + len(line)])
         start += len(line) + 1
-    for top, end in _input_spans(lines):
-        for k in range(top + 1, end):
-            keep = _INPUT.match(lines[k]).end() if k == top + 1 else 0
-            lines[k] = "".join(c for i, c in enumerate(lines[k]) if i < keep or not marks[k][i])
+    for prompt in (_INPUT, _NUMBERED_INPUT):
+        for top, end in _input_spans(lines, prompt):
+            keep = prompt.match(lines[top + 1]).end()
+            body = ["".join(c for i, c in enumerate(lines[k]) if (k == top + 1 and i < keep) or not marks[k][i])
+                    for k in range(top + 1, end)]
+            if prompt is _INPUT or not "".join(body)[keep:].strip():
+                lines[top + 1:end] = body
     return "\n".join(lines)
 
 
