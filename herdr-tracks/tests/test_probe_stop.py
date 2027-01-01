@@ -62,3 +62,11 @@ class ProbeStop(unittest.TestCase):
         output = self.finish(proc)
         self.assertNotEqual(proc.returncode, 0, output)
         self.assertEqual(list(self.box.iterdir()), [])
+
+    def test_enterprise_tokens_are_removed(self):
+        names = ("GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
+        proc = self.start(f"import os\nprint(sorted(set({names}) & set(os.environ)))\n", "5",
+                          **dict.fromkeys(names, "dummy"))
+        output = self.finish(proc)
+        self.assertEqual(proc.returncode, 0, output)
+        self.assertIn("[]", output.splitlines())
