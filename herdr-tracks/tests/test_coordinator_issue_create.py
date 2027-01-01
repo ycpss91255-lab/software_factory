@@ -83,6 +83,15 @@ class CoordinatorIssueCreate(unittest.TestCase):
         result = self.guard(self.command)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_denial_distinguishes_missing_section(self):
+        reasons = set()
+        for title in SECTIONS:
+            self.write_body([title])
+            result = self.guard(self.command)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            reasons.add(result.stderr)
+        self.assertEqual(len(reasons), len(SECTIONS), reasons)
+
     def test_required_sections_follow_label(self):
         repair = ["Root cause", "最小範例"]
         for label, missing in (("enhancement", repair), ("research", repair + ["Test seams"])):
