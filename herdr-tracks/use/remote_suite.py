@@ -513,10 +513,11 @@ def _anonymous_member(member):
     return member
 
 
-def pack_worktree(worktree):
+def pack_worktree(worktree, untracked=False):
     root = os.path.abspath(worktree)
+    others = ["--others", "--exclude-standard"] if untracked else []
     listed = subprocess.run(
-        ["git", "-C", root, "ls-files", "-z", "--cached"],
+        ["git", "-C", root, "ls-files", "-z", "--cached", *others],
         env=ssh_env(),
         capture_output=True,
         timeout=60,
@@ -672,14 +673,14 @@ def run_batch(worktree, commands, rcfg, on_result, timeout=1800):
     return result
 
 
-def run_remote(worktree, command, rcfg, timeout=1800, on_line=None):
+def run_remote(worktree, command, rcfg, timeout=1800, on_line=None, untracked=False):
     name = RUN_PREFIX + uuid.uuid4().hex[:12]
     run_dir = rcfg["tmp_dir"].rstrip("/") + "/" + name
     rcfg = rcfg.copy()
     receive = on_line and (lambda line: on_line(line, output_mask(rcfg, name)))
 
     try:
-        result = _run_remote(worktree, command, rcfg, timeout, run_dir, receive)
+        result = _run_remote(worktree, command, rcfg, timeout, run_dir, receive, untracked)
     except RemoteTestError as exc:
         mask = output_mask(rcfg, name)
         raise type(exc)(mask(str(exc)), stdout=mask(exc.stdout), stderr=mask(exc.stderr),
@@ -693,7 +694,7 @@ def run_remote(worktree, command, rcfg, timeout=1800, on_line=None):
     return result
 
 
-def _run_remote(worktree, command, rcfg, timeout, run_dir, on_line=None):
+def _run_remote(worktree, command, rcfg, timeout, run_dir, on_line=None, untracked=False):
     if not os.path.isdir(worktree):
         raise RemoteTestError(f"工作樹不存在：{worktree}")
     if not command or not all(isinstance(arg, str) for arg in command):
@@ -701,7 +702,7 @@ def _run_remote(worktree, command, rcfg, timeout, run_dir, on_line=None):
     check_tools(rcfg)
     parallel, _ = probe_remote(rcfg)
     cleanup_stale_empty(rcfg, max_age=timeout)
-    archive = pack_worktree(worktree)
+    archive = pack_worktree(worktree, untracked)
     mem_kb = rcfg["memory_mb"] * 1024
     remote_cmd = " ".join([
         "sh", "-c", shlex.quote(REMOTE_EXEC_SCRIPT), "_",
