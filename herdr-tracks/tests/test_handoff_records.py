@@ -2,7 +2,7 @@ import json
 import unittest
 
 from test_gates import F, G, REFACTOR_MSG, commit, pr
-from test_policy_record import NEW, OLD, check, decision
+from test_policy_record import NEW, OLD, add_policy_change, check, decision
 
 
 class HandoffRecordsTest(unittest.TestCase):
@@ -66,8 +66,7 @@ class HandoffRecordsTest(unittest.TestCase):
                 handoff = dict(author="lead", body=f"結論：交接見 {url}\n\n```json\n{json.dumps(block)}\n```")
                 snapshot = dict(pr(), createdAt=NEW, number=8, head_sha=G)
                 if change:
-                    snapshot["files"].append(change)
-                    snapshot["commits"][-1]["files"].append(change)
+                    add_policy_change(snapshot, change)
                 check(dict(snapshot, comments=[handoff, decision("a1", text)]), 0, extra_config=active)
                 output = check(dict(snapshot, comments=[handoff]), 1, extra_config=active)
                 failed = [line for line in output.splitlines() if line.startswith("✗")]
