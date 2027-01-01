@@ -3238,7 +3238,7 @@ class Runner:
             except lead_io.StaleBaseError as stale:
                 self._poll_while_locked(self.io.update_branch, stale, self.ctx["head"])
                 synced = self._poll_while_locked(self.io.wait_for_updated_head, stale.pr, self.ctx["head"])
-                self.ctx["synced"] = (self.ctx["head"], synced)
+                self.ctx.update(synced=(self.ctx["head"], synced), verdict_round=None)
                 if "final_lock" in self.ctx:
                     arrival = round_restart.read_state(self.box, self.n)["final_arrival"]
                     round_restart.update_state(self.box, self.n, final_arrival=dict(arrival, head=synced),
@@ -3250,9 +3250,14 @@ class Runner:
     def _verify_in_turn(self, issue):
         result = self._verify(issue)
         self.ctx.pop("final_running", None)
-        if result.get("review") == "pass":
+        if result.get("review") == "pass" or (result.get("review") == "return" and self._only_behind()):
             self._enter_final((result.get("binding") or {}).get("head_sha"))
         return result
+
+    def _only_behind(self):
+        rec = round_restart.round_record(round_restart.read_state(self.box, self.n), self.ctx.get("verdict_round"))
+        reasons = rec.get("stages", {}).get("return_reasons")
+        return bool(reasons) and not rec.get("fix") and set(reasons) == {"behind_base"}
 
     def _clear_head_waits(self, new_head):
         old_head = self.ctx.get("seen_head") or self.ctx.get("head")
@@ -3957,6 +3962,8 @@ class Runner:
             row = self._suite_result(head, account)
             if row.get("state") == "error" and rc in (full_suite.REMOTE_RETRY, full_suite.REMOTE_ERROR):
                 self._remote_failed(rc == full_suite.REMOTE_RETRY, out.strip()[-1500:])
+            if row.get("state") == "error" and full_suite.BASE_CHANGED in out and hasattr(self.io, "require_current_base"):
+                self.io.require_current_base(self.ctx["pr"], self.base, head, retry_transient=True)
         if (row.get("state") == "pending" and rc in (0, 124)) or (ci and not row):
             raise Waiting("running", "等待完整測試狀態")
         if "suite" not in data:
@@ -4311,6 +4318,7 @@ class Runner:
                 "fixes 逐條寫要修正的問題與位置，完整測試失敗獨立一條寫成 full-suite 失敗 (exit N)，N 換成實際結束碼，"
                 "必填 return_reasons 陣列，通過填 []，退回至少一項。依 fixes 順序逐項填原因，"
                 "分支落後填 behind_base，完整測試失敗填 full_suite，任何其他問題或不明原因填 defect。"
+                "不得只因分支落後目標分支而退回，落後由 lead 在取得合併順位後同步並重跑完整測試。"
                 "程式問題另列，summary 一句話總結；" + self._post_review(pr)
                 + "交接留言內文引用上面的識別（不寫進 JSON 區塊），不要寫 agent 或模型名稱。\n"
                 + suite + "需要親自確認紅綠時，" + self._replay())
