@@ -183,6 +183,8 @@ def _default_plan(state, name, event, reasons):
             reasons.append(reminder)
     except Exception as exc:  # noqa: BLE001
         print(f"coordinator_stop：討論檢查失敗（{type(exc).__name__}）", file=sys.stderr)
+    if os.environ.get("HERDR_TRACKS_ROLE") != "dispatcher":
+        return {}
     key = hashlib.sha256(json.dumps([queue, config], sort_keys=True).encode()).hexdigest()
     cache = Path(state).with_suffix(".stop.json")
     try:
