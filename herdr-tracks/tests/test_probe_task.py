@@ -23,6 +23,13 @@ class ProbeTask(unittest.TestCase):
         self.runner.ctx.update(round=1, head="a" * 40, pr=12)
         self.task = self.runner.review_task("tester", 12)
 
+    def test_task_asks_for_probe_runs(self):
+        check = lead_run.FIND_SCHEMA["properties"]["checks"]["items"]
+        self.assertIn("probes", check["properties"])
+        self.assertNotIn("probes", check["required"])
+        self.assertIn("probes", self.task)
+        self.assertNotIn("checks 填空陣列", self.task)
+
     def test_task_command_passes_tester_policy(self):
         found = re.search(r"python3 -I \S*tools/probe\.py[^\n；，。（`<]*", self.task)
         self.assertIsNotNone(found, "任務沒有反例指令")
