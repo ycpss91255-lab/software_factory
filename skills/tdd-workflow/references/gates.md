@@ -25,6 +25,7 @@
 | `privacy_clean` | 標題、描述、留言、commit 主旨沒有內網 IP、家目錄路徑、非 noreply 信箱 | 規則與 `tests/test_privacy.py` 一致 |
 | `no_functional_comments` | PR 新增或修改的程式行（Python、shell）沒有功能說明註解或 docstring，只有允許清單內的標記（#415，清單見 `rules.md`「程式內不寫功能說明註解」） | 由 `gates/no_comment_lint.py` 判定；快照沒有 `diff` 時略過，`lead_run` 產生的快照一律帶 `diff` 與 `sources`，取不到程式檔內容就失敗；本機可用 `no_comment_lint.py --range <base>..HEAD` |
 | `handoff_schema` | 有交接留言時，每個作者與角色**最新**的 JSON 區塊都通過 `use/handoff.py` 的 `validate`（與 lead 同一套，#316：欄位齊全、型別與列舉正確、沒有未知欄位與 agent 名稱）。留言不能編輯，所以較新的合格區塊取代同一作者、同一角色較舊的不合格區塊；較舊合格、較新不合格仍失敗。`trusted_authors`（lead_run 傳設定檔 `[forge.accounts]` 的帳號）以外的作者，區塊一律忽略、不算數 | 預設沒有交接留言就略過；設定 `require_handoff = true` 才要求存在。欄位依 #122 |
+| `whitelist_approval` | PR 沒有放寬 `[lead_whitelist.*]`，或每個放寬項目都有 lead、admin 留言列出並附「使用者核准：<留言連結>」（#839） | 由 `gates/whitelist_approval.py` 判定，讀不到完整差異視為需要核准。情境見 `escalation.md`「修改白名單本身」。快照同時沒有 `head_sha`、`diff` 與 `sources` 時略過，`lead_run` 產生的快照一律帶這三項 |
 
 `decision_records` 確認每個 blocker、例外、批准都有對應留言（#1052）。init 在 `.herdr-tracks/settings/decision_records_since.json` 記下本規則首次啟用的 `since`，保留原有提交與交接起算點。只有 PR 的 `createdAt` 早於此時間才豁免。舊工作區缺少此檔時沿用交接起算點。無法判定先後時照常檢查。
 
