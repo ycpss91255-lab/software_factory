@@ -60,3 +60,7 @@ class CoordinatorIssueCreate(unittest.TestCase):
             with self.subTest(command=command):
                 result = self.guard(command)
                 self.assertEqual(result.returncode, 2, result.stderr)
+
+    def test_valid_coordinator_create(self):
+        result = self.guard(self.command)
+        self.assertEqual(result.returncode, 0, result.stderr)
