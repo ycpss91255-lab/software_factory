@@ -278,6 +278,18 @@ class CliTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(message.splitlines()[0], result.stdout + result.stderr)
 
+    def test_closing_text_in_other_commit_kinds(self):
+        for kind, template in (("綠", GREEN.replace("Ran 4 tests ... OK", "{}")),
+                               ("整理", REFACTOR.replace("整理前 OK（Ran 10）；整理後 OK（Ran 10）", "{}")),
+                               ("調整", "test(policy): premise — 更正預期值（#7）\n\n原因：{}\n"),
+                               ("其他", "docs(policy): 補充說明（#7）\n\n{}\n")):
+            with self.subTest(kind=kind):
+                own = self.run_cli(template.format("測試輸出 Closes #7"))
+                self.assertEqual(own.returncode, 0, own.stdout + own.stderr)
+                other = self.run_cli(template.format("測試輸出 Closes #8"))
+                self.assertNotEqual(other.returncode, 0)
+                self.assertIn("測試輸出 Closes #8", other.stdout + other.stderr)
+
     def run_cli(self, text):
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as f:
             f.write(text)
