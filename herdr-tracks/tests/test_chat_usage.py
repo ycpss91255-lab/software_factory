@@ -54,6 +54,29 @@ class ChatUsageTest(unittest.TestCase):
                 self.assertGreater(share, 0)
                 self.assertLessEqual(share, 20)
 
+    def test_split_or_repeated_records_keep_the_same_chat_share(self):
+        text = "測試已通過，共十項。"
+        blocks = [dict(type="thinking", thinking="", signature="sig"), dict(type="text", text=text),
+                  dict(type="tool_use", name="read", id="t", input={"path": "file"})]
+        message = dict(role="assistant", id="m", usage=dict(
+            input_tokens=10, output_tokens=100, output_tokens_details=dict(thinking_tokens=80)))
+        whole = [dict(message, content=blocks)]
+        split = [dict(message, content=[block]) for block in (*blocks, blocks[1])]
+        reply = dict(type="response_item", payload=dict(type="message", role="assistant", id="r", content=[
+            dict(type="output_text", text=text)]))
+        echo = dict(type="event_msg", payload=dict(type="item_completed", item=dict(
+            type="AgentMessage", id="r", content=[dict(type="Text", text=text)])))
+        rest = [dict(type="response_item", payload=dict(type="function_call", name="read",
+                                                        arguments='{"path":"file"}')),
+                dict(type="event_msg", payload=dict(type="token_count", info=dict(total_token_usage=dict(
+                    input_tokens=10, output_tokens=100, reasoning_output_tokens=80))))]
+        for kind, single, multiple in (("claude", whole, split),
+                                       ("codex", [reply, *rest], [echo, reply, *rest])):
+            with self.subTest(kind=kind):
+                expected = self.chat_share(kind, single)
+                self.assertGreater(expected, 0)
+                self.assertEqual(self.chat_share(kind, multiple), expected)
+
     def test_chat_share_by_role_excludes_tools_and_thinking(self):
         with tempfile.TemporaryDirectory() as directory:
             ws = Path(directory).resolve()
