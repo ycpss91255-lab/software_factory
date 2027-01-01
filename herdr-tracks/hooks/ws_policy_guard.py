@@ -29,6 +29,7 @@ CONFIG_OPTIONS = [name[2:] for name in CONFIG_READS | CONFIG_WRITES if name.star
 ]
 GIT_SHORT_OUTPUT = {"archive", "bugreport", "diagnose", "format-patch", "index-pack", "mailsplit"}
 UNCLEAR = re.compile(r"`|\$['{\[(]")
+MAX_STATES = 32
 SORT_OPTIONS = {
     "sort": ("bdfgiMhnRrVcCmo:k:sS:t:T:uz", [
         "ignore-leading-blanks", "dictionary-order", "ignore-case", "general-numeric-sort",
@@ -48,7 +49,7 @@ SORT_OPTIONS = {
 def worker_tests(args, cwd):
     env = os.environ
     issue = env.get("HERDR_TRACKS_ISSUE", "")
-    return (args[:4] == ["-I", "-m", "unittest", "discover"]
+    return (cwd and args[:4] == ["-I", "-m", "unittest", "discover"]
             and env.get("HERDR_TRACKS_AGENT") == "1" and env.get("HERDR_TRACKS_AGENT_NAME")
             and env.get("HERDR_TRACKS_WS") == str(WS) and issue.isdecimal()
             and cwd.resolve().is_relative_to(WS / "worktree" / issue))
@@ -57,9 +58,9 @@ def worker_tests(args, cwd):
 def installed(args, cwd):
     if args[:1] == ["-I"]:
         args = args[1:]
-    if not args or args[0].startswith("-"):
+    if not args or args[0].startswith("-") or not cwd and not os.path.isabs(args[0]):
         return False
-    script = (cwd / args[0]).resolve()
+    script = (cwd or Path("/")).joinpath(args[0]).resolve()
     if script.is_relative_to(APP) and script.suffix == ".py":
         rel = str(script.relative_to(WS))
         return ws_harness._untouched(str(WS), rel, ws_harness.load_manifest(str(WS)).get(rel))
@@ -75,7 +76,7 @@ def transfer_allowed(prog, args, sources, destinations, cwd, writable):
     linked = prog == "ln" or symbolic or any(a == "--link" or (
         a.startswith("-") and not a.startswith("--") and "l" in a) for a in args)
     for dest in destinations:
-        paths = uncovered._resolve(dest, str(cwd))
+        paths = uncovered._resolve(dest, str(cwd or ""))
         if not paths or len(paths) != 1:
             return False
         out = Path(paths[0])
@@ -148,10 +149,10 @@ def output_allowed(prog, args, cwd, writable):
                 continue
             if len(args) < 3:
                 return False
-            paths = uncovered._resolve(args[1], str(cwd))
-            if not paths or len(paths) != 1:
+            paths = uncovered._resolve(args[1], str(cwd or ""))
+            if cwd and (not paths or len(paths) != 1):
                 return False
-            cwd = Path(paths[0])
+            cwd = Path(paths[0]) if paths and len(paths) == 1 else None
             args = args[2:]
         if args and args[0].startswith("-") and args[0] not in ("--version", "--help"):
             return False
@@ -234,77 +235,106 @@ def without_comments(command):
     return "".join(kept)
 
 
+def cd_target(words, cwd):
+    if len(words) > 1 or words and words[0].startswith("-"):
+        return None
+    paths = uncovered._resolve(words[0] if words else "~", str(cwd or ""))
+    return Path(paths[0]) if paths and len(paths) == 1 else None
+
+
+def segment_allowed(segment, cwd, writable):
+    denied = False, cwd
+    names, body = policy._assignments(segment.strip())
+    if set(names) - {"GH_TOKEN", "GH_REPO", "GH_HOST", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "NO_COLOR"}:
+        return denied
+    words = uncovered._tokens(body, comments=False)
+    if not words:
+        return denied
+    prog, *args = words
+    if "/" in prog:
+        binary = Path(prog)
+        if binary.parent not in (Path("/bin"), Path("/usr/bin")):
+            return denied
+        prog = binary.name
+    if prog in ("cp", "mv", "ln"):
+        for i, arg in enumerate(args):
+            option, sep, value = arg.partition("=")
+            if arg.startswith("-") and not arg.startswith("--") and "t" in arg and arg != "-t":
+                return denied
+            if option.startswith("--t") and "--target-directory".startswith(option):
+                args[i] = "--target-directory" + sep + value
+    redirects = uncovered._find_redirects(body, words)
+    if redirects is None:
+        return denied
+    reads, writes, problem = uncovered._targets(args, prog, strict=False, redirects=redirects,
+                                              explicit_redirects=True)
+    if problem or not all(writable(path, cwd) for path in writes):
+        return denied
+    if prog in ("rm", "mv", "chmod") and not all(
+            writable(path, cwd, tree=tree) for path, tree in path_changes(prog, args, redirects)):
+        return denied
+    if prog == "cd":
+        return True, cd_target(without_redirects(args, redirects), cwd)
+    if prog in ("python", "python3"):
+        if not worker_tests(args, cwd) and not installed(args, cwd):
+            return denied
+    elif prog in ("git", "gh", "herdr", "tree"):
+        if not output_allowed(prog, without_redirects(args, redirects), cwd, writable):
+            return denied
+    elif prog in SORT_OPTIONS:
+        if not sort_allowed(prog, without_redirects(args, redirects), cwd, writable):
+            return denied
+    elif prog not in uncovered.READ_ONLY | uncovered.LOCAL_WRITE:
+        return denied
+    elif prog == "rg":
+        if any(arg.partition("=")[0] in ("--pre", "--hostname-bin") for arg in args):
+            return denied
+    elif prog == "xxd":
+        words, paths = iter(without_redirects(args, redirects)), []
+        for arg in words:
+            if arg in ("-c", "-g", "-l", "-n", "-o", "-s", "-R"):
+                next(words, None)
+            elif arg == "-" or not arg.startswith("-"):
+                paths.append(arg)
+        if not all(writable(path, cwd) for path in paths[1:]):
+            return denied
+    elif prog in ("cp", "ln"):
+        if not transfer_allowed(prog, args, reads, writes, cwd, writable):
+            return denied
+    return True, cwd
+
+
 def shell_allowed(command, cwd, writable):
     command = policy._TOKEN_SUBST.sub("<tok>", without_heredoc(command))
     command = policy.strip_pipefail(without_comments(command))
     segments, separators, balanced = policy._scan_seps(command)
     if not balanced or not command.strip():
         return False
+    states = start = running = skipped = {(cwd, True)}
+    operator = ";"
     for index, segment in enumerate(segments):
+        if index and (segments[index - 1].strip() or operator not in ("&&", "||", "|")):
+            operator = separators[index - 1]
+            if operator == "&":
+                states = start
+            if operator in (";", "\n", "&"):
+                start = states
         if not segment.strip():
             continue
-        names, body = policy._assignments(segment.strip())
-        if set(names) - {"GH_TOKEN", "GH_REPO", "GH_HOST", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "NO_COLOR"}:
-            return False
-        words = uncovered._tokens(body, comments=False)
-        if not words:
-            return False
-        prog, *args = words
-        if "/" in prog:
-            binary = Path(prog)
-            if binary.parent not in (Path("/bin"), Path("/usr/bin")):
+        if operator != "|":
+            running = {state for state in states
+                       if operator not in ("&&", "||") or state[1] == (operator == "&&")}
+            skipped = states - running
+        states = set(skipped)
+        for base in {base for base, _ in running}:
+            allowed_here, moved = segment_allowed(segment, base, writable)
+            if not allowed_here:
                 return False
-            prog = binary.name
-        if prog in ("cp", "mv", "ln"):
-            for i, arg in enumerate(args):
-                option, sep, value = arg.partition("=")
-                if arg.startswith("-") and not arg.startswith("--") and "t" in arg and arg != "-t":
-                    return False
-                if option.startswith("--t") and "--target-directory".startswith(option):
-                    args[i] = "--target-directory" + sep + value
-        redirects = uncovered._find_redirects(body, words)
-        if redirects is None:
-            return False
-        reads, writes, problem = uncovered._targets(args, prog, strict=False, redirects=redirects,
-                                                  explicit_redirects=True)
-        if problem or not all(writable(path, cwd) for path in writes):
-            return False
-        if prog in ("rm", "mv", "chmod") and not all(
-                writable(path, cwd, tree=tree) for path, tree in path_changes(prog, args, redirects)):
-            return False
-        if prog == "cd":
-            if len(args) != 1 or separators[index:index + 1] != ["&&"] or args[0].startswith("-"):
-                return False
-            paths = uncovered._resolve(args[0], str(cwd))
-            if not paths or len(paths) != 1:
-                return False
-            cwd = Path(paths[0])
-        elif prog in ("python", "python3"):
-            if not worker_tests(args, cwd) and not installed(args, cwd):
-                return False
-        elif prog in ("git", "gh", "herdr", "tree"):
-            if not output_allowed(prog, without_redirects(args, redirects), cwd, writable):
-                return False
-        elif prog in SORT_OPTIONS:
-            if not sort_allowed(prog, without_redirects(args, redirects), cwd, writable):
-                return False
-        elif prog not in uncovered.READ_ONLY | uncovered.LOCAL_WRITE:
-            return False
-        elif prog == "rg":
-            if any(arg.partition("=")[0] in ("--pre", "--hostname-bin") for arg in args):
-                return False
-        elif prog == "xxd":
-            words, paths = iter(without_redirects(args, redirects)), []
-            for arg in words:
-                if arg in ("-c", "-g", "-l", "-n", "-o", "-s", "-R"):
-                    next(words, None)
-                elif arg == "-" or not arg.startswith("-"):
-                    paths.append(arg)
-            if not all(writable(path, cwd) for path in paths[1:]):
-                return False
-        elif prog in ("cp", "ln"):
-            if not transfer_allowed(prog, args, reads, writes, cwd, writable):
-                return False
+            states |= {(moved, True), (base, False)}
+            if operator == "|":
+                states.add((base, True))
+        if len(states) > MAX_STATES:
+            states = {(None, True), (None, False)}
     return True
 
 
@@ -317,7 +347,7 @@ def allowed(event):
     roots = policy._roots(pol["paths"]["deny_write"], ctx)
 
     def writable(path, base, *, tree=False):
-        paths = uncovered._resolve(path, str(base)) if path else None
+        paths = uncovered._resolve(path, str(base or "")) if path else None
         if tree and paths and any(policy._under(root, p) for p in paths for root in roots):
             return False
         return bool(paths) and not any(uncovered._in(p, roots) for p in paths)
