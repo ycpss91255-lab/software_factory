@@ -4,6 +4,7 @@ from pathlib import Path
 import unittest
 
 import _paths  # noqa: F401
+import lead
 import lead_io
 import lead_run
 from _snapshot_gh import snapshot_reply
@@ -17,12 +18,14 @@ class HandoffHeadTest(unittest.TestCase):
         self.head = HEAD
         self.reviews = []
         self.sent = []
+        self.comments = []
         self.moves = []
         self.team = two_stage(final=(FINAL_FIXES, FINAL_PASS))
         client = lead_io.LeadIO("o/r", "lead-acct", run=self.gh, box=self.team.box)
         client.pr_snapshot = lambda pr: lead_run.fetch_snapshot(client, "o/r", pr)
         self.runner, _, _ = make(self.team.tmp, io=client, resolved=TWO, drive=self.worker,
                                  herdr_run=self.team.fh, patch_id_fn=lambda: self.head)
+        self.addCleanup(self.runner.release_final)
 
     def gh(self, cmd, env=None, stdin=None):
         op = cmd[1:3]
@@ -31,7 +34,8 @@ class HandoffHeadTest(unittest.TestCase):
         if op == ["api", "user"]:
             return 0, env["GH_TOKEN"]
         if op == ["issue", "view"]:
-            return 0, json.dumps(dict(body=GOOD_ISSUE, comments=[], labels=[], state="OPEN", title="demo"))
+            return 0, json.dumps(dict(body=GOOD_ISSUE, comments=[], labels=[], state="OPEN", title="demo",
+                                      url="https://github.com/o/r/issues/7"))
         if op == ["pr", "diff"]:
             return 0, ""
         if op == ["pr", "view"]:
@@ -50,6 +54,7 @@ class HandoffHeadTest(unittest.TestCase):
             self.sent.append((self.head, stdin))
             self.review(stdin, "fin-acct" if "final-r1" in stdin else "rev")
         if op == ["issue", "comment"]:
+            self.comments.append(stdin)
             return 0, "https://example.org/issues/7#issuecomment-1"
         return 0, "[]"
 
@@ -73,9 +78,10 @@ class HandoffHeadTest(unittest.TestCase):
                 self.head = self.moves.pop(0)
         return answer
 
-    def repair(self, axes):
+    def repair(self, axes, escalate=False):
         first = self.runner.verify(7)
         self.assertIn("IndexError", first.get("feedback", ""), first)
+        self.runner.release_final()
         self.runner.fix(7, first["feedback"])
         self.head = "d" * 40
         for axis in axes:
@@ -83,6 +89,10 @@ class HandoffHeadTest(unittest.TestCase):
         gate = self.runner.verify(7)
         self.assertIn("handoff_schema", gate["feedback"])
         self.runner.fix(7, gate["feedback"])
+        if escalate:
+            client = lead_io.LeadIO("o/r", "lead-acct", run=self.gh, box=self.team.box,
+                                    verifier=self.runner.verify, fixer=self.runner.fix)
+            return lead_run.exit_code(lead.run_issue(7, client)["status"])
         return self.runner.verify(7)
 
     def test_both_reviewers_repair_on_builder_head_and_start_next_round(self):
@@ -93,3 +103,18 @@ class HandoffHeadTest(unittest.TestCase):
             self.assertEqual(head, "d" * 40)
             self.assertIn(head, body)
         self.assertEqual(result.get("review"), "pass", result)
+
+    def test_regenerate_once_on_current_head(self):
+        self.moves = ["e" * 40]
+        result = self.repair(["final"])
+        self.assertEqual([head for head, _ in self.sent], ["e" * 40], result)
+        self.assertIn("e" * 40, self.sent[0][1])
+        self.assertEqual(result.get("review"), "pass", result)
+
+    def test_second_drift_reports_unsent_review(self):
+        self.moves = ["e" * 40, "f" * 40]
+        code = self.repair(["final"], escalate=True)
+        self.assertEqual(self.sent, [])
+        self.assertEqual(code, 2)
+        self.assertIn("留言沒有送出", self.comments[-1])
+        self.assertNotIn("仍不合格", self.comments[-1])
