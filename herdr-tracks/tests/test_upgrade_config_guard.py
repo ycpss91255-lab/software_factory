@@ -80,6 +80,17 @@ class UpgradeConfigGuard(unittest.TestCase):
         commands = [f"{entry} --delegated-upgrade" for entry in (self.entry, self.configured)]
         self.assertTrue(any(command in result.stderr for command in commands), result.stderr)
 
+    def test_every_denial_reason_shows_a_usable_upgrade_command(self):
+        outside = shlex.quote(str(self.ws.parent / "other.toml"))
+        usable = [f"{entry} --delegated-upgrade" for entry in (self.entry, self.configured)]
+        for command in (f"{self.entry} --config {outside} --delegated-upgrade",
+                        f"cat sf.toml | {self.entry} --json --delegated-upgrade",
+                        f"{self.entry} --grant-upgrade"):
+            with self.subTest(command=command):
+                result = self.guard(command)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertTrue(any(line in result.stderr for line in usable), result.stderr)
+
     def test_documented_upgrade_command_is_allowed(self):
         guide = TRACKS.parent / "skills/tdd-workflow-init/references/install.md"
         documented = re.findall(r"`(python3 [^`\n]*--delegated-upgrade[^`\n]*)`", guide.read_text(encoding="utf-8"))
