@@ -114,6 +114,15 @@ class WorkspacePolicyTest(WsCase):
             with self.subTest(command=command):
                 self.assertTrue(self.denial("Bash", command=command))
 
+    def test_installed_entry_output_can_be_filtered_with_pipefail(self):
+        target = ".herdr-tracks/identity/i762-builder.json"
+        entry = f"set -o pipefail; python3 -I {self.ws}/.herdr-tracks/app/use/lead_run.py"
+        with self.subTest(output="tail"):
+            self.assertIsNone(self.denial("Bash", command=f"{entry} 2>&1 | tail -n 5"))
+        for command in (f"{entry} | tee {target}", f"{entry} | tail -n 5 > {target}"):
+            with self.subTest(command=command):
+                self.assert_protected(command)
+
     def assert_protected(self, command, tool="Bash"):
         reason = self.denial(tool, command=command)
         self.assertIsNotNone(reason, "寫入保護路徑未被擋下")
