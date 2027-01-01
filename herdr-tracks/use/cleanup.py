@@ -47,12 +47,13 @@ def is_lead(name):
     return bool(name) and name.endswith("-lead")
 
 
-def workers(issue, agents, box=None):
+def workers(issue, agents, box=None, panes=None):
     if box:
         table, _ = team_layout.load_table(box, issue)
         if not table:
             return []
-        found = team_layout.survey(herdr_space.prefix(herdr_space.box_code(box), issue), table, agents)
+        found = team_layout.survey(herdr_space.prefix(herdr_space.box_code(box), issue), table, agents, panes,
+                                   keep_shared=panes is None)
         mine = (found["recorded"] | found["team"]) - lead_panes(issue, agents, box, table)
         return [a for a in agents if a.get("pane_id") in mine]
     return [a for a in agents if owned_agent(issue, a.get("name")) and not is_lead(a["name"])]
@@ -64,7 +65,7 @@ def lead_panes(issue, agents, box, table):
 
 
 def residual_agents(issue, agents, box=None, panes=None):
-    left = [a["name"] for a in workers(issue, agents, box)]
+    left = [a["name"] for a in workers(issue, agents, box, panes)]
     if not box:
         return left
     table, problem = team_layout.load_table(box, issue)
@@ -87,7 +88,7 @@ def _herdr(machine):
 
 def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_target=None, ssh_key=None,
          remote_box=None, box=None, box_files=(), issue_closed=False, remote_worktree=None, trust_script=None, closed_unmerged=False, tip_problems=(),
-         isdir=os.path.isdir, phase="all", merge_problems=(), tmp_files=(), comment_out=None, branch_gone=False):
+         isdir=os.path.isdir, phase="all", merge_problems=(), tmp_files=(), comment_out=None, branch_gone=False, panes=None):
     closing = False
     if pr_state in ("CLOSED", "NONE") and closed_unmerged:
         if tip_problems:
@@ -104,7 +105,7 @@ def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_tar
     items, skipped, tab_skipped = [], [], []
     code = herdr_space.code_for(ws)
     registry = (box or os.path.join(ws, ".box")) if code else None
-    mine = workers(issue, agents, registry)
+    mine = workers(issue, agents, registry, panes)
     closed_panes = set()
     for t in tabs:
         if registry or not owned_tab(issue, t.get("label")):
@@ -582,12 +583,17 @@ def main(argv=None):
         list_error = ""
     except HerdrListError as e:
         agents, tabs, list_error = [], [], str(e)
+    registry = (a.box or os.path.join(a.ws, ".box")) if herdr_space.code_for(a.ws) else None
+    try:
+        panes = _listing(_json_run, _herdr(a.machine), "pane", "panes") if registry else None
+    except HerdrListError:
+        panes = None
     files = sorted(os.listdir(a.box)) if a.box and os.path.isdir(a.box) else []
     tmp = os.path.join(a.box, "tmp") if a.box else None
     tmp_files = sorted(os.listdir(tmp)) if tmp and os.path.isdir(tmp) else []
     p = plan(a.issue, pr["state"], agents, tabs, a.ws, a.branch, a.prune, a.machine, a.ssh_target, a.ssh_key,
              a.remote_box, a.box, files, closed, a.remote_worktree, a.trust_script, a.closed_unmerged, problems, phase=a.phase,
-             merge_problems=merged_problems, tmp_files=tmp_files, comment_out=a.comment_out, branch_gone=gone)
+             merge_problems=merged_problems, tmp_files=tmp_files, comment_out=a.comment_out, branch_gone=gone, panes=panes)
     if not p["allowed"]:
         print(json.dumps(p, ensure_ascii=False))
         return 1
@@ -609,7 +615,6 @@ def main(argv=None):
             pass
     if a.execute:
         try:
-            registry = (a.box or os.path.join(a.ws, ".box")) if herdr_space.code_for(a.ws) else None
             live = collect(_json_run, a.machine)[0]
             panes = _listing(_json_run, _herdr(a.machine), "pane", "panes") if registry else None
             result["residual"] = residual_agents(a.issue, live, registry, panes)

@@ -523,7 +523,7 @@ def _owned_label(n, label):
     return bool(parts) and parts[-1] == f"i{n}"
 
 
-def _team_survey(n, run, machine, box, code):
+def _team_survey(n, run, machine, box, code, keep_shared=False):
     table, problem = team_layout.load_table(box, n)
     if problem:
         raise RuntimeError(problem)
@@ -534,7 +534,7 @@ def _team_survey(n, run, machine, box, code):
     h = team_layout.Herdr(run, machine, table.get("workspace"))
     panes = h.call("pane", "list", *h._ws())["panes"]
     agents = h.call("agent", "list")["agents"]
-    return table["tab_id"], team_layout.survey(herdr_space.prefix(code, n), table, agents, panes)
+    return table["tab_id"], team_layout.survey(herdr_space.prefix(code, n), table, agents, panes, keep_shared=keep_shared)
 
 
 def _survey_targets(tab, found, keep_tabs=()):
@@ -553,8 +553,12 @@ def _survey_residual(tab, found):
 
 
 def _live_team(n, run, machine, box, code):
-    def listing(kind, key):
-        rc, out = run(_h(machine, [kind, "list"]))
+    return _live_survey(n, run, machine, box, code)[:2]
+
+
+def _live_survey(n, run, machine, box, code, check_panes=False):
+    def listing(kind, key, *args):
+        rc, out = run(_h(machine, [kind, "list", *args]))
         if rc != 0:
             raise RuntimeError(f"herdr {kind} list 失敗（結束碼 {rc}），不關閉任何 tab 或 pane")
         return json.loads(out)["result"][key]
@@ -565,15 +569,20 @@ def _live_team(n, run, machine, box, code):
     live_tabs = {t["tab_id"] for t in tabs}
     mine = [a for a in agents if (a.get("name") or "").startswith(herdr_space.prefix(code, n))
             and (not code or (a.get("tab_id") in live_tabs and a.get("workspace_id", workspace) == workspace))]
-    owned = []
-    for t in tabs:
-        if not _owned_label(n, t.get("label")):
+    labelled = [t["tab_id"] for t in tabs if _owned_label(n, t.get("label"))]
+    panes = listing("pane", "panes", "--workspace", workspace) if code and check_panes and labelled else []
+    team = {a.get("pane_id") for a in mine}
+    owned, unknown = [], {}
+    for tab in labelled:
+        inside = [a for a in agents if a.get("tab_id") == tab]
+        names = {a.get("pane_id"): a.get("name") for a in inside}
+        others = {p["pane_id"]: names.get(p["pane_id"]) for p in panes
+                  if p.get("tab_id") == tab and p["pane_id"] not in team}
+        unknown.update(others)
+        if others or (code and not inside) or any(a not in mine for a in inside):
             continue
-        inside = [a for a in agents if a.get("tab_id") == t["tab_id"]]
-        if (code and not inside) or any(a not in mine for a in inside):
-            continue
-        owned.append(t["tab_id"])
-    return mine, owned
+        owned.append(tab)
+    return mine, owned, unknown
 
 
 def _dispatch_snapshot(run, machine, workspace):
@@ -584,13 +593,14 @@ def _dispatch_snapshot(run, machine, workspace):
     return tabs, {p["pane_id"] for p in panes}
 
 
-def close_issue_resources(n, run, machine=None, box=None, *, keep_tabs=(), keep_panes=()):
+def close_issue_resources(n, run, machine=None, box=None, *, keep_tabs=(), keep_panes=(), keep_shared=False,
+                          check_panes=False):
     code = herdr_space.box_code(box)
-    found = _team_survey(n, run, machine, box, code) if code else None
+    found = _team_survey(n, run, machine, box, code, keep_shared) if code else None
     if found:
         targets = _survey_targets(*found, keep_tabs)
     else:
-        mine, tabs = _live_team(n, run, machine, box, code)
+        mine, tabs, _ = _live_survey(n, run, machine, box, code, check_panes)
         tabs = [tab for tab in tabs if tab not in keep_tabs]
         targets = [("tab", tab) for tab in tabs]
         targets.extend(("pane", a["pane_id"]) for a in mine if a.get("tab_id") not in tabs)
@@ -604,33 +614,35 @@ def close_issue_resources(n, run, machine=None, box=None, *, keep_tabs=(), keep_
     return closed
 
 
-def residual_resources(n, run, machine=None, box=None):
+def residual_resources(n, run, machine=None, box=None, *, keep_shared=False, check_panes=False):
     try:
         code = herdr_space.box_code(box)
-        found = _team_survey(n, run, machine, box, code) if code else None
+        found = _team_survey(n, run, machine, box, code, keep_shared) if code else None
         if found:
             return _survey_residual(*found)
-        mine, tabs = _live_team(n, run, machine, box, code)
-        return [f"agent {a['name']}" for a in mine] + [f"tab {tab}" for tab in tabs]
+        mine, tabs, unknown = _live_survey(n, run, machine, box, code, check_panes)
+        left = [f"agent {a['name']}" for a in mine] + [f"tab {tab}" for tab in tabs]
+        return left + [team_layout.describe_unconfirmed(pane, unknown[pane]) for pane in sorted(unknown)]
     except RuntimeError as exc:
         return [f"無法確認：{exc}"]
     except Exception:  # noqa: BLE001
         return ["無法確認：herdr 輸出無法解析"]
 
 
-def close_verified(n, run, machine=None, box=None, *, preserve_log=False):
+def close_verified(n, run, machine=None, box=None, *, preserve_log=False, keep_shared=False, check_panes=False):
     closed = []
+    mode = {"keep_shared": keep_shared, "check_panes": check_panes}
     try:
-        closed += close_issue_resources(n, run, machine, box)
+        closed += close_issue_resources(n, run, machine, box, **mode)
     except Exception:  # noqa: BLE001
         pass
-    residual = residual_resources(n, run, machine, box)
+    residual = residual_resources(n, run, machine, box, **mode)
     if residual:
         try:
-            closed += close_issue_resources(n, run, machine, box)
+            closed += close_issue_resources(n, run, machine, box, **mode)
         except Exception:  # noqa: BLE001
             pass
-        residual = residual_resources(n, run, machine, box)
+        residual = residual_resources(n, run, machine, box, **mode)
     if box and not residual:
         try:
             if preserve_log:
@@ -642,11 +654,11 @@ def close_verified(n, run, machine=None, box=None, *, preserve_log=False):
     return {"closed": closed, "residual": residual}
 
 
-def close_and_record(n, run, machine, table, now, box=None):
+def close_and_record(n, run, machine, table, now, box=None, *, check_panes=False):
     row = table.rows.get(n)
     if not row or row["state"] != "完成" or _cleanly_closed(row):
         return None
-    res = close_verified(n, run, machine, box)
+    res = close_verified(n, run, machine, box, check_panes=check_panes)
     table.on_closed(n, now, res["closed"], res["residual"])
     return res
 
@@ -1588,7 +1600,7 @@ def watch_all(a, run, now, git, forge, readers, launcher=None, gh=None, resource
             if _cleanly_closed(row):
                 if (n in orphans and _has_orphans(n, run, a.machine, box)
                         and StatusTable.load(a.state).rows.get(n) == original[n]):
-                    res = close_verified(n, run, a.machine, box)
+                    res = close_verified(n, run, a.machine, box, check_panes=True)
                     table.on_closed(n, ts, res["closed"], res["residual"])
                     alerts[n] = "掃描到已完成的 issue 有殘留，" + close_summary(n, res)
                 continue
@@ -1597,7 +1609,7 @@ def watch_all(a, run, now, git, forge, readers, launcher=None, gh=None, resource
                 return 1
             if StatusTable.load(a.state).rows.get(n) != original[n]:
                 continue
-            res = close_and_record(n, run, a.machine, table, ts, box)
+            res = close_and_record(n, run, a.machine, table, ts, box, check_panes=True)
             if n in alerts:
                 alerts[n] += " " + close_summary(n, res)
         current = StatusTable.load(a.state)
@@ -1969,7 +1981,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             targets.extend(n for n in extra if n not in seen and n in t.rows
                            and (t.rows[n].get("state") != "完成" or not _cleanly_closed(t.rows[n])))
             for n in targets:
-                res = close_verified(n, run, a.machine, _team_box(a, t.rows.get(n)))
+                res = close_verified(n, run, a.machine, _team_box(a, t.rows.get(n)), keep_shared=True)
                 if n in t.rows:
                     t.on_closed(n, ts, res["closed"], res["residual"], done=n in done_set)
                 print(close_summary(n, res))

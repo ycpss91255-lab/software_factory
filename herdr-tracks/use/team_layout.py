@@ -143,7 +143,7 @@ def registered(box, n, row, slot=None):
     return bool(pane) and (pane == table["slots"].get(slot) if slot else pane in table["slots"].values())
 
 
-def survey(own, table, agents, panes=None):
+def survey(own, table, agents, panes=None, *, keep_shared=False):
     workspace, tab = table.get("workspace"), table.get("tab_id")
 
     def local(row):
@@ -156,7 +156,7 @@ def survey(own, table, agents, panes=None):
     recorded = live & set(table["slots"].values())
     unrecorded = live - recorded
     team = {p for p in unrecorded if names.get(p, "").startswith(own)}
-    if any(p in names for p in unrecorded - team):
+    if keep_shared and any(p in names for p in unrecorded - team):
         team = set()
     stray = [a for a in agents if workspace and a["pane_id"] not in live and (a.get("name") or "").startswith(own)]
     return {"names": names, "recorded": recorded, "team": team, "unknown": unrecorded - team, "stray": stray}
