@@ -86,6 +86,14 @@ class Example(unittest.TestCase):
 """
 
 
+UNAVAILABLE = """#!/bin/sh
+case " $* " in
+    *" -G "*) printf 'user demo\\nhostname demo.invalid\\n' ;;
+    *) echo unavailable >&2; exit {code} ;;
+esac
+"""
+
+
 class RelatedRemoteTest(unittest.TestCase):
     def setUp(self):
         self.review = shared.SharedReviewTest()
@@ -322,3 +330,30 @@ fi
         self.assertIn("related 失敗 (exit 1)", result["feedback"])
         self.assertIn(f"broken {self.names[1]}", result["feedback"])
         self.assertNotIn(f"broken {self.names[3]}", result["feedback"])
+
+    def test_remote_unavailable_escalates_without_builder_return(self):
+        for code, waits in ((255, True), (127, False)):
+            with self.subTest(code=code):
+                self.setUp()
+                self.remote()
+                (Path(self.review.s.tmp) / "ssh").write_text(UNAVAILABLE.format(code=code))
+                config = self.runner.config
+                now, waited, result = 100.0, 0, None
+                while result is None and waited < 5:
+                    self.review.s.r.clock = lambda: now
+                    try:
+                        with patch("time.sleep"):
+                            result = self.review.s.r.verify(7)
+                    except lead_run.Waiting as waiting:
+                        if waiting.reason != "running":
+                            result = dict(blocker=waiting.detail)
+                            break
+                        waited += 1
+                        now += lead_run.ROUND_POLL_S
+                        self.review.restart()
+                        self.review.s.r.config = config
+                self.assertNotIn("related", self.review.events)
+                self.assertTrue(result and result.get("blocker"), result)
+                self.assertIsNone(result.get("review"), result)
+                self.assertEqual(bool(waited), waits)
+                self.assertEqual(self.review.tasks(), [])
