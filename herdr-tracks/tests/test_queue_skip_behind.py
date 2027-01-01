@@ -35,6 +35,16 @@ class QueueSyncTest(unittest.TestCase):
         self.assertEqual(code, 0, result)
         return [event for event in forge.events if event != "compare"]
 
+    def test_queue_tests_keep_behind_head_through_final(self):
+        for state in ("CLEAN", "BEHIND"):
+            with self.subTest(state=state):
+                forge = QueueForge(mss=state)
+                original = forge.head
+                events = self.flow(forge)
+                updates = [cmd for cmd, _ in forge.calls if any(a.endswith("/update-branch") for a in cmd)]
+                self.assertEqual((events, forge.head, updates),
+                                 (["suite-a", "final-a", "merge"], original, []))
+
     def test_conflict_needs_builder_before_suite(self):
         self.assertEqual(self.flow(QueueForge(conflict=True)),
                          ["builder", "suite-b", "final-b", "merge"])
