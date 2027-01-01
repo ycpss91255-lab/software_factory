@@ -575,9 +575,13 @@ MANAGEMENT_ROLES = ("lead", "coordinator", "admin")
 CONTRACT_RULES = {"deny_path", "control_file", "history_rewrite"}
 
 
+APP = Path(__file__).resolve().parents[1]
+INSTALLED = APP.parts[-2:] == (".herdr-tracks", "app")
+
+
 def session_role():
     role = os.environ.get("HERDR_TRACKS_ROLE")
-    if role or os.environ.get("HERDR_TRACKS_AGENT_NAME"):
+    if role or not INSTALLED or os.environ.get("HERDR_TRACKS_AGENT_NAME"):
         return role
     return "lead" if os.environ.get("HERDR_TRACKS_ISSUE") else "coordinator"
 
@@ -651,9 +655,8 @@ def command_policy(command, cwd, denial, role=None):
     ctx = {key: os.environ["HERDR_TRACKS_" + key.upper()]
            for key in ("ws", "box", "worktree", "issue", "repo") if os.environ.get("HERDR_TRACKS_" + key.upper())}
     management = role in MANAGEMENT_ROLES
-    app = Path(__file__).resolve().parents[1]
-    if management and app.parts[-2:] == (".herdr-tracks", "app"):
-        ctx.setdefault("ws", str(app.parents[1]))
+    if management and INSTALLED:
+        ctx.setdefault("ws", str(APP.parents[1]))
         ctx.setdefault("box", str(Path(ctx["ws"]) / ".box"))
         ctx["repo_root"] = ctx["ws"]
     rules = policy.load(os.environ.get("HERDR_TRACKS_POLICY"))
