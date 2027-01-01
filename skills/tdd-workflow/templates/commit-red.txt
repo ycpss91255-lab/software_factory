@@ -15,7 +15,7 @@ test(<範圍>): red — <行為>（#n）
 # 紅 commit 只加會失敗的測試，並且先實際看到它失敗。
 # 指令與失敗的測試名稱由 accept.py --replay 重跑時讀取，解析不出來 commit_lint 就擋下（#664）：
 # 指令只接受 [PYTHONDONTWRITEBYTECODE=1] python3 [-I] -m unittest|pytest …，不串接其他指令。
-# 指令從 repo 根目錄執行，-s 與 -p 要找得到本次修改的測試檔，子目錄可用 cd <目錄> && 開頭（#798）。
+# 指令從 repo 根目錄執行，每條都要找得到本次修改的測試檔，子目錄可用 cd <目錄> && 開頭（#798）。
 # Bats 單元與整合測試寫 just test bats-path <檔案>。系統測試寫 just test system，並另加一段列出測試檔（#1029）：
 #   測試檔：test/bats/system/<檔案>.bats
 # 以 # 開頭的行是 git 的註解，不會進入訊息。
