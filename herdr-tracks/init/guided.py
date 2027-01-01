@@ -47,6 +47,9 @@ class Question:
     ws_validate: Optional[Callable] = None
     ws_prompt: Optional[Callable] = None
     create_space: Optional[str] = None
+    explain: Optional[Callable] = None
+    show: Optional[Callable] = None
+    more: Optional[Callable] = None
 
 
 def prompt_for(q, ws=None):
@@ -204,6 +207,7 @@ def _pending(ws, home, items):
 
 
 SKIP = "/skip"
+MORE = "?"
 SKIPPED = object()
 
 
@@ -215,7 +219,13 @@ def _ask_line(q, default, ws=None):
         parts.append(tr("guided.ask_choices", choices="/".join(q.choices)))
     if q.explicit_consent:
         parts.append(tr("guided.ask_typed"))
+    if q.more:
+        parts.append(tr("guided.ask_more", key=MORE))
     return "".join(parts) + " > "
+
+
+def answer_line(ws, q, value, arrow):
+    return f"  {q.show(value)}\n" if q.show else f"  {settings_path(ws, q.key)}  {arrow}  {value}\n"
 
 
 def skip_once():
@@ -249,6 +259,8 @@ def _ask_one(q, inp, out, default=None, ws=None, env=None):
         out.write(tr("items.space_list", names=", ".join(str(r["label"]) for r in rows if r.get("label"))) + "\n")
     if q.explicit_consent:
         default = None
+    if q.explain:
+        out.write(q.explain(ws) + "\n")
     while True:
         out.write(_ask_line(q, default, ws))
         out.flush()
@@ -258,6 +270,9 @@ def _ask_one(q, inp, out, default=None, ws=None, env=None):
         line = line.strip()
         if line == SKIP:
             return SKIPPED
+        if line == MORE and q.more:
+            out.write(q.more(ws) + "\n")
+            continue
         if line == "" and default is not None:
             line = default
         try:
@@ -316,7 +331,7 @@ def session(ws, inp, out, home=None, items=None, only=None, env=None, config=Non
         return res
     out.write("\n" + tr("init.will_write") + "\n")
     for q, v in answers:
-        out.write(f"  {settings_path(ws, q.key)}  <-  {v}\n")
+        out.write(answer_line(ws, q, v, "<-"))
     out.write(tr("guided.confirm"))
     out.flush()
     ok = inp.readline().strip().lower() in ("y", "yes")

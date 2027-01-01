@@ -12,6 +12,7 @@ from init_i18n import tr  # noqa: E402
 
 CHAIN = "role-chain"
 OVERRIDE = "same-vendor-override"
+TOOL_NAMES = {"claude": "Claude", "codex": "Codex", "agy": "Antigravity"}
 
 
 def _table():
@@ -113,6 +114,30 @@ def _chain_check(questions):
     return check
 
 
+def _situation(ws):
+    table = _table()
+    waive = role_chain.violation_ids(table, ws)
+    tool = TOOL_NAMES[role_chain.canonical(table.get("coding", "codex"))]
+    if len(waive) > 1:
+        return tr("override_item.situation_both", tool=tool)
+    if "test_writers≠coding" in waive:
+        return tr("override_item.situation_tests", tool=tool)
+    return tr("override_item.situation_review", tool=tool)
+
+
+def _explain(ws):
+    return tr("override_item.explain", situation=_situation(ws))
+
+
+def _reason_line(value):
+    return tr("override_item.reason", reason=role_chain.parse_record(value)["reason"])
+
+
+def _more(ws):
+    return tr("override_item.more", waive=", ".join(role_chain.violation_ids(_table(), ws)),
+              path=role_chain.override_path(ws))
+
+
 def _override_check(ctx):
     _SEEN["ws"] = ctx.ws
     try:
@@ -132,13 +157,15 @@ def _override_check(ctx):
         return init.Status("done", tr("override_item.nothing_violated"))
     state, rec = role_chain.read_override(ctx.ws)
     if state == "absent":
-        return init.Status("missing", tr("override_item.needs_reason", waive=", ".join(waive)))
+        return init.Status("missing", tr("override_item.needs_reason", waive=", ".join(waive)),
+                           plain=tr("override_item.undecided"))
     if state == "bad":
         return init.Status("conflict", tr("override_item.bad_record", path=rec))
     if rec["roles"] != role_chain.roles_fingerprint(table) or any(v not in rec["waive"] for v in waive):
         return init.Status("conflict", tr("override_item.stale_record", waive=", ".join(waive),
                                           recorded=", ".join(rec["waive"]), path=role_chain.override_path(ctx.ws)))
-    return init.Status("done", tr("override_item.confirmed", reason=rec["reason"], waive=", ".join(rec["waive"])))
+    return init.Status("done", tr("override_item.confirmed", reason=rec["reason"], waive=", ".join(rec["waive"])),
+                       plain=tr("override_item.allowed", situation=_situation(ctx.ws), reason=rec["reason"]))
 
 
 def role_items():
@@ -146,7 +173,8 @@ def role_items():
     switch = guided.Question("role-switch", "role_switch", tr("roles_item.switch_prompt"),
                              tr("roles_item.switch_help"), role_chain.switch_policy, explicit_consent=True)
     reason = guided.Question("same-vendor-reason", role_chain.OVERRIDE_SETTING, tr("override_item.prompt"),
-                             tr("override_item.help", n=role_chain.MIN_REASON), _validate_reason, explicit_consent=True)
+                             tr("override_item.help", n=role_chain.MIN_REASON), _validate_reason, explicit_consent=True,
+                             explain=_explain, show=_reason_line, more=_more)
     return [
         init.Item("role-switch", init_contract.REQUIRED_ITEMS["role-switch"],
                   lambda ctx: init.Status("done", switch.prompt), switch.prompt, _no_apply,

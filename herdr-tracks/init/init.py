@@ -43,6 +43,7 @@ class Status:
     diff: str = ""
     fingerprint: str = ""
     paths: tuple = ()
+    plain: str = ""
 
 
 @dataclasses.dataclass
@@ -269,7 +270,7 @@ def _action(item, st):
 def _row(item, st):
     return {"name": item.name, "version": item.version, "state": st.state, "detail": st.detail, "diff": st.diff,
             "question": item.question, "action": _action(item, st), "fingerprint": st.fingerprint,
-            "paths": list(st.paths)}
+            "paths": list(st.paths), "plain": st.plain}
 
 
 def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, only=None, now=None, apply_only=None):
@@ -354,8 +355,8 @@ def render(plan, footer=True):
     lines = [tr("init.workspace", ws=plan['ws'], version=plan['skill_version'])]
     for r in plan["items"]:
         lines.append(f"{ICON[r['state']]} {r['name']} v{r['version']}  {tr(LABEL_KEY[r['state']])}  → {tr(ACTION_KEY[r['action']])}")
-        if one_line(r["detail"]):
-            lines.append(f"    {one_line(r['detail'])}")
+        if text := one_line(r["plain"] or r["detail"]):
+            lines.append(f"    {text}")
     m = plan["marker"]
     if m["status"] == "corrupt":
         lines.append(tr("init.marker_corrupt", path=m['path'], reason=m['reason']))
@@ -423,7 +424,7 @@ def _preview(out, plan, items, answers, ws):
         r = by[it.name]
         out.write(f"  [{it.name}] {one_line(r['detail'])}\n")
     for q, v in answers:
-        out.write(f"  {guided.settings_path(ws, q.key)}  ←  {v}\n")
+        out.write(guided.answer_line(ws, q, v, "←"))
     out.write(f"  {marker_path(ws)}  <-  {tr('init.preview_marker')}\n")
 
 
@@ -500,7 +501,8 @@ def _plan_once(out, plan, ws, bulk, values, risky, excluded, done):
         out.write("\n" + tr("init.once_plan") + "\n")
     for it in bulk + risky + values:
         tag = tr("init.once_risky") if it in risky else ""
-        out.write(f"  [{it.name}] {by[it.name]['detail']}{tag}\n")
+        row = by[it.name]
+        out.write(f"  {row['plain']}\n" if row["plain"] else f"  [{it.name}] {row['detail']}{tag}\n")
     if writes:
         out.write(f"  {marker_path(ws)}  <-  {tr('init.preview_marker')}\n")
     if excluded:
@@ -575,7 +577,7 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
         elif answers:
             out.write("\n" + tr("init.will_write") + "\n")
             for q, v in answers:
-                out.write(f"  {guided.settings_path(ws, q.key)}  ←  {v}\n")
+                out.write(guided.answer_line(ws, q, v, "←"))
         if grant_prompt:
             for row in plan["items"]:
                 if row["state"] == "missing":
