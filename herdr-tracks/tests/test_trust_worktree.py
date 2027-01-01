@@ -98,6 +98,39 @@ class AutoWorktreeTest(unittest.TestCase):
         rc = trust.main(args, out=out.append)
         return rc, "\n".join(out)
 
+    def test_warns_only_when_workspace_contains_worktree_dir(self):
+        for setting in ("", 'worktree_dir = ".worktree"', 'worktree_dir = ""'):
+            with self.subTest(setting=setting):
+                c = self.cfg(f'[workspace]\nws_dir = "{WS}"\n{setting}\n')
+                rc, out = self.run_main(["--role", "lead", "--path", WT,
+                                         "--home", mkhome(), "--auto-config", c])
+                self.assertEqual(rc, 0)
+                self.assertIn("auto_worktrees", out)
+                for marker in ("worktree_dir", "已不再生效", "worktree-tools/README.md"):
+                    if setting:
+                        self.assertIn(marker, out)
+                    else:
+                        self.assertNotIn(marker, out)
+
+    def test_worktree_dir_warning_does_not_depend_on_other_settings(self):
+        ws_dir = f'ws_dir = "{WS}"\n'
+        auto = "[trust]\nauto_worktrees = true\n"
+        for name, before, after, trusted in (("auto_on", ws_dir, auto, "trusted"),
+                                             ("no_ws_dir", "", "", "untrusted")):
+            for setting in ("", 'worktree_dir = ".worktree"\n'):
+                with self.subTest(name=name, setting=setting):
+                    h = mkhome()
+                    c = self.cfg(f"[workspace]\n{before}{setting}{after}")
+                    rc, out = self.run_main(["--role", "lead", "--path", WT,
+                                             "--home", h, "--auto-config", c])
+                    self.assertEqual(rc, 0)
+                    self.assertEqual(trust.state("agy", h, WT, strict=True), trusted)
+                    for marker in ("worktree_dir", "已不再生效", "worktree-tools/README.md"):
+                        if setting:
+                            self.assertIn(marker, out)
+                        else:
+                            self.assertNotIn(marker, out)
+
     def test_default_off_writes_nothing_and_hints(self):
         h = mkhome()
         c = self.cfg(f'[workspace]\nws_dir = "{WS}"\n')
