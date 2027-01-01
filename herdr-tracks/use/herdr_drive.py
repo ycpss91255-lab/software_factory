@@ -173,16 +173,17 @@ def is_hook_review(text):
 
 QUOTA = re.compile(r"(?im)^[ \t]*(?:[⚠■●]️?\s*)?You've (?:reached your Google AI \w+ quota limit|"
                    r"hit your (?:weekly|usage|session) limit)\b")
-RESET = re.compile(r"(?i)(?:resets|try again at)\s+((?:[a-z]{3} \d{1,2}, )?\d{1,2}(?::\d\d)?\s*[ap]m)"
+QUOTA_MENU = re.compile(r"\s*Antigravity CLI\s+quota limit reached\n(?s:.*)\besc close\s*\Z")
+RESET = re.compile(r"(?i)(?:resets|try again at)\s+((?:[a-z]{3} \d{1,2}(?:,| at) )?\d{1,2}(?::\d\d)?\s*[ap]m)"
                    r"(?:\s*\(([^)]+)\))?")
 
 
 def reset_timestamp(label, zone):
     try:
         now = datetime.now(ZoneInfo(zone) if zone else None)
-        dated = "," in label
-        fmt = ("%Y %b %d, " if dated else "") + ("%I:%M%p" if ":" in label else "%I%p")
-        value = re.sub(r"\s+([ap]m)$", r"\1", label.lower())
+        value = re.sub(r"\s+([ap]m)$", r"\1", label.lower().replace(" at ", ", "))
+        dated = "," in value
+        fmt = ("%Y %b %d, " if dated else "") + ("%I:%M%p" if ":" in value else "%I%p")
         for year in (now.year, now.year + 1):
             parsed = datetime.strptime(f"{year} {value}" if dated else value, fmt)
             if not dated:
@@ -196,14 +197,23 @@ def reset_timestamp(label, zone):
         return None
 
 
+def quota_menu(text):
+    lines = text.split("\n")
+    spans = _input_spans(lines)
+    match = QUOTA_MENU.match("\n".join(lines[spans[-1][1] + 1:])) if spans else None
+    return match and match[0]
+
+
 def quota_block(text):
     match = QUOTA.search(text or "")
     if not match:
         return None
     tail = text[match.end():]
-    if input_box(tail) is not None or codex_composer_start(tail.rstrip().splitlines()) is not None:
+    menu = quota_menu(tail)
+    if not menu and (input_box(tail) is not None
+                     or codex_composer_start(tail.rstrip().splitlines()) is not None):
         return None
-    reset = RESET.search(text, match.end())
+    reset = RESET.search(menu or "") or RESET.search(tail)
     stamp = reset_timestamp(*reset.groups()) if reset else None
     label = reset[0] if stamp is not None else "未知"
     return {"reason": "quota", "reset_at": stamp, "hint": f"額度用完，恢復時間 {label}"}
