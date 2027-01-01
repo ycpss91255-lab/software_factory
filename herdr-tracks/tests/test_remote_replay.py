@@ -127,3 +127,22 @@ class Case(unittest.TestCase):
                               [("1", "0"), ("1", "1"), ("2", "1"), ("2", "2")])
         for _, _, _, cwd in runs:
             self.assertIn(self.root / "remote", Path(cwd).parents)
+
+    def test_parallel_pairs_preserve_order_and_limit(self):
+        reds = [self.pair(n) for n in range(1, 4)]
+        (self.root / "delay").touch()
+        code, report = self.replay(2)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(re.findall(r"紅 (\w+) 綠", report), reds, report)
+        active = set()
+        peak = 0
+        for line in self.trace.read_text().splitlines():
+            event, group, value, cwd = line.split(maxsplit=3)
+            if event == "start":
+                self.assertNotIn(group, active)
+                active.add(group)
+                peak = max(peak, len(active))
+            else:
+                active.remove(group)
+        self.assertFalse(active)
+        self.assertEqual(peak, 2)
