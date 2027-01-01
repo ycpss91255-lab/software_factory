@@ -433,6 +433,19 @@ def last_switch(ws, issue=None, *, latest=False):
     return {}
 
 
+def switches_since(ws, issue, stamp=None):
+    path = journal(ws)
+    groups = {}
+    for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else ():
+        row = json.loads(line)
+        if row.get("issue") != issue:
+            continue
+        if row["old"] != row["new"]:
+            groups.setdefault(row["time"], []).append(row)
+    times = list(groups)
+    return [groups[time] for time in (times[times.index(stamp) + 1:] if stamp in groups else times)]
+
+
 def record_switch(ws, before, changes, reason, quota, **metadata):
     metadata["init_versions"] = init_versions(ws)
     path = journal(ws)
@@ -842,6 +855,8 @@ def select_role(ws, issue, key, current, *, box=None, waiting=False, completed_w
     if changes:
         with locked_journal(ws):
             reason = "依週額度、優先順序與分工規則選派"
+            if "final_review" in chosen and chosen["final_review"] == chosen.get("coding", current.get("coding")):
+                reason += "，沒有不同家可用，寫程式與最後審查由同一家擔任"
             if unknown:
                 reason += f"，{', '.join(sorted(unknown))} 額度未知，沿用目前角色"
             previous = {k: current[k] for k in changes if current[k] != changes[k]}
