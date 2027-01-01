@@ -296,3 +296,17 @@ fi
             running += int(line)
             most = max(most, running)
         self.assertEqual(most, 2)
+
+    def test_remote_keeps_zero_case_and_unavailable_records(self):
+        self.names = ["tests/helper.py", *self.names[:2]]
+        self.remote()
+        (Path(self.runner.wt_path) / self.names[1]).write_text("import unittest\n")
+        result = self.review.verify_with_restarts()
+        self.assertNotIn("related", self.review.events)
+        self.assertEqual(result.get("review"), "pass", result)
+        checks = json.loads(self.review.packet().read_text())["checks"]
+        related = {c["command"][-1]: c for c in checks if c["kind"] == "related"}
+        self.assertEqual({n: c["exit_code"] for n, c in related.items()}, {"test_case_0.py": 5, "test_case_1.py": 0})
+        self.assertEqual(related["test_case_0.py"].get("status"), "沒有執行案例")
+        self.assertNotIn("status", related["test_case_1.py"])
+        self.assertEqual([c["path"] for c in checks if c["kind"] == "unavailable"], ["tests/helper.py"])
