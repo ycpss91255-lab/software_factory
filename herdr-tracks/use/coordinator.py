@@ -40,7 +40,7 @@ LIVE_STATES = ("進行中", "疑似卡住", STUCK_APPROVAL, QUOTA_WAIT)
 ESCALATED_STATES = ("需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN)
 BLOCKED = "被擋"
 BLOCKED_CONFIRM_SAMPLES = 2
-BLOCKED_FIELDS = ("blocked_samples", "blocked_confirmed", "report_settled")
+BLOCKED_FIELDS = ("blocked_samples", "blocked_confirmed", "blocked_without_lead", "report_settled")
 STATE_BY_FORGE = {"done": "完成", "needs-decision": "需要決定", "needs-info": "需要決定", **STATE_BY_LABEL}
 STATE_BY_AGENT = {"blocked": "被擋", "working": "進行中", "idle": "進行中", "unknown": "進行中"}
 
@@ -162,7 +162,7 @@ def _new_blocked_episode(row, outcome):
         return False
     blocked = row["state"] == BLOCKED
     if outcome not in ("alive", "skipped") or blocked == bool(row.get("blocked_confirmed")):
-        if outcome == "alive":
+        if outcome in ("alive", "abnormal"):
             row.pop("blocked_samples", None)
         return False
     samples = row.get("blocked_samples", 0) + 1
@@ -219,9 +219,12 @@ class StatusTable:
 
     def blocked(self, n, now):
         self._set(n, "被擋", now)
+        self.rows[n]["blocked_without_lead"] = True
 
     def on_agent_status(self, n, agent_status, now):
         row = self.rows.get(n)
+        if row:
+            row.pop("blocked_without_lead", None)
         if row and row["state"] in ("完成", "需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN) and agent_status != "blocked":
             return
         state = STATE_BY_AGENT.get(agent_status, "進行中")
@@ -407,7 +410,7 @@ def refresh(n, run, machine, table, now, forge=None, box=None, show_pending=Fals
     if mine or lead_running(box, n):
         table.on_agent_status(n, mine.get("agent_status") if mine else "working", now)
         return "alive"
-    if row and row["state"] == BLOCKED:
+    if row and row["state"] == BLOCKED and (row.get("blocked_confirmed") or row.get("blocked_without_lead")):
         return "skipped"
     if not row or row["state"] != "疑似異常":
         table.lead_gone(n, now)
