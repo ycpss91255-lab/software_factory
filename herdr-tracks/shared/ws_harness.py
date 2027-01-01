@@ -32,6 +32,10 @@ HOOK_DEPLOYMENTS = {
     "rm_guard.py": "由 gh_explicit_account.py 呼叫，無需獨立註冊（#706）",
     "coordinator_stop.py": (("claude", "Stop"),),
 }
+HOOK_IMPACTS = {
+    "coordinator_stop.py": "the coordinator will not be reminded before stopping while issues can still be dispatched",
+}
+DEFAULT_IMPACT = "this standard check will not run"
 AGY_EDIT_TOOLS = ("write_file", "edit_file")
 CLAUDE_SETTINGS = os.path.join(".claude", "settings.json")
 CODEX_HOOKS = os.path.join(".codex", "hooks.json")
@@ -434,6 +438,25 @@ def drift(ws):
     if unrecorded and MANIFEST not in out:
         out.append(MANIFEST)
     return out + extra_app_files(ws, ents)
+
+
+def hook_status(ws):
+    accepted = accepted_files(ws)
+    lacking, disabled = [], []
+    for rel, settings in ((CLAUDE_SETTINGS, claude_settings(ws)), (CODEX_HOOKS, codex_hooks(ws)),
+                          (AGY_HOOKS, agy_hooks(ws))):
+        standard = hook_merge.names(settings[hook_section(rel)])
+        off = hook_merge.disabled(accepted.get(rel), standard)
+        for item in sorted(off):
+            impact = next((text for script, text in HOOK_IMPACTS.items() if script in item), DEFAULT_IMPACT)
+            disabled.append((rel, item, impact))
+        try:
+            local = json.loads(_read(os.path.join(ws, rel)))
+            present = hook_merge.names(local.get(hook_section(rel), {}))
+        except (OSError, *hook_merge.ERRORS):
+            continue
+        lacking += [(rel, item) for item in sorted(standard - off - present)]
+    return lacking, disabled
 
 
 def codex_hook_hashes(ws, events=None):
