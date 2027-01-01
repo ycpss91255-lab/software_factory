@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import shutil
 import subprocess
@@ -15,7 +16,7 @@ PR = "pull_request_template.md"
 ITEM = "issue-pr-templates"
 
 
-def interrupted_update(case, name, action):
+def interrupted_update(case, name, action, registry=None):
     write = init.Context.write_text
 
     def fail_write(ctx, path, *args, **kwargs):
@@ -24,7 +25,7 @@ def interrupted_update(case, name, action):
         return write(ctx, path, *args, **kwargs)
 
     with patch.object(init.Context, "write_text", fail_write):
-        plan = init.run(case.ws, home=case.home, only=[name], consent=True,
+        plan = init.run(case.ws, home=case.home, only=[name], consent=True, registry=registry,
                         dry_run=False, apply_only=[] if action == "declined" else [name])
     row = plan["items"][0]
     case.assertEqual(row["action"], action, row)
@@ -83,6 +84,36 @@ class TemplateUpgradeTest(WsCase):
         target = self.target / PR
         target.write_bytes(b"first\r\nbody\r\n")
         return target
+
+    def check_interrupted_version(self, action):
+        self.assertEqual(self.apply_templates()["state"], "done")
+        target = self.target / PR
+        original = target.read_bytes()
+        item = next(i for i in init.items() if i.name == ITEM)
+        upgrade = dataclasses.replace(item, version=item.version + 1)
+        if action == "manual":
+            target.write_bytes(b"local edit\n")
+        else:
+            target.unlink()
+        interrupted_update(self, ITEM, action, registry=[upgrade])
+        target.write_bytes(original)
+        changed = original + b"\nNew release\n"
+        (self.source / PR).write_bytes(changed)
+        with self.subTest("same version"):
+            self.assertEqual(self.apply_templates(expected=1)["action"], "failed")
+            self.assertEqual(target.read_bytes(), original)
+        self.bump_version()
+        self.assertEqual(self.apply_templates()["state"], "done")
+        self.assertEqual(target.read_bytes(), changed)
+
+    def test_version_after_failed_update(self):
+        self.check_interrupted_version("failed")
+
+    def test_version_after_declined_update(self):
+        self.check_interrupted_version("declined")
+
+    def test_version_after_conflict(self):
+        self.check_interrupted_version("manual")
 
     def test_changed_pr_requires_version_bump(self):
         original = (self.source / PR).read_bytes()
