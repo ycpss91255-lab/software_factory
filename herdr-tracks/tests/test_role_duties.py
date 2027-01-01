@@ -111,6 +111,20 @@ class RoleDuties(unittest.TestCase):
                 result = self.hook(role, command)
                 self.assertEqual(result.returncode, 0 if allowed else 2, result.stderr)
 
+    def test_watch_all_ignores_issue_text_the_script_never_receives(self):
+        for command in (f"{DISPATCHER} {WATCH} < --issue", f"{DISPATCHER} {WATCH} <<< --issue",
+                        f"bash -c '{DISPATCHER} {WATCH} # --issue'", f"{DISPATCHER} {WATCH} \\\n# --issue"):
+            for role in ("lead", "builder"):
+                with self.subTest(role=role, command=command, interface="policy"):
+                    self.policy(role, command, False)
+                with self.subTest(role=role, command=command, interface="hook"):
+                    result = self.hook(role, command)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertRegex(result.stderr, OWNER)
+            with self.subTest(role="coordinator", command=command):
+                result = self.hook("coordinator", command)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_topic_requires_coordinator(self):
         for role in ("lead", "supervisor", "builder", "tester", "reviewer", "researcher", "test_writer"):
             with self.subTest(role=role, interface="policy"):
