@@ -1506,6 +1506,8 @@ class Runner:
                         self.set_quota_until(None)
                     continue
             self._wait_for_swap(name, role, digest)
+            if not self.task_started:
+                self.check_pause()
             rc, data = self.parse_drive(*self.drive(argv))
             login = Path(self.box) / f"login-required-{kind}"
             if rc == 3 and data.get("reason") == "login_required":
