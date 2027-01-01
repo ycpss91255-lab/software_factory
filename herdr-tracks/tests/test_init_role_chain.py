@@ -259,6 +259,14 @@ class OverrideItemTest(Base):
         self.assertEqual(waive, ["final_review≠coding", "test_writers≠coding"])
         self.assert_lists_exactly(waive, plan, confirm)
 
+    def test_changed_roles_do_not_require_renewing_override(self):
+        self.config(SAME)
+        self.answer_chain()
+        self.interact(f"{REASON}\ny\n", [OVERRIDE])
+        self.assertTrue(self.record())
+        self.config(SAME + 'review = "codex"\n')
+        self.assertEqual(self.state(OVERRIDE), "done")
+
     def test_agent_re_adding_the_flag_after_the_user_removed_it_is_refused(self):
         self.config(SAME)
         self.answer_chain()
