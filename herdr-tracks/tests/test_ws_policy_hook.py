@@ -102,6 +102,25 @@ class WorkspacePolicyTest(WsCase):
                 self.assertIn(reason, message)
                 self.assertNotIn(unrelated, message)
 
+    def test_denial_lists_protected_path_for_each_way_of_writing(self):
+        target = ".herdr-tracks/settings/out"
+        for tool, args in (
+            ("Write", {"file_path": str(self.root / target), "content": "x"}),
+            ("NotebookEdit", {"notebook_path": str(self.root / target), "new_source": "x"}),
+            ("Bash", {"command": f"touch {target}"}),
+            ("Bash", {"command": f"rm {target}"}),
+            ("Bash", {"command": f"cp src/README.md {target}"}),
+            ("Bash", {"command": f"sort -o {target} src/README.md"}),
+            ("Bash", {"command": f"uptime > {target}"}),
+            ("Bash", {"command": f"head src/README.md && touch {target}"}),
+        ):
+            with self.subTest(tool=tool, args=args):
+                message = self.denial(tool, **args)
+                self.assertIsNotNone(message)
+                self.assertIn(target, message)
+                self.assertIn("保護路徑", message)
+                self.assertNotIn("允許清單", message)
+
     def test_registered_hooks_block_protected_writes(self):
         target = ".herdr-tracks/identity/i762-builder.json"
         for tool, args in (
