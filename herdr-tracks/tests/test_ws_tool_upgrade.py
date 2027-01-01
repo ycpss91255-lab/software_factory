@@ -52,6 +52,25 @@ class ToolUpgrade(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertIn("/ws_policy_guard.py", (fixture.root / name / "hooks.json").read_text())
 
+    def test_last_removal_restores_hooks(self):
+        fixture = upgrades.DelegatedUpgrade()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        files = [fixture.root / folder / "hooks.json" for folder in (".codex", ".agents")]
+        before = {path: path.read_bytes() for path in files}
+        for name in ("first.sh", "second.sh"):
+            (fixture.root / name).write_text("echo ok\n")
+            fixture.cli("--register-tool", name, "--interpreter", "bash", "--role", "lead",
+                        terminal=True, agent=False)
+        fixture.cli("--remove-tool", "first.sh", terminal=True, agent=False)
+        for path in files:
+            self.assertIn("/ws_policy_guard.py", path.read_text())
+        fixture.cli("--remove-tool", "second.sh", terminal=True, agent=False)
+        for path in files:
+            with self.subTest(platform=path.parent.name):
+                self.assertNotIn("/ws_policy_guard.py", path.read_text())
+                self.assertEqual(path.read_bytes(), before[path])
+
     def test_upgrade_preserves_registered_tool(self):
         fixture = upgrades.DelegatedUpgrade()
         self.addCleanup(fixture.doCleanups)
