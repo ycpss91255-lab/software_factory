@@ -110,12 +110,18 @@ class SwapRolesTest(ApprovalCase):
         (settings / "role_switch.json").write_text(json.dumps(
             dict(key="role_switch", value=dict(enabled=False))))
 
+    def exhaust_alternatives(self, tmp, now, current):
+        for kind in {"codex", "claude", "agy"} - {current}:
+            Path(tmp, "box", f"quota-{kind}.json").write_text(
+                json.dumps(dict(kind=kind, reset_at=now + 37)))
+
     def writer_after_quota(self):
         tmp = Path(_paths.tmpdir())
         self.disable_role_switch(tmp)
         box = tmp / "box"
         box.mkdir()
         now = 1800000000
+        self.exhaust_alternatives(tmp, now, "codex")
         (box / "quota-codex.json").write_text(json.dumps(dict(reset_at=now + 37)))
         self.free = 820
 
@@ -190,6 +196,7 @@ class SwapRolesTest(ApprovalCase):
             if not name.endswith("-tester") or "quota" in self.events:
                 return drive(argv)
             self.screen.add_agent(name, self.screen.add_tab(name)[1])
+            self.exhaust_alternatives(tmp, now, argv[argv.index("--kind") + 1])
             self.events.append("quota")
             return 3, json.dumps(dict(status="blocked", reason="quota", reset_at=now + 37,
                                       screen="You've hit your usage limit."))
