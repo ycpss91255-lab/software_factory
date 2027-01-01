@@ -495,6 +495,22 @@ class SecretReads(unittest.TestCase):
             with self.subTest(command=command, link=True):
                 self.assertDenied(command)
 
+    def test_reader_unmatched_glob_locations(self):
+        secret = self.home / ".ssh/config"
+        secret.parent.mkdir()
+        secret.touch()
+        (self.wt / "docs").mkdir()
+        for command in ("ls ../../../.box/*.toml", "cat docs/*.toml", "cat < *.toml"):
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        (self.wt / "B.md").symlink_to(secret)
+        (self.wt / "Zdir").symlink_to(secret.parent)
+        for command in ("cat < [[:upper:]].md", "cat [![:lower:]].md", "cat [[:upper:]]dir/config",
+                        "grep -r x [[:upper:]]dir/"):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+
     def test_git_grep_unmatched_path_globs(self):
         (self.home / ".ssh").mkdir()
         (self.wt / "tree/deep").mkdir(parents=True)
