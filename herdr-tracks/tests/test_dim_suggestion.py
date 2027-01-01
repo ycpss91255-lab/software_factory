@@ -62,6 +62,13 @@ class DimSuggestionTest(unittest.TestCase):
                 self.assertEqual(result, (0, "sent"))
                 self.assertEqual(inputs, [CLEAR, PROMPT])
 
+    def test_stuck_numbered_draft_after_suggestion_blocks_reply(self):
+        (code, message), inputs = self.forward(DIM + "1. 草稿", stuck=True)
+        self.assertFalse([cmd for cmd in inputs if cmd[:2] == ["agent", "prompt"]])
+        self.assertIn(CLEAR, inputs)
+        self.assertNotEqual(code, 0)
+        self.assertIn("input_not_cleared", message)
+
     def test_stuck_draft_blocks_reply(self):
         for body in ("草稿", "草稿" + DIM, DIM + "草稿"):
             with self.subTest(body=body):
@@ -146,6 +153,12 @@ class ExistingClaudeTest(unittest.TestCase):
         self.assertEqual((code, data["status"]), (5, "running"), data)
         self.assertEqual(len(prompts), 1)
         self.assertNotIn("繼續處理下一個問題", " ".join(prompts[0]))
+
+    def test_stuck_numbered_draft_after_suggestion_blocks_dispatch(self):
+        code, data, prompts = self.dispatch_to_existing(DIM + "1. 草稿")
+        self.assertEqual(len(prompts), 0)
+        self.assertEqual((code, data["status"], data.get("reason")),
+                         (3, "blocked", "input_not_cleared"), data)
 
     def test_existing_claude_with_stuck_draft_is_blocked(self):
         for body in ("草稿", "草稿" + DIM, DIM + "草稿"):
