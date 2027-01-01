@@ -75,6 +75,20 @@ class NoEditGuardTest(unittest.TestCase):
                 self.assertEqual(rc, 2)
                 self.assertIn("--remove-label", err)
 
+    def test_api_dynamic_method_or_path_cannot_hide_label_removal(self):
+        path = "repos/o/r/issues/5/labels/needs-decision"
+        dynamic_path = "repos/o/r/l$'abels'/needs-decision"
+        for cmd in (f"gh api -X $'DELETE' {path}",
+                    "gh api -X {DELETE,-i} " + path,
+                    f"M=DELETE; gh api -X $M {path}",
+                    f"gh api -X DELETE {dynamic_path}",
+                    f"gh api -X $'DELETE' {dynamic_path}"):
+            with self.subTest(cmd=cmd):
+                rc, err = run_hook(cmd)
+                self.assertEqual(rc, 2)
+                self.assertIn("coordinator.py decide", err)
+                self.assertIn("--remove-label", err)
+
     def test_api_delete_on_any_labels_path_is_rejected(self):
         for cmd in ("gh api -X DELETE repos/o/r/labels/needs-decision",
                     "gh api --method delete repos/o/r/labels/bug",
