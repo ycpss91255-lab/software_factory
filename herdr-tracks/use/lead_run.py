@@ -233,6 +233,10 @@ class HandoffRejected(RuntimeError):
     pass
 
 
+class HandoffExhausted(HandoffRejected):
+    pass
+
+
 REVIEW_SETTINGS = {"tester": "acceptance", "reviewer-spec": "code_review",
                    "reviewer-standards": "code_review", "reviewer-final": "final_review"}
 
@@ -1114,21 +1118,22 @@ class Runner:
         original = f"{name}.{task_digest(task, schema)}"
         while True:
             fixes = round_restart.read_state(self.box, self.n).get("handoff_fixes", {})
-            count, used = fixes.get(original, (0, 0))
+            count, used, *cause = fixes.get(original, (0, 0))
             request = task
             if count:
-                request += (f"\n\n【第 {count} 次修正交接】\n你剛完成的交接留言未送出：{handoff.NO_DECISIONS}。\n"
+                request += (f"\n\n【第 {count} 次修正交接】\n你剛完成的交接留言未送出：{cause[0] if cause else handoff.NO_DECISIONS}。\n"
                             "不重做已完成的工作，不重複提交或推送。"
                             f"參考同一暫存目錄的 {original}.comment.md 與 {original}.result.json，"
                             "把改正後的完整留言寫到本次指定的留言檔，結果檔沿用原本的內容寫到本次指定的路徑。")
             try:
                 return self._drive_step(name, kind, gh_user, role, request, schema, poll_s, instance, corrected=bool(count))
             except HandoffRejected as exc:
-                exhausted = used == MAX_HANDOFF_FIXES
-                fixes[original] = (count + 1, 1 if exhausted else used + 1)
+                exhausted = used == MAX_HANDOFF_FIXES or isinstance(exc, HandoffExhausted)
+                fixes[original] = (count + 1, 1 if exhausted else used + 1, str(exc))
                 round_restart.update_state(self.box, self.n, handoff_fixes=fixes)
                 if exhausted:
-                    raise DriveFailed(f"{name} 的交接留言修正 {used} 次仍不合格：{exc}") from exc
+                    reason = handoff._AGENT_NAME.sub("agent", str(exc))
+                    raise DriveFailed(f"{name} 的交接留言多次修正仍不合格：{reason}") from exc
 
     def _prompt_agent(self, name):
         agents = self._approval_herdr("agent", "list").get("result", {}).get("agents", [])
@@ -1513,7 +1518,7 @@ class Runner:
                 if review and not head:
                     head = (handoff.parse(body) or {}).get("head_sha")
                 head = head if review else None
-                errors = handoff.decision_errors(handoff.parse(body))
+                errors = pr_gates.draft_handoff_errors(body, role != "research")
                 if errors and (corrected or not data.get("cached")
                                or not self.io.worker_published(self.n, pr, head, gh_user, path.name)):
                     raise HandoffRejected("；".join(errors))
@@ -1542,6 +1547,8 @@ class Runner:
                 self._deliver_major_escalations()
             raise DriverRunning("running", data.get("agent_status") or "")
         error = data.get("error") or f"herdr_drive 結束碼 {rc}"
+        if rc == 4 and error.startswith(herdr_drive.HANDOFF_REJECTED):
+            raise HandoffExhausted(error.removeprefix(herdr_drive.HANDOFF_REJECTED))
         if rc != 4 or error.startswith("結果檔仍不合格"):
             raise DriveFailed(error)
         exhausted = set(prior.get("exhausted", []))
@@ -1906,7 +1913,8 @@ class Runner:
                 f"交接留言結尾的 JSON 區塊只能有下列 {len(handoff.KEYS)} 個欄位（{'、'.join(handoff.KEYS)}），不得新增或刪除欄位；"
                 f"多一個欄位（如 id、axis）或少一個（如 task_hash），PR 閘門 handoff_schema 一律判定不合格。{who}"
                 f"task_hash 固定填本任務的值 {th}，不要改；{sha}"
-                f"status 只能是 {'、'.join(handoff.STATUSES)}；decisions、blockers 是字串陣列，next 是字串。\n"
+                f"status 只能是 {'、'.join(handoff.STATUSES)}；decisions、blockers 是字串陣列，next 是字串。"
+                "區塊內不寫工具、產品或模型名稱，只寫角色；需要指出產品限制時寫在留言正文。送出前會以 PR 閘門的同一組規則檢查。\n"
                 + handoff.skeleton(phase, role, self.n, pr, head, th))
 
     def commit_approval(self, role, kind):
