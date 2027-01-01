@@ -234,6 +234,13 @@ def _run_issue(issue, io, max_failures):
     if rs["stage"] == "blocked":
         return _escalate(issue, io, {"kind": "unrecoverable", "question": rs.get("reason") or "PR 狀態無法續跑"})
     if rs["stage"] == "wrapup":
+        try:
+            _hook(io, "_ensure_issue_closed", None, issue, rs.get("pr"))
+        except lead_io.GhError as exc:
+            if lead_io.transient(exc):
+                raise
+            res = _escalate(issue, io, {"kind": "unrecoverable", "question": f"收尾前確認 issue 關閉失敗，未回報完成：{exc}"})
+            return dict(res, detail=str(exc))
         return close_team(issue, io, "merged", rs.get("pr"), rs.get("head_sha"), bool(rs.get("reported")), resumed=True)
     if rs["stage"] == "closed":
         return close_team(issue, io, "closed", rs.get("pr"), rs.get("head_sha"), bool(rs.get("reported")))
