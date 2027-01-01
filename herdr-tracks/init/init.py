@@ -147,16 +147,13 @@ def _protected_global(path, home):
 
 
 def _protected_item(path, home):
-    if path.startswith(home + os.sep):
-        rel = os.path.relpath(path, home).split(os.sep)
-        if rel == [".claude", "settings.json"] or any(p in ("skills", "hooks", "hooks.json") for p in rel):
-            return True
     for folder in (".claude", ".codex", ".gemini", ".agents"):
-        base = os.path.realpath(os.path.join(home, folder))
-        if path.startswith(base + os.sep):
-            rel = os.path.relpath(path, base).split(os.sep)
-            if rel == ["settings.json"] or any(p in ("skills", "hooks", "hooks.json") for p in rel):
-                return True
+        literal = os.path.join(home, folder)
+        for base in (literal, os.path.realpath(literal)):
+            if path.startswith(base + os.sep):
+                rel = os.path.relpath(path, base).split(os.sep)
+                if rel == ["settings.json"] or any(p in ("skills", "hooks", "hooks.json") for p in rel):
+                    return True
         for name in ("settings.json", "hooks.json", "hooks", "skills"):
             target = os.path.realpath(os.path.join(home, folder, name))
             if path == target or path.startswith(target + os.sep):
