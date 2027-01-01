@@ -75,6 +75,8 @@ class LeadStartStatusTest(unittest.TestCase):
         shell = runner.sh
 
         def query(argv, *args, **kwargs):
+            if argv[0] == "git" and argv[-2:] == ["branch", "--show-current"] and stopped():
+                return 0, "fix/940-current-worktree"
             if argv[0] == "git" and "rev-list" in argv and "--count" in argv:
                 return 0, "37"
             if argv[0] == "git" and "status" in argv and any("tester" in k for k in drive.tasks):
@@ -100,7 +102,6 @@ class LeadStartStatusTest(unittest.TestCase):
         self.assertEqual(len(prompts), 1, result)
         self.assertIn("請核對 PR", prompts[0])
         self.head = io.head
-        self.branch = runner.branch
         return prompts[0]
 
     def test_status_filters_by_stop_reason(self):
@@ -121,7 +122,7 @@ class LeadStartStatusTest(unittest.TestCase):
     def test_review_stop_includes_current_status(self):
         prompt = self.prompt()
         self.assertIn("draft940.py", prompt)
-        self.assertIn(self.branch, prompt)
+        self.assertIn("fix/940-current-worktree", prompt)
         self.assertRegex(prompt, r"落後\D{0,12}37(?!\d)")
         self.assertIn("OPEN", prompt)
         self.assertGreaterEqual(prompt.count(self.head[:8]), 2)
