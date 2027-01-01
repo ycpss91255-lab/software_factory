@@ -2618,12 +2618,13 @@ class Runner:
             base = state.get("premise_base")
             prior = base.get("head") if isinstance(base, dict) else None
             try:
-                new_reds = lead_decision.only_new_reds(
-                    self.wt_path, self.branch, prior, self._worktree_head(), commit_lint.kind)
+                resumable, reason = lead_decision.round_tests(
+                    self.wt_path, self.branch, prior, self._worktree_head(), commit_lint.kind, self.box)
             except (ValueError, SyntaxError, OSError, RecursionError, subprocess.SubprocessError):
-                new_reds = False
-            if not new_reds and not self._verified_strengthening(prior=prior):
-                cause = "測試前提變更未通過斷言、範圍與重播檢查" + self.ctx.pop("strengthening_error", "")
+                resumable, reason = False, ""
+            if not resumable and not self._verified_strengthening(prior=prior):
+                error = self.ctx.pop("strengthening_error", "")
+                cause = "測試前提變更未通過斷言、範圍與重播檢查" + (f"；round：{reason}" if reason else error)
                 if self._local_stop("premise", cause):
                     return self._builder(feedback, retried=retried, task=task, sync=sync)
                 self._hold_tests_wrong(cause)
@@ -4970,6 +4971,16 @@ def resolve_retries(cfg, ws, state):
     return resolved
 
 
+def merge_options(cfg):
+    merge = cfg.get("merge", {})
+    if "merge_timeout" not in merge:
+        return {}
+    seconds = merge["merge_timeout"]
+    if type(seconds) is not int or seconds <= 0:
+        raise ValueError("[merge] merge_timeout 必須是正整數秒數")
+    return {"merge_timeout": seconds}
+
+
 def main(argv=None, run=None, home=None, *, wait_for_quota=False):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", required=True)
@@ -5048,6 +5059,7 @@ def main(argv=None, run=None, home=None, *, wait_for_quota=False):
             raise ValueError(legacy)
         lint_since = body_lint.issue_lint_since(a.ws)
         sandbox.load_config(cfg)
+        merging = merge_options(cfg)
     except ValueError as e:
         print(json.dumps({"error": f"設定有誤：{e}"}, ensure_ascii=False))
         return 1
@@ -5091,7 +5103,7 @@ def main(argv=None, run=None, home=None, *, wait_for_quota=False):
         print(json.dumps({"error": "查不到 repo 的預設分支：請在設定檔 [workspace] default_branch 填入，或以 --base 指定"}, ensure_ascii=False))
         return 1
 
-    io = lead_io.LeadIO(repo, acct["lead"], box=box)
+    io = lead_io.LeadIO(repo, acct["lead"], box=box, **merging)
     io.queue_runs_tests = cfg.get("merge", {}).get("queue_runs_tests", False)
     runner = Runner(io, _default_drive, _default_sh, lambda pr: fetch_snapshot(io, repo, pr, runner.wt_path),
                     resolved, a.issue, a.slug, repo,

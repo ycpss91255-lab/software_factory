@@ -124,6 +124,80 @@ class ReplayRepo:
 
 
 class BatsReplayTest(unittest.TestCase):
+    def test_bats_replay_distinguishes_notes_from_parenthesized_names(self):
+        path = "test/bats/unit/a_spec.bats"
+        for summary, failed, expected in (
+            ("name A（沒有對應的步驟）", "name A", 0),
+            ("name A（沒有對應的步驟）", "name AB", 1),
+            ("name A（本機）", "name A（本機）", 0),
+            ("name A（本機）", "name A", 1),
+        ):
+            with self.subTest(summary=summary, failed=failed):
+                r = ReplayRepo(self)
+                names = ("name A", "name AB", "name A（本機）")
+                r.write(path, "".join(f'@test "{name}" {{ false; }}\n' for name in names), r.wt)
+                number = names.index(failed) + 1
+                red = r.commit(red_message(f"just test bats-path {path}", f"not ok {number} {summary}"), r.wt)
+                r.green(red, rel="fixed", body="done\n")
+                r.write("just", (
+                    "#!/bin/sh\n"
+                    f'[ "$*" = "test bats-path {path}" ] || exit 2\n'
+                    f"if [ -f fixed ]; then echo 'ok {number} {failed}'; exit 0; fi\n"
+                    f"echo 'not ok {number} {failed}'\nexit 1\n"
+                ), r.root)
+                Path(r.root, "just").chmod(0o755)
+                with mock.patch.dict(os.environ, {"PATH": r.root + os.pathsep + os.environ["PATH"]}):
+                    status, log = r.replay()
+                self.assertIn("紅 退出碼 1", log)
+                self.assertIn("綠 退出碼 0", log)
+                self.assertEqual(status, expected, log)
+
+    def test_bats_replay_removes_only_the_note_after_a_parenthesized_name(self):
+        path = "test/bats/unit/a_spec.bats"
+        for failed, expected in (("name A（本機）", 0), ("name A", 1)):
+            with self.subTest(failed=failed):
+                r = ReplayRepo(self)
+                r.write(path, '@test "name A" { false; }\n@test "name A（本機）" { false; }\n', r.wt)
+                red = r.commit(red_message(f"just test bats-path {path}",
+                                           "not ok 2 name A（本機）（沒有對應的步驟）"), r.wt)
+                r.green(red, rel="fixed", body="done\n")
+                r.write("just", (
+                    "#!/bin/sh\n"
+                    f'[ "$*" = "test bats-path {path}" ] || exit 2\n'
+                    f"if [ -f fixed ]; then echo 'ok 2 {failed}'; exit 0; fi\n"
+                    f"echo 'not ok 2 {failed}'\nexit 1\n"
+                ), r.root)
+                Path(r.root, "just").chmod(0o755)
+                with mock.patch.dict(os.environ, {"PATH": r.root + os.pathsep + os.environ["PATH"]}):
+                    status, log = r.replay()
+                self.assertIn("紅 退出碼 1", log)
+                self.assertIn("綠 退出碼 0", log)
+                self.assertEqual(status, expected, log)
+
+    def test_bats_replay_removes_only_the_note_after_a_timing_like_name(self):
+        path = "test/bats/unit/a_spec.bats"
+        for summary, expected in (
+            ("finish in 7ms（沒有對應的步驟）", 0),
+            ("finish（沒有對應的步驟）", 1),
+        ):
+            with self.subTest(summary=summary):
+                r = ReplayRepo(self)
+                r.write(path, '@test "finish in 7ms" { false; }\n', r.wt)
+                red = r.commit(red_message(f"just test bats-path {path}", f"not ok 1 {summary}"), r.wt)
+                r.green(red, rel="fixed", body="done\n")
+                r.write("just", (
+                    "#!/bin/sh\n"
+                    f'[ "$*" = "test bats-path {path}" ] || exit 2\n'
+                    "if [ -f fixed ]; then echo 'ok 1 finish in 7ms in 5ms'; exit 0; fi\n"
+                    "echo 'not ok 1 finish in 7ms in 5ms'\nexit 1\n"
+                ), r.root)
+                Path(r.root, "just").chmod(0o755)
+                with mock.patch.dict(os.environ, {"PATH": r.root + os.pathsep + os.environ["PATH"]}):
+                    status, log = r.replay()
+                self.assertIn("紅 退出碼 1", log)
+                self.assertIn("綠 退出碼 0", log)
+                self.assertEqual(status, expected, log)
+
     def test_green_replays_latest_premise_while_red_keeps_original_failure(self):
         path = "test/bats/unit/run_sh_spec.bats"
         for revisions, expected in (
