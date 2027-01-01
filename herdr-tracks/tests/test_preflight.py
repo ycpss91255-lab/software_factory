@@ -139,6 +139,39 @@ def names(rows, ok):
 
 
 class PreflightTest(unittest.TestCase):
+    def test_warns_only_when_workspace_contains_removed_worktree_dir(self):
+        with tempfile.TemporaryDirectory() as ws:
+            for extra in ({}, {"worktree_dir": ".worktree"}, {"worktree_dir": ""}):
+                with self.subTest(extra=extra):
+                    cfg = dict(CFG, workspace={"ws_dir": ws, **extra})
+                    rows = preflight.collect(cfg, settings_files=SETTINGS, run=fake_run(),
+                                             which=W, scan_root=ws)
+                    mentions = [(ok, f"{name} {detail}") for ok, name, detail, _ in rows
+                                if "worktree_dir" in f"{name} {detail}"]
+                    if "worktree_dir" not in extra:
+                        self.assertFalse(mentions)
+                        continue
+                    self.assertTrue(mentions, "缺少 worktree_dir 警告列")
+                    for ok, message in mentions:
+                        self.assertTrue(ok, message)
+                        self.assertRegex(message, "⚠|警告")
+                        self.assertIn("已不再生效", message)
+                        self.assertIn("worktree-tools/README.md", message)
+
+    def test_warns_about_removed_worktree_dir_without_ws_dir(self):
+        with tempfile.TemporaryDirectory() as root:
+            cfg = dict(CFG, workspace={"worktree_dir": ".worktree"})
+            rows = preflight.collect(cfg, settings_files=SETTINGS, run=fake_run(),
+                                     which=W, scan_root=root)
+        mentions = [(ok, f"{name} {detail}") for ok, name, detail, _ in rows
+                    if "worktree_dir" in f"{name} {detail}"]
+        self.assertTrue(mentions, "未設定 ws_dir 時缺少 worktree_dir 警告列")
+        for ok, message in mentions:
+            self.assertTrue(ok, message)
+            self.assertRegex(message, "⚠|警告")
+            self.assertIn("已不再生效", message)
+            self.assertIn("worktree-tools/README.md", message)
+
     def test_global_skill_lists_precedence_and_removal(self):
         skill = "~/.claude/skills/tdd-workflow"
         with tempfile.TemporaryDirectory() as home:

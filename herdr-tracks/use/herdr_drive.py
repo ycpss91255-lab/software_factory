@@ -16,8 +16,10 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gates"))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import bounded_run  # noqa: E402
+import pr_gates  # noqa: E402
 from approval_prompt import parse_prompt  # noqa: E402
 import team_layout  # noqa: E402
 import tool_paths  # noqa: E402
@@ -397,6 +399,14 @@ CLEAR_MAX = 30
 CLEAR_PAUSE_S = 0.5
 RETRY_POLLS = 10
 RETRY_INTERVAL_S = 0.5
+PROMPT_RETRIES = 3
+
+
+def prompt_retries():
+    value = os.environ.get("HERDR_PROMPT_RETRIES", str(PROMPT_RETRIES))
+    if not re.fullmatch(r"[0-9]+", value):
+        raise ValueError(f"HERDR_PROMPT_RETRIES 須為 0 以上的整數，收到 {value!r}")
+    return int(value)
 
 
 def _input_spans(lines, prompt=_INPUT):
@@ -525,6 +535,58 @@ def matches_draft(scr, message):
     return not message
 
 
+def matches_codex_draft(scr, message):
+    lines = ["" if _RULE.match(line) else line.rstrip() for line in (scr or "").rstrip().splitlines()]
+    start = next((i for i in reversed(range(len(lines))) if re.match(r"›(?!\s*\d+\.)", lines[i])), None)
+    if start is None:
+        return False
+    end = next((i for i in range(start + 1, len(lines)) if not lines[i].startswith("  ")), len(lines))
+    footer = "\n".join(lines[end:]).strip("\n")
+    if footer and (lines[end].strip() or " · " not in footer
+                   or not all(line.startswith("  ") for line in footer.split("\n"))):
+        return False
+    draft = lines[start][1:] + "".join(lines[start + 1:end])
+    return "".join(draft.split()) == "".join(message.split())
+
+
+def reported_status(reply):
+    if isinstance(reply, (list, tuple)):
+        try:
+            reply = json.loads(reply[1]) if reply[0] == 0 else {}
+        except ValueError:
+            reply = {}
+    return ((reply.get("result") or {}).get("agent") or {}).get("agent_status")
+
+
+def prompt_accepted(result):
+    if isinstance(result, (list, tuple)):
+        return result[0] == 0
+    return not (isinstance(result, dict) and result.get("error"))
+
+
+def confirm_start(call, read, target, text, send_enter, kind, sleep, include_screen):
+    sent, polls = False, 0
+    while True:
+        reply = call(["agent", "get", target])
+        status = reported_status(reply)
+        scr = without_suggestion(read() or "")
+        if status == "blocked" or parse_prompt(strip_input_box(scr), kind):
+            waiting = classify_block(scr, kind=kind)["reason"]
+            break
+        if status == "working":
+            return {"result": reply}
+        pending = status in ("idle", "done") and matches_draft(scr, text)
+        if pending and not sent:
+            send_enter()
+            sent, polls = True, 0
+        elif polls >= RETRY_POLLS * (1 if pending else PROMPT_RETRIES):
+            waiting = "agent_prompt_stalled"
+            break
+        sleep(RETRY_INTERVAL_S)
+        polls += 1
+    return {"waiting": waiting, "screen": scr} if include_screen else {"waiting": waiting}
+
+
 def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_stall=None,
                  include_screen=False, partial_draft=None, resending=False):
     def send_key(value):
@@ -572,8 +634,15 @@ def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_
             n += 1
             sleep(CLEAR_PAUSE_S)
     result = call(["agent", "prompt", target, text, *opts])
-    if on_stall and "agent_prompt_stalled" in json.dumps(result):
-        if on_stall(lambda: send_key("enter"), resending):
+    stalled = "agent_prompt_stalled" in json.dumps(result)
+    if not stalled and not on_stall and "--wait" not in opts and prompt_accepted(result):
+        (sleep or time.sleep)(RETRY_INTERVAL_S)
+        stalled = matches_draft(without_suggestion(read() or ""), text)
+    if stalled:
+        if not on_stall:
+            return confirm_start(call, read, target, text, lambda: send_key("enter"), kind, sleep or time.sleep,
+                                 include_screen)
+        if on_stall(lambda: send_key("enter")):
             return prompt_agent(call, read, target, text, *opts, kind=kind, sleep=sleep,
                                 on_stall=on_stall, include_screen=include_screen,
                                 partial_draft=partial_draft, resending=True)
@@ -924,6 +993,7 @@ def _mark(marker, remote):
     return f"; echo ('{head}'+'{tail}')" if remote else f"; printf '%s%s\\n' {head} {tail}"
 
 
+HANDOFF_REJECTED = "交接留言仍不合格："
 READY_PREFIX = "HTRDY_"
 SHELL_PROMPT_TIMEOUT_MS = 30000
 SHELL_READY_TIMEOUT_MS = 90000
@@ -1353,6 +1423,7 @@ def run():
     ap.add_argument("--poll-s", type=int, default=480,
                     help="這次呼叫最多等幾秒就回傳 running（exit 5），讓呼叫端不必長時間阻塞")
     a = ap.parse_args()
+    retries = prompt_retries()
 
     global MACHINE
     if a.machine:
@@ -1423,6 +1494,13 @@ def run():
         errs = validate(data, schema)
         return (data, None) if not errs else (None, "；".join(errs))
 
+    def check_comment():
+        try:
+            body = Path(result_path.removesuffix(".result.json") + ".comment.md").read_text(encoding="utf-8", errors="replace")
+        except FileNotFoundError:
+            return ""
+        return "；".join(pr_gates.draft_handoff_errors(body, team_layout.role_of_agent(a.name) != "researcher"))
+
     data, _ = check_result()
     if state.get("hash") == h and state.get("phase") == "done" and data is not None:
         emit({"status": "ok", "result": data, "cached": True}, 0)
@@ -1449,6 +1527,10 @@ def run():
             unsent()
             emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd, a.kind), "screen": redact(scr)}, 3)
 
+    def unrecognized_idle():
+        explanation = herdr("agent", "explain", a.name, "--json", check=False) if a.kind == "agy" else {}
+        return explanation.get("fallback_reason") == "default_known_agent_idle_fallback"
+
     def submit(extra="", unsent=lambda: None):
         if MACHINE:
             rb = a.remote_box.replace("/", "\\")
@@ -1462,35 +1544,46 @@ def run():
             full = "".join(msg.split())
             return h in draft and draft != full and full.endswith(draft)
 
-        def on_stall(send_enter, resending):
-            for poll in range(RETRY_POLLS + 1):
-                if poll:
-                    time.sleep(RETRY_INTERVAL_S)
+        sends = 0
+
+        def on_stall(send_enter):
+            nonlocal sends
+            polls = 0
+            while True:
                 activity = agent_status(a.name)
                 scr = screen(a.name)
                 check_screen(scr, unsent)
-                pending = activity in ("idle", "done", "blocked") and matches_draft(scr, msg)
+                matches = matches_codex_draft if a.kind == "codex" else matches_draft
+                pending = activity in ("idle", "done", "blocked") and matches(scr, msg)
                 partial = (a.kind in ("agy", "claude") and activity in ("idle", "done", "blocked")
                            and partial_draft(scr))
+                unsent_draft = pending or partial
                 if activity == "blocked" or parse_prompt(strip_input_box(scr), a.kind):
-                    if pending or partial:
+                    if unsent_draft:
                         unsent()
                     emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd, a.kind), "screen": redact(scr)}, 3)
-                if poll and activity == "working":
+                fail_if_turn_not_started(scr)
+                if activity == "working":
                     return
-                if not poll:
+                if not unsent_draft and unrecognized_idle():
+                    return
+                if unsent_draft and sends < retries and (not sends or polls >= RETRY_POLLS):
+                    sends += 1
                     if partial:
-                        if not resending:
-                            return True
-                        unsent()
-                        break
-                    if not pending:
-                        break
+                        return True
                     send_enter()
-                elif poll == RETRY_POLLS and pending:
-                    unsent()
-            fail_if_turn_not_started(scr)
-            emit({"status": "failed", "error": "交派後 agent 沒有開始動作", "screen": scr}, 4)
+                    polls = 0
+                elif polls >= RETRY_POLLS * (1 if unsent_draft else max(1, retries)):
+                    if unsent_draft:
+                        unsent()
+                    break
+                time.sleep(RETRY_INTERVAL_S)
+                polls += 1
+            waited = (f"每次等待 {RETRY_POLLS * RETRY_INTERVAL_S:g} 秒" if unsent_draft
+                      else f"最後等待 {polls * RETRY_INTERVAL_S:g} 秒")
+            stage = "補寫結果" if extra else "首次交派"
+            emit({"status": "failed", "error": f"交派後 agent 沒有開始動作（{stage}）：{a.name} 已補送 {sends} 次，{waited}",
+                  "screen": scr}, 4)
 
         sent = prompt_agent(lambda argv: herdr(*argv, check=False),
                             lambda: read_text(herdr("agent", "read", a.name, *visible_args(a.kind), check=False)),
@@ -1577,15 +1670,15 @@ def run():
                 emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd, a.kind), "screen": redact(scr)}, 3)
             retry_updates = {}
             data, err = check_result(retry_updates=retry_updates)
-            if data is not None:
+            rejected = check_comment() if data is not None else ""
+            if data is not None and not rejected:
                 state["phase"] = "done"
                 write_json_atomic(state_path, state)
                 emit({"status": "ok", "result": data, "cached": False}, 0)
             if scr is None:
                 scr = screen(a.name)
             check_screen(scr)
-            explanation = herdr("agent", "explain", a.name, "--json", check=False) if a.kind == "agy" else {}
-            if explanation.get("fallback_reason") == "default_known_agent_idle_fallback":
+            if not rejected and unrecognized_idle():
                 progress = worktree_progress(a.worktree or a.cwd)
                 now = time.time()
                 if "fallback_since" not in state:
@@ -1601,7 +1694,8 @@ def run():
             state.pop("progress", None)
             fail_if_turn_not_started(scr)
             if state["fixes"] >= a.max_fixes:
-                emit({"status": "failed", "error": f"結果檔仍不合格：{err}", "screen": screen(a.name)}, 4)
+                error = HANDOFF_REJECTED + rejected if rejected else f"結果檔仍不合格：{err}"
+                emit({"status": "failed", "error": error, "screen": screen(a.name)}, 4)
             if os.path.exists(result_path):
                 os.remove(result_path)
             if MACHINE:
@@ -1610,7 +1704,9 @@ def run():
             state.update(retry_updates)
             state["fixes"] += 1
             write_json_atomic(state_path, state)
-            submit(f"（上一次結果不合格：{err}。請修正後重寫結果檔。）")
+            submit(f"（上一次的交接留言不合格，尚未送出：{rejected}。請修正同一個留言檔，再以原本的內容重寫結果檔。"
+                   "不重做已完成的工作，不重複提交或推送。）" if rejected
+                   else f"（上一次結果不合格：{err}。請修正後重寫結果檔。）")
             last_activity = time.time()
         if status is None:
             emit({"status": "failed", "error": "agent 已不存在"}, 4)

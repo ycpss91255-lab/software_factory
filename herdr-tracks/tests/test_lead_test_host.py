@@ -9,6 +9,7 @@ import lead_run
 import test_dispatch_program as dispatch
 from init_helpers import complete_marker, fake_gh_login
 from test_lead_restart import FORMAT, ScriptedScreens
+from test_lead_run import unknown_quota
 from test_session_message import BASE_CFG
 
 
@@ -22,6 +23,7 @@ class HostTest(dispatch.Env):
     def test_assigned_host_reaches_lead_judgment_task(self):
         home = self.tmp + "/home"
         complete_marker(self.tmp + "/p_ws", home=home)
+        unknown_quota(self.tmp + "/p_ws")
         screen = ScriptedScreens([FORMAT])
         screen.repo = f"o/r-{Path(self.tmp).name}"
         config = BASE_CFG % 'code_review="codex"\n[coordinator]\nname="coord-main"\n[workspace]\ndefault_branch="agent"\n'

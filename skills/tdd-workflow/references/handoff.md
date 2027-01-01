@@ -29,17 +29,19 @@
 | `next` | 字串 | 下一步與交給哪個角色 |
 | `task_hash` | 字串 | 任務內容的 hash；同一階段同一 hash 已成功交接就不重貼 |
 
-builder、tester、reviewer、researcher 沒有決定權，`decisions` 一律填 `[]`（#1171）。測試說明寫在摘要或留言內文，需要別人決定的事寫在 `blockers`。lead 送出留言前檢查，不合格就要求同一個 agent 改正，不另開一輪。已貼出的舊交接仍照 PR 閘門處理。
+builder、tester、reviewer、researcher 沒有決定權，`decisions` 一律填 `[]`（#1171）。測試說明寫在摘要或留言內文，需要別人決定的事寫在 `blockers`。
 
-不寫 agent 名稱與模型名稱（`next`、`decisions`、`blockers` 內也不寫）；驗證會擋下。
+agent 回報完成時與 lead 送出留言前，程式都以 PR 閘門 `handoff_schema` 的同一組規則檢查留言檔（`pr_gates.draft_handoff_errors`，#819）。缺少 JSON 區塊、JSON 損壞或欄位內容不合格時，把錯誤交回同一個 agent 修正，不另開一輪；多次修正仍不合格就上報，不送出。已貼出的舊交接仍照 PR 閘門處理。
+
+區塊內不寫工具、產品與模型名稱（`next`、`decisions`、`blockers` 內也不寫），只寫角色；驗證會擋下。需要指出產品限制時寫在留言正文。
 
 一般交接區塊恰為上表 10 個欄位，不得新增或刪除（#364）。本輪識別（如 `tester-r3`）寫在留言內文，不寫成 `id` 之類的欄位。lead 派給 builder、tester、reviewer 的任務結尾附區塊骨架（`handoff.skeleton`），含本任務 `task_hash` 的實際值，照抄後只改值。
 
 只有 lead 產生的 `phase=report`、`role=supervisor`、`status=blocked` 上報會另寫 `cause`（#874）。審查退回達上限且有審查項目時用 `review_cap`，同步達上限用 `sync_cap`，其餘情況包含純閘門失敗都用 `other`。舊上報缺少此欄位時按 `other` 處理，詳見 [coordinator 指令](coordinator.md)。
 
-PR 閘門 `handoff_schema` 只因交接區塊不合格而失敗時（#364）：
+PR 閘門 `handoff_schema` 只因交接區塊不合格而失敗，或合併前重檢交接不合格時（#364、#819）：
 - 退回寫出該留言的角色補一則合格留言（依區塊角色與內文識別找該輪 agent，不重做審查）；builder 的區塊才退給 builder；reviewer 的區塊沒有識別、判定不出是哪一位就上報。
-- 同一個 head 上同一則不合格留言只計一次失敗（`fix_rounds`），重跑不再累加；同一行程內補過仍不合格就上報。
+- 補交接不計入審查失敗次數（`fix_rounds`），補好後沿用同一個 head 的審查結論。同一個 head 最多補 3 則不同的不合格留言，記在狀態檔的 `handoff_failures`，重跑不重複計算，新的 coordinator 決定生效後歸零。同一行程內補過、同一則仍不合格就上報。
 
 範例（已遮蔽）：
 

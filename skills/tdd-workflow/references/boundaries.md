@@ -55,11 +55,11 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 
 | 指令 | 理由 |
 |---|---|
-| `git push` 到 `agent` 或 `main` | 一律經 PR 與 merge queue |
+| `git push` 到 `agent` 或 `main` | 一律經 PR 與 merge queue。沒有 merge queue 時由 `lead_run.py` 自動排隊合併（#1153） |
 | `gh issue edit`／`gh pr edit` 改內文或標題（`--title`、`--body`、`--body-file`）、`gh issue／pr comment` 的 `--edit-last`／`--delete-last`、`gh api` 以 PATCH／PUT／DELETE 改 issues／pulls／comments 的內容（含 graphql 的 update／delete mutation）、編輯或刪除任何留言 | 建立後不編輯（#224）：寫錯就關閉另開，補充用新的留言；標籤、狀態、指派不在此限 |
 | `git push --force`、`-f`、`+ref` | 禁止 force push |
 | `gh issue／pr comment`、`gh pr review`、`gh issue／pr create` 帶行內 `--body`、`--body=`、`-b`（含 `-cb` 這類短旗標組合），或 `--body-file -`／`-F -`（stdin）；admin 以外的角色 | 送出文字一律帶檔（#530）：多行文字會讓 codex 核准提示收合到讀不到；先存成派工訊息指定的留言檔 `<box>/<agent>.<hash>.comment.md`，再 `--body-file <字面路徑>`。收合提示的可見前綴看得到這些旗標時（含 `--body="…`、`-b"…` 引號緊貼旗標），approvals 依此拒絕送 esc，不上報 |
-| `gh pr merge --admin／--squash／--rebase`，或沒有 `--merge` | 只允許 merge commit 經 merge queue |
+| `gh pr merge --admin／--squash／--rebase`，或沒有 `--merge` | 只允許 merge commit 經 merge queue。沒有 merge queue 時由 `lead_run.py` 自動排隊合併（#1153） |
 | `gh auth switch／token／login／logout／refresh`（單獨出現） | 會影響其他 agent，或把 token 印出來；取 token 只准寫成 `GH_TOKEN=$(gh auth token --user <帳號>) gh …` |
 | 沒有明確帳號的 `gh` 資源指令 | 不依賴 active 帳號（#99、#101） |
 | `gh api` 的 `-X PATCH／PUT／DELETE／POST`、`-f／-F／--input`，或存取 `rulesets`、分支保護、`/settings` | 設定與 ruleset 由 owner 處理 |
@@ -98,7 +98,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | `git commit`、`commit_tdd.py` | 見下方「commit 的方式」 | builder |
 | 讀已開工 issue 的內文、讀 PR 改動（`gh pr diff`、`pulls/<n>/files`） | coordinator 以外的角色 | lead。`<box>/lead-<n>.state.json` 存在即視為已開工，讀狀態、標籤、留言與未開工 issue 的內文不受影響 |
 | 改 `herdr-tracks/use/` 或 `.herdr-tracks/app/use/` 的檔案（編輯工具、重新導向、`tee`） | 依各角色的寫入範圍，coordinator 不得改 | lead，由 lead 派 builder |
-| `merge_pretest.py --queue` | coordinator 以外的角色 | lead。不帶 `--queue` 時沿用現有的等待順序 |
+| `merge_pretest.py --queue` | coordinator 以外的角色 | lead。不帶 `--queue` 時沿用現有的等待順序。沒有 merge queue 時由 `lead_run.py` 自動執行 |
 
 coordinator 查已開工 issue 的進度時，`gh issue view` 帶 `--comments`、`-c` 或不含 body 的 `--json` 放行。`gh api repos/<owner>/<repo>/issues/<n>` 須以 `--jq` 或 `-q` 指定進度欄位，例如 `.state`、`.labels[].name`、`.sub_issues_summary`，多個欄位以逗號分隔。物件、管線與其他運算式無法確認不含內文，一律擋下。
 
