@@ -136,6 +136,43 @@ if kind:
         self.assertEqual(code, 0, report)
         self.assertCountEqual((self.root / "checks").read_text().splitlines(), ["tools", "probe", "cleanup"])
 
+    def test_session_four_connections(self):
+        reds = [self.pair(n) for n in range(1, 41)]
+        capacity = r"""
+import fcntl
+import time
+
+options = sys.argv[1:-1]
+socket = next((a.split("=", 1)[1] for a in options if a.lower().startswith("controlpath=")), None)
+if "-S" in options:
+    socket = options[options.index("-S") + 1]
+if "-O" in options:
+    sys.exit()
+identity = socket or str(os.getpid())
+if "unshare " in sys.argv[-1] and "tar " in sys.argv[-1]:
+    with (root / "connections").open("a") as log:
+        print(identity, file=log)
+if not socket or "-M" in options or "ControlMaster=yes" in options:
+    for i in range(4):
+        slot = (root / f"slot{i}").open("a")
+        try:
+            fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            slot.close()
+    else:
+        (root / "overload").touch()
+        print("kex_exchange_identification: read: Connection reset by peer", file=sys.stderr)
+        sys.exit(255)
+    time.sleep(0.1)
+"""
+        (self.root / "ssh").write_text(SSH.replace('cmd = sys.argv[-1]', capacity + 'cmd = sys.argv[-1]'))
+        code, report = self.replay(64)
+        self.assertFalse((self.root / "overload").exists(), report)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(re.findall(r"紅 (\w+) 綠", report), reds, report)
+        self.assertLessEqual(len(set((self.root / "connections").read_text().splitlines())), 4)
+
     def test_remote_matches_local_verdict_and_failure_names(self):
         self.pair(1)
         self.pair(2, "test_other")
