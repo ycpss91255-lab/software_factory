@@ -30,6 +30,24 @@ class QuotaScreens(ScriptedScreens):
         return super().drive(argv)
 
 
+class DefaultQuotaTest(ScriptedCase):
+    def test_agy_takes_over_when_codex_reports_unknown_reset(self):
+        self.screen = QuotaScreens(None)
+        drive = self.screen.drive
+        attempts = []
+
+        def record(argv):
+            if argv[argv.index("--name") + 1].endswith("-review-spec"):
+                attempts.append(argv[argv.index("--kind") + 1])
+            return drive(argv)
+
+        self.screen.drive = record
+        self.completed(_paths.tmpdir())
+        self.assertEqual(attempts, ["codex", "agy"])
+        self.assertNotIn("needs-coordinator", self.screen.labels)
+        self.assertEqual(self.screen.keys, [])
+
+
 class FixedQuotaCase(ScriptedCase):
     def cli(self, tmp, **kwargs):
         settings = Path(tmp, "p_ws", ".herdr-tracks", "settings")
