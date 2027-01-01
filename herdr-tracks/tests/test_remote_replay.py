@@ -146,3 +146,20 @@ class Case(unittest.TestCase):
                 active.remove(group)
         self.assertFalse(active)
         self.assertEqual(peak, 2)
+
+    def test_connection_fault_is_retryable_without_local_fallback(self):
+        self.pair(1)
+        for mode in ("offline", "disconnect"):
+            with self.subTest(mode=mode):
+                flag = self.root / mode
+                flag.touch()
+                self.trace.write_text("")
+                code, report = self.replay(1)
+                flag.unlink()
+                self.assertGreater(code, 2, report)
+                self.assertLess(code, 126, report)
+                self.assertRegex(report, r"環境|連線|重試|遠端")
+                self.assertNotRegex(report, r"紅綠重跑不?通過|紅 \w+ 綠 \w+：不?通過")
+                self.assertEqual(self.trace.read_text(), "")
+                self.assertTrue((self.root / "contact").exists())
+                self.assertEqual(any((self.root / "started").iterdir()), mode == "disconnect")
