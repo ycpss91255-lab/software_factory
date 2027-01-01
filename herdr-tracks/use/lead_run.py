@@ -86,6 +86,8 @@ WINDOWS_HOME = re.compile(r"^[A-Za-z]:/")
 
 BRANCH_TYPES = ("feat", "fix", "docs", "chore", "test", "refactor")
 REPLAY_ROLES = ("review", "tester", "final_review")
+CLAUDE_GUARD_ROLES = {"coding": "builder", "test_writer": "test_writer", "tester": "tester",
+                      "review": "reviewer", "final_review": "reviewer", "research": "researcher"}
 REPLAY_DIR = "replay"
 CODEX_STABLE_DIRS = (".git", ".agents", ".codex", ".aws")
 _SLUG = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -702,13 +704,13 @@ def supplemented_issue(body, records, trusted):
     return body_lint.with_supplements(body, supplements) if supplements else body
 
 
-def issue_problems(body, fix, research, bug, lint):
+def issue_problems(body, fix, research, bug, lint, ws=None):
     problems = [] if research else [f"Test seams：{error}" for error in seams.parse_seams(body)[1]]
     if lint:
         labels = ["research"] if research else []
         if bug:
             labels.append("bug")
-        problems.extend(body_lint.check_issue_submission(body, "bug" if fix else "feature", labels))
+        problems.extend(body_lint.check_issue_submission(body, "bug" if fix else "feature", labels, ws))
     return problems
 
 
@@ -1025,6 +1027,8 @@ class Runner:
                 raise WorkerNeedsHuman(f"{kind} 額度仍未恢復，畫面恢復時間 {reset}")
 
     def _drive_step(self, name, kind, gh_user, role, task, schema, poll_s, instance):
+        if kind == "claude" and role not in CLAUDE_GUARD_ROLES:
+            raise DriveFailed(f"claude 角色 {role} 沒有指定寫檔與指令檢查，拒絕啟動（#1151）")
         if self.code:
             rnd = self.ctx.get("round") or 1
             names = [s["name"] for s in self.steps(rnd) if s["role"] != "test_writer"]
@@ -1058,12 +1062,8 @@ class Runner:
             argv += ["--config", self.config]
             if kind == "codex" and self.policy_file:
                 argv += ["--policy", self.policy_file]
-        if role == "test_writer" and kind == "claude":
-            argv += ["--edit-guard", self.edit_guard_cmd(name), "--shell-guard", self.edit_guard_cmd(name)]
-        if role == "coding" and kind == "claude":
-            argv += ["--shell-guard", self.edit_guard_cmd(name, "builder")]
-        if role in REPLAY_ROLES and kind == "claude":
-            guard = self.edit_guard_cmd(name, self.approval_role(role))
+        if kind == "claude":
+            guard = self.edit_guard_cmd(name, CLAUDE_GUARD_ROLES[role])
             argv += ["--edit-guard", guard, "--shell-guard", guard]
         if (role == "test_writer" or role in REPLAY_ROLES) and kind == "agy":
             argv += ["--edit-guard", self.edit_guard_cmd(name, self.approval_role(role))]
@@ -2794,7 +2794,7 @@ class Runner:
         bug = lint and has_label and has_label(issue, "bug")
 
         def errors(body):
-            return issue_problems(body, self.branch.startswith("fix/"), research, bug, lint)
+            return issue_problems(body, self.branch.startswith("fix/"), research, bug, lint, self.ws)
 
         problems = errors(text)
         if round_restart.read_state(self.box, self.n).get("research_pending_issue") == issue:

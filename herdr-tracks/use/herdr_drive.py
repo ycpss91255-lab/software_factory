@@ -1273,8 +1273,8 @@ def run():
     ap.add_argument("--effort", help="agent 的 effort；未指定就用預設值（codex 的 effort 旗標未確認，不支援）")
     ap.add_argument("--add-dir", action="append", default=[], dest="add_dirs",
                     help="預先授權 agent 額外可寫的目錄（可重複；codex、claude 支援，agy 未知則忽略）")
-    ap.add_argument("--edit-guard", help="claude 的 PreToolUse 編輯 hook 指令（寫測試的 tester 用，#428）；併入 --settings")
-    ap.add_argument("--shell-guard", help="claude 的 PreToolUse Bash hook 指令（builder、寫測試的 tester、驗收 tester、reviewer 用，#433、#470、#609）；併入 --settings")
+    ap.add_argument("--edit-guard", help="claude 的 PreToolUse 編輯 hook 指令（lead_run 派出的 claude 角色都帶，#428、#1151）；併入 --settings")
+    ap.add_argument("--shell-guard", help="claude 的 PreToolUse Bash hook 指令（lead_run 派出的 claude 角色都帶，#433、#470、#609、#1151）；併入 --settings")
     ap.add_argument("--git-name", help="agent pane 的預設 commit 作者名稱（builder 用，#222）")
     ap.add_argument("--git-email", help="agent pane 的預設 commit 信箱（該帳號的 noreply 信箱）")
     ap.add_argument("--workspace", default=os.environ.get("HERDR_WORKSPACE_ID", "w4"))

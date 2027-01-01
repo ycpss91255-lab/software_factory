@@ -13,6 +13,8 @@ lead 對 builder 的批准與拒絕（記錄指令類型與理由，不貼完整
 
 ## 決策權限
 
+角色的職責與界線以 `rules.md`「角色分工（預設）」的角色表為準，下表只列各角色可記錄的決定種類。
+
 | 角色 | 可決定 | 不可決定 |
 |---|---|---|
 | admin（owner） | 全部：`approve`、`reject`、`return`、`skip`、`scope_change`、`seam_change`、`destructive`、`merge` | — |

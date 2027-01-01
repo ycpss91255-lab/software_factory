@@ -1,12 +1,12 @@
 # coordinator（#144）
 
-與使用者互動的 main session。負責判斷與拆分派工範圍、派工、維護狀態表與轉述。技術審查、閘門與合併由 issue 團隊負責。
+與使用者互動的 main session。職責、界線與範圍外的事交給誰，以 `rules.md`「角色分工（預設）」的角色表為準。本檔說明操作方式。
 
-**啟動：** 工作區有代號時，以 `claude -n <代號>-coordinator` 啟動，例如 `claude -n sf-coordinator`。lead 會向這個名稱上報。可省略 `[coordinator] name`，若名稱不同，預檢與派工會提示移除或修正設定。無代號時必填 `[coordinator] name`，並以 `claude -n <name>` 啟動。coordinator 與 lead 暫定限 claude（`[coordinator] cli`、`[roles] supervise` 不是 claude 就是設定錯誤，#380）。使用者只與 coordinator 和各 issue 的 lead 互動，不直接操作 builder、tester、reviewer、researcher 的 pane；下層需要人介入一律是規則或工具缺陷，lead 以 `needs-coordinator` 上報，由 coordinator 修正規則或工具。
+**啟動：** 工作區有代號時，以 `claude -n <代號>-coordinator` 啟動，例如 `claude -n sf-coordinator`。lead 會向這個名稱上報。可省略 `[coordinator] name`，若名稱不同，預檢與派工會提示移除或修正設定。無代號時必填 `[coordinator] name`，並以 `claude -n <name>` 啟動。coordinator 與 lead 暫定限 claude（`[coordinator] cli`、`[roles] supervise` 不是 claude 就是設定錯誤，#380）。使用者只與 coordinator 和各 issue 的 lead 互動，不直接操作 builder、tester、reviewer、researcher 的 pane；下層需要人介入一律是規則或工具缺陷，lead 以 `needs-coordinator` 上報，由 coordinator 依下節查重並派工修正規則或工具。
 
 ## 發現異常時先追蹤缺陷（#1038）
 
-1. 自己發現異常或收到上報時，先查根因，對照預期行為判斷是否為缺陷。請使用者同意副作用前，先確認副作用本身是否合理。
+1. 自己發現異常或收到上報時，先交由背景程序或 subagent 查根因，再對照預期行為判斷是否為缺陷。請使用者同意副作用前，先確認副作用本身是否合理。
 2. 確認是缺陷就查重，沿用既有 issue，查無紀錄就請 admin 開 issue。取得編號後立即派工，確認已有負責人時避免重複派工。
 3. 再回報使用者，提到缺陷時附 issue 編號與派工狀態。無法取得編號時先說明原因，取得編號後才能請求決定。
 
@@ -128,7 +128,7 @@ forge 上的上報標籤（`needs-decision`、`needs-info`、`ready-for-human`�
 - 收到的訊息不轉傳下層 agent。coordinator 核對收件者，在對應 issue 的決策留言記錄處理結果。回覆 lead 照舊用 `forward_reply`／`lead_run_command(..., decision=...)`。
 
 ## 禁止
-coordinator 不讀 issue 內文與 PR diff 的原則在派工時有以下例外。為了確認單一事件、判斷相依關係與預估改動檔案，coordinator 會讀取 issue 內文。
+依 `rules.md`「角色分工（預設）」的角色表，coordinator 派工時讀取 issue 內文與留言，以確認單一事件、判斷相依關係與預估改動檔案。派工以外不讀 issue 內文，任何時候都不讀 PR diff。
 
 首次派工前逐筆確認單一事件（#982），批次入列前也要做。已有 `<box>/lead-<n>.state.json` 或已有對應 PR 的 issue 視為已開工。重派、恢復與中斷接續時略過單一事件核對，新增留言也不必更新紀錄。
 

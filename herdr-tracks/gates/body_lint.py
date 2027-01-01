@@ -21,6 +21,7 @@ import json
 import os
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -171,7 +172,69 @@ def _is_test_interface(target):
     return False
 
 
-def check_issue(text, kind="feature"):
+GRANT_PATH = ".herdr-tracks/upgrade-delegation.json"
+PROOFS = ("現有行為", "未涵蓋", "測試範圍")
+DELEGATION_FIELD = re.compile(
+    rf"^[ \t]*(?:[-*][ \t]+)?(委託核准|委託記錄|{'|'.join(PROOFS)})：(.*)$", re.M
+)
+
+
+def _grant_errors(ws):
+    if not ws:
+        return ["請指定 --ws 以核對委託記錄"]
+    root = Path(ws).resolve()
+    record = root / GRANT_PATH
+    if record.is_symlink() or record.parent.is_symlink():
+        return ["委託記錄不可使用符號連結"]
+    try:
+        grant = json.loads(record.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ["委託記錄不存在、已撤回或格式錯誤"]
+    if not isinstance(grant, dict) or grant.get("workspace") != str(root):
+        return ["委託記錄的工作區不符"]
+    approval = grant.get("test_approval")
+    if not isinstance(approval, dict):
+        return ["委託記錄缺少核准純測試 issue 的項目"]
+    try:
+        config = tomllib.loads((root / "sf.toml").read_text(encoding="utf-8"))
+        repo = config["forge"]["repo"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return ["無法從 sf.toml 核對 repo"]
+    if not isinstance(repo, str) or not repo.strip() or approval.get("repo") != repo:
+        return ["測試委託的 repo 不符"]
+    return []
+
+
+def _approval_errors(text, ws, tests_only):
+    prose = "".join(line for _, _, line, code in markdown_blocks(text) if not code)
+    fields = {}
+    for key, value in DELEGATION_FIELD.findall(prose):
+        fields.setdefault(key, []).append(value.strip())
+    personal = re.search(APPROVAL_FIELD, prose, re.M)
+    if "委託核准" not in fields and "委託記錄" not in fields:
+        if not tests_only or APPROVAL.search(text):
+            return []
+        return ["內容只修改測試檔或測試目錄，請另起一行填寫「使用者核准：」並附上使用者核准留言的 GitHub 連結（含 #issuecomment-編號）"]
+    errs = []
+    if personal:
+        errs.append("委託核准不可使用「使用者核准：」欄位")
+    role = os.environ.get("HERDR_TRACKS_ROLE")
+    if fields.get("委託核准") != ["coordinator"] or (
+        role != "coordinator" and (role or os.environ.get("HERDR_TRACKS_AGENT"))
+    ):
+        errs.append("只有 coordinator 可填寫「委託核准：coordinator」")
+    if fields.get("委託記錄") != [GRANT_PATH]:
+        errs.append(f"請填寫「委託記錄：{GRANT_PATH}」")
+    else:
+        errs.extend(_grant_errors(ws))
+    for key in PROOFS:
+        values = fields.get(key, [])
+        if len(values) != 1 or EMPTY.fullmatch(values[0]):
+            errs.append(f"請為「{key}」填寫一項依據")
+    return errs
+
+
+def check_issue(text, kind="feature", ws=None):
     if kind not in KINDS:
         raise ValueError(f"未知的 issue 種類：{kind!r}（可用：{', '.join(KINDS)}）")
     errs = []
@@ -194,10 +257,10 @@ def check_issue(text, kind="feature"):
                 errs.append(f"Test seams：請將「{interface}」寫成「介面：產品檔案路徑或指令」")
             elif _is_test_interface(target):
                 errs.append(f"Test seams：請將「{target}」改為產品的公開介面或內容")
-    content = re.sub(APPROVAL_FIELD + r".*$", "", _section(text, "內容") or "", flags=re.M)
+    visible = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    content = re.sub(APPROVAL_FIELD + r".*$", "", _section(visible, "內容") or "", flags=re.M)
     targets = set(_test_targets(re.sub(r"https?://\S+", "", content, flags=re.I)))
-    if targets == {True} and not APPROVAL.search(re.sub(r"<!--.*?-->", "", text, flags=re.S)):
-        errs.append("內容只修改測試檔或測試目錄，請另起一行填寫「使用者核准：」並附上使用者核准留言的 GitHub 連結（含 #issuecomment-編號）")
+    errs.extend(_approval_errors(visible, ws, tests_only=targets == {True}))
     acc = _section(text, "驗收標準")
     if acc and kind != "research" and not re.search(r"^\s*[-*]\s*\[[ xX]\]", acc, re.M):
         errs.append("驗收標準需要至少一個核取方塊（- [ ] …）")
@@ -216,8 +279,8 @@ def _has_evidence(body):
     return False
 
 
-def check_issue_submission(text, kind, labels):
-    errs = check_issue(text, kind_from_labels(labels, kind))
+def check_issue_submission(text, kind, labels, ws=None):
+    errs = check_issue(text, kind_from_labels(labels, kind), ws)
     if kind == "bug" or any(label.casefold() == "bug" for label in labels):
         for title in REPAIR_SECTIONS:
             body = _section(text, title)
@@ -327,7 +390,7 @@ def main(argv=None):
     if a.mode in COMMENT_KINDS:
         errs = check_comment(text, a.mode)
     else:
-        errs = check_issue_submission(text, a.kind, labels) if a.mode == "issue" else check_pr(text)
+        errs = check_issue_submission(text, a.kind, labels, a.ws) if a.mode == "issue" else check_pr(text)
     if not errs:
         return 0
     print(f"✗ {a.mode} 描述格式不符：")
