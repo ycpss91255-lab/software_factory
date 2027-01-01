@@ -57,6 +57,8 @@ class BlockersDecidedTest(unittest.TestCase):
     def test_unresolved_blockers(self):
         unrelated = handoff(REPORT, 2, [f"缺少其他資料（{ISSUE}）"], report=True)
         newer = handoff(ISSUE + "#issuecomment-104", 4, [f"缺少新權限（{ISSUE}）"])
+        report = handoff(REPORT, 2, report=True)
+        repeated = handoff(ISSUE + "#issuecomment-104", 4)
         for case, snapshot in (
             ("missing", self.snapshot()),
             ("early", self.snapshot(ruling(minute=0))),
@@ -67,6 +69,11 @@ class BlockersDecidedTest(unittest.TestCase):
             ("other comment", self.snapshot(ruling(HANDOFF + "0"))),
             ("other report", self.snapshot(unrelated, ruling(REPORT))),
             ("new blocker", self.snapshot(ruling(), comments=[handoff(), newer])),
+            ("reject", self.snapshot(ruling(kind="reject"))),
+            ("owner skip", self.snapshot(ruling(author="owner", role="owner", kind="skip"))),
+            ("issue only", self.snapshot(ruling(ISSUE))),
+            ("new blocker after report", self.snapshot(report, ruling(REPORT), comments=[handoff(), newer])),
+            ("repeated after report", self.snapshot(report, ruling(REPORT), comments=[handoff(), repeated])),
         ):
             with self.subTest(case=case):
                 self.assertIn("builder blockers[0]", check(snapshot, 1))
