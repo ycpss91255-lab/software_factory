@@ -5,7 +5,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from policy_guard import pr_denial, space_denial
+from policy_guard import policy, pr_denial, space_denial
 import rm_guard
 
 SUBS = ("api|pr|issue|repo|release|run|workflow|label|gist|project|ruleset|search|secret|variable|cache|"
@@ -58,12 +58,22 @@ def denial(cmd, cwd=None):
     return pr_denial(cmd, cwd)
 
 
+def worker_test_denial(cmd, cwd):
+    env = os.environ
+    if env.get("HERDR_TRACKS_AGENT") != "1" or not env.get("HERDR_TRACKS_AGENT_NAME"):
+        return None
+    ctx = {key: env[name] for key, name in (("ws", "HERDR_TRACKS_WS"), ("worktree", "HERDR_TRACKS_WORKTREE"))
+           if env.get(name)}
+    reason = policy.remote_test_denial(cmd, ctx, cwd or os.getcwd())
+    return "已擋下：" + reason if reason else None
+
+
 def agy_main():
     try:
         data = json.load(sys.stdin)
         cmd = agy_command(data)
         cwd = data.get("cwd")
-        reason = denial(cmd, cwd) or rm_guard.agy_denial(cmd, cwd)
+        reason = denial(cmd, cwd) or worker_test_denial(cmd, cwd) or rm_guard.agy_denial(cmd, cwd)
         return agy_deny(reason) if reason else 0
     except Exception as e:
         if os.environ.get("HERDR_TRACKS_AGENT") != "1":
