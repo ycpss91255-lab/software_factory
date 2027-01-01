@@ -113,6 +113,27 @@ class LocalRoleLimitTest(unittest.TestCase):
         self.assertFalse((tree / "started").exists())
         return waiter
 
+    def test_distinct_homes_share_one_machine_slot(self):
+        home_a, home_b = self.trees("home_a", "home_b")
+        home_a.mkdir()
+        home_b.mkdir()
+        first, second = home_a / "first", home_b / "second"
+        holder, _ = self.hold(first, limit=1)
+        second.mkdir()
+        (second / "hold").touch()
+        waiter = self.launch(second, 30, limit=1)
+        started = second / "started"
+        log = second / "output"
+        self.wait_for(waiter, second, lambda: started.exists() or log.stat().st_size)
+        self.assertIsNone(holder.poll())
+        self.assertFalse(started.exists(), "不同 HOME 的第二個測試在名額已滿時啟動")
+        self.assertRegex(log.read_text(), r"名額|上限|並行|slot|limit")
+        (first / "hold").unlink()
+        self.assertEqual(holder.wait(timeout=6), 0)
+        self.wait_for(waiter, second, started.exists)
+        (second / "hold").unlink()
+        self.assertEqual(waiter.wait(timeout=6), 0, log.read_text())
+
     def test_configured_limit_runs_that_many_then_queues(self):
         first, second, third = self.trees("first", "second", "third")
         self.hold(first, limit=2)
