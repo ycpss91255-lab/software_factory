@@ -308,11 +308,7 @@ def _test_items(change, section, source, premises, head):
     try:
         old, new = _texts(section, change, source)
     except Unreadable:
-        if section is None:
-            relevant = dedicated or bool(change.get("deletions"))
-        else:
-            relevant = dedicated or section["binary"] or bool(MENTION.search("\n".join(_changed_lines(section, "-"))))
-        if relevant:
+        if section or dedicated or change.get("deletions") or change.get("previous_filename"):
             yield f"{_show(path)} 無法判斷白名單測試是否刪改（版本 {head[:12]}）", effect
         return
     if not old.strip():
