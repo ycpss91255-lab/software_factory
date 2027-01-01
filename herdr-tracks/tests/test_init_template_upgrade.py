@@ -1,5 +1,6 @@
 import dataclasses
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -17,14 +18,15 @@ ITEM = "issue-pr-templates"
 
 
 def interrupted_update(case, name, action, registry=None):
-    write = init.Context.write_text
+    target = Path(case.ws) / ("AGENTS.md" if name == "ws-harness" else ".github/" + PR)
+    replace = os.replace
 
-    def fail_write(ctx, path, *args, **kwargs):
-        if Path(path) != Path(init.marker_path(case.ws)):
+    def fail_write(src, dst, **kwargs):
+        if Path(dst) == target:
             raise PermissionError("update denied")
-        return write(ctx, path, *args, **kwargs)
+        return replace(src, dst, **kwargs)
 
-    with patch.object(init.Context, "write_text", fail_write):
+    with patch.object(os, "replace", fail_write):
         plan = init.run(case.ws, home=case.home, only=[name], consent=True, registry=registry,
                         dry_run=False, apply_only=[] if action == "declined" else [name])
     row = plan["items"][0]
