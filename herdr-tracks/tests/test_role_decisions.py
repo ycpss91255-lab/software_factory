@@ -146,7 +146,7 @@ class RoleDecisions(unittest.TestCase):
         self.assertEqual(1, runner.ctx["round"])
         self.assertFalse(runner.io.calls.count(("comment", 7)))
 
-    def retry_tester(self, *, posted=False):
+    def retry_tester(self, *, posted=False, polling=False):
         import hashlib
         import json
         from pathlib import Path
@@ -173,9 +173,11 @@ class RoleDecisions(unittest.TestCase):
             digest = hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
             source = f"{name}.{digest}.comment.md"
             calls.append((name, task))
-            self.assertLessEqual(len(calls), 2)
+            self.assertLessEqual(len(calls), 7)
+            if polling and len(calls) % 2 == 0:
+                return 5, json.dumps({"status": "running", "agent_status": "working"})
             record = handoff.parse(task)
-            record["decisions"] = ["測試說明"] if len(calls) == 1 else []
+            record["decisions"] = ["測試說明"] if polling or len(calls) == 1 else []
             title = "結論：tester-r1 測試說明 https://example.org/issues/7"
             body = handoff.render(title, record)
             if posted and len(calls) == 1:
@@ -184,7 +186,7 @@ class RoleDecisions(unittest.TestCase):
             (box / source).write_text(body)
             result = fixture.finding("tester")
             (box / f"{name}.{digest}.result.json").write_text(json.dumps(result))
-            return 0, json.dumps(dict(fixture.ok(result)[1], cached=len(calls) == 1))
+            return 0, json.dumps(dict(fixture.ok(result)[1], cached=not polling and len(calls) == 1))
 
         io = Inbox("o/r", "lead-acct", box=str(box), run=self.fail)
         runner, _, _ = fixture.make(str(box), box=str(box), io=io, drive=worker)
@@ -207,3 +209,20 @@ class RoleDecisions(unittest.TestCase):
                     self.assertEqual(calls[0][0], calls[1][0])
                     self.assertIn("decisions", calls[1][1][len(calls[0][1]):])
                     self.assertEqual([[]], [block["decisions"] for block in delivered])
+
+    def test_three_failed_corrections_stop_across_polls(self):
+        import lead_run
+
+        runner, resume, calls, delivered = self.retry_tester(polling=True)
+        for attempt in range(1, 4):
+            with self.assertRaises(lead_run.DriverRunning):
+                resume()
+            self.assertEqual(2 * attempt, len(calls))
+            self.assertIsNone(runner.ctx["blocker"])
+        resume()
+        self.assertTrue(runner.ctx["blocker"])
+        self.assertEqual([], delivered)
+        self.assertEqual(7, len(calls))
+        self.assertEqual(1, len({name for name, task in calls}))
+        self.assertEqual(4, len({task for name, task in calls}))
+        self.assertEqual(calls[1::2], calls[2::2])
