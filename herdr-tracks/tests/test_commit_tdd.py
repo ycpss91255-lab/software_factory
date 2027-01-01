@@ -342,6 +342,38 @@ class RealGitTest(unittest.TestCase):
             rc = commit_tdd.main(["--worktree", self.wt, "--message-file", p], environ=dict(self.env))
         return rc, out.getvalue()
 
+    def test_bats_red_requires_staged_names_and_lists_choices(self):
+        path = "test/bats/unit/a_spec.bats"
+        target = os.path.join(self.wt, path)
+        os.makedirs(os.path.dirname(target))
+        with open(target, "w", encoding="utf-8") as f:
+            f.write('@test "name A" { false; }\n@test "name B（本機）" { false; }\n')
+        self.git(self.wt, "add", path)
+        with open(target, "a", encoding="utf-8") as f:
+            f.write('@test "name C" { false; }\n')
+        message = f"""test(bats): red — 核對名稱（#303）
+
+指令：
+  just test bats-path {path}
+
+失敗輸出摘要：
+  not ok 1 name C
+
+為何因預期原因失敗：
+  功能尚未實作。
+
+對應 seam：a.sh
+"""
+        before = self.git(self.wt, "rev-parse", "HEAD")
+        rc, out = self.commit(message, "red.txt")
+        self.assertEqual(rc, 2, out)
+        self.assertEqual(self.git(self.wt, "rev-parse", "HEAD"), before)
+        reason = json.loads(out)["reason"]
+        self.assertIn("name A", reason)
+        self.assertIn("name B（本機）", reason)
+        rc, out = self.commit(message.replace("name C", "name B（本機）"), "red.txt")
+        self.assertEqual(rc, 0, out)
+
     def test_refuse_staged_merge_in_linked_worktree(self):
         src = os.path.join(self.ws, "src")
         with open(os.path.join(src, "base.txt"), "w", encoding="utf-8") as f:
