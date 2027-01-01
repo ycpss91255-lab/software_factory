@@ -1415,10 +1415,7 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
                 match = _ASSIGN_PREFIX.match(raw)
                 if not match:
                     break
-                name = match[1]
-                if name not in pol["allowed_env_prefixes"]:
-                    return "deny", f"前置環境變數 {name} 未列入允許清單"
-                has_token = has_token or (name == "GH_TOKEN" and match[2] == "=")
+                has_token = has_token or (match[1] == "GH_TOKEN" and match[2] == "=")
                 remaining = remaining[len(raw):].lstrip(" \t")
         except ValueError:
             remaining = ""
@@ -1616,26 +1613,39 @@ def _unlisted_prefix(cmd, allowed):
     commands = []
     for index, part in enumerate(parts):
         words = []
-        target = False
+        target = array = False
+        pending = None
+        previous = ""
         for token in _PREFIX_WORD.finditer(part):
             raw = token[0]
             if token.lastgroup == "invalid":
                 break
+            if array:
+                array = raw != ")"
+                continue
             if token.lastgroup == "redirect":
                 target = True
             elif target:
                 target = False
             elif token.lastgroup == "group":
+                if raw == "(" and previous.endswith("="):
+                    array = True
+                    previous = ""
+                    continue
                 if words:
                     commands.append(words)
                     words = []
-            elif not words and raw in {"if", "then", "elif", "else", "while", "until", "do",
-                                        "{", "}", "!", "time", "-p", "--", "coproc"}:
+                pending = None
+            elif not words and not pending and raw in {"if", "then", "elif", "else", "while", "until", "do",
+                                                        "{", "}", "!", "time", "-p", "--", "coproc"}:
                 continue
             elif not words and (match := _ASSIGN_PREFIX.match(raw)):
+                previous = raw
                 if match[1] not in allowed:
-                    return match[1]
+                    pending = pending or match[1]
             else:
+                if pending:
+                    return pending
                 if not words and index in dollar_parts:
                     plain = re.sub(r"""\\\n|\$?['"]|\\""", "", raw)
                     for word in re.split(r"[\s;&|()]+", plain):
@@ -1864,16 +1874,13 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
         if v == "deny":
             worst = (v, why)
             break
-        names, body = _assignments(_TOKEN_SUBST.sub("<tok>", seg))
-        for name in names:
-            if name not in pol["allowed_env_prefixes"]:
-                return "deny", f"前置環境變數 {name} 未列入允許清單"
+        body = _assignments(_TOKEN_SUBST.sub("<tok>", seg))[1]
         for words, expanded_redirect in _init_invocations(seg):
             if expanded_redirect:
-                return "deny", "init 重導向目標必須為固定文字，不得含 shell 展開"
+                return "deny", prefix_denial(pol, cmd, "init 重導向目標必須為固定文字，不得含 shell 展開")
             denial = _init_denial(words, delegated)
             if denial:
-                return "deny", denial
+                return "deny", prefix_denial(pol, cmd, denial)
         if re.match(r"^cd\s", body):
             go_cwd = ctx.get("go_cwd", cwd)
             target = re.fullmatch(r"""cd\s+(['"]?)([\w./-]+)\1""", seg)
