@@ -554,7 +554,7 @@ CONTRACT_RULES = {"deny_path", "control_file", "history_rewrite"}
 
 def session_role():
     role = os.environ.get("HERDR_TRACKS_ROLE")
-    if role or "HERDR_TRACKS_ROLE" in os.environ or os.environ.get("HERDR_TRACKS_AGENT_NAME"):
+    if role or os.environ.get("HERDR_TRACKS_AGENT_NAME"):
         return role
     return "lead" if os.environ.get("HERDR_TRACKS_ISSUE") else "coordinator"
 
