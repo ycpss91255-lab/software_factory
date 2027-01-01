@@ -6,16 +6,23 @@ CLOSE = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+"
 MERGE = re.compile(r"^Merge (?:remote-tracking )?branch(?:es)? (.+?)(?: into |$)|^Merge pull request #\d+ from (\S+)")
 
 
-def validate(pr, issue=None, repo=""):
-    def ids(text):
-        found = set()
-        for url, name, number in CLOSE.findall(text):
-            target = (url or name).lower()
-            found.add(("" if target == repo.lower() else target, int(number)))
-        return found
+def references(text, repo=""):
+    for match in CLOSE.finditer(text):
+        target = (match[1] or match[2] or "").lower()
+        start = text.rfind("\n", 0, match.start()) + 1
+        end = text.find("\n", match.end())
+        span = text[start:end if end >= 0 else len(text)]
+        line = " ".join(part.strip() for part in span.splitlines() if part.strip())
+        yield ("" if target == repo.lower() else target, int(match[3])), line
 
+
+def foreign_lines(text, allowed, repo=""):
+    return list(dict.fromkeys(line for key, line in references(text, repo) if key not in allowed))
+
+
+def validate(pr, issue=None, repo=""):
     body = pr.get("body") or ""
-    expected = ids(body)
+    expected = {key for key, _ in references(body, repo)}
     if len(expected) != 1 or re.search(r"single-issue-exempt\s*:", body, re.I):
         return RULE
     target, number = next(iter(expected))
@@ -32,14 +39,16 @@ def validate(pr, issue=None, repo=""):
             return RULE
     head = pr.get("headRefName") or ""
     integration = pr.get("baseRefName") == "main" and (head == "agent" or head.startswith("milestone/"))
+    refused = []
     for commit in pr.get("commits", []):
         title = commit.get("subject", commit.get("messageHeadline", ""))
         message = commit.get("body", commit.get("messageBody", ""))
-        if ids(title + "\n" + message) - expected:
-            return RULE
+        lines = foreign_lines(title + "\n" + message, expected, repo)
         merge = MERGE.match(title)
         if merge and not integration:
             branches = re.findall(r"/(\d+)-", merge[1] or merge[2] or "")
-            if any(int(other) != number for other in branches):
-                return RULE
-    return ""
+            if any(int(other) != number for other in branches) and title not in lines:
+                lines.append(title)
+        label = (commit.get("sha") or commit.get("oid") or "")[:7] or "未提交的訊息"
+        refused += [f"{label} {line}" for line in lines]
+    return f"{RULE}違規提交：{'；'.join(refused)}" if refused else ""

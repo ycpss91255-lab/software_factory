@@ -178,7 +178,7 @@ def read_message(path, box):
         raise Refused("訊息是空的（# 開頭的註解行不算）")
     if subject.startswith(("Merge ", "Revert ")):
         raise Refused("不以這支腳本建立 Merge／Revert commit")
-    errs = commit_lint.check(msg)
+    errs = commit_lint.check_before_push(msg)
     if errs:
         raise Refused("訊息沒有通過 commit_lint：" + "；".join(errs) + "。範本見 .agents/skills/tdd-workflow/templates/commit-*.txt")
     return msg, subject
