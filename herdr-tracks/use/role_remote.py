@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 import argparse
 import contextlib
-import fcntl
+import errno
 import os
 import re
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -25,7 +26,6 @@ TIMED_OUT = 124
 TIMEOUT = 1800
 CORES_PER_TEST = 4
 POLL = 0.2
-SLOTS = os.path.expanduser("~/.cache/herdr-tracks/test-slots")
 
 
 def find_worktree(folder=None):
@@ -81,22 +81,23 @@ def local_limit(config):
 
 def try_slot(limit):
     for number in range(limit):
-        fd = os.open(os.path.join(SLOTS, f"slot-{number}"), os.O_RDONLY | os.O_CREAT, 0o600)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return fd
-        except BlockingIOError:
-            os.close(fd)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as slot:
+            try:
+                slot.bind(f"\0herdr-tracks.test-slot.{number}")
+            except OSError as exc:
+                if exc.errno != errno.EADDRINUSE:
+                    raise
+            else:
+                return slot.detach()
     return None
 
 
 @contextlib.contextmanager
 def local_slot(limit):
     try:
-        os.makedirs(SLOTS, exist_ok=True)
         fd = try_slot(limit)
     except OSError as exc:
-        raise ValueError(f"無法使用本機測試名額目錄（{exc.strerror}），請申請在沙箱外執行") from exc
+        raise ValueError(f"無法取得本機測試名額（{exc.strerror}），請申請在沙箱外執行") from exc
     if fd is None:
         print(f"本機同時執行的測試已達上限 {limit} 個（所有工作區共用），等待名額。等待時間不計入測試逾時。",
               file=sys.stderr, flush=True)
@@ -106,7 +107,6 @@ def local_slot(limit):
     try:
         yield fd
     finally:
-        fcntl.flock(fd, fcntl.LOCK_UN)
         os.close(fd)
 
 
