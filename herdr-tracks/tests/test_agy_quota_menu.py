@@ -8,9 +8,10 @@ from unittest.mock import patch
 import _paths
 import test_approve_in_process as harness
 from test_drive_login_screen import AGY_IDLE
+from test_lead_auto_roles import AutoCase
 from test_lead_quota_builder import RepeatedQuotaScreens
 from test_lead_restart import ScriptedCase
-from test_quota_drive import QuotaDrive, sent_result_path
+from test_quota_drive import CODEX_IDLE, QuotaDrive, sent_result_path
 from test_state_before_submit import STALLED
 
 NOTICE = """⚠ You've reached your Google AI Ultra quota limit. Resets Jan 5 at 8:46 AM.
@@ -31,6 +32,8 @@ Quota limit reached  (Google AI Ultra)
 Keyboard: ↑/↓ navigate  enter select  esc close
 """
 EMPTY_IDLE = f"\n{RULE}\n>\n{RULE}\nGemini Neon (High) | Ctx 0% | Usage: 7d 100% ↻ 5d\n<workdir>\n"
+USAGE = "\nGemini Neon (High) | Ctx 4% | Usage: 7d 100% ↻ 3d\n"
+STATUS = USAGE + "~/s/w/1/gh-global-flags | ⎇ fix/1240-gh-global-flags | (+0,-0)\n"
 START = datetime(2027, 1, 1).timestamp()
 RESET = datetime(2027, 1, 5, 8, 46).timestamp()
 
@@ -48,6 +51,11 @@ class AgyQuotaTest(unittest.TestCase):
         self.assertEqual(run.sent, expected_sent)
         self.assertEqual((code, result["status"], result.get("reason")), (3, "blocked", "quota"), result)
         self.assertEqual(result["reset_at"], RESET)
+
+    def test_menu_with_status_blocks_before_dispatch(self):
+        for footer in (USAGE, STATUS):
+            with self.subTest(footer=footer):
+                self.check_reset(QuotaDrive("agy", SCREEN + footer), [])
 
     def test_notice_with_at_reports_dated_reset(self):
         self.check_reset(QuotaDrive("agy", NOTICE), [])
@@ -74,6 +82,19 @@ class AgyQuotaTest(unittest.TestCase):
         for history in (NOTICE, SCREEN):
             with self.subTest(history=history):
                 run = QuotaDrive("agy", history + EMPTY_IDLE)
+                run.on_prompt = finish
+                code, result = run.run()
+                self.assertEqual((code, result["status"]), (0, "ok"), result)
+                self.assertEqual(run.sent, ["prompt"])
+
+    def test_past_menu_with_status_above_input_allows_dispatch(self):
+        def finish(message):
+            Path(sent_result_path(message)).write_text("{}")
+            return "{}"
+
+        for kind, idle in (("agy", AGY_IDLE), ("agy", EMPTY_IDLE), ("codex", CODEX_IDLE)):
+            with self.subTest(kind=kind, idle=idle):
+                run = QuotaDrive(kind, SCREEN + STATUS + "\n" + idle)
                 run.on_prompt = finish
                 code, result = run.run()
                 self.assertEqual((code, result["status"]), (0, "ok"), result)
@@ -111,3 +132,36 @@ class AgyDispatchTest(ScriptedCase):
             self.assertEqual([a[0] for a in self.screen.attempts], [0])
             self.assertEqual(self.screen.agent.sent, [])
             self.assertEqual(self.screen.keys, [])
+
+
+class AgySwitchTest(AutoCase):
+    def test_status_after_prompt_switches_builder_and_reports_quota(self):
+        agent = QuotaDrive("agy", AGY_IDLE)
+        answer = self.answer
+
+        def show_menu(message):
+            agent.screen = SCREEN + STATUS
+            return STALLED
+
+        def dispatch(argv):
+            if self.calls == [("builder", "agy")]:
+                self.update(95)
+                code, data = agent.run()
+                return code, json.dumps(data)
+            return answer(argv)
+
+        agent.on_prompt = show_menu
+        self.answer = dispatch
+        with patch("herdr_drive.datetime", Clock), patch("time.time", return_value=START):
+            rc, result = self.cli(self.tmp)
+        record = Path(self.tmp, "box", "quota-agy.json")
+        self.assertTrue(record.exists(), result)
+        data = json.loads(record.read_text())
+        self.assertEqual((data["kind"], data["reset_at"]), ("agy", RESET))
+        self.assertEqual(agent.sent, ["prompt"])
+        self.assertEqual([kind for role, kind in self.calls if role == "builder"], ["agy", "codex"])
+        self.assertEqual((rc, result["status"]), (0, "done"), result)
+        reports = [body for body in self.screen.comments if "coding：agy → codex" in body]
+        self.assertTrue(reports, self.screen.comments)
+        self.assertRegex(reports[0], r"原因：\S+")
+        self.assertIn("codex 95%", reports[0])
