@@ -154,11 +154,11 @@ def _atomic_write(p, text):
     os.replace(tmp, p)
 
 
-def _backup(bdir, p, stamp, text):
-    _atomic_write(os.path.join(bdir, os.path.basename(p) + ".bak-" + stamp), text)
+def _backup(bdir, p, stamp, text, writer=_atomic_write):
+    writer(os.path.join(bdir, os.path.basename(p) + ".bak-" + stamp), text)
 
 
-def apply_hooks(home, changes, backup_dir):
+def apply_hooks(home, changes, backup_dir, *, backup_writer=_atomic_write):
     if not changes:
         return
     path, original = _read(home, "codex")
@@ -187,11 +187,11 @@ def apply_hooks(home, changes, backup_dir):
     if tomllib.loads(text) != expected:
         raise ValueError(path)
     if original is not None:
-        _backup(backup_dir, path, datetime.datetime.now().strftime("%Y%m%d%H%M%S%f"), original)
+        _backup(backup_dir, path, datetime.datetime.now().strftime("%Y%m%d%H%M%S%f"), original, backup_writer)
     _atomic_write(path, text)
 
 
-def apply(home, changes, stamp=None, *, backup_dir):
+def apply(home, changes, stamp=None, *, backup_dir, backup_writer=_atomic_write):
     stamp = stamp or datetime.datetime.now().strftime("%Y%m%d%H%M%S")
     done = []
     for c in changes:
@@ -212,7 +212,7 @@ def apply(home, changes, stamp=None, *, backup_dir):
                 lst.append(path)
             new = json.dumps(d, ensure_ascii=False, indent=2) + "\n"
         if text is not None:
-            _backup(backup_dir, p, stamp, text)
+            _backup(backup_dir, p, stamp, text, backup_writer)
         _atomic_write(p, new)
         done.append(p)
     return done
