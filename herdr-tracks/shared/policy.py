@@ -1392,29 +1392,36 @@ def _test_selection(program, args, cwd):
     return _module_file(targets[0], cwd) if len(targets) == 1 and cwd else None, opts.k
 
 
-def _remote_test_command(program, args, ctx, cwd):
-    ws, root = ctx.get("ws"), ctx.get("worktree")
-    if not root and ws and cwd:
-        parts = os.path.relpath(cwd, os.path.join(ws, "worktree")).split(os.sep)
-        if len(parts) > 1 and os.pardir not in parts:
-            root = os.path.join(ws, "worktree", *parts[:2])
+def _issue_worktree(ws, path):
+    if not ws or not path:
+        return None
+    parts = os.path.relpath(path, os.path.join(ws, "worktree")).split(os.sep)
+    return os.path.join(ws, "worktree", *parts[:2]) if len(parts) > 1 and os.pardir not in parts else None
+
+
+def _remote_test_command(program, args, ctx, cwd, origin):
+    ws = ctx.get("ws")
     try:
         name, patterns = _test_selection(program, args, cwd)
     except argparse.ArgumentError:
         name, patterns = None, []
-    path = None
-    if name and cwd and root and not re.search(r"[*?\[$`]", name):
-        target = os.path.normpath(os.path.join(cwd, name))
-        if target.endswith(".py") and _under(target, os.path.normpath(root)):
-            path = shlex.quote(os.path.relpath(target, root))
+    target = None
+    if name and (cwd or os.path.isabs(name)) and not re.search(r"[*?\[$`]", name):
+        target = os.path.normpath(os.path.join(cwd or "", name))
+    root = ctx.get("worktree") or _issue_worktree(ws, cwd) or _issue_worktree(ws, target)
+    inside = root and origin and _under(os.path.normpath(origin), os.path.normpath(root))
+    path = "<測試檔>" if inside or not root else f"{shlex.quote(root)}/<測試檔>"
+    if target and root and target.endswith(".py") and _under(target, os.path.normpath(root)):
+        path = shlex.quote(os.path.relpath(target, root) if inside else target)
     entry = shlex.quote(os.path.join(ws, ".herdr-tracks", "app", "use", "role_remote.py")) if ws else _tool("use/role_remote.py")
     filters = "".join(f" -k {shlex.quote(pattern)}" for pattern in patterns)
-    return f"python3 -I {entry} --file {path or '<測試檔>'}{filters}"
+    return f"python3 -I {entry} --file {path}{filters}"
 
 
-def remote_test_denial(cmd, ctx, cwd, depth=0):
+def remote_test_denial(cmd, ctx, cwd, depth=0, origin=None):
     if depth > 12 or not re.search(r"unittest|pytest", cmd) or not _remote_test_configured():
         return None
+    origin = origin or cwd
     for segment in _split(cmd):
         words = _suite_words(segment)
         if not words:
@@ -1426,14 +1433,14 @@ def remote_test_denial(cmd, ctx, cwd, depth=0):
             continue
         inner = shell_command(words)
         if inner:
-            denial = remote_test_denial(inner, ctx, cwd, depth + 1)
+            denial = remote_test_denial(inner, ctx, cwd, depth + 1, origin)
             if denial:
                 return denial
             continue
         found = _test_arguments(words)
         if found:
             return ("已設定遠端測試機，不得直接在本機執行 unittest 或 pytest。請改用："
-                    + _remote_test_command(*found, ctx, cwd) + "（#1227）")
+                    + _remote_test_command(*found, ctx, cwd, origin) + "（#1227）")
     return None
 
 

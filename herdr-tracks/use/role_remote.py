@@ -19,14 +19,23 @@ TIMED_OUT = 124
 TIMEOUT = 1800
 
 
-def find_worktree():
+def find_worktree(folder=None):
     root = os.environ.get("HERDR_TRACKS_WORKTREE")
     if root:
         return root
-    result = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=30)
+    result = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=folder,
+                            capture_output=True, text=True, timeout=30)
     if result.returncode:
-        raise ValueError("找不到工作樹，請在 issue 的工作樹內執行")
+        raise ValueError("找不到工作樹，請在 issue 的工作樹內執行，或以絕對路徑指定測試檔")
     return result.stdout.rstrip("\n")
+
+
+def locate(name):
+    if not os.path.isabs(name):
+        return find_worktree(), name
+    folder, filename = os.path.split(name)
+    root = find_worktree(folder)
+    return root, os.path.relpath(os.path.join(os.path.realpath(folder), filename), os.path.realpath(root))
 
 
 def build_command(root, name, patterns, config):
@@ -53,8 +62,8 @@ def run(args):
     rcfg = remote_suite.load_config(config)
     if rcfg is None:
         raise ValueError("設定檔沒有 [remote_test]，請直接在本機執行測試")
-    root = find_worktree()
-    command = build_command(root, args.file, args.k, config)
+    root, name = locate(args.file)
+    command = build_command(root, name, args.k, config)
     result = remote_suite.run_remote(root, command, rcfg, timeout=TIMEOUT, untracked=True)
     show(result["stdout"], result["stderr"])
     code = result["returncode"]
@@ -68,7 +77,7 @@ def run(args):
 
 def main():
     parser = argparse.ArgumentParser(allow_abbrev=False)
-    parser.add_argument("--file", required=True, help="相對於工作樹根目錄的測試檔")
+    parser.add_argument("--file", required=True, help="測試檔，相對於目前工作樹的根目錄，或工作樹內的絕對路徑")
     parser.add_argument("-k", action="append", default=[], help="測試名稱篩選，可重複")
     args = parser.parse_args()
     try:
