@@ -323,8 +323,8 @@ agent 自行判斷（#305）的原則來源是目標 repo 的 `AGENTS.md`。layo
 - **項目 `role-chain` v1**：引導式項目，設定檔（`--config`）有 `[roles]` 時才詢問，沒有設定檔或沒有 `[roles]` 時為 done（沿用預設鏈路）。四題：`role_test_writers`（逗號分隔、依序、不重複）、`role_acceptance`、`role_code_review`、`role_final_review`；建議值由設定檔算出（含舊 `review` 鍵的對應）。在互動模式的一次確認（#400）中與其他數值一起列出，Enter 採用、輸入即修改，最後只問一次「全部套用」。畫面以白話稱呼各項工作，不列設定鍵名；`--json` 的 `detail` 保留鍵名（#1146）。答案寫到 `<ws>/.herdr-tracks/settings/role_<鍵>.json`，不覆蓋既有記錄；記錄不合法或與設定檔明確寫的鍵不同時為 conflict（init 不猜，請使用者移除設定檔的鍵或刪除記錄後重跑）。
 - **項目 `same-vendor-override` v1**：設定檔有 `[roles]`、角色鏈路已回答、且目前有角色組違反廠牌分離時才詢問，其他情況 done。畫面以白話列出現在的情況、同意後的改變與不同意的後果，情況只寫實際缺少的分工（最後審查、測試或兩者不是由另一家的工具負責），輸入 `?` 才顯示違規代號與記錄檔；`--json` 的 `detail` 保留代號（例如 `final_review≠coding`）。`explicit_consent`：沒有草稿時，原因只能親手輸入（至少 4 字，Enter、y、yes 不算，沒有預設值）。
   - **原因草稿（#1146）**：agent 已知原因時，把 `HERDR_TRACKS_SAME_VENDOR_REASON_DRAFT='<原因>'` 放在請使用者執行的 init 指令最前面。畫面標明草稿由 agent 撰寫，使用者在終端機輸入 y（合併安裝與委託時為 yes）才寫入，直接輸入其他原因即取代草稿。Enter、n 與 `/skip` 都不採用。草稿少於 4 字、以 `{` 開頭或含控制字元時視為沒有草稿。
-  - **記錄**：寫到 `<ws>/.herdr-tracks/settings/allow_same_vendor.json`，內容是原因、當時的違規清單（`waive`）與 `[roles]` 的指紋。設定檔出現 `[roles] allow_same_vendor`、記錄損壞、或記錄與目前設定不符（指紋不同或沒涵蓋目前的違規）都是 conflict，init 不覆蓋，請使用者刪除後重跑。
-- **強制方式**：兩者都是引導式項目，`apply` 一律拒絕；`init.run`、`--apply --yes` 不寫；agent 環境與非 TTY 在任何讀寫前就被拒絕；政策禁止 agent 寫入 `<ws>/.herdr-tracks`。`use/roles.py` 只認點名目前違規、綁定目前 `[roles]` 的 init 記錄；設定檔的 `allow_same_vendor` 一律是設定錯誤，旗標永遠不能開啟例外。
+  - **記錄**：寫到 `<ws>/.herdr-tracks/settings/allow_same_vendor.json`，內容是原因、當時的違規清單（`waive`）與 `[roles]` 的指紋。設定檔出現 `[roles] allow_same_vendor` 或記錄損壞都是 conflict，init 不覆蓋，請使用者刪除後重跑。角色改變後沿用既有記錄，不必重填（#1147）。
+- **強制方式**：兩者都是引導式項目，`apply` 一律拒絕；`init.run`、`--apply --yes` 不寫；agent 環境與非 TTY 在任何讀寫前就被拒絕；政策禁止 agent 寫入 `<ws>/.herdr-tracks`。`use/roles.py` 只認格式正確的 init 記錄；設定檔的 `allow_same_vendor` 一律是設定錯誤，旗標永遠不能開啟例外。
 - **版本契約**：新增必備項目 `role-chain`、`same-vendor-override`，skill 版本升為 0.6.0；舊標記沒有這兩項，use 預檢會擋下並要求重跑 init 一次。
 - **不含**：`lead_run` 依新鏈路派工（#413 的後續 sub-issue）。
 

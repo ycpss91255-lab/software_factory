@@ -335,9 +335,9 @@ pr_hint = ". Add it to the repo by PR (a single AGENTS.md, with CLAUDE.md as a s
 no_apply = "init does not write into the repo: add AGENTS.md (and CLAUDE.md as a symbolic link to it) by PR, then rerun init"
 
 [roles_item]
-switch_prompt = "Allow automatic role changes within this JSON policy?"
-switch_explain = "Now: every job has a tool assigned, and you decide whether that tool may be replaced when its quota runs low.\nIf you agree: before a job you list starts, an automatic switch to another tool follows your order when the weekly quota is too low, without asking each time.\nIf you do not agree: the switching rules stay as they are; if you never agreed before, tools are not replaced automatically."
-switch_help = 'Example with weekly reserve percentages: {{"priority":{{"coding":["codex","agy"]}},"reserve":{{"codex":10,"agy":15}}}}'
+switch_prompt = "Automatic role changes are on by default. Replace them with this JSON setting?"
+switch_explain = "Now: unless you turned it off, another tool takes over a job automatically when the assigned tool's weekly quota runs low.\nIf you agree: the setting you type decides whether automatic switching to another tool stays on and in which order, without asking each time.\nIf you do not agree: the switching rules stay as they are; if you never set any, the built-in rules keep replacing tools automatically."
+switch_help = 'Enter {{"enabled":false}} to turn them off or {{"enabled":true}} for the built-in rules. Custom order with weekly reserve percentages: {{"priority":{{"coding":["codex","agy"]}},"reserve":{{"codex":10,"agy":15}}}}'
 question = "Which agents fill the TDD role chain? (test writers in order, acceptance tester, code reviewer, final review; press Enter to keep the suggestion taken from the config file)"
 prompt_test_writers = "Test writers (comma-separated, in order; they commit the red tests)"
 prompt_acceptance = "Acceptance tester (reruns red and green and attacks the code with unexpected input)"
@@ -365,7 +365,7 @@ clash = "The init record differs from the config file for: {keys}. init does not
 question = "Let one tool both write the code and check it?"
 prompt = "To agree, type your reason"
 help = "At least {n} characters, typed by you in a terminal. Later warnings show this reason"
-explain = "Now: {situation}, so {gap}.\nIf you agree: your reason is recorded and this split of work is allowed; you confirm again if the split changes.\nIf you do not agree: this split of work is not allowed and issues cannot start until a tool from another company takes over one of these jobs."
+explain = "Now: {situation}, so {gap}.\nIf you agree: your reason is recorded and this split of work is allowed; you need not confirm again if the split changes later.\nIf you do not agree: this split of work is not allowed and issues cannot start until a tool from another company takes over one of these jobs."
 situation_review = "{tool} both writes the code and does the final review"
 situation_tests = "{tool} both writes the code and writes the tests"
 situation_both = "{tool} writes the code, writes the tests and does the final review"
@@ -375,7 +375,7 @@ gap_both = "neither the tests nor the final review come from a tool from another
 reason = "Reason: {reason}"
 undecided = "One split of work needs your decision"
 allowed = "You allowed this: {situation}; reason: {reason}"
-more = "Rules waived: {waive}\nRecord: {path} (includes a fingerprint of [roles] and stops applying when [roles] changes)\nThe preflight and the issue comments show your reason as a warning."
+more = "Rules waived: {waive}\nRecord: {path} (includes a fingerprint of [roles] and stays valid when [roles] changes)\nThe preflight and the issue comments show your reason as a warning."
 bad_reason = "Type a real reason of at least {n} characters (Enter, y, yes and similar do not count)"
 bad_stored = "The stored consent record is not in the expected format"
 nothing_to_waive = "The current split of work needs no extra consent, or its settings cannot be read"
@@ -387,7 +387,6 @@ nothing_violated = "No role pair violates vendor separation, so no override reco
 confirmed = "The user allowed the same vendor for {waive}; reason: {reason}"
 needs_reason = "These role pairs use the same vendor: {waive}. They are allowed only after the user types the reason here"
 bad_record = "The override record {path} is damaged or not in the expected format. init does not overwrite it; the user should delete that file and rerun interactive mode"
-stale_record = "The override record {path} allows {recorded} for a different [roles] setting, but the current violations are {waive}. init does not overwrite it; the user should delete that file and rerun interactive mode to confirm again"
 
 [harness]
 keep = "Keep your own content in these files? Standard hooks are still added and updated in hook settings; other files are skipped."

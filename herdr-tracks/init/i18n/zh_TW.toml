@@ -335,9 +335,9 @@ pr_hint = "。請用 PR 補進 repo（只有一份 AGENTS.md，CLAUDE.md 是指�
 no_apply = "init 不寫入 repo：請用 PR 補上 AGENTS.md（以及指向它的符號連結 CLAUDE.md），再重跑 init"
 
 [roles_item]
-switch_prompt = "允許程式依下列 JSON 規則自動切換角色嗎？"
-switch_explain = "現在的情況：每項工作都有負責的工具，額度不足時能不能換工具，要由你決定。\n同意後：啟動工作前，若負責的工具每週額度不足，程式會把你列出的工作依順序自動切換到其他工具，不再逐次詢問。\n不同意：切換規則維持不變；從未同意過時，程式不會自動換工具。"
-switch_help = '角色順序與週額度保留百分比範例 {{"priority":{{"coding":["codex","agy"]}},"reserve":{{"codex":10,"agy":15}}}}'
+switch_prompt = "自動換人預設開啟，要改成下列 JSON 設定嗎？"
+switch_explain = "現在的情況：除非你已關閉，負責的工具每週額度不足時，程式會自動換成其他工具。\n同意後：依你輸入的設定，決定是否自動切換到其他工具與切換的順序，不再逐次詢問。\n不同意：切換規則維持不變；從未設定過時，程式依內建規則自動換工具。"
+switch_help = '關閉請輸入 {{"enabled":false}}，恢復內建規則請輸入 {{"enabled":true}}。自訂角色順序與週額度保留百分比範例 {{"priority":{{"coding":["codex","agy"]}},"reserve":{{"codex":10,"agy":15}}}}'
 question = "TDD 角色鏈路由哪些 agent 擔任？（寫測試的 tester 依序、驗收 tester、code reviewer、最後把關；按 Enter 沿用由設定檔算出的建議值）"
 prompt_test_writers = "寫測試的 tester（以逗號分隔、依序；由他們提交紅燈測試）"
 prompt_acceptance = "驗收 tester（重跑紅綠燈並以意外輸入打程式）"
@@ -365,7 +365,7 @@ clash = "init 記錄與設定檔不同：{keys}。init 不猜哪個對；請移�
 question = "要讓同一個工具兼任寫程式與檢查工作嗎？"
 prompt = "同意的話，請輸入原因"
 help = "至少 {n} 個字，只能由你在終端機親手輸入。這個原因會顯示在之後的警告裡"
-explain = "現在的情況：{situation}，{gap}。\n同意後：記錄你的原因並允許這樣分工；分工設定改變後要重新確認。\n不同意：不會允許這樣分工，issue 無法開工，需要改由另一家的工具負責其中一項工作。"
+explain = "現在的情況：{situation}，{gap}。\n同意後：記錄你的原因並允許這樣分工；之後分工設定改變也不必重新確認。\n不同意：不會允許這樣分工，issue 無法開工，需要改由另一家的工具負責其中一項工作。"
 situation_review = "{tool} 同時負責寫程式與最後審查"
 situation_tests = "{tool} 同時負責寫程式與寫測試"
 situation_both = "{tool} 同時負責寫程式、寫測試與最後審查"
@@ -375,7 +375,7 @@ gap_both = "測試與最後審查都不是由另一家的工具負責"
 reason = "原因：{reason}"
 undecided = "有一項分工需要你決定是否允許"
 allowed = "已允許 {situation}；原因：{reason}"
-more = "放行的規則：{waive}\n記錄檔：{path}（含 [roles] 的指紋，[roles] 改變後即不再適用）\n預檢與 issue 留言會以警告顯示你的原因。"
+more = "放行的規則：{waive}\n記錄檔：{path}（含 [roles] 的指紋，[roles] 改變後仍有效）\n預檢與 issue 留言會以警告顯示你的原因。"
 bad_reason = "請輸入至少 {n} 個字的實際原因（Enter、y、yes 之類都不算）"
 bad_stored = "既有的同意記錄格式不符"
 nothing_to_waive = "目前的分工不需要額外同意，或讀不到分工設定"
@@ -387,7 +387,6 @@ nothing_violated = "沒有角色組違反廠牌分離，不需要覆寫記錄"
 confirmed = "使用者已允許 {waive} 同廠牌；原因：{reason}"
 needs_reason = "下列角色組同廠牌：{waive}。要由使用者在這裡輸入原因後才放行"
 bad_record = "覆寫記錄 {path} 損壞或格式不符。init 不覆蓋；請使用者刪除該檔後重跑互動模式"
-stale_record = "覆寫記錄 {path} 放行的是另一份 [roles] 設定的 {recorded}，目前的違規是 {waive}。init 不覆蓋；請使用者刪除該檔後重跑互動模式重新確認"
 
 [harness]
 keep = "同意保留以下檔案中你自己的內容？hook 設定檔仍會補齊與更新標準 hook，其他檔案會略過。"

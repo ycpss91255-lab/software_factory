@@ -33,6 +33,14 @@ CONFIG_OPTIONS = [name[2:] for name in CONFIG_READS | CONFIG_WRITES if name.star
 GIT_SHORT_OUTPUT = {"archive", "bugreport", "diagnose", "format-patch", "index-pack", "mailsplit"}
 UNCLEAR = re.compile(r"`|\$['{\[(]")
 MAX_STATES = 32
+UNKNOWN_PROGRAM = "程式不在允許清單，無法確認是否寫入 .herdr-tracks 等位置，換參數重試仍會被擋，請改用其他程式或固定入口："
+PROTECTED_TARGET = "寫入目標在保護路徑（.herdr-tracks 等），請用 init、引導式設定或固定入口："
+PROTECTED_CONTENT = "寫入目標包含保護路徑（.herdr-tracks 等），請縮小範圍："
+SED_FORM = "無法確認 sed 是否寫入 .herdr-tracks 等位置，只放行 sed -n <行號>[,<行號>]p <檔案>，檔名不可含變數"
+UNCONFIRMED = "無法確認指令是否寫入 .herdr-tracks 等位置，請拆開指令並明列路徑，或改用固定入口。"
+STATUS_QUERIES = {"uptime", "pgrep", "ps"}
+SED_PRINT = re.compile(r"[0-9]+(?:,[0-9]+)?p")
+SED_FILE = re.compile(r"[^-*?\[$`{][^$`{]*")
 SORT_OPTIONS = {
     "sort": ("bdfgiMhnRrVcCmo:k:sS:t:T:uz", [
         "ignore-leading-blanks", "dictionary-order", "ignore-case", "general-numeric-sort",
@@ -163,6 +171,11 @@ def sort_allowed(prog, words, cwd, writable):
         for name, value in options)
 
 
+def sed_allowed(words):
+    return (words[:1] == ["-n"] and len(words) > 1 and bool(SED_PRINT.fullmatch(words[1]))
+            and all(SED_FILE.fullmatch(word) for word in words[2:]))
+
+
 def path_changes(prog, args, redirects):
     words = without_redirects(args, redirects)
     options = [a for a in words if a.startswith("-")]
@@ -224,7 +237,10 @@ def output_allowed(prog, args, cwd, writable):
             if not writable(output, cwd):
                 return False
         if args[:1] in (["clone"], ["mv"], ["worktree"], ["init"]) and args[:2] != ["worktree", "list"]:
-            if not all(writable(arg, cwd) for arg in args[1:] if not arg.startswith("-")):
+            names = [arg for arg in args[1:] if not arg.startswith("-")]
+            if args[0] == "worktree" and names:
+                names[0] = "."
+            if not all([writable(name, cwd) for name in names]):
                 return False
     if prog == "gh" and args[:2] in (["repo", "clone"], ["gist", "clone"]):
         try:
@@ -295,7 +311,7 @@ def cd_target(words, cwd):
     return Path(paths[0]) if paths and len(paths) == 1 else None
 
 
-def segment_allowed(segment, cwd, writable, tools, tool_writable):
+def segment_allowed(segment, cwd, writable, tools, tool_writable, reasons):
     denied = False, cwd
     names, body = policy._assignments(segment.strip())
     if set(names) - {"GH_TOKEN", "GH_REPO", "GH_HOST", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "NO_COLOR"}:
@@ -307,6 +323,7 @@ def segment_allowed(segment, cwd, writable, tools, tool_writable):
     if "/" in prog:
         binary = Path(prog)
         if binary.parent not in (Path("/bin"), Path("/usr/bin")):
+            reasons.append(UNKNOWN_PROGRAM + prog)
             return denied
         prog = binary.name
     if prog in ("cp", "mv", "ln"):
@@ -343,7 +360,12 @@ def segment_allowed(segment, cwd, writable, tools, tool_writable):
     elif prog in SORT_OPTIONS:
         if not sort_allowed(prog, without_redirects(args, redirects), cwd, writable):
             return denied
-    elif prog not in uncovered.READ_ONLY | uncovered.LOCAL_WRITE:
+    elif prog == "sed":
+        if not sed_allowed(without_redirects(args, redirects)):
+            reasons.append(SED_FORM)
+            return denied
+    elif prog not in uncovered.READ_ONLY | uncovered.LOCAL_WRITE | STATUS_QUERIES:
+        reasons.append(UNKNOWN_PROGRAM + prog)
         return denied
     elif prog == "rg":
         if any(arg.partition("=")[0] in ("--pre", "--hostname-bin") for arg in args):
@@ -368,7 +390,7 @@ def segment_allowed(segment, cwd, writable, tools, tool_writable):
     return True, cwd
 
 
-def shell_allowed(command, cwd, writable, tools, tool_writable):
+def shell_allowed(command, cwd, writable, tools, tool_writable, reasons):
     command = policy._TOKEN_SUBST.sub("<tok>", without_heredoc(command))
     command = policy.strip_pipefail(without_comments(command))
     segments, separators, balanced = policy._scan_seps(command)
@@ -391,7 +413,7 @@ def shell_allowed(command, cwd, writable, tools, tool_writable):
             skipped = states - running
         states = set(skipped)
         for base in {base for base, _ in running}:
-            allowed_here, moved = segment_allowed(segment, base, writable, tools, tool_writable)
+            allowed_here, moved = segment_allowed(segment, base, writable, tools, tool_writable, reasons)
             if not allowed_here:
                 return False
             states |= {(moved, True), (base, False)}
@@ -402,7 +424,7 @@ def shell_allowed(command, cwd, writable, tools, tool_writable):
     return True
 
 
-def allowed(event):
+def allowed(event, reasons):
     cwd = Path(event["cwd"])
     if not cwd.is_absolute():
         return False
@@ -414,27 +436,33 @@ def allowed(event):
 
     def outside(protected, path, base, *, tree=False):
         paths = uncovered._resolve(path, str(base or "")) if path else None
-        if tree and paths and any(policy._under(root, p) for p in paths for root in protected):
-            return False
-        return bool(paths) and not any(uncovered._in(p, protected) for p in paths)
+        return bool(paths) and unprotected(protected, paths, tree)
+
+    def unprotected(protected, paths, tree=False):
+        inside = [p for p in paths if uncovered._in(p, protected)]
+        around = [p for p in paths if tree and p not in inside and any(policy._under(root, p) for root in protected)]
+        reasons.extend(PROTECTED_TARGET + p for p in inside)
+        reasons.extend(PROTECTED_CONTENT + p for p in around)
+        return not inside and not around
 
     writable, tool_writable = partial(outside, roots), partial(outside, tool_roots)
 
     tool, data = event["tool_name"], event["tool_input"]
     if tool in ("Bash", "Monitor"):
-        return shell_allowed(data["command"], cwd, writable, tools, tool_writable)
+        return shell_allowed(data["command"], cwd, writable, tools, tool_writable, reasons)
     path = data.get("notebook_path" if tool == "NotebookEdit" else "file_path")
-    return bool(path) and writable(path, cwd) and not uncovered._in(str((cwd / path).resolve()), roots)
+    return bool(path) and writable(path, cwd) and unprotected(roots, [str((cwd / path).resolve())])
 
 
 if __name__ == "__main__":
+    found = []
     try:
-        if allowed(json.load(sys.stdin)):
+        if allowed(json.load(sys.stdin), found):
             sys.exit(0)
     except ToolDenied as reason:
         print(reason, file=sys.stderr)
         sys.exit(2)
     except (OSError, ValueError, TypeError, AttributeError, KeyError, RuntimeError):
         pass
-    print("禁止直接寫入 .herdr-tracks 等政策保護路徑，或無法確認寫入目標。請用 init、引導式設定或固定入口，其他寫入請明列路徑。", file=sys.stderr)
+    print("\n".join(dict.fromkeys(found)) or UNCONFIRMED, file=sys.stderr)
     sys.exit(2)
