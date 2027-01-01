@@ -45,3 +45,8 @@ class SystemReplayVerdict(unittest.TestCase):
                 self.assertIn(f"{UNIT} red", runs, output)
                 self.assertIn(f"{SYSTEM} red", runs, output)
                 self.assertEqual(status, 1, output)
+
+    def test_legacy_system_command_alone_runs_its_file(self):
+        status, output, runs = self.replay(f"bats {SYSTEM} --tap --print-output-on-failure", [SYSTEM])
+        self.assertEqual(status, 0, output)
+        self.assertEqual(runs, [f"{SYSTEM} red", f"{SYSTEM} green"])
