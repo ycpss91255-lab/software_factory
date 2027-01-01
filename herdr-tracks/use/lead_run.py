@@ -4137,6 +4137,11 @@ class Runner:
                     rc, out = done[kind, *cmd]
                 else:
                     rc, out = self._run_related(cmd) if kind == "related" else self.sh(cmd, timeout=1800)
+                    if kind == "replay":
+                        if rc in (full_suite.REMOTE_RETRY, full_suite.REMOTE_ERROR):
+                            self._remote_failed(rc == full_suite.REMOTE_RETRY, out.strip()[-1500:])
+                        if round_restart.read_state(self.box, self.n).get("remote_wait"):
+                            round_restart.update_state(self.box, self.n, remove=("remote_wait",))
                     if kind in ("replay", "related"):
                         self._save_progress(done, kind, cmd, rc, out)
                 checks.append(dict(kind=kind, command=cmd, exit_code=rc, output=out))
