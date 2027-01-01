@@ -92,6 +92,14 @@ class CoordinatorIssueCreate(unittest.TestCase):
             reasons.add(result.stderr)
         self.assertEqual(len(reasons), len(SECTIONS), reasons)
 
+    def test_subordinate_roles_cannot_use_create_alias(self):
+        command = self.command.replace("issue create", "issue new")
+        for role in ("lead", "supervisor", "builder", "tester", "test_writer", "reviewer", "researcher"):
+            for prefix in ("", "HERDR_TRACKS_ROLE=coordinator "):
+                with self.subTest(role=role, prefix=prefix):
+                    result = self.guard(prefix + command, role)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+
     def test_required_sections_follow_label(self):
         repair = ["Root cause", "最小範例"]
         for label, missing in (("enhancement", repair), ("research", repair + ["Test seams"])):
