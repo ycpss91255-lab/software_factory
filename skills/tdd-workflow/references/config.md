@@ -106,6 +106,17 @@ ssh_key     = "~/.ssh/id_ed25519_herdr"   # 可省略（#199）：省略時預�
 remote_home = "C:/Users/<user>"
 ```
 
+## 遠端測試的同意紀錄（#1258）
+
+設定 `[remote_test]` 後，使用者同意一次傳送範圍，各 issue 共用。紀錄放在 `<ws>/.herdr-tracks/settings/remote_test_consent.json`，政策禁止 agent 寫入。內容是 JSON 物件，四個欄位都必填：
+
+- `date`：同意日期，格式 `YYYY-MM-DD`。
+- `ssh_target`：與設定檔 `[remote_test]` 的 `ssh_target` 相同。
+- `scope`：固定為 `worktree-v1`，代表各 issue 工作目錄的程式與測試，包括未提交的新檔案，不含被 git 忽略的檔案，只送到設定的主機，執行後不留檔案。
+- `source`：記錄這次同意的連結。已有 owner 決定時沿用該連結。
+
+紀錄有效時，`herdr_drive.py` 在派工訊息寫明授權、範圍與紀錄位置。紀錄缺漏、主機或範圍不符時不寫授權，`lead_run.py` 在派工前於 issue 留言請使用者同意，同一主機與範圍只提示一次。
+
 ## 角色分配
 
 - 預設：codex 實作、claude 監督與 review／issue 審核、agy 研究。
