@@ -9,7 +9,7 @@ import _paths  # noqa: F401
 import coordinator
 import herdr_drive as hd
 import lead
-from test_shell_ready import SlowShellHerdr, drive_args
+from test_shell_ready import SlowShellHerdr, drive_args, run_ensure
 from test_coordinator_cli import Env, cli, setUpModule  # noqa: F401
 
 
@@ -315,6 +315,19 @@ class TokenScreen(Pane):
         return super().__call__(*args, **kwargs)
 
 
+class TokenForeground(Pane):
+    def __init__(self, box, name, before_init):
+        super().__init__(box)
+        self.name, self.before_init = name, before_init
+
+    def __call__(self, *args, **kwargs):
+        self.busy = self.before_init or bool(self.typed)
+        response = super().__call__(*args, **kwargs)
+        if self.busy and args[:2] == ("pane", "process-info"):
+            response["result"]["process_info"]["foreground_processes"][0]["name"] = self.name
+        return response
+
+
 class Worker(unittest.TestCase):
     def setUp(self):
         self.ws = Path(_paths.tmpdir(), "demo_ws")
@@ -341,6 +354,16 @@ class Worker(unittest.TestCase):
         self.assertIn("fish", saved)
         self.assertNotIn(pane.TOKEN, saved)
         self.assertTrue(any(str(p.relative_to(self.ws)) in str(error.exception) for p in files), str(error.exception))
+
+    def test_worker_busy_error_hides_foreground_token_before_init_and_at_timeout(self):
+        for before_init in (True, False):
+            with self.subTest(before_init=before_init):
+                pane = TokenForeground(self.box, f"worker {TokenScreen.TOKEN}", before_init)
+                with self.assertRaises(hd.PaneBusy) as error:
+                    run_ensure(pane, drive_args(cwd=str(self.ws), box=str(self.box)))
+                self.assertEqual(len(pane.typed), 0 if before_init else 1)
+                self.assertIn("worker", str(error.exception))
+                self.assertNotIn(TokenScreen.TOKEN, str(error.exception))
 
 
 class DispatchTimeout(Env):
