@@ -111,7 +111,23 @@ def installed(args, cwd):
     return bool(source and script in (Path(source) / "init" / name for name in ("init.py", "guided.py")))
 
 
+def join_suffix(args):
+    options = iter(range(args.index("--") if "--" in args else len(args)))
+    for i in options:
+        option, sep, value = args[i].partition("=")
+        if args[i].startswith("-") and not option.startswith("--") and "S" in option:
+            value = args[i].partition("S")[2]
+        elif not option.startswith("--su"):
+            continue
+        following = None if sep or value else next(options, None)
+        if following is not None:
+            value = args[following]
+            args[following] = "--suffix=" + value
+        args[i] = "--suffix=" + value
+
+
 def transfer_allowed(prog, args, sources, destinations, cwd, writable):
+    suffixes = [a.removeprefix("--suffix=") for a in args if a.startswith("--suffix=")]
     parents = prog == "cp" and any(a.startswith("--pa") for a in args)
     exchange = prog == "mv" and any(a.startswith("--e") for a in args)
     direct = any(a == "--no-target-directory" or (
@@ -126,6 +142,8 @@ def transfer_allowed(prog, args, sources, destinations, cwd, writable):
             return False
         out = Path(paths[0])
         link_base = out if out.is_dir() else out.parent
+        if not out.is_dir() and not all(writable(dest + suffix, cwd) for suffix in suffixes):
+            return False
         for source in sources:
             if out.is_dir():
                 contents = direct or source.rstrip("/").split("/")[-1] in ("", ".", "..")
@@ -133,6 +151,8 @@ def transfer_allowed(prog, args, sources, destinations, cwd, writable):
                 if parents:
                     name = os.path.expanduser(source).lstrip("/") or "."
                 if not writable(name, out, tree=prog == "cp" or exchange):
+                    return False
+                if not all(writable(name + suffix, out) for suffix in suffixes):
                     return False
             if linked and not writable(source, link_base if symbolic else cwd, tree=True):
                 return False
@@ -333,6 +353,7 @@ def segment_allowed(segment, cwd, writable, tools, tool_writable, reasons):
                 return denied
             if option.startswith("--t") and "--target-directory".startswith(option):
                 args[i] = "--target-directory" + sep + value
+        join_suffix(args)
     redirects = uncovered._find_redirects(body, words)
     if redirects is None:
         return denied
