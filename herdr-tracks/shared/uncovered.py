@@ -74,7 +74,7 @@ _FIND_VALUE_TESTS = {
     "-regex", "-regextype", "-size", "-type", "-uid", "-used", "-user", "-wholename", "-xtype",
 }
 _FIND_NOARG_TESTS = {
-    "!", ",", "-a", "-and", "-d", "-daystart", "-depth", "-empty", "-executable", "-false",
+    "!", "(", ")", ",", "-a", "-and", "-d", "-daystart", "-depth", "-empty", "-executable", "-false",
     "-follow", "-help", "--help", "-ignore_readdir_race", "-ls", "-mount", "-noignore_readdir_race",
     "-nogroup", "-noleaf", "-not", "-nouser", "-nowarn", "-o", "-or", "-print", "-print0",
     "-prune", "-quit", "-readable", "-true", "-version", "--version", "-warn", "-writable", "-xdev",
