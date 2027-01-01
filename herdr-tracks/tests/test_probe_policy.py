@@ -18,6 +18,15 @@ class ProbePolicy(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(hook("tester", cmd).returncode, 2)
 
+    def test_respelled_probe_path_is_rejected(self):
+        hook = fixture.RoleDuties().hook
+        for role, path in (("tester", "shared/../tools//probe.py"), ("tester", "use/../tools/./probe.py"),
+                           ("builder", "shared/../tools//probe.py"), ("reviewer", "init/../tools//probe.py")):
+            command = (f"python3 -I /w/.herdr-tracks/app/{path} --worktree {fixture.WT} "
+                       f"--head {'a' * 40} --timeout 2 <<'PY'\nprint(1)\nPY")
+            with self.subTest(role=role, path=path):
+                self.assertEqual(hook(role, command).returncode, 2, "改寫路徑的反例入口被放行")
+
     def test_only_tester_can_run_fixed_probe(self):
         hook = fixture.RoleDuties().hook
         command = ("python3 -I /w/.herdr-tracks/app/tools/probe.py "
