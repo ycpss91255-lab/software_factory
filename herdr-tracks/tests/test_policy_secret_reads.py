@@ -236,6 +236,24 @@ class SecretReads(unittest.TestCase):
             with self.subTest(command=command, target="symlink"):
                 self.assertDenied(command)
 
+    def test_git_grep_unmatched_attached_pattern_glob(self):
+        secret = self.home / ".ssh/config"
+        secret.parent.mkdir()
+        secret.touch()
+        (self.wt / "A.md").touch()
+        commands = ("git grep -efoo.*bar", "git grep -nefoo.*bar", "git grep foo.*bar")
+        for command in commands:
+            for target in ("-- notes", "*.md"):
+                with self.subTest(command=command, target=target):
+                    result = self.check_command(f"{command} {target}")
+                    self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+            with self.subTest(command=command, target="denied_directory"):
+                self.assertDenied(f"{command} -- ../../../../.ssh")
+        (self.wt / "B.md").symlink_to(secret)
+        for command in commands:
+            with self.subTest(command=command, target="symlink"):
+                self.assertDenied(f"{command} *.md")
+
     def test_git_fullwidth_and_shell_wildcards(self):
         for pattern in ("為何？", "＊", "［甲］", "'no*'"):
             with self.subTest(pattern=pattern):
