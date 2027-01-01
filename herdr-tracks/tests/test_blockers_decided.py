@@ -43,6 +43,13 @@ class BlockersDecidedTest(unittest.TestCase):
         record = ruling(REPORT, author="owner", role="owner", kind="return")
         check(self.snapshot(report, record, comments=[handoff(blockers=items)]), 0)
 
+    def test_decision_cites_lead_report_wrapping_blockers(self):
+        items = [REASON, f"缺少測試資料（{ISSUE}）"]
+        wrapped = (f"builder 無法完成：{items[0]}，解法是改用本機環境；{items[1]}"
+                   f"（needs_decision=none）（{ISSUE}）")
+        report = handoff(REPORT, 2, [wrapped], report=True)
+        check(self.snapshot(report, ruling(REPORT), comments=[handoff(blockers=items)]), 0)
+
     def test_unresolved_blockers(self):
         unrelated = handoff(REPORT, 2, [f"缺少其他資料（{ISSUE}）"], report=True)
         newer = handoff(ISSUE + "#issuecomment-104", 4, [f"缺少新權限（{ISSUE}）"])
