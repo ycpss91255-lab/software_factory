@@ -377,6 +377,34 @@ os.execv({shutil.which("git")!r}, sys.argv)
             peak = max(peak, running)
         self.assertGreater(peak, 4)
 
+    def test_session_lowers_parallel_after_cut(self):
+        for n in range(1, 7):
+            self.pair(n, "test_other" if n == 4 else None)
+        crowd = r"""
+    for i in range(3):
+        place = (root / f"place{i}").open("a")
+        try:
+            fcntl.flock(place, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            place.close()
+    else:
+        with (root / "crowded").open("a") as log:
+            print(run.name, file=log)
+        sys.exit(255)
+    deadline = time.monotonic() + 10
+    while not (root / "crowded").exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    time.sleep(0.5)
+"""
+        marker = '    if (root / "disconnect").exists():'
+        (self.root / "ssh").write_text(SSH.replace(marker, crowd + marker))
+        code, report = self.replay(4)
+        self.assertEqual(code, 1, report)
+        self.assertEqual(re.findall(r"紅 \w+ 綠 \w+：(不?通過)", report),
+                         ["通過", "通過", "通過", "不通過", "通過", "通過"], report)
+        self.assertEqual(len((self.root / "crowded").read_text().splitlines()), 1)
+
     def test_remote_matches_local_verdict_and_failure_names(self):
         self.pair(1)
         self.pair(2, "test_other")
