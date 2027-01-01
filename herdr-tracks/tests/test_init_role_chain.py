@@ -198,6 +198,38 @@ class OverrideScreenTest(Base):
 
     draft ={"HERDR_TRACKS_SAME_VENDOR_REASON_DRAFT": "其他工具本週額度已用完"}
 
+    def test_combined_grant_marks_high_risk_before_the_only_confirmation(self):
+        from init_helpers import FakeItem
+
+        image = FakeItem("sandbox-image")
+        risky = init.Item(image.name, 1, image.check, "建置映像？", image.apply,
+                          explicit_consent=True, interactive_only=True)
+        registry = [FakeItem("alpha").item(), risky]
+        prompt = "確認安裝並委託升級？"
+
+        def screen_for(reply):
+            out = io.StringIO()
+            try:
+                init.interact_all(self.ws, FakeTTY(reply), out, home=self.home,
+                                  registry=registry, env={}, grant_prompt=prompt)
+            except init.InitError:
+                if reply == "yes\n":
+                    raise
+            return out.getvalue()
+
+        for reply in ("no\n", "\n", "y\n", "yes\n"):
+            with self.subTest(reply=reply):
+                screen = screen_for(reply)
+                self.assertEqual(screen.count(prompt), 1, screen)
+                self.assertNotRegex(screen, r"單獨確認|建置映像？|全部套用？|\[y/N\]")
+                before, after = screen.split(prompt)
+                pending = screen_for("").split(prompt)[0]
+                for name in ("alpha", "sandbox-image"):
+                    self.assertIn(name, before)
+                    self.assertEqual(name in pending, reply != "yes\n", pending)
+                    self.assertEqual(bool(re.search(rf"{name} .*已寫入", after)), reply == "yes\n", after)
+                self.assertRegex(before, r"sandbox-image.*高風險|高風險.*sandbox-image")
+
     def test_agent_draft_is_visible_before_terminal_consent(self):
         _, screen = self.interact("", [OVERRIDE], self.draft)
         self.assertIn("其他工具本週額度已用完", screen)
