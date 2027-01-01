@@ -104,6 +104,16 @@ class ActivationQueue(Env):
     def test_closed_with_tested_claim_but_no_result_still_waits(self):
         self.assert_closed_without_result_waits("部署後由 coordinator 實測完成。")
 
+    def test_closed_blocker_does_not_complete_untested_feature(self):
+        data = self.after_final_handoff()
+        data["blockedBy"]["nodes"][0]["state"] = "CLOSED"
+        for now, state in ((101, "OPEN"), (102, "CLOSED")):
+            with self.subTest(state=state):
+                data.update(state=state)
+                out = self.refreshed(data, now)
+                self.assertNotIn("| #790 | 完成 |", out)
+                self.assertIn("| #790 | 等待啟用 |", out)
+
     def test_status_lists_waiting_feature_and_blocker(self):
         self.gh = FakeGh({790: issue(790)})
         rc, out, err = self.batch("790")
