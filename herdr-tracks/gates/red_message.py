@@ -11,7 +11,8 @@ from go_runner import go_build_failures, go_failure_names, go_red_markers, valid
 
 COMMAND = "指令"
 SUMMARY = "失敗輸出摘要"
-HEADER = re.compile(rf"^(?:{COMMAND}|{SUMMARY}|為何因預期原因失敗|對應 seam)[:：]")
+TEST_FILE = "測試檔"
+HEADER = re.compile(rf"^(?:{COMMAND}|{SUMMARY}|{TEST_FILE}|為何因預期原因失敗|對應 seam)[:：]")
 LEGACY_NAME = re.compile(r"\btest_\w+\b(?!\.)", re.ASCII)
 PYTHON_FAILURE = re.compile(
     r"(?:(?:FAIL|ERROR):[ \t]+(?:[a-zA-Z_]\w*\.)*|"
@@ -25,6 +26,9 @@ BATS_NOTE = re.compile(r"[ \t]*(?:（[^（）]*）|\([^()]*\))$")
 BATS_TEST = re.compile(r"[ \t]*@test[ \t]+(.*[^ \t])[ \t]+\{")
 BATS_FUNCTION_TEST = re.compile(r"([^ \t()]+)[ \t]*\(?\)?[ \t]+\{[ \t]+#[ \t]*@test[ \t]*$")
 BATS_PATH = re.compile(r"test/bats/(?:[\w-][\w.-]*/)*[\w-][\w.-]*\.bats")
+SYSTEM_DIR = "test/bats/system/"
+SYSTEM_COMMAND = ["just", "test", "system"]
+BATS_OUTPUT_OPTIONS = {"--tap", "--print-output-on-failure"}
 REPLAY_ENV = {"PYTHONDONTWRITEBYTECODE"}
 REPLAY_ENV_IGNORED = {"TMPDIR"}
 
@@ -48,6 +52,33 @@ def section(message, name):
     return ""
 
 
+def is_system_path(path):
+    return path.startswith(SYSTEM_DIR) and BATS_PATH.fullmatch(path) is not None
+
+
+def parse_bats_line(args):
+    options = [arg for arg in args if arg.startswith("-")]
+    unsupported = [arg for arg in options if arg not in BATS_OUTPUT_OPTIONS]
+    if unsupported:
+        raise ValueError(f"bats 不支援選項 {'、'.join(unsupported)}，只接受 {'、'.join(sorted(BATS_OUTPUT_OPTIONS))}")
+    paths = [arg for arg in args if arg not in options]
+    if not paths:
+        raise ValueError(f"bats 指令缺少 {SYSTEM_DIR} 下的測試檔")
+    if len(paths) != 1 or not is_system_path(paths[0]):
+        raise ValueError(f"bats 只接受 {SYSTEM_DIR} 下的一個 .bats 測試檔，不支援參數 {'、'.join(paths)}")
+    return "", {}, ["bats", paths[0]]
+
+
+def system_test_files(message):
+    files = list(dict.fromkeys(section(message, TEST_FILE).split()))
+    if not files:
+        raise ValueError(f"just test system 沒有指出測試檔，請加上「{TEST_FILE}：{SYSTEM_DIR}<檔案>.bats」段")
+    invalid = [path for path in files if not is_system_path(path)]
+    if invalid:
+        raise ValueError(f"「{TEST_FILE}」段只接受 {SYSTEM_DIR} 下的 .bats 檔：{'、'.join(invalid)}")
+    return files
+
+
 def parse_replay_line(line):
     try:
         toks = shlex.split(line)
@@ -64,6 +95,12 @@ def parse_replay_line(line):
         if len(toks) != 4 or not BATS_PATH.fullmatch(toks[3]):
             raise ValueError("bats-path 只接受 test/bats/ 下的一個 .bats 檔")
         return "", {}, toks
+    if toks[:3] == SYSTEM_COMMAND:
+        if len(toks) != 3:
+            raise ValueError(f"just test system 不支援參數 {'、'.join(toks[3:])}，測試檔請寫在「{TEST_FILE}」段")
+        return "", {}, toks
+    if toks[:1] == ["bats"]:
+        return parse_bats_line(toks[1:])
     where = ""
     if len(toks) >= 3 and toks[0] == "cd" and toks[2] == "&&":
         where = toks[1]
@@ -97,6 +134,10 @@ def parse_replay_line(line):
     return where, env, [sys.executable, "-I", *rest]
 
 
+def is_bats(argv):
+    return argv[0] in ("just", "bats")
+
+
 def replay_commands(message):
     found = section(message, COMMAND)
     if not found:
@@ -105,8 +146,14 @@ def replay_commands(message):
     commands = [line for line in lines if re.match(r"[A-Za-z]", line)]
     if not commands:
         raise ValueError("紅 commit 的「指令」段沒有可執行的指令")
-    parsed = [(line, parse_replay_line(line)) for line in commands]
-    if len({argv[0] for _, (_, _, argv) in parsed}) > 1:
+    parsed = []
+    for line in commands:
+        where, env, argv = parse_replay_line(line)
+        if argv == SYSTEM_COMMAND:
+            parsed += [(line, (where, env, ["bats", path])) for path in system_test_files(message)]
+        else:
+            parsed.append((line, (where, env, argv)))
+    if len({"bats" if is_bats(argv) else argv[0] for _, (_, _, argv) in parsed}) > 1:
         raise ValueError("同一紅燈不能混用不同語言的指令，合併輸出後無法辨別來源")
     return parsed
 
@@ -130,7 +177,7 @@ def bats_test_names(source):
 
 
 def bats_paths(message):
-    return list(dict.fromkeys(argv[3] for _, (_, _, argv) in replay_commands(message) if argv[0] == "just"))
+    return list(dict.fromkeys(argv[-1] for _, (_, _, argv) in replay_commands(message) if is_bats(argv)))
 
 
 def without_bats_note(name, declared):
@@ -157,7 +204,7 @@ def summary_failure_details(message):
             _, (_, _, argv) = replay_commands(message)[0]
         except ValueError:
             return "python", []
-        if argv[0] == "just":
+        if is_bats(argv):
             kind = "bats"
         elif argv[0] == "go":
             kind = "go"
