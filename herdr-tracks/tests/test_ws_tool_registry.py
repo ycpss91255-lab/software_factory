@@ -279,6 +279,26 @@ class RegistryGuard(RegistryCase):
         self.register()
         self.check_hook("Bash", "lead", r"\S", command=command)
 
+    def test_backup_suffix_cannot_replace_registered_tool(self):
+        spare = self.root / "spare"
+        spare.mkdir()
+        (spare / "remote").write_text("echo new\n")
+        (self.root / "tools/remote").write_text("echo replaced\n")
+        commands = (
+            "cp -b -S _test.sh spare/remote tools/remote",
+            "mv --backup=simple --suffix=_test.sh spare/remote tools/",
+            "ln -f -b -S _test.sh spare/remote tools/remote",
+        )
+        for command in commands:
+            with self.subTest(command=command, state="unregistered"):
+                self.check_hook("Bash", "lead", command=command)
+        self.register()
+        for command in commands:
+            with self.subTest(command=command, state="registered"):
+                self.check_hook("Bash", "lead", r"\S", command=command)
+        with self.subTest(suffix=".bak"):
+            self.check_hook("Bash", "lead", command="cp -b -S .bak spare/remote tools/remote")
+
     def test_copy_with_parents_cannot_replace_registry(self):
         record = self.root / "spare/.herdr-tracks/tools.json"
         record.parent.mkdir(parents=True)
