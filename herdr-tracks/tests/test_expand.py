@@ -216,9 +216,12 @@ class BatchDispatchTest(Env):
         self.assertEqual(self.launched, [7])
         url = "https://example.invalid/o/r/issues/7#issuecomment-9"
         report = {"kind": "needs-coordinator", "handoff_url": url}
-        alert = self.dispatcher_watch(102, lambda n: report if n == 7 else {})
+        reports = lambda n: report if n == 7 else {}  # noqa: E731
+        alert = self.dispatcher_watch(102, reports)
         self.assertEqual(self.launched, [7])
-        self.assertIn(url, alert)
+        self.assertEqual(alert.count(url), 1, alert)
+        self.assertNotIn(url, self.dispatcher_watch(103, reports))
+        self.assertEqual(self.launched, [7])
 
     def test_independent_issues_all_start_at_once(self):
         self.gh = FakeGh({1: issue(1), 2: issue(2), 3: issue(3)})
