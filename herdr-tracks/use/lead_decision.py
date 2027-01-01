@@ -400,7 +400,79 @@ def shadows_other_base(before, after, sources):
     return False
 
 
-def only_new_reds(root, branch, prior, head, kind):
+def assertion_counts(tree):
+    branches = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.Match, ast.IfExp, ast.Lambda)
+    asserts, exits = {}, {}
+
+    def visit(node, owner, blocks):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                visit(child, (*owner, child.name), ())
+                continue
+            name = ""
+            if isinstance(child, ast.Assert):
+                name = "assert"
+            elif isinstance(child, ast.Call):
+                name = getattr(child.func, "attr", getattr(child.func, "id", ""))
+            if name.startswith("assert") or name == "fail":
+                asserts.setdefault(owner, Counter())[name, blocks] += 1
+            if isinstance(child, (ast.Return, ast.Raise)) or name == "skipTest":
+                exits[owner] = exits.get(owner, 0) + 1
+            visit(child, owner, (*blocks, type(child).__name__) if isinstance(child, branches) else blocks)
+
+    visit(tree, (), ())
+    return asserts, exits
+
+
+def weakened(before, after):
+    old, old_exits = assertion_counts(ast.parse(before))
+    new, new_exits = assertion_counts(ast.parse(after))
+    if any(not counts <= new.get(owner, Counter()) for owner, counts in old.items()):
+        return "斷言減少或移入條件區塊"
+    if any(new_exits.get(owner, 0) > old_exits.get(owner, 0) for owner in old):
+        return "斷言之前可能提前結束"
+    return ""
+
+
+def changed_outcome(root, head, introduced, box):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+    import accept
+
+    runner = str(Path(__file__).resolve().with_name("lead_unittest.py"))
+    with tempfile.TemporaryDirectory(dir=box) as directory:
+        clone, tmp = Path(directory) / "repo", Path(directory) / "tmp"
+        tmp.mkdir()
+        accept.git_in(root, "clone", "--shared", "--no-checkout", "-q", str(Path(root).resolve()), str(clone))
+        cache = {}
+
+        def reasons(sha, key):
+            path, owner, name = key
+            if (sha, path) not in cache:
+                accept.git_in(clone, "checkout", "-q", "--detach", "-f", sha)
+                accept.git_in(clone, "clean", "-qfdx")
+                result = accept.run_command([sys.executable, "-I", "-B", runner, path, "--reasons"], cwd=clone,
+                                            extra={"TMPDIR": str(tmp)}, hermetic=True,
+                                            timeout=accept.REPLAY_TIMEOUT)
+                if result.returncode:
+                    raise ValueError
+                cache[sha, path] = json.loads(result.stdout)
+            report = cache[sha, path]
+            found = report["tests"].get(f"{Path(path).stem}.{owner}.{name}", report["module"] or ["未執行"])
+            return [re.sub(r"\btmp[a-z0-9_]{8}\b|\b0x[0-9a-f]+", "*", reason) for reason in found]
+
+        for key, sha in introduced.items():
+            expected = reasons(sha, key) if sha else []
+            actual = reasons(head, key)
+            if expected != actual:
+                if not expected:
+                    return f"新增的守門測試沒有通過（{key[2]}）"
+                if not actual:
+                    return f"新測試改成通過（{key[2]}）"
+                return f"新測試的失敗原因改變（{key[2]}）"
+    return ""
+
+
+def round_tests(root, branch, prior, head, kind, box):
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=root, stderr=subprocess.PIPE)
 
@@ -427,33 +499,60 @@ def only_new_reds(root, branch, prior, head, kind):
         return {name: {attr: owner for owner in reversed(order) for attr in order[owner]}
                 for name, (is_test, order) in hierarchy.items() if is_test}
 
+    def tests(revision, path):
+        files = source(revision, path)
+        bases = test_bases(files, path, revision)
+        return files, bases, inventory(files, files, bases)[0]
+
+    def only_adds(start, end, path):
+        before, inherited, old = tests(start, path)
+        after, updated, new = tests(end, path)
+        return (all(members.items() <= updated.get(name, {}).items() for name, members in inherited.items())
+                and old <= new and (not before or allowed_edits(before, after, before, old, inherited)))
+
     if not prior or not head or prior == head:
-        return False
-    parent = prior
+        return False, ""
+    parent, introduced, adjusted = prior, {}, False
     for line in git("rev-list", "--reverse", "--parents", f"{prior}..{head}").decode().splitlines():
         sha, *parents = line.split()
-        if parents != [parent] or kind(git("log", "-1", "--format=%B", sha).decode()) != "red":
-            return False
+        role = kind(git("log", "-1", "--format=%B", sha).decode())
+        if parents != [parent] or role not in ("red", "premise"):
+            return False, ""
+        adjusted |= role == "premise"
         paths = git("diff", "--no-renames", "--name-only", "-z", parent, sha).decode().split("\0")[:-1]
         if not paths:
-            return False
+            return False, ""
         for path in paths:
             if gated(path) or "tests" not in Path(path).parts[:-1] or not Path(path).match("test_*.py"):
-                return False
+                return False, ""
             before, after = source(parent, path), source(sha, path)
-            inherited = test_bases(before, path, parent)
-            updated = test_bases(after, path, sha)
-            if any(not members.items() <= updated.get(name, {}).items() for name, members in inherited.items()):
-                return False
-            old, _, _ = inventory(before, before, inherited)
-            new, _, _ = inventory(after, after, updated)
-            if not old < new or (before and not allowed_edits(before, after, before, old, inherited)):
-                return False
+            if not after:
+                return False, "" if source(prior, path) else f"刪除本輪新增的測試檔（{sha}）"
+            if not only_adds(prior, sha, path):
+                return False, ""
             if before and shadows_other_base(before[path], after[path], test_sources(parent, path)):
-                return False
+                return False, ""
+            old, new = tests(parent, path)[2], tests(sha, path)[2]
+            try:
+                extends = only_adds(parent, sha, path)
+            except ValueError:
+                extends = False
+            if role == "red" and not (extends and old < new):
+                return False, f"紅燈提交沒有新增測試，或修改了本輪新增的測試（{sha}）"
+            if not extends:
+                reason = "刪除本輪新增的測試" if old - new else weakened(before[path], after[path])
+                if reason:
+                    return False, f"{reason}（{sha}）"
+            introduced.update(dict.fromkeys(new - old, sha if role == "red" else None))
         parent = sha
+    if adjusted:
+        if not introduced:
+            return False, ""
+        reason = changed_outcome(root, head, introduced, box)
+        if reason:
+            return False, reason
     return (parent == head and git("branch", "--show-current").decode().strip() == branch
-            and not git("status", "--porcelain") and git("rev-parse", "HEAD").decode().strip() == head)
+            and not git("status", "--porcelain") and git("rev-parse", "HEAD").decode().strip() == head), ""
 
 
 def gated(name):
@@ -574,10 +673,10 @@ def verified_change(args):
         if len(git("rev-list", "--parents", "-1", sha).split()) != 2:
             return rejected("scope", sha, "不是單一父提交")
         files = git("diff", "--no-renames", "--name-only", sha + "^", sha).splitlines()
-        if not set(files) <= set(paths) & set(scope) or any(
-            gated(p) or "tests" not in Path(p).parts[:-1] or not Path(p).match("test_*.py") for p in files
-        ):
+        if any(gated(p) or "tests" not in Path(p).parts[:-1] or not Path(p).match("test_*.py") for p in files):
             return rejected("scope", sha, "超出測試檔範圍")
+        if not set(files) <= set(paths) & set(scope):
+            return rejected("scope", sha, "測試檔在起點之前不屬於這個 PR，或變更後又還原")
     if not paths:
         return rejected("scope", head, "沒有變更")
 

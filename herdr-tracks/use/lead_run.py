@@ -2321,12 +2321,13 @@ class Runner:
             base = state.get("premise_base")
             prior = base.get("head") if isinstance(base, dict) else None
             try:
-                new_reds = lead_decision.only_new_reds(
-                    self.wt_path, self.branch, prior, self._worktree_head(), commit_lint.kind)
+                resumable, reason = lead_decision.round_tests(
+                    self.wt_path, self.branch, prior, self._worktree_head(), commit_lint.kind, self.box)
             except (ValueError, SyntaxError, OSError, RecursionError, subprocess.SubprocessError):
-                new_reds = False
-            if not new_reds and not self._verified_strengthening(prior=prior):
-                cause = "測試前提變更未通過斷言、範圍與重播檢查" + self.ctx.pop("strengthening_error", "")
+                resumable, reason = False, ""
+            if not resumable and not self._verified_strengthening(prior=prior):
+                error = self.ctx.pop("strengthening_error", "")
+                cause = "測試前提變更未通過斷言、範圍與重播檢查" + (f"；round：{reason}" if reason else error)
                 if self._local_stop("premise", cause):
                     return self._builder(feedback, retried=retried, task=task, sync=sync)
                 self._hold_tests_wrong(cause)
