@@ -757,7 +757,7 @@ def manual_choices(ws, rules, quota):
 
 def informed(rules, stats):
     return not rules.get("builtin") or any(
-        role_chain.percent(status.get("remaining")) and not status.get("limited") for status in stats.values())
+        status.get("limited") or role_chain.percent(status.get("remaining")) for status in stats.values())
 
 
 def can_switch(ws, key=None, *, box=None, preferred=None):
