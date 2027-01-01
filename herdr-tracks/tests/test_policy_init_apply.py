@@ -171,8 +171,17 @@ class UpgradePolicyTest(unittest.TestCase):
             script = f"echo a &>/dev/null {entry} {self.workspace} {option}"
             for role in policy.ROLES:
                 self.assert_decision(role, f"sh -c {shlex.quote(script)}", "deny")
+
+    def test_sh_ampersand_redirect_is_ambiguous_for_read_only_init(self):
+        cmd = f"sh -c '{self.entry} {self.workspace} &>/dev/null'"
         for role in policy.ROLES:
-            self.assert_decision(role, f"sh -c '{self.entry} {self.workspace} &>/dev/null'", "allow")
+            with self.subTest(role=role):
+                result = subprocess.run(
+                    [sys.executable, "-I", TOOL, "check-command", cmd, "--role", role,
+                     "--cwd", CWD, "--ws", CTX["ws"], "--worktree", CTX["worktree"]],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual((result.stdout.strip(), result.returncode), ("uncovered", 3), result.stderr)
 
     def sh_quoted_parameter_command(self, command):
         script = f"""echo "${{x:-'}}"; {command}; echo "'}}" """
