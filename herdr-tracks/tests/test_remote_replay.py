@@ -86,6 +86,11 @@ class Case(unittest.TestCase):
             print('start', {n}, value, Path.cwd(), file=log, flush=True)
             if Path({str(self.root / 'delay')!r}).exists():
                 time.sleep(0.6 if {n} == 1 else 0.2)
+            if Path({str(self.root / 'gather')!r}).exists():
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline and Path({str(self.trace)!r}).read_text().count('start ') < 3:
+                    time.sleep(0.05)
+                time.sleep(0.2)
             print('end', {n}, value, Path.cwd(), file=log)
         self.assertEqual(value, '{n}')
 """
@@ -191,3 +196,18 @@ class Case(unittest.TestCase):
         self.assertTrue((self.root / "offline").exists(), report)
         for line in self.trace.read_text().splitlines():
             self.assertIn(self.root / "remote", Path(line.split(maxsplit=3)[3]).parents)
+
+    def test_parallel_runs_follow_configured_limit(self):
+        for n in range(1, 4):
+            self.pair(n)
+        (self.root / "gather").touch()
+        for limit in (1, 3):
+            with self.subTest(limit=limit):
+                self.trace.write_text("")
+                code, report = self.replay(limit)
+                self.assertEqual(code, 0, report)
+                running = peak = 0
+                for line in self.trace.read_text().splitlines():
+                    running += 1 if line.startswith("start ") else -1
+                    peak = max(peak, running)
+                self.assertEqual(peak, limit)
