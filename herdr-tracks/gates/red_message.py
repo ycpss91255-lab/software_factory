@@ -111,8 +111,12 @@ def replay_commands(message):
     return parsed
 
 
-def bats_failure_names(text):
-    names = (BATS_TIMING.sub("", name.rstrip()) for name in BATS_FAILURE.findall(text))
+def without_bats_timing(name, declared=()):
+    return name if name in declared else BATS_TIMING.sub("", name)
+
+
+def bats_failure_names(text, declared=()):
+    names = (without_bats_timing(name.rstrip(), declared) for name in BATS_FAILURE.findall(text))
     return list(dict.fromkeys(names))
 
 

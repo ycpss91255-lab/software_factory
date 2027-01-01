@@ -244,8 +244,7 @@ def staged_paths(wt, run, env, *options):
 
 
 def bats_summary_names(wt, msg, run, env):
-    is_bats, names = red_message.summary_failures(msg)
-    if not is_bats:
+    if not red_message.summary_failures(msg)[0]:
         return
     declared = []
     paths = red_message.bats_paths(msg)
@@ -254,7 +253,8 @@ def bats_summary_names(wt, msg, run, env):
         if rc:
             raise Refused(f"暫存內容沒有指令要執行的 {path}，無法核對測試名稱，拒絕提交（#1182）")
         declared += red_message.bats_test_names(source)
-    unknown = red_message.unknown_bats_names(names, declared)
+    names = red_message.bats_failure_names(red_message.section(msg, red_message.SUMMARY), declared)
+    unknown = [name for name in names if name not in declared]
     if unknown:
         raise Refused(f"失敗輸出摘要的測試名稱不在 {'、'.join(paths)}：{'、'.join(unknown)}。"
                       f"名稱須與測試檔完全相同，說明請寫在其他段落。可用的名稱：{'、'.join(declared) or '（無）'}（#1182）")
