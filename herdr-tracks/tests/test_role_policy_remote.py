@@ -72,7 +72,8 @@ class RolePolicyTest(unittest.TestCase):
                 for command in commands:
                     with self.subTest(role=role, local=command):
                         result = guard(command, role)
-                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(result.returncode, 2, result.stderr)
+                        self.assertIn(entry, result.stderr)
                 config.write_text('[remote_test]\nssh_target="runner"\ntmp_dir="/tmp/suites"\n'
                                   'max_parallel=2\ntmpfs_mb=1024\nmemory_mb=512\n')
                 for command in commands:
@@ -120,7 +121,11 @@ class RolePolicyTest(unittest.TestCase):
                 config.write_text("")
                 for command in commands:
                     with self.subTest(role=role, local=command):
-                        self.assertEqual(guard(command, role), "")
+                        output = guard(command, role)
+                        self.assertTrue(output, "agy 的本機測試未收到拒絕決定")
+                        response = json.loads(output)
+                        self.assertEqual(response["decision"], "deny")
+                        self.assertIn(entry, response["reason"])
                 config.write_text('[remote_test]\nssh_target="runner"\ntmp_dir="/tmp/suites"\n'
                                   'max_parallel=2\ntmpfs_mb=1024\nmemory_mb=512\n')
                 for command in commands:
@@ -158,10 +163,11 @@ class RolePolicyTest(unittest.TestCase):
                         (f"set -o pipefail; {local} 2>&1 | tail -n 20", chosen),
                         ("cd tests && python3 -I -m unittest discover -p test_sample.py", entry))
             config.write_text('[forge]\nfull_suite_command = "test-all"\n')
-            for command, _ in commands:
+            for command, replacement in commands:
                 with self.subTest(local=command):
                     result = guard(command)
-                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn(replacement, result.stderr)
             config.write_text('[remote_test]\nssh_target="runner"\ntmp_dir="/tmp/suites"\n'
                               'max_parallel=2\ntmpfs_mb=1024\nmemory_mb=512\n')
             for command, replacement in commands:
@@ -202,7 +208,8 @@ class RolePolicyTest(unittest.TestCase):
                 for command in commands:
                     with self.subTest(role=role, local=command):
                         local = guard(command, role)
-                        self.assertEqual(local.returncode, 0, local.stderr)
+                        self.assertEqual(local.returncode, 2, local.stderr)
+                        self.assertIn(replacement, local.stderr)
                 config.write_text('[remote_test]\nssh_target="runner"\ntmp_dir="/tmp/suites"\n'
                                   'max_parallel=2\ntmpfs_mb=1024\nmemory_mb=512\n')
                 for command in commands:
