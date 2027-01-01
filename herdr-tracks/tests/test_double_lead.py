@@ -382,3 +382,24 @@ class DispatchTimeout(Env):
         self.assertEqual(rc, 5, out)
         paths = [p for p in box.rglob("*") if p.is_file() and "screen-trace" in p.read_text()]
         self.assertTrue(any(str(p.relative_to(ws)) in out for p in paths), out)
+
+    def test_dispatch_output_hides_foreground_token_before_init_and_at_timeout(self):
+        secret = "fixtureDispatchValue123"
+        for before_init in (True, False):
+            with self.subTest(before_init=before_init):
+                self.setUp()
+                ws = Path(self.tmp, "p_ws")
+                box = ws / ".box"
+                box.mkdir(exist_ok=True)
+                pane = TokenForeground(box, f"worker GH_TOKEN={secret}", before_init)
+
+                def launcher(*args, **kwargs):
+                    return lead.launch(*args, herdr=pane, sleep=pane.sleep, **kwargs)
+                with mock.patch("time.sleep", side_effect=pane.sleep):
+                    rc, out = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo",
+                                   "--ws", str(ws), "--cwd", self.tmp, "--state", self.state],
+                                  launcher=launcher, run=mock.Mock(return_value=(0, "{}")), now=5)
+                self.assertEqual(rc, 5, out)
+                self.assertEqual(len(pane.typed), 0 if before_init else 1)
+                self.assertIn("worker", out)
+                self.assertNotIn(secret, out)
