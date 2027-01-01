@@ -129,8 +129,11 @@ class RegistryGuard(RegistryCase):
                                     denied = True
                     self.assertEqual(denied, path == self.script)
 
-    def test_installed_guards_keep_other_commands_after_registration(self):
+    def test_installed_guards_keep_other_commands_without_registration(self):
         self.register()
+        configs = {name: json.loads((self.root / name).read_text())
+                   for name in (".codex/hooks.json", ".agents/hooks.json")}
+        self.cli("--remove-tool", self.script)
         command = "make build"
         env = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_TRACKS_")}
         env.update(HERDR_TRACKS_AGENT="1", HERDR_TRACKS_WS=self.ws,
@@ -142,7 +145,7 @@ class RegistryGuard(RegistryCase):
              dict(hookEventName="PreToolUse", toolCall=dict(name="run_command", args=dict(CommandLine=command)))),
         ):
             with self.subTest(tool=tool):
-                entries = json.loads((self.root / config).read_text())[section]["PreToolUse"]
+                entries = configs[config][section]["PreToolUse"]
                 guard = str(self.root / ".herdr-tracks/app/hooks/ws_policy_guard.py")
                 guards = [shlex.split(hook["command"]) for entry in entries if entry["matcher"] == tool
                           for hook in entry["hooks"] if guard in shlex.split(hook["command"])]
