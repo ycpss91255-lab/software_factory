@@ -254,3 +254,11 @@ class ReviewOnlyTest(unittest.TestCase):
         calls = self.gh_log.read_text() if self.gh_log.exists() else ""
         self.assertNotRegex(calls, r"(?m)^pr (create|comment|review|edit|merge|close|ready)\b")
         self.assertNotRegex(calls, r"(?m)^api .*/(pulls|merges|git/refs)\b.*(-X|--method|-f|-F|--input)")
+
+    def test_either_reviewer_failure_prevents_pass(self):
+        for role, case in (("reviewer-spec", "failed"), ("reviewer-spec", "missing"),
+                           ("reviewer-spec", "crashed"), ("reviewer-standards", "crashed")):
+            with self.subTest(role=role, case=case):
+                summary = self.summary(self.review(self.head, case, role), 1)
+                self.assertNotEqual(summary["status"], "pass")
+                self.assertTrue(summary["blockers"])
