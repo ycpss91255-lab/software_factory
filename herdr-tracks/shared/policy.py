@@ -471,22 +471,41 @@ def _tool(rel):
 
 
 SPACE_CONSENT = "建立 space 需使用者同意，請使用者自行在 init tab 回答"
-DISPATCH_DUTY = ("只有 coordinator 角色可以派工（dispatch、expand、topic，以及以派工角色執行 watch），"
-                 "請交由 coordinator 處理：在交接留言或上報寫明要派的 issue 編號與原因（#1150、#1152）")
-_ROLE_EXPANSION = re.compile(r"HERDR_TRACKS_ROLE(?:\+=|=[^\s;&|]*[$`])")
+DISPATCH_DUTY = ("只有 coordinator 角色可以派工（dispatch、expand、topic，以及無法確認不會派工的 watch），"
+                 "請交由 coordinator 處理：在交接留言或上報寫明要派的 issue 編號與原因（#1150、#1152）。"
+                 "監看單一 issue 請直接寫 watch --issue <編號>，不設定 HERDR_TRACKS 變數、不含 shell 展開")
+_DISPATCH_TEXT = re.compile(r"coordinator\.py\W+(dispatch|expand|topic|watch)\b")
 
 
-def claims_dispatcher(command):
+def may_change_role(command):
     text = re.sub(r"""\\\n|['"\\]""", "", command)
-    return "HERDR_TRACKS_ROLE" in text and ("dispatcher" in text or _ROLE_EXPANSION.search(text) is not None)
+    return "HERDR_TRACKS" in text or re.search(r"[$`{]", text) is not None
 
 
-def dispatches(words, dispatcher=False):
+def _single_issue_watch(segment):
+    lexer = shlex.shlex(segment.replace("\\\n", ""), posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    try:
+        words = list(lexer)
+    except ValueError:
+        return False
+    start = next((i for i, (script, action) in enumerate(zip(words, words[1:]))
+                  if os.path.basename(script) == "coordinator.py" and action == "watch"), None)
+    if start is None:
+        return False
+    args = list(itertools.takewhile(lambda word: not set(word) & set("<>"), words[start + 2:]))
+    return any(re.fullmatch(r"--issue=[0-9]+", word) or word == "--issue" and re.fullmatch(r"[0-9]+", value)
+               for word, value in itertools.zip_longest(args, args[1:], fillvalue=""))
+
+
+def dispatches(words, segment, role_uncertain=False):
+    actions = {"dispatch", "expand", "topic"}
+    if role_uncertain and not _single_issue_watch(segment):
+        actions.add("watch")
+    if words is None:
+        return any(action in actions for action in _DISPATCH_TEXT.findall(segment))
     if not words or not re.fullmatch(r"python[\d.]*|coordinator\.py", os.path.basename(words[0])):
         return False
-    actions = {"dispatch", "expand", "topic"}
-    if dispatcher and not any(word.startswith("--i") for word in words):
-        actions.add("watch")
     return any(os.path.basename(script) == "coordinator.py" and action in actions
                for script, action in zip(words, words[1:]))
 
@@ -1340,7 +1359,7 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
     if role in {"builder", "test_writer"} and _local_suite(htoks, body, ctx.get("pytest_addopts", False)):
         return "deny", ("完整測試由最後把關執行，請只跑相關的單一測試檔，discover 用 -p 指定檔名。"
                         "測試指令政策見 herdr-tracks/policy.default.toml，單檔限制見 shared/policy.py（#850）。")
-    if role != "coordinator" and dispatches(htoks, ctx.get("dispatcher", False)):
+    if role != "coordinator" and dispatches(htoks, seg, ctx.get("role_uncertain", False)):
         return "deny", DISPATCH_DUTY
     if role == "coordinator" and investigates(htoks, ctx):
         return "deny", INVESTIGATE_DUTY
@@ -1637,8 +1656,8 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
     cmd = strip_pipefail(cmd)
     if "add_prefix" not in ctx:
         ctx = dict(ctx, add_prefix={"blocked": False})
-    if claims_dispatcher(cmd):
-        ctx = dict(ctx, dispatcher=True)
+    if may_change_role(cmd):
+        ctx = dict(ctx, role_uncertain=True)
     worst = ("allow", "")
     rank = {"allow": 0, "uncovered": 1, "deny": 2}
     visible = _mask_heredoc(cmd) if "<<" in cmd else cmd
