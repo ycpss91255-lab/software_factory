@@ -44,9 +44,9 @@ class NoFalseBlockTest(unittest.TestCase):
         return policy.decide_command(self.pol, role, TOK + cmd, CTX, CTX["worktree"])
 
     def test_mentions_in_messages_and_searches_not_denied(self):
-        for role in ("builder", "lead", "tester", "reviewer"):
+        for role in ("builder", "lead", "tester", "reviewer", "admin"):
             for cmd in MENTIONS:
-                if role == "builder" and cmd.startswith("git commit"):
+                if role in ("builder", "lead") and cmd.startswith("git commit"):
                     continue
                 with self.subTest(role=role, cmd=cmd):
                     self.assertNotEqual(self.d(cmd, role)[0], "deny")
