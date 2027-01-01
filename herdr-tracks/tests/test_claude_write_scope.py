@@ -99,6 +99,20 @@ class ClaudeScopeTest(unittest.TestCase):
             with self.subTest(path=os.path.basename(path)):
                 self.check(cmd, "Edit", path, rc)
 
+    def test_builder_keeps_writing_handoff_and_commit_message(self):
+        name = "i7-claude-builder"
+        self.start("coding", name)
+        (self.box / f"{name}.state.json").write_text(json.dumps({"hash": "0123456789abcdef"}))
+        cmd = self.guard("--edit-guard", "builder", name)
+        for path, rc in (
+            (self.box / f"{name}.0123456789abcdef.result.json", 0),
+            (self.box / f"{name}.0123456789abcdef.comment.md", 0),
+            (self.box / "i7-commit-msg.txt", 0),
+            (self.box / "i7-claude-tester-r1.0123456789abcdef.result.json", 2),
+        ):
+            with self.subTest(path=path.name):
+                self.check(cmd, "Write", path, rc)
+
     def test_unknown_role_never_starts(self):
         try:
             self.start("new_role", "i7-claude-new-role")
