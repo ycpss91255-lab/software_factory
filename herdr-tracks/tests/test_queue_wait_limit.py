@@ -28,3 +28,13 @@ class QueueWaitLimitTest(unittest.TestCase):
         self.assertEqual(result["pr"], 12)
         self.assertGreater(clock.now(), 900)
         self.assertEqual(len(merges(run)), 1)
+
+    def test_merge_wait_uses_configured_seconds_or_default_without_queue_evidence(self):
+        for configured, expected in [(None, 900), (1200, 1200)]:
+            with self.subTest(configured=configured):
+                io, _, clock = merge_fixture([view()], [status(queue=False)])
+                if configured is not None:
+                    io.merge_timeout_s = configured
+                with self.assertRaisesRegex(lead_io.MergeError, "逾時"):
+                    io.merge(7, BIND)
+                self.assertEqual(clock.now(), expected)
