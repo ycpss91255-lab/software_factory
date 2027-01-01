@@ -45,6 +45,9 @@ elif "unshare " in cmd and "tar " in cmd and "sh -c " in cmd:
         run.mkdir()
     if (root / "disconnect").exists():
         sys.exit(255)
+    if (root / "cut").exists() and len(list((root / "started").iterdir())) > 1:
+        (root / "offline").touch()
+        sys.exit(255)
     with tempfile.TemporaryDirectory(dir=run.parent) as cwd:
         with tarfile.open(fileobj=io.BytesIO(data)) as archive:
             archive.extractall(cwd, filter="data")
@@ -177,3 +180,14 @@ class Case(unittest.TestCase):
         self.assertNotEqual(code, 0, report)
         self.assertNotIn("紅綠重跑通過", report)
         self.assertTrue(list((self.root / "verified").iterdir()), report)
+
+    def test_lost_link_during_replay_is_retryable_without_verdict(self):
+        self.pair(1)
+        (self.root / "cut").touch()
+        code, report = self.launch(1)
+        self.assertGreater(code, 2, report)
+        self.assertLess(code, 126, report)
+        self.assertNotRegex(report, r"紅綠重跑不?通過|紅 \w+ 綠 \w+：不?通過")
+        self.assertTrue((self.root / "offline").exists(), report)
+        for line in self.trace.read_text().splitlines():
+            self.assertIn(self.root / "remote", Path(line.split(maxsplit=3)[3]).parents)
