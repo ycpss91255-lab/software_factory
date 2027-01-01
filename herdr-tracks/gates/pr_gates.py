@@ -446,6 +446,16 @@ def _handoff_errors(raw, comment, cutoff):
     return errors + violations
 
 
+def draft_handoff_errors(body, require_block=True):
+    found = _latest_handoffs({"comments": [{"author": "", "body": body}]}, {})
+    if not found:
+        return ["缺少機器可讀的 JSON 區塊"] if require_block else []
+    errors = handoff.decision_errors(handoff.parse(body))
+    for _, raw, comment in found:
+        errors += _handoff_errors(raw, comment, (None, ""))
+    return list(dict.fromkeys(errors))
+
+
 def handoff_failures(pr, cfg):
     out = []
     cutoff = _handoff_cutoff()
