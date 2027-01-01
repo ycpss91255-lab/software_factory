@@ -169,6 +169,13 @@ class PremiseRed(unittest.TestCase):
                 self.mixed_round(lambda source: source.replace("calc.add(99, 1)", "calc.add(98, 1)"), False,
                                  red_source=red)
 
+    def test_other_assertion_failing_with_same_message_stops_before_builder(self):
+        red = ("\n    def test_limit(self):\n"
+               "        self.assertEqual(calc.add(100, 1), 100)\n"
+               "        self.assertEqual(calc.add(1, 100), 100)\n")
+        self.mixed_round(lambda source: source.replace("calc.add(100, 1)", "calc.add(99, 1)"), False,
+                         red_source=red)
+
     def test_premise_in_new_file_resumes_builder(self):
         guard = ("\n    def test_zero(self):\n"
                  "        self.assertEqual(calc.add(0, 3), 3)\n")
