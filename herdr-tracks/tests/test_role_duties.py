@@ -179,6 +179,16 @@ class RoleDuties(unittest.TestCase):
                 result = self.hook(role, WATCH)
                 self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_dispatcher_prefix_keeps_single_issue_watch_allowed(self):
+        single = f"{DISPATCHER} {USE}/coordinator.py watch --issue 7 --once --state /w/.box/coord/state.json --ws /w"
+        for command in (single, single.replace("--issue 7", "--issue=7"), f"{single} # --all"):
+            for role in ("lead", "builder", "coordinator"):
+                with self.subTest(role=role, command=command, interface="policy"):
+                    self.policy(role, command, True)
+                with self.subTest(role=role, command=command, interface="hook"):
+                    result = self.hook(role, command)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_only_coordinator_dispatches(self):
         for role in ("lead", "supervisor", "admin"):
             for command in (DISPATCH, f"{USE}/coordinator.py dispatch --issues 1:a,2:b",
