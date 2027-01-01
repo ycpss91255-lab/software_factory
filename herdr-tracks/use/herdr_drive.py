@@ -533,6 +533,20 @@ def matches_draft(scr, message):
     return not message
 
 
+def matches_codex_draft(scr, message):
+    lines = ["" if _RULE.match(line) else line.rstrip() for line in (scr or "").rstrip().splitlines()]
+    start = next((i for i in reversed(range(len(lines))) if re.match(r"›(?!\s*\d+\.)", lines[i])), None)
+    if start is None:
+        return False
+    end = next((i for i in range(start + 1, len(lines)) if not lines[i].startswith("  ")), len(lines))
+    footer = "\n".join(lines[end:]).strip("\n")
+    if footer and (lines[end].strip() or " · " not in footer
+                   or not all(line.startswith("  ") for line in footer.split("\n"))):
+        return False
+    draft = lines[start][1:] + "".join(lines[start + 1:end])
+    return "".join(draft.split()) == "".join(message.split())
+
+
 def reported_status(reply):
     if isinstance(reply, (list, tuple)):
         try:
@@ -1529,7 +1543,8 @@ def run():
                 activity = agent_status(a.name)
                 scr = screen(a.name)
                 check_screen(scr, unsent)
-                pending = activity in ("idle", "done", "blocked") and matches_draft(scr, msg)
+                matches = matches_codex_draft if a.kind == "codex" else matches_draft
+                pending = activity in ("idle", "done", "blocked") and matches(scr, msg)
                 partial = (a.kind in ("agy", "claude") and activity in ("idle", "done", "blocked")
                            and partial_draft(scr))
                 unsent_draft = pending or partial
