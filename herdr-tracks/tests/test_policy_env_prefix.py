@@ -492,6 +492,25 @@ class EnvPrefixTest(unittest.TestCase):
                     result = self.hook(command, role)
                     self.assertNotIn("前置環境變數", result.stderr)
 
+    def test_unlisted_prefix_is_named_inside_and_around_arithmetic(self):
+        prefixed = "UNLISTED_1111=1 cat AGENTS.md"
+        commands = (
+            f"echo $((1+$({prefixed})))",
+            f"echo $((n==$({prefixed})))",
+            f"echo $((1+`{prefixed}`))",
+            f"((1+$({prefixed})))",
+            f"echo $((n<1)); {prefixed}",
+            "UNLISTED_1111=1 echo $((n<1))",
+            f"({prefixed})",
+        )
+        for check in (self.cli, self.hook):
+            for command in commands:
+                with self.subTest(interface=check.__name__, command=command):
+                    result = check(command, "lead")
+                    self.assertIn("前置環境變數 UNLISTED_1111", result.stderr,
+                                  f"exit={result.returncode}: {result.stderr}")
+                    self.assertEqual(result.returncode, 2)
+
     def test_unparsed_assignment_text_keeps_uncovered_decision(self):
         for command in ("grep 'a b=1 AGENTS.md", 'echo "$(pwd) b=1'):
             with self.subTest(interface="check-command", command=command):
