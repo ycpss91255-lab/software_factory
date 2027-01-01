@@ -2201,7 +2201,7 @@ class Runner:
         return (f"{task}\n\n【交接 JSON 區塊（由程式填入，不必撰寫）】\n"
                 "交接留言由程式依結果檔欄位產生並檢查，只填判斷內容，不重抄 PR 編號、head、角色、輪次、提交對照與測試結果：\n"
                 f"{handoff_fields.guide()}\n"
-                f"{who}下列區塊由程式產生，task_hash 為 {th}，不得新增或刪除欄位，也不要抄進結果檔。\n"
+                f"{who}下列區塊由程式產生，task_hash 為 {th}，decisions、blockers 是字串陣列，不得新增或刪除欄位，也不要抄進結果檔。\n"
                 + handoff.skeleton(phase, role, self.n, pr, head, th))
 
     def commit_approval(self, role, kind):
