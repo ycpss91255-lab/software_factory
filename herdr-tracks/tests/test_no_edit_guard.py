@@ -318,6 +318,15 @@ class NoEditGuardTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(run_hook(cmd)[0], 2)
 
+    def test_backtick_or_brace_api_method_without_separate_path_is_rejected(self):
+        path = "repos/o/r/issues/5/labels/needs-decision"
+        for cmd in (f"gh api -X `echo DELETE {path}`",
+                    f"gh api -X {{DELETE,{path}}}"):
+            with self.subTest(cmd=cmd):
+                rc, err = run_hook(cmd)
+                self.assertEqual(rc, 2)
+                self.assertIn("coordinator.py decide", err)
+
     def test_multiline_get_cannot_override_previous_api_method(self):
         for first in ("gh api -X $M repos/o/r/issues/5/labels/needs-decision",
                       "gh api -X DELETE $P"):
