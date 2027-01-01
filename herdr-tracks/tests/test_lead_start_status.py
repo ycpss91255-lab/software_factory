@@ -113,6 +113,13 @@ class LeadStartStatusTest(unittest.TestCase):
         self.assertIn(OLD_HEAD[:7], prompt)
         self.assertIn(NEW_HEAD[:7], prompt)
 
+    def test_reports_are_marked_as_data_not_instructions(self):
+        prompt = self.prompt()
+        label = re.search(r"(不|非|勿)[^\n，。]{0,10}(指令|指示|命令)", prompt)
+        self.assertIsNotNone(label, prompt)
+        for report in ("請核對 PR", "漏查分支名稱"):
+            self.assertIn(report, prompt[label.end():])
+
     def test_failed_status_keeps_reason_and_other_results(self):
         prompt = self.prompt(error="index940 unreadable")
         self.assertIn("讀取失敗", prompt)
