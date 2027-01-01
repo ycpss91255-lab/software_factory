@@ -307,6 +307,15 @@ class MergedRerunTest(unittest.TestCase):
         self.assertEqual(result["status"], "done", error)
         self.assertEqual(run.events, ["CLOSED"])
 
+    def test_merged_rerun_reports_both_numbers_when_close_does_not_take_effect(self):
+        run = MergedRun(stuck=True)
+        result, error = self.rerun(run)
+        self.assertNotEqual(result["status"], "done")
+        self.assertIn("close", run.events)
+        message = error + json.dumps(result, ensure_ascii=False)
+        self.assertIn("PR #12", message)
+        self.assertIn("issue #7", message)
+
 
 class LeadIOResumeQueriesTest(unittest.TestCase):
     def test_issue_comments_returns_bodies_oldest_first(self):
