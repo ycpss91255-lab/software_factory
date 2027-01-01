@@ -358,6 +358,29 @@ fi
             self.assertIn(f"ran {name}", check["output"])
             self.assertEqual(check["output"].count("ran tests/"), 1)
 
+    def test_remote_results_after_failure_keep_order_and_zero_case_label(self):
+        self.remote(fail=self.names[1])
+        finished = Path(self.review.s.tmp) / "finished"
+        wt = Path(self.runner.wt_path)
+        (wt / self.names[2]).write_text(
+            "import time, unittest\nfrom pathlib import Path\n"
+            "deadline = time.monotonic() + 10\n"
+            f"while not Path({str(finished)!r}).exists():\n"
+            "    assert time.monotonic() < deadline\n    time.sleep(0.05)\n"
+            "time.sleep(0.5)\n")
+        (wt / self.names[3]).write_text(
+            "import unittest\nfrom pathlib import Path\nclass Example(unittest.TestCase):\n"
+            f"    def test_case(self):\n        Path({str(finished)!r}).touch()\n")
+        result = self.review.verify_with_restarts()
+        self.assertNotIn("related", self.review.events)
+        self.assertEqual(result.get("review"), "return", result)
+        self.assertIn(f"ran {self.names[1]}", result["feedback"])
+        path, = Path(self.review.s.box).rglob(f"i*-pr*-r*-{self.review.head}.json")
+        related = [c for c in json.loads(path.read_text())["checks"] if c["kind"] == "related"]
+        self.assertEqual([(c["command"][-1], c["exit_code"], c.get("status")) for c in related],
+                         [("test_case_0.py", 0, None), ("test_case_1.py", 1, None),
+                          ("test_case_2.py", 5, "沒有執行案例"), ("test_case_3.py", 0, None)])
+
     def test_remote_unavailable_escalates_without_builder_return(self):
         for code, waits in ((255, True), (127, False)):
             with self.subTest(code=code):
