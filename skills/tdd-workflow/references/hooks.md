@@ -73,11 +73,13 @@ init 在 `<ws>/.claude/settings.json` 的 `PreToolUse`（matcher `Bash`）註冊
 
 第 3、4 點只在 hook 由 init 安裝於 `<ws>/.herdr-tracks/app/hooks/` 時適用。
 
+hook 開始時只判定一次角色，派工、提交、合併順序與改派工腳本的檢查都使用這個結果。判定依 hook 程序的環境變數，在指令內清除或改寫 `HERDR_TRACKS_ROLE` 不會改變角色。推斷不出角色時不得派工，訊息會寫明缺少角色設定。
+
 | 情況 | 結果 |
 |---|---|
 | 命中政策檔 deny、禁止路徑、`<box>` 控制檔或改寫歷史 | 擋下，結束碼 2，原因與可用的固定入口寫到 stderr |
 | `git -C`、`timeout` 等包裝程式、命令替換、`bash -c` 內含上述指令 | 展開後再判定，同樣擋下 |
-| 政策未涵蓋 | 放行，寫入 `<ws>/.box/approvals-<issue>.jsonl`，沒有 issue 編號時寫入 `approvals-<角色>.jsonl` |
+| 政策未涵蓋 | 放行，寫入 `<ws>/.box/approvals-<issue>.jsonl`，沒有 issue 編號時寫入 `approvals-<角色>.jsonl`。無法寫入記錄時擋下 |
 | 未加引號的 Shell 群組、程序替換與動態指令名稱 | 擋下，請改成單純的指令 |
 
 限制：只看 Bash 指令文字，腳本內部的呼叫看不到。從 `<ws>` 啟動且沒有角色變數的 Codex session 使用同一支 hook，也視為 coordinator。

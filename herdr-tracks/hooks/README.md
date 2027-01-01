@@ -7,7 +7,7 @@
 | `herdr workspace create`，含 `--machine`、`bash -c` 與 `script -qec` 包裝 | 所有角色一律拒絕，即使沒有 `HERDR_TRACKS_AGENT=1`。請使用者自行在 init tab 回答。 |
 | 推送至 `agent` 或 `main`、可能涵蓋主線的批次推送、強制推送 | 拒絕 |
 | `gh pr merge` 使用 `--admin` | 拒絕 |
-| `coordinator.py dispatch`、`expand`，角色不是 coordinator 或缺少 `HERDR_TRACKS_ROLE` | 拒絕，交由 coordinator 派工（#1150） |
+| `coordinator.py dispatch`、`expand`，角色不是 coordinator，或缺少 `HERDR_TRACKS_ROLE` 且推斷不出角色 | 拒絕，交由 coordinator 派工（#1150） |
 | coordinator 以 `Edit`、`Write`、`MultiEdit`、`NotebookEdit` 改派工腳本 | 拒絕，交由 lead 派 builder 修改（#1150）。`matcher` 要包含這些工具才會檢查 |
 | `gh api` 寫入，或存取 ruleset、分支保護、設定端點 | 拒絕 |
 | 一般 feature branch 推送、`gh pr create`、`gh pr merge --merge` | 放行，其他 hook 與角色政策仍會各自判定 |
