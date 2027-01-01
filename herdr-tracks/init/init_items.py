@@ -59,7 +59,7 @@ def _hook_changes(ctx):
     planned = False
     installing = False
     if ctx.options.get("plan_harness"):
-        conflicts, todo = ws_harness.inspect(ctx.ws)
+        conflicts, todo = ws_harness.inspect(ctx.ws, accepted=ctx.options.get("accepted"))
         installing = not conflicts
         planned = installing and any(rel == ws_harness.CODEX_HOOKS and kind in ("file", "update")
                                      for rel, kind, _ in todo)
@@ -97,7 +97,10 @@ def trust_check(ctx):
     if not ch and not hooks:
         return init.Status("done", tr("items.trust_done"), paths=tuple(_targets(ctx)))
     diff = "\n".join(f"{c['file']}: {c['preview'].replace(chr(10), ' / ')}" for c in ch)
-    return init.Status("missing", _detail(ctx, ch, hooks), diff)
+    paths = {c["file"] for c in ch}
+    if hooks:
+        paths.add(os.path.join(ctx.home, ".codex", "config.toml"))
+    return init.Status("missing", _detail(ctx, ch, hooks), diff, paths=tuple(sorted(paths)))
 
 
 def trust_apply(ctx):
@@ -137,18 +140,19 @@ def _template_plan(ctx):
 def templates_check(ctx):
     gh = os.path.join(ctx.ws, ".github")
     try:
-        files, _, installed, hashes = _template_plan(ctx)
+        files, path, installed, hashes = _template_plan(ctx)
     except (OSError, ValueError) as e:
         return init.Status("conflict", tr("items.tpl_unknown", error=e))
     if any(f["status"] == "differs" for f in files):
         return init.Status("conflict", tr("items.tpl_differs", gh=gh), _diffs(files))
+    paths = tuple(os.path.join(gh, f["path"]) for f in files if f["status"] != "identical") + (path,)
     if any(f["status"] == "upgrade" for f in files):
-        return init.Status("missing", tr("items.tpl_upgrade", gh=gh))
+        return init.Status("missing", tr("items.tpl_upgrade", gh=gh), paths=paths)
     n = sum(f["status"] == "missing" for f in files)
     if n:
-        return init.Status("missing", tr("items.tpl_missing", n=n, gh=gh))
+        return init.Status("missing", tr("items.tpl_missing", n=n, gh=gh), paths=paths)
     if installed != hashes:
-        return init.Status("missing", tr("items.tpl_record", gh=gh))
+        return init.Status("missing", tr("items.tpl_record", gh=gh), paths=paths)
     return init.Status("done", tr("items.tpl_done", gh=gh))
 
 
@@ -233,7 +237,7 @@ def _snapshot_path(ctx):
     return os.path.join(ctx.ws, ".herdr-tracks", "settings", "commit_lint_since.json")
 
 
-def _snapshot_check(ctx):
+def _commit_snapshot_check(ctx):
     path = _snapshot_path(ctx)
     try:
         with open(path, encoding="utf-8") as f:
@@ -254,7 +258,35 @@ def _snapshot_check(ctx):
     return init.Status("done", path)
 
 
+def _decision_path(ctx):
+    return os.path.join(ctx.ws, ".herdr-tracks", "settings", "decision_records_since.json")
+
+
+def _snapshot_check(ctx):
+    status = _commit_snapshot_check(ctx)
+    if status.state != "done":
+        return status
+    path = _decision_path(ctx)
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        datetime.strptime(data["since"], "%Y-%m-%dT%H:%M:%SZ")
+    except FileNotFoundError:
+        return init.Status("missing", path)
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return init.Status("conflict", path)
+    return status
+
+
 def _snapshot_apply(ctx):
+    if _commit_snapshot_check(ctx).state != "done":
+        _commit_snapshot_apply(ctx)
+    if not os.path.exists(_decision_path(ctx)):
+        data = {"since": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        ctx.write_text(_decision_path(ctx), json.dumps(data) + "\n")
+
+
+def _commit_snapshot_apply(ctx):
     repo = target.path(ctx.ws)
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     result = subprocess.run(["git", "ls-remote", "--heads", "origin"], cwd=repo,

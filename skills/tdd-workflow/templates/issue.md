@@ -25,7 +25,8 @@
 - 上層：#<parent>
 
 <!-- 來源與檢查：
-     網頁開 issue 用 .github/ISSUE_TEMPLATE/ 的 YAML forms（由 init_templates.py 建立到目標 repo），渲染成「### 標題」；
+     網頁開 issue 用 repo 或組織提供的 YAML forms，渲染成「### 標題」；
+     init 只將表單安裝到 <ws>/.github/ISSUE_TEMPLATE/，不會自動發布到 repo。
      gh issue create --body-file 會繞過 forms，所以用本檔的「## 標題」格式寫 body 檔，
      並先跑 python3 -I <ws>/.herdr-tracks/app/gates/body_lint.py issue <body 檔> [--kind feature|bug|research] [--labels <標籤,…>]。fix/ 分支用 --kind bug。
      兩種標題層級（## 與 ###）檢查都接受。

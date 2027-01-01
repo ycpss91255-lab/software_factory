@@ -531,6 +531,15 @@ def main(argv=None):
     rc, out = _run(["gh", "issue", "view", str(a.issue), "-R", a.repo, "--json", "state,comments"], env=env, stdout_only=True)
     issue = json.loads(out) if rc == 0 else {}
     closed = issue.get("state") == "CLOSED"
+    if closed and pr["state"] == "OPEN" and pr.get("baseRefName") and pr.get("headRefOid"):
+        try:
+            merged = lead_io.target_merge(
+                a.repo, pr["baseRefName"], pr["headRefOid"],
+                lambda path: _run(["gh", "api", path], env=env, stdout_only=True))
+        except lead_io.GhError:
+            merged = None
+        if merged:
+            pr.update(state="MERGED", mergeCommit={"oid": merged})
     closing = a.closed_unmerged and pr["state"] in ("CLOSED", "NONE")
     problems = (check_closed_unmerged(a.ws, a.branch, _step_run, no_pr=pr["state"] == "NONE", base=pr.get("baseRefName"))
                 if closing else ())

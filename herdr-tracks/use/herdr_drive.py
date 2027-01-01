@@ -173,16 +173,17 @@ def is_hook_review(text):
 
 QUOTA = re.compile(r"(?im)^[ \t]*(?:[⚠■●]️?\s*)?You've (?:reached your Google AI \w+ quota limit|"
                    r"hit your (?:weekly|usage|session) limit)\b")
-RESET = re.compile(r"(?i)(?:resets|try again at)\s+((?:[a-z]{3} \d{1,2}, )?\d{1,2}(?::\d\d)?\s*[ap]m)"
+QUOTA_MENU = re.compile(r"\s*Antigravity CLI\s+quota limit reached\n(?s:.*)\besc close\s*\Z")
+RESET = re.compile(r"(?i)(?:resets|try again at)\s+((?:[a-z]{3} \d{1,2}(?:,| at) )?\d{1,2}(?::\d\d)?\s*[ap]m)"
                    r"(?:\s*\(([^)]+)\))?")
 
 
 def reset_timestamp(label, zone):
     try:
         now = datetime.now(ZoneInfo(zone) if zone else None)
-        dated = "," in label
-        fmt = ("%Y %b %d, " if dated else "") + ("%I:%M%p" if ":" in label else "%I%p")
-        value = re.sub(r"\s+([ap]m)$", r"\1", label.lower())
+        value = re.sub(r"\s+([ap]m)$", r"\1", label.lower().replace(" at ", ", "))
+        dated = "," in value
+        fmt = ("%Y %b %d, " if dated else "") + ("%I:%M%p" if ":" in value else "%I%p")
         for year in (now.year, now.year + 1):
             parsed = datetime.strptime(f"{year} {value}" if dated else value, fmt)
             if not dated:
@@ -196,23 +197,41 @@ def reset_timestamp(label, zone):
         return None
 
 
+def quota_menu(text):
+    lines = text.split("\n")
+    spans = _input_spans(lines)
+    match = QUOTA_MENU.match("\n".join(lines[spans[-1][1] + 1:])) if spans else None
+    return match and match[0]
+
+
 def quota_block(text):
     match = QUOTA.search(text or "")
     if not match:
         return None
     tail = text[match.end():]
-    if input_box(tail) is not None or codex_composer_start(tail.rstrip().splitlines()) is not None:
+    menu = quota_menu(tail)
+    if not menu and (input_box(tail) is not None
+                     or codex_composer_start(tail.rstrip().splitlines()) is not None):
         return None
-    reset = RESET.search(text, match.end())
+    reset = RESET.search(menu or "") or RESET.search(tail)
     stamp = reset_timestamp(*reset.groups()) if reset else None
     label = reset[0] if stamp is not None else "未知"
     return {"reason": "quota", "reset_at": stamp, "hint": f"額度用完，恢復時間 {label}"}
+
+
+def is_model_nudge(text):
+    frame = " ".join(text.split())
+    return (frame.endswith("enter select · esc back")
+            and "Approaching rate limits" in frame
+            and "Keep current model" in frame)
 
 
 def classify_block(text, ws=None, kind=None):
     quota = quota_block(text)
     if quota:
         return quota
+    if kind == "codex" and is_model_nudge(text):
+        return {"reason": "rate_limit_model_nudge", "hint": "額度偏低，停在換模型選單，請重新交派"}
     if is_hook_review(text):
         import ws_harness
         command = ws_harness.codex_trust_command(ws or "<ws>")
@@ -729,7 +748,8 @@ def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False,
                 print(f"警告：無法辨識 claude 下游角色 {name!r}，保留原工具設定", file=sys.stderr)
     elif kind == "codex":
         base = ["-s", "workspace-write", "-a", "on-request", "--no-daemon",
-                *(["-c", CODEX_MARKERS] if ws else []), "-c", CODEX_NO_UPDATE]
+                *(["-c", CODEX_MARKERS] if ws else []), "-c", CODEX_NO_UPDATE,
+                "-c", "notice.hide_rate_limit_model_nudge=true"]
         if worker and policy_network(ws, codex_role(name), config):
             base += ["-c", "sandbox_workspace_write.network_access=true"]
             if add_dirs and codex_role(name) in ("builder", "test_writer"):
@@ -1068,9 +1088,14 @@ def dispatched_worker(a, pane):
 
 def ensure_agent(a):
     existing = agent_status(a.name) is not None
-    if existing and not MACHINE and _opt(a, "task_file"):
+    existing_task = existing and _opt(a, "task_file")
+    restart = False
+    if existing_task and a.kind == "codex":
+        current = screen(a.name)
+        restart = is_model_nudge(current) and not quota_block(current)
+    if existing_task and (not MACHINE or restart):
         pane = herdr("agent", "get", a.name)["result"]["agent"]["pane_id"]
-        if not dispatched_worker(a, pane):
+        if restart or not dispatched_worker(a, pane):
             if a.use_pane == pane:
                 a.use_pane = herdr("pane", "split", "--pane", pane, "--direction", "down",
                                    "--cwd", a.cwd, "--no-focus")["result"]["pane"]["pane_id"]
@@ -1202,8 +1227,8 @@ def run():
     ap.add_argument("--effort", help="agent 的 effort；未指定就用預設值（codex 的 effort 旗標未確認，不支援）")
     ap.add_argument("--add-dir", action="append", default=[], dest="add_dirs",
                     help="預先授權 agent 額外可寫的目錄（可重複；codex、claude 支援，agy 未知則忽略）")
-    ap.add_argument("--edit-guard", help="claude 的 PreToolUse 編輯 hook 指令（寫測試的 tester 用，#428）；併入 --settings")
-    ap.add_argument("--shell-guard", help="claude 的 PreToolUse Bash hook 指令（builder、寫測試的 tester、驗收 tester、reviewer 用，#433、#470、#609）；併入 --settings")
+    ap.add_argument("--edit-guard", help="claude 的 PreToolUse 編輯 hook 指令（lead_run 派出的 claude 角色都帶，#428、#1151）；併入 --settings")
+    ap.add_argument("--shell-guard", help="claude 的 PreToolUse Bash hook 指令（lead_run 派出的 claude 角色都帶，#433、#470、#609、#1151）；併入 --settings")
     ap.add_argument("--git-name", help="agent pane 的預設 commit 作者名稱（builder 用，#222）")
     ap.add_argument("--git-email", help="agent pane 的預設 commit 信箱（該帳號的 noreply 信箱）")
     ap.add_argument("--workspace", default=os.environ.get("HERDR_WORKSPACE_ID", "w4"))
