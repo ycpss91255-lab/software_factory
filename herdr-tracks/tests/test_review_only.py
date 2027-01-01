@@ -61,3 +61,66 @@ class ReviewOnlyTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertTrue(json.loads(result.stdout)["error"])
                 self.assertFalse(list(self.box.rglob("*.result.json")))
+
+    def review(self, target, scenario="ok"):
+        (self.ws / "herdr").write_text("""#!/bin/sh
+case "$*" in
+    *"pane close reviewer-spec"*|*"pane close reviewer-standards"*) echo '{}' ;;
+    *) exit 1 ;;
+esac
+""")
+        self.driver.write_text("""
+import json
+import os
+from pathlib import Path
+import sys
+
+def value(flag):
+    return sys.argv[sys.argv.index(flag) + 1]
+
+role = value("--role")
+assert role in ("reviewer-spec", "reviewer-standards")
+assert value("--name") == "i7-claude-" + role.replace("reviewer-", "review-")
+assert value("--kind") == "claude"
+assert value("--gh-user") == "rev"
+assert value("--audit-role") == "reviewer"
+for guard in ("--edit-guard", "--shell-guard"):
+    assert "--role reviewer" in value(guard)
+assert "--git-email" not in sys.argv
+task = Path(value("--task-file")).read_text()
+head = os.environ["EXPECTED_HEAD"]
+base = os.environ["EXPECTED_BASE"]
+assert head in task and base in task
+result = dict(role=role, head_sha=head, base_sha=base, status="pass", blockers=[])
+print(json.dumps(dict(status="ok", result=result, pane_id=role)))
+""")
+        return self.cli(self.base, target, EXPECTED_BASE=self.base, EXPECTED_HEAD=self.head,
+                        SCENARIO=scenario, REPO=str(self.repo))
+
+    def summary(self, result, code):
+        self.assertEqual(result.returncode, code, result.stderr or result.stdout)
+        output = json.loads(result.stdout)
+        path = Path(output["summary_file"])
+        self.assertTrue(path.is_file(), output)
+        summary = json.loads(path.read_text())
+        self.assertEqual(summary["head_sha"], self.head)
+        self.assertEqual(summary["base_sha"], self.base)
+        self.assertIs(summary["review_only"], True)
+        self.assertCountEqual(output["closed_panes"], ["reviewer-spec", "reviewer-standards"])
+        return summary
+
+    def test_two_read_only_reviews_without_pr(self):
+        summary = self.summary(self.review(self.head), 0)
+        self.assertEqual(summary["status"], "pass")
+        self.assertIs(summary["branch_moved"], False)
+        files = summary["review_files"]
+        self.assertEqual(len(set(files)), 2)
+        reviews = [json.loads(Path(path).read_text()) for path in files]
+        self.assertCountEqual([r["role"] for r in reviews], ["reviewer-spec", "reviewer-standards"])
+        for review in reviews:
+            self.assertEqual(review["head_sha"], self.head)
+            self.assertEqual(review["base_sha"], self.base)
+            self.assertEqual(review["status"], "pass")
+            self.assertEqual(review["blockers"], [])
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
