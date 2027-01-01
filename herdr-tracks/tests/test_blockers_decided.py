@@ -35,9 +35,10 @@ def ruling(basis=HANDOFF, minute=3, author="lead", role="coordinator", kind="app
 
 class SnapshotPull(Pull):
     def gh(self, *args):
-        if "graphql" in args and "comments" in str(args):
-            if not re.search(r"\burl\b", " ".join(args)):
-                self.rows["comments"][0].pop("url", None)
+        for key in ("comments", "reviews"):
+            if "graphql" in args and key in str(args) and not re.search(r"\burl\b", " ".join(args)):
+                for row in self.rows[key]:
+                    row.pop("url", None)
         return super().gh(*args)
 
 
@@ -73,6 +74,16 @@ class BlockersDecidedTest(unittest.TestCase):
         wrapped = f"builder 無法完成：{items[0]}；{items[1]}（needs_decision=none）（{ISSUE}）"
         report = handoff(REPORT, 2, [wrapped], report=True)
         check(self.github_snapshot("comments", stop, report, ruling(REPORT)), 0)
+
+    def test_decision_on_review_from_github_snapshots(self):
+        link = "https://github.com/o/r/pull/8#pullrequestreview-101"
+        row = handoff(link)
+        row["submittedAt"] = row.pop("createdAt")
+        row["body"] = row["body"].replace('"fix"', '"review"').replace('"builder"', '"reviewer"')
+        snapshot = self.github_snapshot("reviews", row, ruling(link))
+        with self.subTest(field="url"):
+            self.assertEqual(snapshot["comments"][0].get("url"), link)
+        check(snapshot, 0)
 
     def snapshot(self, *records, comments=None):
         return dict(pr(comments=comments or [handoff()]), createdAt=NEW, number=8, head_sha=G,
