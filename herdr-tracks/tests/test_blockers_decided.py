@@ -50,6 +50,10 @@ class BlockersDecidedTest(unittest.TestCase):
         report = handoff(REPORT, 2, [wrapped], report=True)
         check(self.snapshot(report, ruling(REPORT), comments=[handoff(blockers=items)]), 0)
 
+    def test_decision_cites_handoff_on_pull_request(self):
+        link = "https://github.com/example/project/pull/8#issuecomment-101"
+        check(self.snapshot(ruling(link), comments=[handoff(link)]), 0)
+
     def test_unresolved_blockers(self):
         unrelated = handoff(REPORT, 2, [f"缺少其他資料（{ISSUE}）"], report=True)
         newer = handoff(ISSUE + "#issuecomment-104", 4, [f"缺少新權限（{ISSUE}）"])
