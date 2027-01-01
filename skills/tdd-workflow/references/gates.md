@@ -75,7 +75,8 @@ reviewer（Spec、Standards）與 tester 回報的發現中，`severity` 為 `bl
 - **擋**：`repro` 三欄都有內容且 SHA 屬於本 PR。
 - **降為建議（不擋）**：缺 `repro`、任一欄空白（含只貼結論沒有指令）、SHA 不是十六進位或少於 7 位、SHA 不屬於本 PR（例如他 PR 的 SHA）。退回修正時，降級的建議附在回饋後面供 builder 參考。
 - **既有問題（不擋）**：`base.reproduces` 為真且 base 的三欄齊全、SHA 不屬於本 PR。跨輪累積，合併後由 lead 列在最終交接留言的「既有問題」段落。審查發現的 `issue` 欄可寫 `後續 issue #123` 或在「後續 issue」後附 issue 網址。只引用規則編號仍列為缺項，`next` 只統計缺項，**目前不自動開 issue**，由人依清單開。base 證據不齊或 SHA 屬於本 PR 時不採信，照一般發現判定。
-- `minor` 不受影響；未通過的檢查項（`checks`）與缺面向、缺必填檢查項仍照舊視為必須修正，不在此規則內。
+- `minor` 的發現不受影響。缺面向、缺必填檢查項仍視為必須修正，不在此規則內。
+- **未通過的檢查項（#803）**：`checks` 各項可填 `severity`，等級定義與發現相同，不需附 `repro`。`blocker`、`major` 退回，`minor` 列為建議，不退回也不計入上限。沒填或填其他值視為 `major`。`evidence_verified`、`red_reason_match`、`slice_pairs` 標為 `minor` 仍退回。`approve` 決定已豁免的項目列為建議，附原判定等級與決定編號，設定方式見 `decisions.md`。
 - **限制**：程式只能檢查欄位是否齊全與 SHA 歸屬，**無法驗證輸出是否真實**，也無法確認 base 上真的重現。
 
 ## 用法
