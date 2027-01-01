@@ -641,6 +641,8 @@ def changed_outcome(root, head, introduced, edited, box):
                     return f"新測試的失敗原因改變（{key[2]}）"
             if key[0] in edited and current < count:
                 return f"實際執行的斷言減少（{key[2]}）"
+            if key[0] in edited and expected and current != count:
+                return f"新測試改由另一個斷言失敗（{key[2]}）"
     return ""
 
 
