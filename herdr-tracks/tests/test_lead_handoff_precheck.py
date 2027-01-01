@@ -100,3 +100,33 @@ class MergePrecheck(unittest.TestCase):
         self.assertEqual(sum("spec-r1 補交" in body for body in io.sent), 1)
         self.assertEqual(sum("份審查" in body for body in io.sent), 2)
         self.assertFalse(any("合併閘門拒絕" in body for body in io.issue_comments(7)))
+
+    def test_two_returns_then_supplement_preserves_third_review_return(self):
+        from test_cap_decision import BUILDER
+        from test_lead_run import finding, ok
+        from test_stale_verdict import SPEC_FAIL, SPEC_FAIL2
+
+        io, drive = MergeInbox(), chain_drive()
+        heads = iter("bcdef")
+        passed = ok(finding("spec"))
+        third = dict(SPEC_FAIL, checks=[dict(SPEC_FAIL["checks"][0], reason="缺少輸入檢查"),
+                                        *SPEC_FAIL["checks"][1:]])
+        drive.on("review-spec", ok(SPEC_FAIL), ok(SPEC_FAIL2), passed, ok(third), passed)
+
+        def dispatch(argv):
+            reply = drive(argv)
+            name = val(argv, "--name")
+            task = drive.tasks[name][-1]
+            if name == BUILDER:
+                io.head = next(heads) * 40
+                if io.head == "d" * 40:
+                    io.publish_bad()
+            if "review-spec" in name and "不重做審查" in task:
+                body = handoff.render("結論：spec-r1 補交 https://example.org/issues/7", handoff.parse(task))
+                reply_file(argv, task, reply, body)
+            return reply
+
+        code = LeadPrecheck.run_flow(self, io, dispatch)
+        self.assertEqual(len(io.sent), 1, io.records[-1:])
+        self.assertEqual(code, 0, io.records[-1:])
+        self.assertFalse([body for body in io.issue_comments(7) if "類別：程式檢查" in body])
