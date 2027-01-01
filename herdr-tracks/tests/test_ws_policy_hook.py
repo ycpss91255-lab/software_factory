@@ -47,6 +47,80 @@ class WorkspacePolicyTest(WsCase):
                            if reply.get("permissionDecision") == "deny" else None)
         return results
 
+    def test_sed_only_prints_numbered_lines(self):
+        for command in (
+            "sed -i '1d' src/README.md",
+            "sed -n -i 1,5p src/README.md",
+            "sed -n 'w .box/out' src/README.md",
+            "sed -n '1e uptime' src/README.md",
+            "sed -f .box/script src/README.md",
+            "sed -n '1,5p;w .box/out' src/README.md",
+            "sed -n '/title/p' src/README.md",
+            "sed 1,5p src/README.md",
+            "sed -n 1,5p src/README.md > .herdr-tracks/settings/out",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNotNone(self.denial("Bash", command=command))
+        self.assertIsNone(self.denial("Bash", command="sed -n 1,5p src/README.md"))
+
+    def test_sed_reads_workspace_state_but_cannot_change_it(self):
+        target = ".herdr-tracks/settings/target_dir.json"
+        for command in (
+            f"sed -ni 1,5p {target}",
+            f"sed -n --in-place 1,5p {target}",
+            f"sed -n --in-place=.bak 1,5p {target}",
+            f"sed -n 1,5p -i {target}",
+            f"sed -n 1,5p {target} -i",
+            f"sed -n 1,5p -e '1w {target}' src/README.md",
+            f"sed -n 1,5p --expression='1w {target}' src/README.md",
+            "sed -n 1,5p --file=.box/script src/README.md",
+            f"sed -n '1,5p\nw {target}' src/README.md",
+            f"sed -n '1,5w {target}' src/README.md",
+            f"sed -n 's/a/b/w {target}' src/README.md",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNotNone(self.denial("Bash", command=command))
+        self.assertIsNone(self.denial("Bash", command=f"sed -n 1,5p {target}"))
+
+    def test_status_queries_allow_only_unprotected_output(self):
+        for command in ("uptime", "pgrep -af worker", "ps -eo pcpu,etimes,args --sort=-pcpu"):
+            with self.subTest(command=command):
+                redirected = f"{command} > .herdr-tracks/settings/out"
+                self.assertIsNotNone(self.denial("Bash", command=redirected))
+                self.assertIsNone(self.denial("Bash", command=command))
+
+    def test_denial_identifies_unknown_program_or_protected_path(self):
+        target = ".herdr-tracks/settings/out"
+        for command, detail, reason, unrelated in (
+            ("unknown-query src/README.md", "unknown-query", "允許清單", "保護路徑"),
+            (f"head src/README.md > {target}", target, "保護路徑", "允許清單"),
+        ):
+            with self.subTest(command=command):
+                message = self.denial("Bash", command=command)
+                self.assertIsNotNone(message)
+                self.assertIn(detail, message)
+                self.assertIn(reason, message)
+                self.assertNotIn(unrelated, message)
+
+    def test_denial_lists_protected_path_for_each_way_of_writing(self):
+        target = ".herdr-tracks/settings/out"
+        for tool, args in (
+            ("Write", {"file_path": str(self.root / target), "content": "x"}),
+            ("NotebookEdit", {"notebook_path": str(self.root / target), "new_source": "x"}),
+            ("Bash", {"command": f"touch {target}"}),
+            ("Bash", {"command": f"rm {target}"}),
+            ("Bash", {"command": f"cp src/README.md {target}"}),
+            ("Bash", {"command": f"sort -o {target} src/README.md"}),
+            ("Bash", {"command": f"uptime > {target}"}),
+            ("Bash", {"command": f"head src/README.md && touch {target}"}),
+        ):
+            with self.subTest(tool=tool, args=args):
+                message = self.denial(tool, **args)
+                self.assertIsNotNone(message)
+                self.assertIn(target, message)
+                self.assertIn("保護路徑", message)
+                self.assertNotIn("允許清單", message)
+
     def test_registered_hooks_block_protected_writes(self):
         target = ".herdr-tracks/identity/i762-builder.json"
         for tool, args in (
