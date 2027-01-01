@@ -70,6 +70,22 @@ class Example(unittest.TestCase):
 """
 
 
+PARALLEL = """import time, unittest
+from pathlib import Path
+trace = Path({trace!r})
+class Example(unittest.TestCase):
+    def test_case(self):
+        with trace.open("a") as log:
+            print("+1", file=log)
+        deadline = time.monotonic() + 3
+        while trace.read_text().count("+1") < 2 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        time.sleep(0.5)
+        with trace.open("a") as log:
+            print("-1", file=log)
+"""
+
+
 class RelatedRemoteTest(unittest.TestCase):
     def setUp(self):
         self.review = shared.SharedReviewTest()
@@ -266,3 +282,17 @@ fi
                 for check in checks:
                     self.assertRegex(check["output"], rf"source \S+/{Path(check['command'][-1]).name}")
                     self.assertNotIn(os.path.realpath(self.runner.wt_path), check["output"])
+
+    def test_remote_runs_configured_number_of_files_at_once(self):
+        self.remote()
+        trace = Path(self.review.s.tmp) / "running"
+        for name in self.names:
+            (Path(self.runner.wt_path) / name).write_text(PARALLEL.format(trace=str(trace)))
+        result = self.review.verify_with_restarts()
+        self.assertNotIn("related", self.review.events)
+        self.assertEqual(result.get("review"), "pass", result)
+        running, most = 0, 0
+        for line in trace.read_text().split():
+            running += int(line)
+            most = max(most, running)
+        self.assertEqual(most, 2)
