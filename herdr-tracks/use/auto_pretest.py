@@ -67,6 +67,31 @@ def merged(box, ahead):
     return False
 
 
+def descendants(pid):
+    found = []
+    for path in Path(f"/proc/{pid}/task").glob("*/children"):
+        try:
+            children = list(map(int, path.read_text().split()))
+        except OSError:
+            continue
+        for child in children:
+            try:
+                if os.getpgid(child) == os.getpgrp():
+                    found += [child, *descendants(child)]
+            except ProcessLookupError:
+                continue
+    return found
+
+
+def send(pids, sig):
+    for pid in pids:
+        try:
+            if os.getpgid(pid) == os.getpgrp():
+                os.kill(pid, sig)
+        except ProcessLookupError:
+            continue
+
+
 class Pretest:
     def __init__(self, box, key, config, sh, worktree, base):
         self.box, self.key, self.config = Path(box), key, str(config)
@@ -143,7 +168,7 @@ class Pretest:
         self.proc = subprocess.Popen(
             [sys.executable, "-I", str(HERE / "merge_pretest.py"), "--config", self.config,
              "--queue", ",".join(str(row["pr"]) for row in rows), "--auto", *holder],
-            stdin=subprocess.DEVNULL, stdout=self.out, stderr=self.err, start_new_session=True)
+            stdin=subprocess.DEVNULL, stdout=self.out, stderr=self.err)
 
     def _finish(self):
         self.out.seek(0)
@@ -182,7 +207,7 @@ class Pretest:
             self.stopped = now
             self.proc.terminate()
         elif now - self.stopped >= KILL_S:
-            os.killpg(self.proc.pid, signal.SIGKILL)
+            send([*descendants(self.proc.pid), self.proc.pid], signal.SIGKILL)
 
     def _forget(self):
         self.out.close()

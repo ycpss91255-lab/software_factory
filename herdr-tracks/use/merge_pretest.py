@@ -18,6 +18,7 @@ from urllib.parse import quote
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "shared")]
+import auto_pretest
 import final_queue
 import full_suite as suite
 import lead_io
@@ -184,11 +185,13 @@ def record(repo, account, command, row, issues, notifications=None):
 def stop_with_parent(parent):
     while not STOPPED.wait(0.5) and os.getppid() == parent:
         pass
-    os.killpg(0, signal.SIGTERM)
+    STOPPED.set()
+    children = auto_pretest.descendants(os.getpid())
+    auto_pretest.send(children, signal.SIGTERM)
     time.sleep(0.5)
     for path in WORK:
         shutil.rmtree(path, ignore_errors=True)
-    os.killpg(0, signal.SIGKILL)
+    auto_pretest.send([*children, *auto_pretest.descendants(os.getpid()), os.getpid()], signal.SIGKILL)
 
 
 def main():
@@ -200,8 +203,6 @@ def main():
     parser.add_argument("--holder", type=int)
     args = parser.parse_args()
     if args.auto:
-        if os.getpgrp() != os.getpid():
-            os.setpgrp()
         signal.signal(signal.SIGTERM, lambda *_: STOPPED.set())
         threading.Thread(target=stop_with_parent, args=(os.getppid(),), daemon=True).start()
     args.config = args.config.resolve()
