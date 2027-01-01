@@ -27,6 +27,7 @@ CONFIG_OPTIONS = [name[2:] for name in CONFIG_READS | CONFIG_WRITES if name.star
     "no-show-names", "bool", "int", "bool-or-int", "bool-or-str", "path", "expiry-date", "no-type", "all",
     "regexp", "fixed-value", "append",
 ]
+GIT_SHORT_OUTPUT = {"archive", "bugreport", "diagnose", "format-patch", "index-pack", "mailsplit"}
 UNCLEAR = re.compile(r"`|\$['{\[(]")
 SORT_OPTIONS = {
     "sort": ("bdfgiMhnRrVcCmo:k:sS:t:T:uz", [
@@ -172,7 +173,7 @@ def output_allowed(prog, args, cwd, writable):
             if not all(writable(arg, cwd) for arg in args[1:] if not arg.startswith("-")):
                 return False
     short = ("-o", "-D", "-O") if prog == "gh" and "download" in args else ("-o",)
-    if prog == "git" and args[:1] == ["ls-files"]:
+    if prog == "git" and not GIT_SHORT_OUTPUT.intersection(args[:1]):
         short = ()
     for i, arg in enumerate(args):
         if arg in (*short, "--output", "--output-directory", "--dest", "--dir"):
