@@ -527,6 +527,28 @@ class CheckerBypassTest(unittest.TestCase):
                 self.write(MAP_REL, FIXTURE_MAP + reserved.replace(rule, "另一條規則（#1053）"))
                 self.assertFails(f"R{number}")
 
+    def test_serials_taken_by_other_open_branches_are_kept(self):
+        taken = (
+            ("R141", "cmd 拒絕分號（#1049）"),
+            ("R142", "遠端暫存須在 cwd 下層（#1049）"),
+            ("R143", "遠端暫存須在 Git 工作樹外（#1049）"),
+            ("R104801", "派工與重跑須通過預檢（#1048）"),
+            ("R104802", "新團隊只能由 dispatch 啟動（#1048）"),
+            ("R104803", "先顯示同參數計畫（#1048）"),
+            ("R104804", "共用狀態檔（#1048）"),
+            ("R104805", "放棄前須有記錄（#1048）"),
+            ("R104806", "重跑沿用原派工參數（#1048）"),
+            ("R104807", "拒絕無關的同名舊 PR（#1048）"),
+        )
+        row = FIXTURE_MAP.splitlines()[-1] + "\n"
+        for rid, rule in taken:
+            with self.subTest(rid=rid):
+                kept = row.replace("| R2 | 禁止 force push |", f"| {rid} | {rule} |")
+                self.write(MAP_REL, FIXTURE_MAP + kept)
+                self.assertEqual(check(self.root), [])
+                self.write(MAP_REL, FIXTURE_MAP + kept.replace(rule, "另一條規則（#1049）"))
+                self.assertFails("R1050-1")
+
     def test_new_serial_requires_issue_format(self):
         for rid in ("R141", "R1050"):
             with self.subTest(rid=rid):
