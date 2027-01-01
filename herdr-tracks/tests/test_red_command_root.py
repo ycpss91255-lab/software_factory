@@ -1,3 +1,4 @@
+import json
 import subprocess
 import sys
 import unittest
@@ -47,6 +48,12 @@ class RedCommandRoot(unittest.TestCase):
     def test_unchanged_namesake_in_second_command_is_rejected(self):
         rc, out = self.commit(message(ROOT, "cd other && " + LOCAL), "red.txt")
         self.assertNotEqual(rc, 0, out)
+
+    def test_refusal_creates_no_commit(self):
+        before = self.git(self.wt, "rev-parse", "HEAD")
+        rc, out = self.commit(message(LOCAL), "red.txt")
+        self.assertEqual(self.git(self.wt, "rev-parse", "HEAD"), before)
+        self.assertEqual((rc, json.loads(out.splitlines()[0])["status"]), (2, "refused"))
 
     def test_root_path_is_valid(self):
         rc, out = self.commit(message(ROOT), "red.txt")
