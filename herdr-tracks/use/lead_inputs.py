@@ -109,6 +109,7 @@ class Flow:
                         self.mock_calls.add(item.asname or item.name)
         self.classes = {node.name for node in self.nodes if isinstance(node, ast.ClassDef)}
         self.seen = set()
+        self.sinks = None
 
     def chain(self, node):
         while node in self.parent:
@@ -152,6 +153,11 @@ class Flow:
         elif isinstance(up, ast.Attribute):
             call = self.parent[up]
             if isinstance(call, ast.Call) and call.func is up:
+                if self.built(node):
+                    yield from self.unresolved(call, node)
+                    return
+                if self.sinks is not None and up.attr not in PLAIN_METHODS:
+                    self.sinks.append((call, node))
                 yield from self.climb(call, self.method_path(up.attr, path))
             else:
                 yield from self.climb(up, None)
@@ -181,6 +187,8 @@ class Flow:
         elif isinstance(up, (*FUNCTIONS, ast.ClassDef)) and node in up.decorator_list:
             yield "skip"
         elif isinstance(up, ast.expr):
+            if self.sinks is not None and isinstance(up, ast.Compare):
+                self.sinks.append((up, node))
             yield from self.climb(up, loose)
         else:
             yield "unknown"
@@ -342,7 +350,7 @@ class Flow:
             if item in seen:
                 continue
             seen.add(item)
-            if isinstance(item, ast.Call) and not self.transparent(item):
+            if isinstance(item, ast.Call) and not self.transparent(item) and not self.builds(item):
                 func = item.func
                 if not (isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name)
                         and self.plain(func.value.id, func)):
@@ -351,15 +359,63 @@ class Flow:
                 return True
         return False
 
+    def builds(self, node):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, (ast.Name, ast.Attribute)):
+            return False
+        name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+        return (name[:1].isupper() and self.modules.get(root(node.func), "") not in sys.stdlib_module_names
+                and root(node.func) in self.modules)
+
+    def built(self, node):
+        return self.builds(node) or any(self.builds(value) for value in self.origins(node))
+
+    def operands(self, sink):
+        if isinstance(sink, ast.Compare):
+            return [sink.left, *sink.comparators]
+        receiver = [sink.func.value] if isinstance(sink.func, ast.Attribute) else []
+        return [*receiver, *sink.args, *(item.value for item in sink.keywords)]
+
+    def mixed(self, sink, node, known):
+        return any(self.produced(item, set(known)) for item in self.operands(sink) if not node_within(node, item))
+
+    def raising(self, call):
+        return any(isinstance(item.context_expr, ast.Call) and getattr(item.context_expr.func, "attr", "") in RAISES
+                   for block in self.chain(call) if isinstance(block, (ast.With, ast.AsyncWith))
+                   and not any(node_within(call, item) for item in block.items) for item in block.items)
+
+    def checked(self, call):
+        outer, self.seen, self.sinks = self.seen, set(), []
+        try:
+            kinds = set(self.climb(call, None))
+            sinks, visited = self.sinks, {node for node, _ in self.seen}
+        finally:
+            self.seen, self.sinks = outer, None
+        known = {item for node in visited if node is call or isinstance(node, ast.Call) and self.targets(node.func)
+                 for item in ast.walk(node)}
+        return ((bool(sinks) or "expected" in kinds or self.raising(call))
+                and not any(self.mixed(sink, node, known) for sink, node in sinks))
+
+    def unresolved(self, call, node):
+        if self.sinks is not None:
+            self.sinks.append((call, node))
+        elif self.mixed(call, node, ()) or not self.checked(call):
+            yield "unknown"
+        else:
+            yield "input"
+
     def passed(self, call, node, keyword, path):
         func = call.func
         name = getattr(func, "attr", getattr(func, "id", ""))
         index = call.args.index(node) if node in call.args else None
         if node is func:
+            if self.sinks is not None:
+                self.sinks.append((call, node))
             yield from self.climb(call, None)
         elif name in RAISES and index is not None and index >= RAISES[name]:
             yield "input"
         elif name.startswith("assert") or name == "fail":
+            if self.sinks is not None:
+                self.sinks.append((call, node))
             yield "expected"
         elif name == "subTest":
             return
@@ -373,19 +429,23 @@ class Flow:
                 yield "input"
             yield from self.climb(call, self.argument_path(name, index, keyword, path))
         elif JUDGES.match(name) or self.modules.get(root(func), "").startswith("test") or name in self.classes:
+            if self.sinks is not None:
+                self.sinks.append((call, node))
             yield "unknown"
+        elif self.builds(call):
+            yield from self.climb(call, None)
         elif root(func) in self.modules:
-            judged = self.modules[root(func)] not in sys.stdlib_module_names and any(
-                self.produced(item, set()) for item in (*call.args, *(item.value for item in call.keywords)))
-            yield "unknown" if judged else "input"
+            yield from self.unresolved(call, node)
         elif not isinstance(func, (ast.Attribute, ast.Subscript)) or isinstance(func.value, ast.Name) and func.value.id in ("self", "cls"):
+            if self.sinks is not None:
+                self.sinks.append((call, node))
             yield "unknown"
         elif isinstance(func.value, ast.Name) and self.plain(func.value.id, func):
             if name in MUTATORS:
                 yield from self.uses(func.value.id, self.scope(func), None)
             yield from self.climb(call, None)
         else:
-            yield "input"
+            yield from self.unresolved(call, node)
 
     def argument_path(self, name, index, keyword, path):
         if name == "dict" and keyword:
@@ -417,7 +477,7 @@ def node_within(node, block):
 
 
 REASONS = (("expected", "assertions", "預期值改變"), ("skip", "skip", "略過條件改變"),
-           ("cases", "test_count", "案例資料筆數改變"))
+           ("cases", "test_count", "案例資料筆數改變"), ("unknown", "assertions", "無法確認改變的值只是輸入"))
 
 
 def assigned(method):
