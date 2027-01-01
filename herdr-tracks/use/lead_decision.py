@@ -128,6 +128,25 @@ def check_import(node, bound):
         bound.add(name)
 
 
+def original_import(node, existing, bound):
+    for original in existing:
+        if type(node) is not type(original) or any(
+            getattr(node, field, None) != getattr(original, field, None) for field in ("module", "level")
+        ):
+            continue
+        kept, added = [ast.dump(item) for item in original.names], []
+        for item in node.names:
+            if kept and ast.dump(item) == kept[0]:
+                kept.pop(0)
+            else:
+                added.append(item)
+        if not kept and added:
+            node.names = added
+            check_import(node, bound)
+            return original
+    return node
+
+
 def local_imports(method, scope=()):
     for node in ast.iter_child_nodes(method):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
@@ -164,7 +183,7 @@ def bind_literal(node, reserved):
     return True
 
 
-def fixed_structure(source, methods, classes, imports, bound, keep_bodies=False, inherited=None):
+def fixed_structure(source, methods, classes, imports, bound, keep_bodies=False, inherited=None, existing=()):
     additions = inherited is not None
     tree = ast.parse(source)
     retained = []
@@ -178,6 +197,8 @@ def fixed_structure(source, methods, classes, imports, bound, keep_bodies=False,
                 and not node.name.startswith("__") and plain_definition(node)):
             bound.add(node.name)
             continue
+        if additions and isinstance(node, (ast.Import, ast.ImportFrom)) and not imports[ast.dump(node)]:
+            node = original_import(node, [item for item in existing if imports[ast.dump(item)]], bound)
         if isinstance(node, (ast.Import, ast.ImportFrom)) and not imports[ast.dump(node)]:
             check_import(node, bound)
             continue
@@ -254,7 +275,8 @@ def allowed_edits(before, after, paths, tests, inherited=None):
             for method in cls.body if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef))
             and (path, cls.name, method.name) in tests
         }
-        imports = Counter(ast.dump(node) for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom)))
+        existing = [node for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))]
+        imports = Counter(map(ast.dump, existing))
         classes = {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
         bound = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
         bound.update(node.arg for node in ast.walk(tree) if isinstance(node, ast.arg))
@@ -264,7 +286,7 @@ def allowed_edits(before, after, paths, tests, inherited=None):
         prior = fixed_structure(source, methods, classes, imports.copy(), set(), keep_bodies)
         if keep_bodies:
             bound.update(node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute))
-        if prior != fixed_structure(after[path], methods, classes, imports, bound, keep_bodies, inherited):
+        if prior != fixed_structure(after[path], methods, classes, imports, bound, keep_bodies, inherited, existing):
             return False
     return True
 
