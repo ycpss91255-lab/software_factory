@@ -104,6 +104,17 @@ class IdleTeam(Base):
         self.assertRegex(message, "lead_command|啟動指令|接回|--slug")
         self.preserved()
 
+    def test_pause_keeps_team_without_config(self):
+        self.start_team()
+        table = coordinator.StatusTable.load(self.state)
+        del table.rows[7]["config"]
+        table.save(self.state)
+        _, message = self.capture_action("pause", "--reason", "等待決定")
+        self.assertCountEqual([a["pane_id"] for a in self.fh.agents], self.slots.values())
+        self.assertEqual(self.table()["slots"], self.slots)
+        self.assertIn("config", message)
+        self.preserved()
+
     def test_pause_releases_entire_team_and_preserves_work(self):
         self.start_team()
         self.pause()
