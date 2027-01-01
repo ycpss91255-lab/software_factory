@@ -30,6 +30,8 @@ python3 -I .herdr-tracks/app/use/cleanup.py --issue 7 --pr 12 --repo <org>/<repo
 # 確認後執行，並輸出清理留言
 python3 -I .herdr-tracks/app/use/cleanup.py ... --execute --comment-out <box>/i7.cleanup.md
 ```
+`--ws` 是工作區（`<name>_ws`）的路徑，不是名稱。可用絕對路徑，或相對於目前目錄（cwd）的路徑。合併後清理若找不到目標 repo，會列出相對於該工作區的路徑並提示檢查目前目錄（#265）。
+
 遠端另加 `--machine <標籤> --ssh-target <user@host> --ssh-key <私鑰> --remote-box <遠端家目錄下的相對目錄>`。`--gh-user` 的 token 只在行程內取得，不出現在參數列與輸出。
 
 ## PR 已關閉未合併（`--closed-unmerged`，#217）
