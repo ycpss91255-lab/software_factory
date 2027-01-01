@@ -54,7 +54,7 @@ elif cmd.startswith("sh -c "):
             time.sleep(5)
         print("遠端輸出", end="")
         print("remote stderr", file=sys.stderr)
-        sys.exit({"fail": 1, "timeout": 124}.get(mode, 0))
+        sys.exit({"fail": 1, "timeout": 124, "dropped": 255}.get(mode, 0))
 """
 
 
@@ -144,6 +144,12 @@ class RemoteRoleTest(unittest.TestCase):
         self.assertEqual(result.returncode, 75, result.stderr)
         self.assertRegex(result.stderr, "Connection refused|連線失敗|無法連線")
         self.assertFalse((self.base / "run").exists())
+
+    def test_remote_disconnect_during_run(self):
+        result = self.invoke("dropped")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertRegex(result.stderr, "連線")
+        self.assertTrue((self.base / "verified").exists(), result.stderr)
 
     def test_remote_timeout(self):
         result = self.invoke("timeout")
