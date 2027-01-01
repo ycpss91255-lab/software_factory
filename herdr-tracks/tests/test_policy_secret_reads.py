@@ -928,6 +928,25 @@ class SecretReads(unittest.TestCase):
                 with self.subTest(command=command):
                     self.assertDenied(command, "tester")
 
+    def test_cd_resolved_target_reads(self):
+        config = self.home / ".ssh/config"
+        config.parent.mkdir()
+        config.touch()
+        for name in ("a+b", "a@b"):
+            directory = self.wt / name
+            directory.mkdir()
+            (directory / "report").touch()
+            (directory / "link").symlink_to(config)
+            with self.subTest(directory=name):
+                result = self.check_command(f"cd {name} && cat report", "tester")
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+            for path in ("link", os.path.relpath(config, directory)):
+                with self.subTest(directory=name, path=path):
+                    self.assertDenied(f"cd {name} && cat {path}", "tester")
+        for variable in ("$HOME", "${HOME}"):
+            with self.subTest(variable=variable):
+                self.assertDenied(f"cd {variable} && cat .ssh/config", "tester")
+
     def test_cd_alternative_directories(self):
         sub = self.wt / "sub"
         sub.mkdir()
