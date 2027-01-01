@@ -39,8 +39,8 @@ class RoleDecisions(unittest.TestCase):
                 guidance = "\n".join(line for line in task.splitlines() if "decisions" in line and not line.strip().startswith('"'))
                 self.assertFalse("並列入交接留言的 decisions" in guidance)
                 self.assertRegex(guidance, r"decisions[^\n]{0,40}\[\]")
-                self.assertRegex(guidance, "摘要|內文")
-                self.assertIn("blockers", guidance)
+                self.assertRegex(guidance, r"說明[^。\n]*(?:摘要|內文)|(?:摘要|內文)[^。\n]*說明")
+                self.assertRegex(guidance, r"決[定策][^。\n]*blockers|blockers[^。\n]*決[定策]")
 
     def test_same_tester_corrects_before_delivery(self):
         import hashlib
