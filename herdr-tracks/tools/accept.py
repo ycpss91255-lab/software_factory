@@ -799,7 +799,7 @@ def judge_remote(pairs, repo, snapshot, judge, rcfg):
             return judge(pairs[index], partial(run_remote_at, clone, tmp, shared), report.append), report
 
     try:
-        with remote_suite.shared_connections(rcfg, REPLAY_TIMEOUT + 60) as shared:
+        with remote_suite.shared_connections(rcfg, snapshot, REPLAY_TIMEOUT + 60) as shared:
             jobs = run_with_retry(work, len(pairs), shared)
             remote_suite.confirm_clean(shared)
     except remote_suite.RemoteTestError as exc:

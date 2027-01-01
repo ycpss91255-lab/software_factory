@@ -420,16 +420,17 @@ class SharedLink:
 
 
 class ConnectionPool:
-    def __init__(self, rcfg):
-        self.rcfg = rcfg
+    def __init__(self, rcfg, folder):
+        self.rcfg = rcfg.copy()
+        if rcfg.get("ssh_key"):
+            self.rcfg["ssh_key"] = os.path.abspath(os.path.expanduser(rcfg["ssh_key"]))
         self.limit = rcfg["max_connections"]
         self.links = []
         self.error = None
         self.unverified = set()
         self.opened = 0
         self.lock = threading.Lock()
-        base = tempfile.gettempdir()
-        self.folder = tempfile.mkdtemp(prefix="ht-ssh-", dir=base if len(os.fsencode(base)) <= 60 else "/tmp")
+        self.folder = tempfile.mkdtemp(prefix="ht-ssh-", dir=folder)
 
     def command(self, path, *options):
         base = ssh_base(self.rcfg)
@@ -441,7 +442,7 @@ class ConnectionPool:
         try:
             return subprocess.run(
                 self.command(link.path, "-O", "check"), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL, env=ssh_env(), timeout=5,
+                stderr=subprocess.DEVNULL, env=ssh_env(), cwd=self.folder, timeout=5,
             ).returncode == 0
         except subprocess.TimeoutExpired:
             return False
@@ -458,16 +459,17 @@ class ConnectionPool:
 
     def open(self):
         self.opened += 1
-        path = os.path.join(self.folder, str(self.opened))
+        path = str(self.opened)
         command = self.command(path, "-o", "ControlMaster=yes", "-o", "ControlPersist=no", "-N")
-        with tempfile.TemporaryFile() as log:
+        with tempfile.TemporaryFile(dir=self.folder) as log:
             link = SharedLink(subprocess.Popen(
                 ["sh", "-c", SHARED_LINK_SCRIPT, "_", *command], stdin=subprocess.PIPE,
-                stdout=subprocess.DEVNULL, stderr=log, env=ssh_env(), start_new_session=True,
+                stdout=subprocess.DEVNULL, stderr=log, env=ssh_env(), cwd=self.folder,
+                start_new_session=True,
             ), path)
             deadline = time.monotonic() + 30
             while link.proc.poll() is None and time.monotonic() < deadline:
-                if os.path.exists(path) and self.alive(link):
+                if os.path.exists(os.path.join(self.folder, path)) and self.alive(link):
                     return link
                 time.sleep(0.05)
             self.discard(link)
@@ -518,9 +520,9 @@ class ConnectionPool:
 def acquire_link(rcfg):
     pool = rcfg.get("connections")
     if pool is None:
-        return None, ssh_base(rcfg)
+        return None, ssh_base(rcfg), None
     link = pool.acquire()
-    return link, pool.command(link.path, "-o", "ControlMaster=no", "-o", "ProxyCommand=false")
+    return link, pool.command(link.path, "-o", "ControlMaster=no", "-o", "ProxyCommand=false"), pool.folder
 
 
 def release_link(rcfg, link, returncode):
@@ -529,12 +531,13 @@ def release_link(rcfg, link, returncode):
 
 
 def run_ssh(rcfg, remote_cmd, timeout, **stdin):
-    link, base = acquire_link(rcfg)
+    link, base, cwd = acquire_link(rcfg)
     returncode = None
     try:
         proc = subprocess.run(
             [*base, remote_cmd],
             env=ssh_env(),
+            cwd=cwd,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -549,9 +552,9 @@ def run_ssh(rcfg, remote_cmd, timeout, **stdin):
 
 
 @contextmanager
-def shared_connections(rcfg, max_age):
+def shared_connections(rcfg, folder, max_age):
     shared = rcfg.copy()
-    pool = shared["connections"] = ConnectionPool(rcfg)
+    pool = shared["connections"] = ConnectionPool(rcfg, folder)
     shared["prepare"] = threading.BoundedSemaphore(rcfg["max_prepare"])
     try:
         check_tools(shared)
@@ -879,13 +882,14 @@ def _run_remote(worktree, command, rcfg, timeout, run_dir, on_line=None, untrack
         shlex.quote(INNER_USER_SCRIPT),
         *(shlex.quote(arg) for arg in command),
     ])
-    link, base = acquire_link(rcfg)
+    link, base, cwd = acquire_link(rcfg)
     proc = subprocess.Popen(
         [*base, remote_cmd],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         env=ssh_env(),
+        cwd=cwd,
         start_new_session=True,
     )
     out_chunks, err_chunks = [], []
