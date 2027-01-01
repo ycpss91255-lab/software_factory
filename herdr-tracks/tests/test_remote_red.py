@@ -91,6 +91,8 @@ elif cmd == ["agent", "list"]:
     result = dict(agents=[agent] if started.exists() else [])
 elif cmd == ["pane", "layout"]:
     result = dict(layout=dict(panes=[dict(pane_id="anchor", rect=dict(width=80, height=30))]))
+elif cmd == ["pane", "process-info"]:
+    result = dict(process_info=dict(shell_pid=42, foreground_processes=[dict(pid=42, name="sh")]))
 elif cmd == ["pane", "split"]:
     result = dict(pane=dict(pane_id="p1"))
 elif cmd == ["pane", "run"] and not (root / "inherited").exists():

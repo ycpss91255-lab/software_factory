@@ -141,6 +141,11 @@ INPUT_HINT = "agent 輸入框有清不掉的文字（#356），沒有交派：�
 APPROVAL_HINT = ("agent 停在核准提示（指令或檔案編輯）：執行 lead_run 給的 approve_cmd（approvals.py handle），依政策判定後回應並留稽核；"
                  "不要手動按鍵")
 _SECRET = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,})")
+SECRET_KV = re.compile(r"(?i)\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY))(\s*[=:]\s*)\S+")
+_SECRET_VALUE = re.compile(
+    r"""(?i)\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY)["']?)(\s*[=:]\s*|[ \t]+)("[^"\n]*"|'[^'\n]*'|\S+)""")
+_AUTH_LINE = re.compile(r"""(?i)\b(authorization["']?\s*[=:]\s*)[^\r\n]+""")
+_BEARER = re.compile(r"(?i)\b(bearer[ \t]+)\S+")
 _HERDR_CODE = re.compile(r'"code"\s*:\s*"([A-Za-z0-9_.-]+)"|\b([a-z]+(?:_[a-z]+)+):')
 _HOME = re.compile(r"(?:/ho" + r"me|/Us" + r"ers|[A-Za-z]:[\\/]+Us" + r"ers)[\\/]+(?!<)[A-Za-z0-9_.-]+")
 
@@ -178,16 +183,17 @@ def is_hook_review(text):
 
 QUOTA = re.compile(r"(?im)^[ \t]*(?:[⚠■●]️?\s*)?You've (?:reached your Google AI \w+ quota limit|"
                    r"hit your (?:weekly|usage|session) limit)\b")
-RESET = re.compile(r"(?i)(?:resets|try again at)\s+((?:[a-z]{3} \d{1,2}, )?\d{1,2}(?::\d\d)?\s*[ap]m)"
+QUOTA_MENU = re.compile(r"\s*Antigravity CLI\s+quota limit reached\n(?s:.*)\besc close\s*\Z")
+RESET = re.compile(r"(?i)(?:resets|try again at)\s+((?:[a-z]{3} \d{1,2}(?:,| at) )?\d{1,2}(?::\d\d)?\s*[ap]m)"
                    r"(?:\s*\(([^)]+)\))?")
 
 
 def reset_timestamp(label, zone):
     try:
         now = datetime.now(ZoneInfo(zone) if zone else None)
-        dated = "," in label
-        fmt = ("%Y %b %d, " if dated else "") + ("%I:%M%p" if ":" in label else "%I%p")
-        value = re.sub(r"\s+([ap]m)$", r"\1", label.lower())
+        value = re.sub(r"\s+([ap]m)$", r"\1", label.lower().replace(" at ", ", "))
+        dated = "," in value
+        fmt = ("%Y %b %d, " if dated else "") + ("%I:%M%p" if ":" in value else "%I%p")
         for year in (now.year, now.year + 1):
             parsed = datetime.strptime(f"{year} {value}" if dated else value, fmt)
             if not dated:
@@ -201,14 +207,23 @@ def reset_timestamp(label, zone):
         return None
 
 
+def quota_menu(text):
+    lines = text.split("\n")
+    spans = _input_spans(lines)
+    match = QUOTA_MENU.match("\n".join(lines[spans[-1][1] + 1:])) if spans else None
+    return match and match[0]
+
+
 def quota_block(text):
     match = QUOTA.search(text or "")
     if not match:
         return None
     tail = text[match.end():]
-    if input_box(tail) is not None or codex_composer_start(tail.rstrip().splitlines()) is not None:
+    menu = quota_menu(tail)
+    if not menu and (input_box(tail) is not None
+                     or codex_composer_start(tail.rstrip().splitlines()) is not None):
         return None
-    reset = RESET.search(text, match.end())
+    reset = RESET.search(menu or "") or RESET.search(tail)
     stamp = reset_timestamp(*reset.groups()) if reset else None
     label = reset[0] if stamp is not None else "未知"
     return {"reason": "quota", "reset_at": stamp, "hint": f"額度用完，恢復時間 {label}"}
@@ -415,6 +430,8 @@ CLEAR_INPUT_KEY = {"claude": "ctrl+u"}
 _RULE = re.compile(r"^\s*─{20,}\s*$")
 _NAMED_TOP = re.compile(r"^\s*(?=─.{19,})─+ [A-Za-z0-9][A-Za-z0-9._-]{0,63} ─\s*$")
 _INPUT = re.compile(r"^\s*[❯>](?!\s*\d+\.)")
+_NUMBERED_INPUT = re.compile(r"^\s*[❯>](?=\s*\d+\.)")
+_ESCAPE = re.compile(r"(\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)))")
 INPUT_MAX_LINES = 40
 CLEAR_MAX = 30
 CLEAR_PAUSE_S = 0.5
@@ -498,6 +515,48 @@ def input_box(text):
     return [x.strip() for x in body if x.strip()]
 
 
+def visible_args(kind):
+    return ["--source", "visible", *(["--format", "ansi"] if kind == "claude" else [])]
+
+
+def _dim_after(escape, dim):
+    if not (escape.startswith("\x1b[") and escape.endswith("m")):
+        return dim
+    codes = iter(escape[2:-1].split(";"))
+    for code in codes:
+        if code in ("38", "48", "58"):
+            mode = next(codes, "")
+            for _ in range({"2": 3, "5": 1}.get(mode, 0)):
+                next(codes, None)
+        elif code == "2":
+            dim = True
+        elif code.strip("0") == "" or code == "22":
+            dim = False
+    return dim
+
+
+def without_suggestion(styled):
+    text, dims, dim = "", [], False
+    for k, part in enumerate(_ESCAPE.split(styled.replace("\r\n", "\n"))):
+        if k % 2:
+            dim = _dim_after(part, dim)
+        else:
+            text += part
+            dims += [dim] * len(part)
+    lines, marks, start = text.split("\n"), [], 0
+    for line in lines:
+        marks.append(dims[start:start + len(line)])
+        start += len(line) + 1
+    for prompt in (_INPUT, _NUMBERED_INPUT):
+        for top, end in _input_spans(lines, prompt):
+            keep = prompt.match(lines[top + 1]).end()
+            body = ["".join(c for i, c in enumerate(lines[k]) if (k == top + 1 and i < keep) or not marks[k][i])
+                    for k in range(top + 1, end)]
+            if not "".join(body)[keep:].strip():
+                lines[top + 1:end] = body
+    return "\n".join(lines)
+
+
 def matches_draft(scr, message):
     for line in input_box(scr) or []:
         if not message.startswith(line):
@@ -517,7 +576,7 @@ def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_
         n = 0
         previous = None
         while True:
-            scr = read() or ""
+            scr = without_suggestion(read() or "")
             if kind == "agy" and parse_prompt(scr, kind):
                 return {"waiting": "approval_prompt", "screen": scr} if include_screen else {"waiting": "approval_prompt"}
             reason = classify_block(scr, kind=kind)["reason"]
@@ -910,9 +969,16 @@ def _mark(marker, remote):
 READY_PREFIX = "HTRDY_"
 SHELL_PROMPT_TIMEOUT_MS = 30000
 SHELL_READY_TIMEOUT_MS = 90000
+IDLE_TRIES = 5
+NEW_IDLE_TRIES = 30
+IDLE_WAIT_S = 1
 
 
 class ShellNotReady(RuntimeError):
+    pass
+
+
+class PaneBusy(ShellNotReady):
     pass
 
 
@@ -924,16 +990,59 @@ def marker_cmd(marker, remote=False):
     return _mark(marker, remote)[2:]
 
 
-def wait_shell_ready(call, pane, init_cmd, close=True):
+def _busy_names(info):
+    fg = _foreground(info)
+    return [] if idle_shell(info) else [_hide_secrets(p.get("name") or p.get("pid") or "未知程序") for p in fg]
+
+
+def _require_idle(call, pane, new, box):
+    for attempt in range(NEW_IDLE_TRIES if new else IDLE_TRIES):
+        if attempt:
+            time.sleep(IDLE_WAIT_S)
+        info = process_info(call, pane)
+        if idle_shell(info):
+            return
+    names = _busy_names(info)
+    cause = f"前景有其他程序在執行：{', '.join(names)}" if names else "無法確認前景程序"
+    saved = _save_timeout_scene(call, pane, info, box) if new else ""
+    if new:
+        call("pane", "close", pane)
+    raise PaneBusy(f"pane {pane} 未送出初始化指令{saved}（{cause}），未啟動 agent，"
+                   f"{'已關閉這次新建的 pane' if new else '保留該 pane'}")
+
+
+def _hide_secrets(value):
+    text = _AUTH_LINE.sub(r"\1<REDACTED>", redact(str(value)))
+    return _SECRET_VALUE.sub(r"\1\2<REDACTED>", _BEARER.sub(r"\1<REDACTED>", text))
+
+
+def _save_timeout_scene(call, pane, info, box):
+    if not box:
+        return ""
+    text = read_text(call("pane", "read", pane, "--source", "recent-unwrapped", "--lines", "80"))
+    if _blank(text):
+        text = read_text(call("pane", "read", pane, "--source", "visible"))
+    scene = {"pane": pane, "screen": _hide_secrets(text),
+             "foreground": [{"name": _hide_secrets(p.get("name")), "pid": p.get("pid")} for p in _foreground(info)]}
+    name = f"shell-timeout-{re.sub(r'[^A-Za-z0-9]+', '-', str(pane))}-{secrets.token_hex(4)}.json"
+    try:
+        write_json_atomic(os.path.join(box, name), scene)
+    except OSError as e:
+        return f"，現場保存失敗（{type(e).__name__}）"
+    return f"，現場保存於 {os.path.basename(os.path.abspath(box))}/{name}"
+
+
+def wait_shell_ready(call, pane, init_cmd, close=True, box=None):
     call("pane", "wait-output", pane, "--regex", r"\S", "--source", "visible", "--timeout", str(SHELL_PROMPT_TIMEOUT_MS))
-    _run_until_marker(call, pane, init_cmd, close)
+    _require_idle(call, pane, close, box)
+    _run_until_marker(call, pane, init_cmd, close, box)
 
 
-def settle_shell(call, pane, remote=False, close=True):
-    _run_until_marker(call, pane, lambda m: marker_cmd(m, remote), close)
+def settle_shell(call, pane, remote=False, close=True, box=None):
+    _run_until_marker(call, pane, lambda m: marker_cmd(m, remote), close, box)
 
 
-def _run_until_marker(call, pane, line, close):
+def _run_until_marker(call, pane, line, close, box=None):
     marker = ready_marker()
     sent = call("pane", "run", pane, line(marker))
     if isinstance(sent, dict) and "error" in sent:
@@ -941,10 +1050,15 @@ def _run_until_marker(call, pane, line, close):
     got = call("pane", "wait-output", pane, "--match", marker, "--source", "visible",
                "--timeout", str(SHELL_READY_TIMEOUT_MS))
     if isinstance(got, dict) and "error" in got:
+        info = process_info(call, pane)
+        names = _busy_names(info)
+        saved = _save_timeout_scene(call, pane, info, box)
         if close:
             call("pane", "close", pane)
-        raise ShellNotReady(f"shell 未就緒：pane {pane} 在 {SHELL_READY_TIMEOUT_MS // 1000} 秒內沒有執行初始化指令"
-                            f"（機器負載過高或 shell 啟動失敗），未啟動 agent{'，已關閉該 pane' if close else ''}")
+        cause = f"前景有其他程序：{', '.join(names)}" if names else "機器負載過高或 shell 啟動失敗"
+        raise (PaneBusy if names else ShellNotReady)(
+            f"shell 未就緒：pane {pane} 在 {SHELL_READY_TIMEOUT_MS // 1000} 秒內沒有執行初始化指令{saved}"
+            f"（{cause}），未啟動 agent{'，已關閉該 pane' if close else ''}")
 
 
 def _opt(a, key):
@@ -994,8 +1108,10 @@ def idle_shell(info):
     fg = _foreground(info)
     if not fg:
         return False
-    pi = info["result"]["process_info"]
-    shell = [p for p in fg if p.get("pid") == pi.get("shell_pid")]
+    shell_pid = info["result"]["process_info"].get("shell_pid")
+    if not isinstance(shell_pid, int):
+        return False
+    shell = [p for p in fg if p.get("pid") == shell_pid]
     return bool(shell) and all(p.get("name") == shell[0].get("name") for p in fg)
 
 
@@ -1176,13 +1292,13 @@ def ensure_agent(a):
                                              policy_env=policy_env,
                                              issue=issue_from_tab(getattr(a, "tab", None)), marker=m,
                                              edit_guard=guards[0] if a.kind == "agy" else None),
-                     close=not a.use_pane)
+                     close=new_pane, box=_opt(a, "box"))
     try:
         start_with_retry(lambda: herdr("agent", "start", a.name, "--kind", a.kind, "--pane", pane, "--timeout", "120000",
                                        "--", *worker_args(a, settings_file)),
                          new_pane=new_pane, exists=lambda: agent_status(a.name) is not None,
                          settle=lambda: settle_shell(lambda *x: herdr(*x, check=False), pane, remote=bool(MACHINE),
-                                                     close=new_pane),
+                                                     close=new_pane, box=_opt(a, "box")),
                          inspect_pane=lambda: process_info(lambda *x: herdr(*x, check=False), pane))
         return True
     except RuntimeError as e:
@@ -1259,8 +1375,8 @@ def run():
     ap.add_argument("--effort", help="agent 的 effort；未指定就用預設值（codex 的 effort 旗標未確認，不支援）")
     ap.add_argument("--add-dir", action="append", default=[], dest="add_dirs",
                     help="預先授權 agent 額外可寫的目錄（可重複；codex、claude 支援，agy 未知則忽略）")
-    ap.add_argument("--edit-guard", help="claude 的 PreToolUse 編輯 hook 指令（寫測試的 tester 用，#428）；併入 --settings")
-    ap.add_argument("--shell-guard", help="claude 的 PreToolUse Bash hook 指令（builder、寫測試的 tester、驗收 tester、reviewer 用，#433、#470、#609）；併入 --settings")
+    ap.add_argument("--edit-guard", help="claude 的 PreToolUse 編輯 hook 指令（lead_run 派出的 claude 角色都帶，#428、#1151）；併入 --settings")
+    ap.add_argument("--shell-guard", help="claude 的 PreToolUse Bash hook 指令（lead_run 派出的 claude 角色都帶，#433、#470、#609、#1151）；併入 --settings")
     ap.add_argument("--git-name", help="agent pane 的預設 commit 作者名稱（builder 用，#222）")
     ap.add_argument("--git-email", help="agent pane 的預設 commit 信箱（該帳號的 noreply 信箱）")
     ap.add_argument("--workspace", default=os.environ.get("HERDR_WORKSPACE_ID", "w4"))
@@ -1421,7 +1537,7 @@ def run():
             emit({"status": "failed", "error": "交派後 agent 沒有開始動作", "screen": scr}, 4)
 
         sent = prompt_agent(lambda argv: herdr(*argv, check=False),
-                            lambda: read_text(herdr("agent", "read", a.name, "--source", "visible", check=False)),
+                            lambda: read_text(herdr("agent", "read", a.name, *visible_args(a.kind), check=False)),
                             a.name, msg, "--wait", *PROMPT_UNTIL, "--timeout", "600000", kind=a.kind,
                             on_stall=on_stall, include_screen=True, partial_draft=partial_draft)
         if "waiting" in sent:

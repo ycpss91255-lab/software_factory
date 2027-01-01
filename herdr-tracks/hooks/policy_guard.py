@@ -24,6 +24,7 @@ PUSH_VALUE_OPTIONS = {"--repo", "--receive-pack", "--exec", "--push-option", "-o
 PUSH_FORCE_OPTIONS = {"--force", "--force-with-lease", "--force-if-includes"}
 PUSH_BATCH_OPTIONS = {"--all", "--branches", "--mirror"}
 SHELL_REDIRECTION = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|([<>])""")
+ROLE_MISSING = "缺少角色設定 HERDR_TRACKS_ROLE，無法確認身分。"
 API_VALUE_OPTIONS = {
     "-H", "--header", "-q", "--jq", "-t", "--template",
     "--cache", "--hostname", "-p", "--preview",
@@ -332,7 +333,7 @@ def pr_denial(command, cwd=None, depth=0):
     return None
 
 
-def _decide(command, depth, *, space_only=False):
+def _decide(command, depth, role=None, *, space_only=False):
     if mentions_manual_machine(command):
         return "deny", HERDR_MANUAL
     if "herdr" in command.lower() and any(manual_herdr(_canon_tokens(part, keep_env=True)) for part in _split(command)):
@@ -346,7 +347,7 @@ def _decide(command, depth, *, space_only=False):
     except ValueError as error:
         return "deny", str(error)
     for body in nested:
-        verdict, reason = _decide(body, depth + 1, space_only=space_only)
+        verdict, reason = _decide(body, depth + 1, role, space_only=space_only)
         if verdict == "deny" and (not space_only or reason in (SPACE_CONSENT, HERDR_MANUAL)):
             return verdict, reason
     for segment in _split(outer):
@@ -364,11 +365,13 @@ def _decide(command, depth, *, space_only=False):
             return "deny", HERDR_MANUAL
         inner = " ".join(words[1:]) if words[0] == "eval" else shell_command(words)
         if inner:
-            verdict, reason = _decide(inner, depth + 1, space_only=space_only)
+            verdict, reason = _decide(inner, depth + 1, role, space_only=space_only)
             if verdict == "deny" and (not space_only or reason in (SPACE_CONSENT, HERDR_MANUAL)):
                 return verdict, reason
         if space_only:
             continue
+        if role != "coordinator" and policy.dispatches(words):
+            return "deny", policy.DISPATCH_DUTY if role else ROLE_MISSING + policy.DISPATCH_DUTY
         if words[0] == "gh" and words[1:2] == ["pr"]:
             args = _pr_args(words[2:])
             if args[:1] == ["merge"] and any(
@@ -390,8 +393,8 @@ def _decide(command, depth, *, space_only=False):
     return "allow", ""
 
 
-def decide(command):
-    return _decide(command, 0)
+def decide(command, role=None):
+    return _decide(command, 0, role)
 
 
 def space_denial(command):
@@ -480,31 +483,137 @@ def commit_denial(command, cwd, ctx):
     return None
 
 
-def command_policy(command, cwd, denial):
+MANAGEMENT_ROLES = ("lead", "coordinator", "admin")
+CONTRACT_RULES = {"deny_path", "control_file", "history_rewrite"}
+
+
+APP = Path(__file__).resolve().parents[1]
+INSTALLED = APP.parts[-2:] == (".herdr-tracks", "app")
+
+
+def session_role():
+    role = os.environ.get("HERDR_TRACKS_ROLE")
+    if role or not INSTALLED or os.environ.get("HERDR_TRACKS_AGENT_NAME"):
+        return role
+    return "lead" if os.environ.get("HERDR_TRACKS_ISSUE") else "coordinator"
+
+
+def _git_target(words, cwd, ctx):
+    args = words[1:]
+    rest = _git_args(args)
+    options = iter(args[:len(args) - len(rest)])
+    for option in options:
+        flag, equals, value = option.partition("=")
+        if flag == "-C":
+            cwd = os.path.join(cwd, next(options, ""))
+        elif flag in {"--git-dir", "--work-tree"}:
+            cwd = ctx.get("ws") or cwd
+            if not equals:
+                next(options, None)
+        elif flag in GIT_VALUE_OPTIONS and not equals:
+            next(options, None)
+    return rest, cwd
+
+
+def management_denial(rules, role, command, ctx, cwd, depth=0, derived=False):
+    import uncovered
+    if depth > MAX_SHELL_DEPTH:
+        return "Shell 指令巢狀層數超過檢查上限", "guard"
+    verdict, reason = policy.decide_command(rules, role, command, ctx, cwd, derived)
+    if verdict == "deny":
+        return reason or "政策禁止此指令", "policy"
+    masked = _mask_data(command)
+    inner = [(body, cwd) for body in _substitutions(masked, split_groups=True)[1]]
+    for segment in policy._scan(masked)[0]:
+        result = uncovered._segment(rules, role, segment, ctx, cwd)
+        if result["verdict"] == "deny" and result["rule"] in CONTRACT_RULES:
+            return result["reason"], result["rule"]
+        cwd = result.get("cwd", cwd)
+        original = _canon_tokens(segment)
+        words = original
+        while words and words[0] in SHELL_PREFIXES:
+            words = _canon_tokens(shlex.join(words[1:]))
+        words = _unwrap(words)
+        if not words:
+            continue
+        nested = " ".join(words[1:]) if words[0] == "eval" else shell_command(words)
+        if nested:
+            inner.append((nested, cwd))
+        elif os.path.basename(words[0]) == "git":
+            rest, target = _git_target(words, cwd, ctx)
+            if rest != words[1:] or words != original:
+                inner.append((shlex.join(["git", *rest]), target))
+        elif words != original:
+            inner.append((shlex.join(words), cwd))
+    for body, directory in inner:
+        found = management_denial(rules, role, body, ctx, directory, depth + 1, True)
+        if found:
+            return found
+    return None
+
+
+def management_policy(rules, role, command, ctx, cwd):
     from command_approval import classify_command
-    role = os.environ["HERDR_TRACKS_ROLE"]
+    found = management_denial(rules, role, command, ctx, cwd)
+    if found:
+        return "reject", found[0], "policy" if found[1] == "policy" else "contract", found[1]
+    verdict, reason, category, rule = classify_command(rules, role, command, ctx, cwd)
+    return "approve", reason, category if verdict == "approve" else "uncovered", rule
+
+
+def command_policy(command, cwd, denial, role=None):
+    from command_approval import classify_command
+    role = role or os.environ["HERDR_TRACKS_ROLE"]
     ctx = {key: os.environ["HERDR_TRACKS_" + key.upper()]
            for key in ("ws", "box", "worktree", "issue", "repo") if os.environ.get("HERDR_TRACKS_" + key.upper())}
+    management = role in MANAGEMENT_ROLES
+    if management and INSTALLED:
+        ctx.setdefault("ws", str(APP.parents[1]))
+        ctx.setdefault("box", str(Path(ctx["ws"]) / ".box"))
+        ctx["repo_root"] = ctx["ws"]
     rules = policy.load(os.environ.get("HERDR_TRACKS_POLICY"))
-    denial = commit_denial(command, cwd, ctx) or denial
+    if not management:
+        denial = commit_denial(command, cwd, ctx) or denial
     if denial:
         result = "reject", denial, "contract", "guard"
+    elif management:
+        result = management_policy(rules, role, command, ctx, cwd)
     else:
         result = classify_command(rules, role, command, ctx, cwd)
     verdict, reason, category, rule = result
-    if ctx.get("box") and ctx.get("issue", "").isdigit():
+    issue = ctx.get("issue", "")
+    name = issue if issue.isdigit() else role if management and (verdict, category) != ("approve", "policy") else ""
+    if ctx.get("box") and name:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "use"))
         import approvals
-        action, label = {"approve": ("approved", "auto" if category == "auto" else "allow"),
+        action, label = {"approve": ("approved", category if category in ("auto", "uncovered") else "allow"),
                          "reject": ("rejected", "deny"), "escalate": ("escalate", "uncovered")}[verdict]
+        truncate = label != "uncovered"
         entry = {"ts": approvals._now(), "role": role, "type": "command", "action": action,
                  "verdict": label, "class": category, "rule": rule,
-                 "target": approvals._mask(command, truncate=action != "escalate"),
-                 "basis": approvals._mask(reason, truncate=action != "escalate")}
+                 "target": approvals._mask(command, truncate=truncate),
+                 "basis": approvals._mask(reason, truncate=truncate)}
         if action == "escalate":
             entry["options"] = ["退回改寫指令", "上報權限需求"]
-        approvals._log(Path(ctx["box"]) / f"approvals-{ctx['issue']}.jsonl", entry)
+        try:
+            approvals._log(Path(ctx["box"]) / f"approvals-{name}.jsonl", entry)
+        except OSError:
+            if verdict == "approve":
+                raise
     return verdict, reason
+
+
+EDIT_TOOLS = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
+
+
+def edit_denial(data, role):
+    if role != "coordinator":
+        return None
+    tool_input = data.get("tool_input")
+    path = tool_input.get(EDIT_TOOLS[data["tool_name"]]) if isinstance(tool_input, dict) else None
+    if isinstance(path, str) and policy.edits_dispatch_script(path, data.get("cwd") or os.getcwd()):
+        return policy.SCRIPT_DUTY
+    return None
 
 
 def main():
@@ -517,6 +626,12 @@ def main():
         from gh_explicit_account import agy_command, agy_deny
         reason = pr_denial(agy_command(data), data.get("cwd"))
         return agy_deny(reason) if reason else 0
+    role = session_role()
+    if isinstance(data, dict) and data.get("tool_name") in tuple(EDIT_TOOLS):
+        reason = edit_denial(data, role)
+        if reason:
+            print("已擋下：" + reason, file=sys.stderr)
+        return 2 if reason else 0
     if not isinstance(data, dict) or data.get("tool_name") != "Bash":
         return 0
     tool_input = data.get("tool_input")
@@ -524,12 +639,13 @@ def main():
     if not isinstance(command, str):
         return 0
     reason = space_denial(command) or pr_denial(command, data.get("cwd"))
-    if os.environ.get("HERDR_TRACKS_AGENT") == "1":
+    enforced = bool(role) and data.get("hook_event_name") == "PreToolUse"
+    if enforced or os.environ.get("HERDR_TRACKS_AGENT") == "1":
         if not reason:
-            _, reason = decide(command)
-        if data.get("hook_event_name") == "PreToolUse" and os.environ.get("HERDR_TRACKS_ROLE"):
+            _, reason = decide(command, role)
+        if enforced:
             try:
-                verdict, reason = command_policy(command, data.get("cwd") or os.getcwd(), reason)
+                verdict, reason = command_policy(command, data.get("cwd") or os.getcwd(), reason, role)
             except (ImportError, OSError, ValueError, TypeError, KeyError, RuntimeError):
                 verdict, reason = "deny", "無法載入或判定指令政策"
             if verdict == "approve":

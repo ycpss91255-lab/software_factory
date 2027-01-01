@@ -18,6 +18,7 @@ ctx：{"worktree", "box", "ws", "skill", "config_dir"}，缺的鍵對應的路�
 """
 import argparse
 import glob
+import itertools
 import os
 import re
 import shlex
@@ -239,29 +240,81 @@ def decide_path(pol, path, mode, ctx):
     return "uncovered", f"{path} 不在可讀範圍；請上報"
 
 
+_ESCAPED_QUOTE = re.compile(r"'(?:[^'\\]|\\[^'])*\\'")
+
+
 def _scan(cmd):
     segs, _seps, balanced = _scan_seps(cmd)
+    if not balanced:
+        segs += [s for s in _scan_seps(cmd, shell="sh")[0] if s not in segs]
     return [s.strip() for s in segs if s.strip()], balanced
 
 
-def _scan_seps(cmd):
-    segs, seps, buf, q, i, subst = [], [], [], None, 0, False
+def _ambiguous_segments(cmd, shell):
+    if _hash_continuations(cmd):
+        return True
+    q, i = None, 0
+    word_start = True
+    parameter_depth = 0
     while i < len(cmd):
         ch = cmd[i]
-        if q is None and cmd.startswith(("<(", ">("), i):
-            subst = True
-        elif q != "'" and (cmd.startswith("$(", i) or ch == "`"):
-            subst = True
         if ch == "\\" and q != "'" and i + 1 < len(cmd):
-            buf.append(ch + cmd[i + 1])
+            if cmd[i + 1] != "\n":
+                word_start = False
             i += 2
             continue
         if q:
-            buf.append(ch)
             if ch == q:
                 q = None
         elif ch in "'\"":
             q = ch
+        elif cmd.startswith("$$", i):
+            i += 1
+        elif cmd.startswith("${", i):
+            parameter_depth += 1
+        elif ch == "}" and parameter_depth:
+            parameter_depth -= 1
+        elif ch == "#" and word_start and not parameter_depth:
+            end = cmd.find("\n", i)
+            if end == -1:
+                end = len(cmd)
+            if cmd[end - 1] == "\\":
+                return True
+            i = end
+            continue
+        elif shell in ("sh", "dash") and cmd.startswith("&>", i):
+            return True
+        word_start = not q and ch in " \t\n;|&<>()"
+        i += 1
+    return False
+
+
+def _scan_seps(cmd, continued=None, shell=None):
+    segs, seps, buf, q, i, subst, unclear = [], [], [], None, 0, False, False
+    while i < len(cmd):
+        ch = cmd[i]
+        if q is None and cmd.startswith(("<(", ">("), i):
+            subst = True
+        elif q not in ("'", "$'") and (cmd.startswith("$(", i) or ch == "`"):
+            subst = True
+        if ch == "\\" and q != "'" and i + 1 < len(cmd):
+            if cmd[i + 1] != "\n" or q == "$'":
+                buf.append(ch + cmd[i + 1])
+            elif continued is not None:
+                continued.add(len(segs))
+            i += 2
+            continue
+        if q:
+            buf.append(ch)
+            if ch == q[-1]:
+                q = None
+        elif ch in "'\"":
+            q = ch
+            dollars = len(list(itertools.takewhile("$".__eq__, reversed(buf))))
+            if ch == "'" and dollars % 2:
+                unclear = unclear or bool(_ESCAPED_QUOTE.match(cmd, i))
+                if shell not in ("sh", "dash"):
+                    q = "$'"
             buf.append(ch)
         elif ch == "\n" or ch == ";":
             segs.append("".join(buf)); buf = []
@@ -278,7 +331,7 @@ def _scan_seps(cmd):
             buf.append(ch)
         i += 1
     segs.append("".join(buf))
-    return segs, seps, q is None and not subst
+    return segs, seps, q is None and not subst and not unclear and not _ambiguous_segments(cmd, shell)
 
 
 _HEREDOC = re.compile(
@@ -342,13 +395,15 @@ def strip_pipefail(cmd):
 _GH_GLOBAL = re.compile(r"^(?:-R|--repo)$|^(?:-R|--repo)=")
 
 
-def _canon_tokens(seg, *, keep_env=False):
+def _canon_tokens(seg, env_names=None, *, keep_env=False):
     try:
         toks = shlex.split(seg)
     except ValueError:
         return None
     i = 0
     while i < len(toks) and ((not keep_env and toks[i] == "env") or re.match(r"^[A-Za-z_]\w*=", toks[i])):
+        if env_names is not None and toks[i] != "env":
+            env_names.append(toks[i].partition("=")[0])
         i += 1
     toks = toks[i:]
     if toks and os.path.basename(toks[0]) == "gh":
@@ -416,6 +471,75 @@ def _tool(rel):
 
 
 SPACE_CONSENT = "建立 space 需使用者同意，請使用者自行在 init tab 回答"
+DISPATCH_DUTY = ("只有 coordinator 角色可以派工（dispatch、expand），請交由 coordinator 處理："
+                 "在交接留言或上報寫明要派的 issue 編號與原因（#1150）")
+
+
+def dispatches(words):
+    if not words or not re.fullmatch(r"python[\d.]*|coordinator\.py", os.path.basename(words[0])):
+        return False
+    return any(os.path.basename(script) == "coordinator.py" and action in ("dispatch", "expand")
+               for script, action in zip(words, words[1:]))
+
+
+INVESTIGATE_DUTY = ("coordinator 不查已開工 issue 的根因，也不讀 PR 改動，請交由 lead 處理："
+                    "需要進度時只讀狀態、標籤與留言（gh issue view <n> --json state,labels,comments）（#1150）")
+_GH_VALUE_OPTIONS = {"-R", "--repo", "--json", "-q", "--jq", "-t", "--template", "-H", "--header", "-X", "--method",
+                     "--cache", "--hostname", "-p", "--preview", "--color"}
+_API_ITEM = re.compile(r"(?:^|/)repos/[^/]+/[^/]+/(issues|pulls)/([^/]+)(/files)?/?$")
+_PROGRESS_PATH = (r"\.(?:state|state_reason|labels|assignees|milestone|comments|sub_issues_summary|number|title|"
+                  r"created_at|updated_at|closed_at|html_url)(?:\.\w+|\[\d*\])*")
+_PROGRESS_JQ = re.compile(rf"\s*{_PROGRESS_PATH}(?:\s*,\s*{_PROGRESS_PATH})*\s*")
+
+
+def _started(number, ctx):
+    box = ctx.get("box") or (os.path.join(ctx["ws"], ".box") if ctx.get("ws") else None)
+    if not box:
+        return False
+    if number.isdecimal():
+        return os.path.exists(os.path.join(box, f"lead-{number}.state.json"))
+    return bool(glob.glob(os.path.join(glob.escape(box), "lead-*.state.json")))
+
+
+def investigates(words, ctx):
+    if not words or os.path.basename(words[0]) != "gh":
+        return False
+    args, options = [], {}
+    rest = iter(words[1:])
+    for word in rest:
+        flag, attached, value = word.partition("=")
+        if flag in _GH_VALUE_OPTIONS:
+            options.setdefault(flag, []).append(value if attached else next(rest, ""))
+        elif not word.startswith("-"):
+            args.append(word)
+    if args[:2] == ["pr", "diff"]:
+        return True
+    if args[:2] == ["issue", "view"]:
+        fields = ",".join(options.get("--json", [])).split(",")
+        if "body" not in fields and (options.get("--json") or {"-c", "--comments"}.intersection(words)):
+            return False
+        number = re.sub(r"^#|^https?://\S*/issues/|[?#/].*$", "", args[2]) if len(args) > 2 else ""
+        return _started(number, ctx)
+    if args[:1] == ["api"] and len(args) > 1:
+        item = _API_ITEM.search(re.split(r"[?#]", args[1])[0])
+        if item and item[1] == "issues":
+            filters = options.get("-q", []) + options.get("--jq", [])
+            if filters and all(_PROGRESS_JQ.fullmatch(text) for text in filters):
+                return False
+            return _started(item[2], ctx)
+        headers = options.get("-H", []) + options.get("--header", [])
+        return bool(item and (item[3] or any(re.search(r"diff|patch", header) for header in headers)))
+    return False
+
+
+SCRIPT_DUTY = ("coordinator 不改派工腳本，請交由 lead 派 builder 修改："
+               "先在 issue 寫明現象與原因，由團隊在 worktree 修改並開 PR（#1150）")
+_DISPATCH_SCRIPT = re.compile(r"/(?:herdr-tracks|herdr_tracks|\.herdr-tracks/app)/use/")
+
+
+def edits_dispatch_script(path, cwd):
+    full = os.path.abspath(os.path.join(cwd or "", os.path.expanduser(path)))
+    return any(_DISPATCH_SCRIPT.search(candidate) for candidate in (full, _real(full)))
 
 
 def shell_command(words):
@@ -482,11 +606,12 @@ def _herdr_arguments(args):
 
 
 WRAPPER_OPTIONS = {
-    "env": {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"},
     "command": set(),
+    "env": {"-a", "--argv0", "-C", "--chdir", "-u", "--unset"},
     "exec": {"-a"},
     "nice": {"-n", "--adjustment"},
     "nohup": set(),
+    "setsid": set(),
     "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
     "time": {"-f", "--format", "-o", "--output"},
     "timeout": {"-k", "-s", "--kill-after", "--signal"},
@@ -499,22 +624,43 @@ MAX_SHELL_DEPTH = 12
 SHELL_PREFIXES = {"then", "do", "else", "elif", "if", "while", "until", "!"}
 
 
+ENV_SPLIT = re.compile(r"(?:-[i0v]*S|--split-string(?:=|$))(.*)", re.S)
+ENV_VALUE_CLUSTER = re.compile(r"-[i0v]+[aCu]")
+
+
+def _split_words(text):
+    try:
+        return shlex.split(text)
+    except ValueError:
+        return text.split()
+
+
 def _unwrap(words):
-    while words and os.path.basename(words[0]) in WRAPPER_OPTIONS:
-        wrapper = os.path.basename(words[0])
-        i = 1
-        while i < len(words) and words[i].startswith("-") and words[i] != "-":
+    while words and (words[0].startswith("-") or os.path.basename(words[0]) in WRAPPER_OPTIONS):
+        bare_env = words[0].startswith("-")
+        wrapper = "env" if bare_env else os.path.basename(words[0])
+        i = 0 if bare_env else 1
+        while i < len(words) and words[i].startswith("-") and (words[i] != "-" or wrapper == "env"):
             flag = words[i]
             i += 1
             if flag == "--":
                 break
             if wrapper == "command" and flag in {"-v", "-V"}:
                 return []
-            if flag in WRAPPER_OPTIONS[wrapper]:
+            split = ENV_SPLIT.fullmatch(flag) if wrapper == "env" else None
+            if split:
+                value = split[1]
+                if not value:
+                    value = words[i] if i < len(words) else ""
+                    i += 1
+                words = [*_split_words(value), *words[i:]]
+                i = 0
+                continue
+            if flag in WRAPPER_OPTIONS[wrapper] or (wrapper == "env" and ENV_VALUE_CLUSTER.fullmatch(flag)):
                 i += 1
         if wrapper == "timeout":
             i += 1
-        words = _canon_tokens(shlex.join(words[i:]), keep_env=True)
+        words = _canon_tokens(shlex.join(words[i:]))
     return words
 
 
@@ -1133,9 +1279,10 @@ def _git_output(pol, role, toks, ctx, body, outer_error):
 
 
 def _repo_command(seg, ctx, cwd):
-    if not cwd or not ctx.get("worktree"):
+    root = ctx.get("repo_root") or ctx.get("worktree")
+    if not cwd or not root:
         return False
-    root = _real(ctx["worktree"])
+    root = _real(root)
     if not _under(_real(cwd), root):
         return False
     node = re.fullmatch(r"node\s+(?:--test\s+)?([\w./-]+)", seg)
@@ -1179,7 +1326,7 @@ def _configured_go_command():
         return None
 
 
-def _go_shell_expansion(body):
+def _shell_expansion(body, *, allow_redirects=False):
     quote = None
     chars = iter(body)
     for ch in chars:
@@ -1194,7 +1341,7 @@ def _go_shell_expansion(body):
         elif not quote:
             if ch in "'\"":
                 quote = ch
-            elif ch in "{}*?[<>":
+            elif ch in "{}*?[" or (not allow_redirects and ch in "<>"):
                 return True
     return False
 
@@ -1220,7 +1367,7 @@ def _go_test_decision(role, names, body, cwd, worktree):
         return "deny", f"角色 {role} 不可執行 Go 測試或設定的 Go 包裝指令"
     if names:
         return "deny", "Go 測試與包裝指令不得帶環境變數前綴"
-    if _go_shell_expansion(body):
+    if _shell_expansion(body):
         return "deny", "Go 測試與包裝指令不得使用 shell 展開，正規表示式請用單引號"
     if HERE not in sys.path:
         sys.path.insert(0, HERE)
@@ -1238,7 +1385,167 @@ def _go_test_decision(role, names, body, cwd, worktree):
     return "allow", ""
 
 
-_SHELL_COMMAND = re.compile(r"^(?:\S*/)?(?:ba|da|z)?sh\s+-\w*c\w*\s+(\S.*)$", re.S)
+def _unittest_suite(args):
+    discover = bool(args) and args[0].lower() == "discover"
+    parser = argparse.ArgumentParser(add_help=False, exit_on_error=False)
+    for flag, long in (("-q", "--quiet"), ("-v", "--verbose"), ("-f", "--failfast"),
+                       ("-b", "--buffer"), ("-c", "--catch")):
+        parser.add_argument(flag, long, action="store_true")
+    parser.add_argument("--locals", action="store_true")
+    parser.add_argument("-k")
+    parser.add_argument("--durations")
+    if discover:
+        for flag, name in (("-s", "start-directory"), ("-p", "pattern"), ("-t", "top-level-directory")):
+            dest = name.split("-")[0]
+            parser.add_argument(flag, "--" + name, dest=dest)
+            parser.add_argument(dest, nargs="?", default=argparse.SUPPRESS)
+        args = args[1:]
+    else:
+        parser.add_argument("targets", nargs="*")
+    try:
+        opts, extra = parser.parse_known_args(args)
+    except argparse.ArgumentError:
+        return True
+    if extra:
+        return True
+    if not discover:
+        return not opts.targets
+    return not opts.pattern or any(c in opts.pattern for c in "*?[")
+
+
+def _pytest_parser():
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
+    for flag in (
+        "-q", "-v", "-x", "-s", "-l", "--quiet", "--verbose", "--collect-only", "--co",
+        "--disable-warnings", "--lf", "--last-failed", "--ff", "--failed-first", "--exitfirst",
+        "--showlocals", "--strict-markers", "--no-header", "--no-summary", "--cache-clear",
+        "--strict", "--strict-config", "--nf", "--new-first", "--sw", "--stepwise",
+        "--sw-skip", "--stepwise-skip", "--sw-reset", "--stepwise-reset", "--full-trace",
+        "--pdb", "--trace", "--setup-show", "--setup-only", "--setup-plan", "--noconftest",
+        "--keep-duplicates", "--runxfail", "--collect-in-virtualenv", "--continue-on-collection-errors",
+        "--doctest-modules", "--doctest-ignore-import-errors", "--doctest-continue-on-failure",
+        "--trace-config", "--no-showlocals", "--xfail-tb", "--no-fold-skipped", "--force-short-summary",
+        "--disable-plugin-autoload",
+    ):
+        parser.add_argument(flag, action="store_true")
+    for option in (
+        "-k", "-m", "-c", "-p", "-n", "-r", "-W", "--ignore", "--ignore-glob", "--deselect",
+        "--maxfail", "--rootdir", "--confcutdir", "--basetemp", "--junitxml", "--junit-xml",
+        "--durations", "--tb", "--capture", "--log-file", "--color", "--import-mode",
+        "--log-level", "--log-cli-level", "--log-file-level", "--log-file-mode", "--log-auto-indent",
+        "--log-disable", "--durations-min", "--verbosity", "--show-capture", "--code-highlight",
+        "--max-warnings", "--report-chars", "--lfnf", "--last-failed-no-failures", "--junit-prefix",
+        "--junitprefix", "--pdbcls", "--doctest-report", "--doctest-glob", "--assert", "--config-file",
+        *(f"--log{channel}-{field}" for channel in ("", "-cli", "-file") for field in ("format", "date-format")),
+    ):
+        parser.add_argument(option)
+    parser.add_argument("-o", "--override-ini", action="append", default=[])
+    return parser
+
+
+_PYTEST_PARSER = _pytest_parser()
+
+
+def _pytest_suite(args):
+    if any(arg.startswith("@") for arg in args):
+        return True
+    try:
+        opts, remaining = _PYTEST_PARSER.parse_known_args(args)
+    except argparse.ArgumentError:
+        return True
+    if any(value.partition("=")[0].strip() == "addopts" for value in opts.override_ini):
+        return True
+    targets = []
+    tokens = iter(remaining)
+    for token in tokens:
+        if token == "--":
+            targets.extend(tokens)
+            break
+        if not re.match(r"^--[^=\s]+=", token):
+            targets.append(token)
+    return not targets or any(not re.fullmatch(r"(?!-)[^*?\[]+\.py(?:::.+)?", t) for t in targets)
+
+
+_SUITE_TOKEN = re.compile(
+    r"""(?P<redirect>&>>?|\d*(?:<<<|<<-?|<>|<&|>>|>&|>\||[<>]))"""
+    r"""|(?:[^ \t\n<>&'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+""", re.S)
+
+
+def _suite_words(body):
+    tokens = iter(_SUITE_TOKEN.finditer(body))
+    words = []
+    for token in tokens:
+        if token["redirect"]:
+            next(tokens, None)
+        elif token[0] != "HEREDOC":
+            words.append(token[0])
+    return _canon_tokens(" ".join(words))
+
+
+_REMOVE_COMMENT = "請移除註解後再執行相關的單一測試檔，完整測試由最後把關執行。"
+_BLOCKED_RUNNERS = {"test-all", "py.test", "nose", "nose2", "nosetests", "tox", "nox", "coverage"}
+
+
+def _blocked_runner(path):
+    directory, name = os.path.split(os.path.normpath(path))
+    return name in _BLOCKED_RUNNERS or (
+        name == "__main__.py" and os.path.basename(directory) in {"unittest", "pytest"}
+    )
+
+
+def _unknown_runner(words, body):
+    if "<" in body or ">" in body or "HEREDOC" in body:
+        words = _suite_words(body)
+    if not words:
+        return False
+    names = [words[0]]
+    if re.fullmatch(r"(?:ba|da|z)?sh|python[\d.]*", os.path.basename(words[0])):
+        for i, arg in enumerate(words[1:], 1):
+            if re.fullmatch(r"-\w*c", arg):
+                break
+            if arg == "-m":
+                names.extend(words[i + 1:i + 2])
+                break
+            if re.search(r"[$`]", arg) or not arg.startswith("-"):
+                names.append(arg)
+                break
+    return any(re.search(r"[$`]", name) for name in names)
+
+
+def _local_suite(words, body, pytest_addopts):
+    if "<" in body or ">" in body or "HEREDOC" in body:
+        words = _suite_words(body)
+    if not words:
+        return False
+    program, args = os.path.basename(words[0]), words[1:]
+    if _blocked_runner(words[0]):
+        return True
+    if program in {"bash", "sh", "dash", "zsh"} or re.fullmatch(r"python[\d.]*", program):
+        for i, arg in enumerate(args):
+            if arg == "-c":
+                return False
+            if arg == "-m":
+                if i + 1 >= len(args):
+                    return False
+                module = args[i + 1]
+                program, args = module.partition(".")[0], args[i + 2:]
+                if program in _BLOCKED_RUNNERS or module.split(".")[:2] == ["py", "test"]:
+                    return True
+                break
+            if not arg.startswith("-"):
+                return _blocked_runner(arg)
+        else:
+            return False
+    if program not in {"pytest", "unittest"}:
+        return False
+    if _shell_expansion(body, allow_redirects=True):
+        return True
+    if program == "pytest":
+        return pytest_addopts or _pytest_suite(args)
+    return _unittest_suite(args)
+
+
+_SHELL_COMMAND = re.compile(r"^(?:\S*/)?(?P<shell>(?:ba|da|z)?sh)\s+-\w*c\w*\s+(\S.*)$", re.S)
 
 
 def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
@@ -1256,6 +1563,21 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
             continue
         if _deny_hit(r, plain, canon, ctx, cwd) or (names and _deny_hit(r, normalized, body, ctx, cwd)):
             return "deny", r["reason"]
+    env_names = names.copy()
+    htoks = _canon_tokens(body, env_names)
+    if "PYTEST_ADDOPTS" in env_names:
+        ctx = dict(ctx, pytest_addopts=True)
+    if ctx.get("hash_present") and _unknown_runner(htoks, body):
+        return "deny", _REMOVE_COMMENT
+    if role in {"builder", "test_writer"} and _local_suite(htoks, body, ctx.get("pytest_addopts", False)):
+        return "deny", ("完整測試由最後把關執行，請只跑相關的單一測試檔，discover 用 -p 指定檔名。"
+                        "測試指令政策見 herdr-tracks/policy.default.toml，單檔限制見 shared/policy.py（#850）。")
+    if role != "coordinator" and dispatches(htoks):
+        return "deny", DISPATCH_DUTY
+    if role == "coordinator" and investigates(htoks, ctx):
+        return "deny", INVESTIGATE_DUTY
+    if role == "coordinator" and any(edits_dispatch_script(target, cwd) for target in _write_targets(seg) or []):
+        return "deny", SCRIPT_DUTY
     if role in ("reviewer", "tester") and re.match(r"^python3?\s+(?:-I\s+)?\S*accept\.py\s+--replay\s", canon):
         if HERE not in sys.path:
             sys.path.insert(0, HERE)
@@ -1300,15 +1622,16 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
         return "uncovered", f"cd 只允許切到可寫範圍內的路徑：{cd.group(1)[:80]}；請上報"
     wrapped = _SHELL_COMMAND.match(body)
     if wrapped:
+        ctx = dict(ctx, shell=wrapped["shell"])
+        raw = wrapped.group(2)
         try:
-            toks = shlex.split(wrapped.group(1))
+            toks = shlex.split(raw)
         except ValueError:
             return "uncovered", "shell -c 的指令字串無法解析，視為禁止，請上報"
         if len(toks) != 1:
             return "uncovered", "shell -c 後面有多餘參數，視為禁止，請上報"
         if names:
             ctx = dict(ctx, repo_commands_blocked=True)
-        raw = wrapped.group(1)
         error = outer_error or _git_expansion_error(raw)
         if "\\" in raw and not _GIT_WRAPPER.fullmatch(raw):
             error = "雙引號包裝的指令不可含反斜線，請改用單引號包裝或直接執行"
@@ -1329,7 +1652,6 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
             why = _rm_protected(p, ctx)
             if why:
                 return "deny", why
-    htoks = _canon_tokens(body)
     if htoks and ctx.get("cleanup_identity_changed"):
         script = htoks[0]
         if re.fullmatch(r"python[\d.]*", os.path.basename(script)):
@@ -1520,11 +1842,33 @@ _LITERAL_QUERY = re.compile(
 )
 
 
+def _hash_continuations(cmd):
+    if "#" not in cmd or "\\" not in cmd:
+        return []
+    joined = cmd.replace("\\\n", "")
+    if "$" not in joined and "`" not in joined:
+        return []
+    lines = cmd.split("\n")
+    starts = []
+    for i, line in enumerate(lines):
+        if "#" not in line or not line.endswith("\\"):
+            continue
+        if i + 1 < len(lines) and re.fullmatch(r"[^#$`]*\s\$\$#\\", line):
+            continue
+        starts.append(i + 1)
+    return starts
+
+
 def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_error=None):
     if role not in ROLES:
         raise ValueError(f"未知角色：{role!r}（可用：{', '.join(ROLES)}）")
     if mentions_manual_machine(cmd):
         return "deny", HERDR_MANUAL
+    if role in {"builder", "test_writer"} and "#" in cmd:
+        runner_text = cmd.replace("\\\n", "").translate(str.maketrans("", "", "'\"\\"))
+        if re.search(r"(?<!\S)#", cmd) and re.search(r"\b(?:unittest|pytest|test-all)\b", runner_text):
+            return "deny", _REMOVE_COMMENT
+        ctx = dict(ctx, hash_present=True)
     delegated = False
     if _mentions_upgrade(cmd):
         delegated = _fixed_upgrade(role, cmd, ctx)
@@ -1535,11 +1879,25 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
         ctx = dict(ctx, add_prefix={"blocked": False})
     worst = ("allow", "")
     rank = {"allow": 0, "uncovered": 1, "deny": 2}
-    masked = _mask_data(cmd)
-    parts, seps, balanced = _scan_seps(masked)
+    visible = _mask_heredoc(cmd) if "<<" in cmd else cmd
+    starts = _hash_continuations(visible)
+    if starts:
+        worst = ("uncovered", "井字號續行與展開符號使切段有歧義")
+        lines = visible.split("\n")
+        for start, end in zip(starts, starts[1:] + [len(lines)]):
+            tail = _join_shell_lines("\n".join(lines[start:end]))
+            if ctx.get("shell") in ("sh", "dash"):
+                tail = _INIT_REDIRECT.sub(lambda m: ";" if (m["redirect"] or "").startswith("&>") else m[0], tail)
+            for seg in _split(tail):
+                result = _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error)
+                if result[0] == "deny":
+                    return result
+    masked = _TOKEN_SUBST.sub("<tok>", visible)
+    continued = set()
+    parts, seps, balanced = _scan_seps(masked, continued, ctx.get("shell"))
     segs = [s.strip() for s in parts if s.strip()]
     if not balanced:
-        worst = ("uncovered", "指令的引號不平衡、含指令展開（$( ) 或反引號）或 heredoc 未結束，無法逐段判斷；視為禁止，請上報")
+        worst = ("uncovered", "指令的引號不平衡、含指令展開（$( ) 或反引號）、heredoc 未結束或切段有歧義，無法逐段判斷；視為禁止，請上報")
     if "<<" in masked:
         worst = ("uncovered", "請分開執行並使用單一 heredoc，結束標記單獨一行")
     compound = _compound_deny(pol, role, segs) if len(segs) > 1 else None
@@ -1549,7 +1907,8 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
         seg = part.strip(" \t")
         if not seg:
             continue
-        v, why = _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error)
+        error = "git 指令不可使用續行，請寫成一行" if i in continued else outer_error
+        v, why = _segment(pol, role, seg, ctx, cwd, env_has_token, error)
         if v == "deny":
             return v, why
         for words, expanded_redirect in _init_invocations(seg):

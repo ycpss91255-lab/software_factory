@@ -1,6 +1,7 @@
 import argparse
 import ast
 from collections import Counter
+import functools
 import json
 import os
 from pathlib import Path
@@ -128,6 +129,25 @@ def check_import(node, bound):
         bound.add(name)
 
 
+def original_import(node, existing, bound):
+    for original in existing:
+        if type(node) is not type(original) or any(
+            getattr(node, field, None) != getattr(original, field, None) for field in ("module", "level")
+        ):
+            continue
+        kept, added = [ast.dump(item) for item in original.names], []
+        for item in node.names:
+            if kept and ast.dump(item) == kept[0]:
+                kept.pop(0)
+            else:
+                added.append(item)
+        if not kept and added:
+            node.names = added
+            check_import(node, bound)
+            return original
+    return node
+
+
 def local_imports(method, scope=()):
     for node in ast.iter_child_nodes(method):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
@@ -164,7 +184,7 @@ def bind_literal(node, reserved):
     return True
 
 
-def fixed_structure(source, methods, classes, imports, bound, keep_bodies=False, inherited=None):
+def fixed_structure(source, methods, classes, imports, bound, keep_bodies=False, inherited=None, existing=()):
     additions = inherited is not None
     tree = ast.parse(source)
     retained = []
@@ -178,6 +198,8 @@ def fixed_structure(source, methods, classes, imports, bound, keep_bodies=False,
                 and not node.name.startswith("__") and plain_definition(node)):
             bound.add(node.name)
             continue
+        if additions and isinstance(node, (ast.Import, ast.ImportFrom)) and not imports[ast.dump(node)]:
+            node = original_import(node, [item for item in existing if imports[ast.dump(item)]], bound)
         if isinstance(node, (ast.Import, ast.ImportFrom)) and not imports[ast.dump(node)]:
             check_import(node, bound)
             continue
@@ -254,7 +276,8 @@ def allowed_edits(before, after, paths, tests, inherited=None):
             for method in cls.body if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef))
             and (path, cls.name, method.name) in tests
         }
-        imports = Counter(ast.dump(node) for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom)))
+        existing = [node for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))]
+        imports = Counter(map(ast.dump, existing))
         classes = {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
         bound = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
         bound.update(node.arg for node in ast.walk(tree) if isinstance(node, ast.arg))
@@ -264,7 +287,7 @@ def allowed_edits(before, after, paths, tests, inherited=None):
         prior = fixed_structure(source, methods, classes, imports.copy(), set(), keep_bodies)
         if keep_bodies:
             bound.update(node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute))
-        if prior != fixed_structure(after[path], methods, classes, imports, bound, keep_bodies, inherited):
+        if prior != fixed_structure(after[path], methods, classes, imports, bound, keep_bodies, inherited, existing):
             return False
     return True
 
@@ -400,10 +423,214 @@ def shadows_other_base(before, after, sources):
     return False
 
 
-def only_new_reds(root, branch, prior, head, kind):
+def called_name(node):
+    return getattr(node.func, "attr", getattr(node.func, "id", "")) if isinstance(node, ast.Call) else ""
+
+
+def is_assertion(node):
+    return isinstance(node, ast.Assert) or called_name(node).startswith("assert") or called_name(node) == "fail"
+
+
+def functions(node, owner=()):
+    for child in ast.iter_child_nodes(node):
+        name = owner
+        if isinstance(child, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            name = (*owner, child.name)
+            if not isinstance(child, ast.ClassDef):
+                yield name, child
+        yield from functions(child, name)
+
+
+def outline(node):
+    if isinstance(node, ast.Assert):
+        return "assert"
+    if is_assertion(node):
+        return "assert", ast.dump(node.func)
+    if isinstance(node, ast.AST):
+        return type(node).__name__, *(outline(value) for _, value in ast.iter_fields(node))
+    return tuple(map(outline, node)) if isinstance(node, list) else repr(node)
+
+
+def content(node):
+    return Counter((type(item).__name__, repr([value for _, value in ast.iter_fields(item)
+                                               if not isinstance(value, (ast.AST, list))]))
+                   for item in ast.walk(node))
+
+
+def dumped(value):
+    return [ast.dump(item) if isinstance(item, ast.AST) else item
+            for item in (value if isinstance(value, list) else [value])]
+
+
+def unwrapped(block):
+    for node in block:
+        if (isinstance(node, ast.With) and len(node.items) == 1 and node.items[0].optional_vars is None
+                and called_name(node.items[0].context_expr) == "subTest"
+                and sum(isinstance(item, (ast.Call, ast.NamedExpr)) for item in ast.walk(node.items[0])) == 1):
+            yield from unwrapped(node.body)
+        else:
+            yield node
+
+
+class Adjustment:
+    def __init__(self, before, after):
+        self.before, self.after = ast.parse(before), ast.parse(after)
+        self.pairs, self.rewritten = [], []
+        self.kept = self.same_node(self.before, self.after)
+
+    def reason(self):
+        if self.kept:
+            return ""
+        count = {owner: sum(map(is_assertion, ast.walk(node))) for owner, node in functions(self.after)}
+        if any(sum(map(is_assertion, ast.walk(node))) > count.get(owner, 0) for owner, node in functions(self.before)):
+            return "斷言減少"
+        return "斷言以外的內容改變，無法確認斷言沒有減少"
+
+    def same_node(self, old, new):
+        if type(old) is not type(new):
+            return False
+        for field, value in ast.iter_fields(old):
+            current = getattr(new, field)
+            if field in ("body", "orelse", "finalbody", "handlers", "cases") and isinstance(value, list):
+                if not self.same_block(value, current, isinstance(old, (ast.Module, ast.ClassDef))):
+                    return False
+            elif dumped(value) != dumped(current):
+                if field == "iter" and isinstance(value, (ast.Tuple, ast.List)) and type(value) is type(current) \
+                        and dumped(value.elts) == dumped(current.elts)[:len(value.elts)]:
+                    continue
+                if outline(old) != outline(new) and outline(value) != outline(current):
+                    return False
+                self.rewritten.append(old)
+        if hasattr(old, "lineno"):
+            self.pairs.append((old, new))
+        return True
+
+    def same_block(self, old, new, scope):
+        old, new = list(unwrapped(old)), list(unwrapped(new))
+        if scope:
+            taken = {getattr(item, "name", getattr(item, "id", None)) for node in old for item in ast.walk(node)}
+            new = [node for node in new if getattr(node, "name", None) in taken or not (
+                isinstance(node, ast.ClassDef) or isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and node.name.startswith("test"))]
+        if len(old) == len(new):
+            return all(map(self.same_node, old, new))
+        rest = iter(old)
+        wanted = next(rest, None)
+        for node in new:
+            if wanted is not None and ast.dump(node) == ast.dump(wanted):
+                self.same_node(wanted, node)
+                wanted = next(rest, None)
+            elif not isinstance(node, ast.Assert) and not (isinstance(node, ast.Expr) and is_assertion(node.value)):
+                return False
+        return wanted is None
+
+    def located(self, line, side):
+        inside = [pair for pair in self.pairs if pair[side].lineno <= line <= pair[side].end_lineno]
+        return min(inside, key=lambda pair: pair[side].end_lineno - pair[side].lineno, default=None)
+
+    def failing(self, before, after):
+        if list(map(len, before)) != list(map(len, after)):
+            return None
+        found = [(self.located(old, 0), self.located(new, 1)) for old, new in zip(sum(before, []), sum(after, []))]
+        if any(old is None or old is not new for old, new in found):
+            return None
+        return [old[0] for old, _ in found]
+
+    def unconfirmed(self, failing, passing):
+        partners = {id(old): new for old, new in self.pairs}
+        for node in self.rewritten:
+            if any(node is item for item in failing):
+                continue
+            owner = next((name for name, body in functions(self.before)
+                          if any(item is node for item in ast.walk(body))), None)
+            if owner not in passing or content(node) != content(partners[id(node)]):
+                return True
+        return False
+
+
+def same_reasons(first, current, again):
+    runs = [re.findall(r"\w+|\W", "\n".join(reasons)) for reasons in (first, current, again)]
+    return len(set(map(len, runs))) == 1 and all(
+        now == before or before != after for before, now, after in zip(*runs))
+
+
+def changed_outcome(root, head, introduced, edits, box):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+    import accept
+
+    runner = str(Path(__file__).resolve().with_name("lead_unittest.py"))
+    with tempfile.TemporaryDirectory(dir=box) as directory:
+        clone, tmp = Path(directory) / "repo", Path(directory) / "tmp"
+        tmp.mkdir()
+        accept.git_in(root, "clone", "--shared", "--no-checkout", "-q", str(Path(root).resolve()), str(clone))
+        cache = {}
+        history = accept.git_in(root, "rev-list", head).splitlines()
+
+        def masked(match):
+            return "*" if any(sha.startswith(match[0]) for sha in history) else match[0]
+
+        def outcome(sha, key, attempt=1):
+            path, owner, name = key
+            if (sha, path, attempt) not in cache:
+                accept.git_in(clone, "checkout", "-q", "--detach", "-f", sha)
+                accept.git_in(clone, "clean", "-qfdx")
+                result = accept.run_command([sys.executable, "-I", "-B", runner, path, "--reasons"], cwd=clone,
+                                            extra={"TMPDIR": str(tmp)}, hermetic=True,
+                                            timeout=accept.REPLAY_TIMEOUT)
+                if result.returncode:
+                    raise ValueError
+                cache[sha, path, attempt] = json.loads(result.stdout)
+            report = cache[sha, path, attempt]
+            test = f"{Path(path).stem}.{owner}.{name}"
+            found = report["tests"].get(test, report["module"] or ["未執行"])
+            return ([re.sub(r"\b[0-9a-f]{7,64}\b", masked, reason) for reason in found],
+                    report["places"].get(test, []))
+
+        def changed(key, old, new, expected):
+            actual = outcome(new, key)[0]
+            if expected == actual:
+                return ""
+            if not expected:
+                return f"新增的守門測試沒有通過（{key[2]}）"
+            if not actual:
+                return f"新測試改成通過（{key[2]}）"
+            if not same_reasons(expected, actual, outcome(old, key, new)[0]):
+                return f"新測試的失敗原因改變（{key[2]}）"
+            return ""
+
+        needed = {(sha, key) for key, (sha, role) in introduced.items() if role == "red"}
+        needed.update((sha, key) for parent, child, _, keys in edits for key in keys for sha in (parent, child))
+        for sha in reversed(history):
+            for key in introduced:
+                if (sha, key) in needed:
+                    outcome(sha, key)
+        for key, (sha, role) in introduced.items():
+            reason = changed(key, sha, head, outcome(sha, key)[0] if role == "red" else [])
+            if reason:
+                return reason
+        for parent, child, adjustment, keys in edits:
+            failing, passing = [], set()
+            for key in keys:
+                expected, places = outcome(parent, key)
+                reason = changed(key, parent, child, expected)
+                if reason:
+                    return f"{reason}（{child}）"
+                found = adjustment.failing(places, outcome(child, key)[1])
+                if found is None:
+                    return f"新測試改由另一個斷言失敗（{key[2]}）（{child}）"
+                failing.extend(found)
+                if not expected:
+                    passing.add(key[1:])
+            if adjustment.unconfirmed(failing, passing):
+                return f"改寫了失敗點以外的斷言，無法確認斷言沒有減少（{child}）"
+    return ""
+
+
+def round_tests(root, branch, prior, head, kind, box):
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=root, stderr=subprocess.PIPE)
 
+    @functools.lru_cache(maxsize=None)
     def source(sha, path):
         entry = git("ls-tree", sha, "--", ":(literal)" + path)
         if not entry:
@@ -427,33 +654,63 @@ def only_new_reds(root, branch, prior, head, kind):
         return {name: {attr: owner for owner in reversed(order) for attr in order[owner]}
                 for name, (is_test, order) in hierarchy.items() if is_test}
 
+    def tests(revision, path):
+        files = source(revision, path)
+        bases = test_bases(files, path, revision)
+        return files, bases, inventory(files, files, bases)[0]
+
+    def only_adds(start, end, path):
+        before, inherited, old = tests(start, path)
+        after, updated, new = tests(end, path)
+        return (all(members.items() <= updated.get(name, {}).items() for name, members in inherited.items())
+                and old <= new and (not before or allowed_edits(before, after, before, old, inherited)))
+
     if not prior or not head or prior == head:
-        return False
-    parent = prior
+        return False, ""
+    parent, introduced, edits, adjusted = prior, {}, [], False
     for line in git("rev-list", "--reverse", "--parents", f"{prior}..{head}").decode().splitlines():
         sha, *parents = line.split()
-        if parents != [parent] or kind(git("log", "-1", "--format=%B", sha).decode()) != "red":
-            return False
+        role = kind(git("log", "-1", "--format=%B", sha).decode())
+        if parents != [parent] or role not in ("red", "premise"):
+            return False, ""
+        adjusted |= role == "premise"
         paths = git("diff", "--no-renames", "--name-only", "-z", parent, sha).decode().split("\0")[:-1]
         if not paths:
-            return False
+            return False, ""
         for path in paths:
             if gated(path) or "tests" not in Path(path).parts[:-1] or not Path(path).match("test_*.py"):
-                return False
+                return False, ""
             before, after = source(parent, path), source(sha, path)
-            inherited = test_bases(before, path, parent)
-            updated = test_bases(after, path, sha)
-            if any(not members.items() <= updated.get(name, {}).items() for name, members in inherited.items()):
-                return False
-            old, _, _ = inventory(before, before, inherited)
-            new, _, _ = inventory(after, after, updated)
-            if not old < new or (before and not allowed_edits(before, after, before, old, inherited)):
-                return False
+            if not after:
+                return False, "" if source(prior, path) else f"刪除本輪新增的測試檔（{sha}）"
+            if not only_adds(prior, sha, path):
+                return False, ""
             if before and shadows_other_base(before[path], after[path], test_sources(parent, path)):
-                return False
+                return False, ""
+            old, new = tests(parent, path)[2], tests(sha, path)[2]
+            try:
+                extends = only_adds(parent, sha, path)
+            except ValueError:
+                extends = False
+            if role == "red" and not (extends and old < new):
+                return False, f"紅燈提交沒有新增測試，或修改了本輪新增的測試（{sha}）"
+            if not extends:
+                if old - new:
+                    return False, f"刪除本輪新增的測試（{sha}）"
+                adjustment = Adjustment(before[path], after[path])
+                if not adjustment.kept:
+                    return False, f"{adjustment.reason()}（{sha}）"
+                edits.append((parent, sha, adjustment, [key for key in introduced if key[0] == path]))
+            introduced.update(dict.fromkeys(new - old, (sha, role)))
         parent = sha
+    if adjusted:
+        if not introduced:
+            return False, ""
+        reason = changed_outcome(root, head, introduced, edits, box)
+        if reason:
+            return False, reason
     return (parent == head and git("branch", "--show-current").decode().strip() == branch
-            and not git("status", "--porcelain") and git("rev-parse", "HEAD").decode().strip() == head)
+            and not git("status", "--porcelain") and git("rev-parse", "HEAD").decode().strip() == head), ""
 
 
 def gated(name):
@@ -574,10 +831,10 @@ def verified_change(args):
         if len(git("rev-list", "--parents", "-1", sha).split()) != 2:
             return rejected("scope", sha, "不是單一父提交")
         files = git("diff", "--no-renames", "--name-only", sha + "^", sha).splitlines()
-        if not set(files) <= set(paths) & set(scope) or any(
-            gated(p) or "tests" not in Path(p).parts[:-1] or not Path(p).match("test_*.py") for p in files
-        ):
+        if any(gated(p) or "tests" not in Path(p).parts[:-1] or not Path(p).match("test_*.py") for p in files):
             return rejected("scope", sha, "超出測試檔範圍")
+        if not set(files) <= set(paths) & set(scope):
+            return rejected("scope", sha, "測試檔在起點之前不屬於這個 PR，或變更後又還原")
     if not paths:
         return rejected("scope", head, "沒有變更")
 

@@ -24,7 +24,8 @@ from path_rules import configured_paths, is_test_path  # noqa: E402
 from replay_config import checked_config, dispatched_config  # noqa: E402
 from pr_gates import CODE_RX, PRIVACY  # noqa: E402
 from red_message import (  # noqa: E402
-    bats_failure_names, has_legacy_python_name, python_failure_names, replay_commands, summary_failure_details,
+    SUMMARY, bats_failure_names, bats_paths, bats_test_names, has_legacy_python_name, python_failure_names,
+    replay_commands, section, summary_failure_details, without_bats_note,
 )
 import tool_paths  # noqa: E402
 
@@ -38,6 +39,8 @@ COMMIT_PRIVACY = (
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 DISCOVER_VALUE = {"-s": "start", "--start-directory": "start", "-p": "pattern", "--pattern": "pattern",
                   "-t": "top", "--top-level-directory": "top", "-k": "k", "--durations": "durations"}
+CASE_LINE = re.compile(
+    r"""^(?:[ \t]*@test[ \t]+("(?:\\.|[^"\\\n])*"|'[^'\n]*'|\S+)|func[ \t]+(Test\w*)[ \t]*\()""", re.M)
 RED_LINE = re.compile(r"^Red:\s*([0-9a-f]{7,40})\s*$", re.M)
 REPLAY_DIR = "replay"
 REPLAY_TIMEOUT = 1800
@@ -425,6 +428,55 @@ def retraction(repo, red, green, tests, premises):
     return None
 
 
+def named_tests(repo, sha, paths):
+    found = {}
+    files = git_in(repo, "ls-tree", "-r", "--name-only", "-z", sha, "--", *sorted(paths))
+    for path in files.split("\0"):
+        if path not in paths:
+            continue
+        source = git_in(repo, "show", f"{sha}:{path}")
+        if path.endswith(".py"):
+            try:
+                tree = ast.parse(source)
+            except SyntaxError:
+                raise ValueError(f"{sha} 無法解析 {path}") from None
+            owners = [("", tree.body)]
+            owners += [(f"{node.name}.", node.body) for node in tree.body if isinstance(node, ast.ClassDef)]
+            for owner, body in owners:
+                for item in body:
+                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test"):
+                        found[path, owner + item.name] = ast.dump(item)
+            continue
+        cases = list(CASE_LINE.finditer(source))
+        ends = [case.start() for case in cases[1:]] + [len(source)]
+        for case, end in zip(cases, ends):
+            found[path, case.group(1) or case.group(2)] = source[case.start():end].strip()
+    return found
+
+
+def adopted_premise(repo, red, green, target, premises):
+    if not premises:
+        return None
+    cfg = configured_paths()
+    changed = git_in(repo, "diff", "--no-renames", "--name-only", "-z", f"{red}^", red)
+    paths = {path for path in changed.split("\0") if path and is_test_path(path, cfg)}
+    if not paths:
+        return None
+    author = git_in(repo, "log", "-1", "--format=%ae", red)
+    history = git_in(repo, "rev-list", "--first-parent", "--ancestry-path", f"{green}..{target}")
+    for sha in history.splitlines():
+        if sha not in premises or git_in(repo, "log", "-1", "--format=%ae", sha) != author:
+            continue
+        revised = git_in(repo, "diff", "--no-renames", "--name-only", "-z", f"{sha}^", sha)
+        if paths.isdisjoint(revised.split("\0")):
+            continue
+        before, after = named_tests(repo, f"{red}^", paths), named_tests(repo, red, paths)
+        tests = {name for name, body in after.items() if before.get(name) != body} or set(after)
+        tests &= named_tests(repo, green, paths).keys()
+        return sha if tests and tests <= named_tests(repo, sha, paths).keys() else None
+    return None
+
+
 def _base_sync(repo, sha, parents):
     if len(parents[sha]) != 2 or parents[sha][1] in parents:
         return False
@@ -492,7 +544,7 @@ def run_at(clone, tmp, sha, commands, runner, go_runner=None, *, patch=None, tes
     if patch is not None:
         apply_replay_diff(clone, tmp, patch, tests)
     clone_root = Path(clone).resolve()
-    code, outputs = 0, []
+    code, results = 0, []
     for _, (where, env, argv) in commands:
         run_cwd = Path(clone, where).resolve() if where else clone_root
         if not run_cwd.is_relative_to(clone_root):
@@ -519,10 +571,10 @@ def run_at(clone, tmp, sha, commands, runner, go_runner=None, *, patch=None, tes
             if runner:
                 raise ValueError(f"無法執行 {argv[0]}：{exc.strerror or exc}") from exc
             line_code, output = -1, f"無法執行 {argv[0]}：{exc.strerror or exc}"
-        outputs.append(output)
+        results.append((line_code, output))
         if line_code and not code:
             code = line_code
-    return code, "\n".join(outputs)
+    return code, "\n".join(output for _, output in results), results
 
 
 def red_reason(message, output, repo, red, runs):
@@ -534,8 +586,15 @@ def red_reason(message, output, repo, red, runs):
             return False, "不符（失敗輸出摘要沒有列出 Go 測試失敗或編譯缺符號）"
         return True, "未比對（失敗輸出摘要沒有列出測試名稱）"
     if kind == "bats":
-        failed = set(bats_failure_names(output))
-        seen = [name for name in names if name in failed]
+        declared = []
+        for path in bats_paths(message):
+            try:
+                declared += bats_test_names(git_in(repo, "show", f"{red}:{path}"))
+            except ValueError:
+                continue
+        names = bats_failure_names(section(message, SUMMARY), declared)
+        failed = set(bats_failure_names(output, declared))
+        seen = [name for name in names if name in failed or without_bats_note(name, declared) in failed]
     elif kind == "go":
         failed = set(go_red_markers(output))
         seen = [name for name in names if name in failed]
@@ -559,6 +618,11 @@ def red_reason(message, output, repo, red, runs):
         marker = "not ok" if kind == "bats" else "FAIL／ERROR"
         return False, f"不符（摘要列出的 {'、'.join(names)} 都沒有以 {marker} 出現在紅燈輸出）"
     return True, f"符合（{'、'.join(seen)}）" + (f"；未出現：{'、'.join(missing)}" if missing else "")
+
+
+def files_without_red(message, repo, red, runs, results):
+    return [argv[-1] for (_, (_, _, argv)), (code, output) in zip(runs, results, strict=True)
+            if code == 0 or not red_reason(message, output, repo, red, runs)[0]]
 
 
 def show_side(side, code, output):
@@ -607,6 +671,9 @@ def replay(args):
                 message = git_in(repo, "log", "-1", "--format=%B", red)
                 commands = replay_commands(message)
                 is_go = commands[0][1][2][0] == "go"
+                has_system = any(argv[0] == "bats" for _, (_, _, argv) in commands)
+                if has_system and not runner:
+                    raise ValueError("系統測試須設定 [test] command 才能重跑測試檔")
                 unmatched = []
                 if is_go:
                     if not go_runner and shutil.which("go") is None:
@@ -624,12 +691,13 @@ def replay(args):
                     withdrawn += 1
                     print(f"{head}：已由 premise 撤回（{premise}）")
                     continue
+                adopted = adopted_premise(repo, red, green, target, premises)
             except ValueError as exc:
                 failed += 1
                 print(f"{head}：不通過\n  無法重跑：{exc}")
                 continue
             results = []
-            for sha in (red, green):
+            for sha in (red, adopted or green):
                 key = (sha, tuple(line for line, _ in runs))
                 if key not in cache:
                     if is_go:
@@ -637,14 +705,14 @@ def replay(args):
                     else:
                         cache[key] = run_at(clone, tmp, sha, runs, runner)
                 results.append(cache[key])
-            (red_code, red_out), (green_code, green_out) = results
+            (red_code, red_out, red_results), (green_code, green_out, _) = results
             patches = re.findall(r"^```diff[ \t]*\n(.*?)^```[ \t]*$", message, re.M | re.S)
             if red_code == 0 and patches:
                 head += "（附diff）"
                 try:
                     if not summary_failure_details(message)[1]:
                         raise ValueError("附 diff 的紅燈摘要沒有列出失敗測試")
-                    red_code, red_out = run_at(
+                    red_code, red_out, red_results = run_at(
                         clone, tmp, red, commands if is_go else runs, None if is_go else runner,
                         go_runner if is_go else None, patch="".join(patches), tests=tests,
                     )
@@ -653,10 +721,14 @@ def replay(args):
                     print(f"{head}：不通過\n  無法重跑：{exc}")
                     continue
             matched, reason = red_reason(message, red_out, repo, red, runs)
+            if matched and has_system:
+                without_red = files_without_red(message, repo, red, runs, red_results)
+                if without_red:
+                    matched, reason = False, f"不符（{'、'.join(without_red)} 在紅燈沒有摘要列出的失敗）"
             passed = not empty and red_code != 0 and green_code == 0 and matched
             failed += not passed
             print(f"{head}：{'通過' if passed else '不通過'}")
-            print(f"  指令：{' ; '.join(line for line, _ in commands)}")
+            print(f"  指令：{' ; '.join(dict.fromkeys(line for line, _ in commands))}")
             for line in unmatched:
                 print(f"  沒有選到這筆改到的測試：{line}")
             if empty:
@@ -665,6 +737,8 @@ def replay(args):
                 print(f"  實跑：{' ; '.join(line for line, _ in runs)}")
             show_side("紅", red_code, red_out)
             print(f"  紅燈原因：{reason}")
+            if adopted:
+                print(f"  綠燈採用的 premise：{adopted}")
             show_side("綠", green_code, green_out)
     finally:
         shutil.rmtree(snapshot, ignore_errors=True)

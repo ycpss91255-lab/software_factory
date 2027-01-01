@@ -18,7 +18,7 @@ coordinator 與 lead 不得向使用者提出違反 references/rules.md 的選�
 
 ## 主控 session 規則
 
-main session 在 `<name>_ws` 啟動（skill、hook 與指示由 init 安裝在 `<ws>` 層，#620；lead 同樣開在 `<ws>`，見 `references/coordinator.md`）。main session 只做：與使用者討論、分派任務、監控進度。實作、長時間指令、測試、批次 gh 操作由主控交給背景程序或 subagent。主控派工後核對工作識別碼，在對應 issue 進度留言記錄執行方式。
+main session 在 `<name>_ws` 啟動（skill、hook 與指示由 init 安裝在 `<ws>` 層，#620；lead 同樣開在 `<ws>`，見 `references/coordinator.md`）。main session 的職責、界線與範圍外的事交給誰，以 `references/rules.md`「角色分工（預設）」的角色表為準。查根因、長時間指令與批次 gh 操作由主控交給背景程序或 subagent。主控派工後核對工作識別碼，在對應 issue 進度留言記錄執行方式。
 
 ## 以 token 換時間（#317）
 

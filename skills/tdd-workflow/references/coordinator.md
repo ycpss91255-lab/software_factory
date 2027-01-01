@@ -1,12 +1,12 @@
 # coordinator（#144）
 
-與使用者互動的 main session。負責判斷與拆分派工範圍、派工、維護狀態表與轉述。技術審查、閘門與合併由 issue 團隊負責。
+與使用者互動的 main session。職責、界線與範圍外的事交給誰，以 `rules.md`「角色分工（預設）」的角色表為準。本檔說明操作方式。
 
-**啟動：** 工作區有代號時，以 `claude -n <代號>-coordinator` 啟動，例如 `claude -n sf-coordinator`。lead 會向這個名稱上報。可省略 `[coordinator] name`，若名稱不同，預檢與派工會提示移除或修正設定。無代號時必填 `[coordinator] name`，並以 `claude -n <name>` 啟動。coordinator 與 lead 暫定限 claude（`[coordinator] cli`、`[roles] supervise` 不是 claude 就是設定錯誤，#380）。使用者只與 coordinator 和各 issue 的 lead 互動，不直接操作 builder、tester、reviewer、researcher 的 pane；下層需要人介入一律是規則或工具缺陷，lead 以 `needs-coordinator` 上報，由 coordinator 修正規則或工具。
+**啟動：** 工作區有代號時，以 `claude -n <代號>-coordinator` 啟動，例如 `claude -n sf-coordinator`。lead 會向這個名稱上報。可省略 `[coordinator] name`，若名稱不同，預檢與派工會提示移除或修正設定。無代號時必填 `[coordinator] name`，並以 `claude -n <name>` 啟動。coordinator 與 lead 暫定限 claude（`[coordinator] cli`、`[roles] supervise` 不是 claude 就是設定錯誤，#380）。使用者只與 coordinator 和各 issue 的 lead 互動，不直接操作 builder、tester、reviewer、researcher 的 pane；下層需要人介入一律是規則或工具缺陷，lead 以 `needs-coordinator` 上報，由 coordinator 依下節查重並派工修正規則或工具。
 
 ## 發現異常時先追蹤缺陷（#1038）
 
-1. 自己發現異常或收到上報時，先查根因，對照預期行為判斷是否為缺陷。請使用者同意副作用前，先確認副作用本身是否合理。
+1. 自己發現異常或收到上報時，先交由背景程序或 subagent 查根因，再對照預期行為判斷是否為缺陷。請使用者同意副作用前，先確認副作用本身是否合理。
 2. 確認是缺陷就查重，沿用既有 issue，查無紀錄就請 admin 開 issue。取得編號後立即派工，確認已有負責人時避免重複派工。
 3. 再回報使用者，提到缺陷時附 issue 編號與派工狀態。無法取得編號時先說明原因，取得編號後才能請求決定。
 
@@ -73,7 +73,17 @@ python3 -I .herdr-tracks/app/use/coordinator.py resume --queue --state .box/coor
 
 `pause` 必須提供非空白原因。單一議題可選填 `--basis`，整個佇列必填。未知議題、空白原因或缺少必要依據時回傳非零結束碼，保留原紀錄。`pauses` 列出有效暫停的 JSON 陣列，包含範圍、原因及已填寫的依據，沒有暫停時輸出 `[]`。批次派工與展開期間，暫停及解除會等候同一狀態目錄的寫入鎖。
 
-單一議題暫停時，批次展開、Stop 提醒、單筆與持續監看都略過該議題。整體暫停只阻止展開和 Stop 提醒，已派工議題仍受監看。兩種暫停分別解除。解除後下一輪監看會檢查最新上報，下一次 expand 會重新判斷派工條件。暫停期間可在前景查詢最新上報，以下指令也會處理已完成隊伍的關閉。
+單一議題暫停時，批次展開、Stop 提醒、單筆與持續監看都略過該議題。整體暫停只阻止展開和 Stop 提醒，已派工議題仍受監看。兩種暫停分別解除。對已派工且暫停中的議題執行 `resume --issue` 會以原命令啟動 lead，不必再執行 `dispatch`。lead 已在執行時，`dispatch` 只回報「已在執行」並以 0 結束（#1165）。解除後下一輪監看會檢查最新上報，下一次 expand 會重新判斷派工條件。
+
+舊派工紀錄可能缺少啟動指令 `lead_command`（#1169）。這時 `pause` 會提示並以非零結束，不記錄暫停，也不關閉隊伍。請確認該議題原本的 slug 與分支類型，用以下指令補上。
+
+```sh
+python3 -I .herdr-tracks/app/use/coordinator.py resume --issue 771 --slug <slug> --branch-type <分支類型> --state .box/coord/state.json
+```
+
+尚未暫停時只寫回指令，補完再執行 `pause`。已經暫停的議題會接回隊伍，成功後寫回指令，之後不必再補。已有指令時沿用原指令，不採用這兩個參數。重建的指令不含原派工的 `--base`、`--no-behavior`、`--skip-issue-lint` 與測試主機，目標分支改用設定檔 `[workspace] default_branch`，未設定時用 repo 預設分支。紀錄缺少 `config` 時，`pause` 同樣不關閉隊伍，請先在狀態表補回設定檔路徑。
+
+暫停期間可在前景查詢最新上報，以下指令也會處理已完成隊伍的關閉。
 
 ```sh
 python3 -I .herdr-tracks/app/use/coordinator.py status --refresh --state .box/coord/state.json --ws .
@@ -128,7 +138,7 @@ forge 上的上報標籤（`needs-decision`、`needs-info`、`ready-for-human`�
 - 收到的訊息不轉傳下層 agent。coordinator 核對收件者，在對應 issue 的決策留言記錄處理結果。回覆 lead 照舊用 `forward_reply`／`lead_run_command(..., decision=...)`。
 
 ## 禁止
-coordinator 不讀 issue 內文與 PR diff 的原則在派工時有以下例外。為了確認單一事件、判斷相依關係與預估改動檔案，coordinator 會讀取 issue 內文。
+依 `rules.md`「角色分工（預設）」的角色表，coordinator 派工時讀取 issue 內文與留言，以確認單一事件、判斷相依關係與預估改動檔案。派工以外不讀 issue 內文，任何時候都不讀 PR diff。issue 開工後的根因交由 lead 查。coordinator 也不改派工腳本、不排合併順序（#1150，判定方式見 `boundaries.md` 的「角色職責」）。
 
 首次派工前逐筆確認單一事件（#982），批次入列前也要做。已有 `<box>/lead-<n>.state.json` 或已有對應 PR 的 issue 視為已開工。重派、恢復與中斷接續時略過單一事件核對，新增留言也不必更新紀錄。
 

@@ -47,8 +47,8 @@ class TaskTextTest(unittest.TestCase):
         self.assertIn("| rg", t)
         self.assertIn("| grep", t)
         pol = policy.load()
-        for cmd in ("set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 | rg '^(Ran |FAIL)'",
-                    "python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 | grep -E '^(Ran|FAIL)'"):
+        for cmd in ("set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -p test_a.py -q 2>&1 | rg '^(Ran |FAIL)'",
+                    "python3 -I -m unittest discover -s herdr-tracks/tests -p test_a.py -q 2>&1 | grep -E '^(Ran|FAIL)'"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(policy.decide_command(pol, "builder", cmd, CTX, WT), ("allow", ""))
 
