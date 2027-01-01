@@ -214,7 +214,7 @@ def _codex_menu(lines):
     return None
 
 
-def _codex_prompt(lines):
+def _codex_prompt(lines, preserve_lines=False):
     questions = []
     for i, line in enumerate(lines):
         if not re.match(r"^  \S", line):
@@ -251,6 +251,13 @@ def _codex_prompt(lines):
         stop = next(j for j, line in enumerate(rest) if _COLLAPSED.match(line))
         cmd, _ = _join_command(rest[starts[0]:stop])
         return {"type": "command", "command": "", "collapsed": True, "visible": cmd.strip()}
+    if preserve_lines:
+        visible = "\n".join(_DOLLAR.sub("", line).strip() for line in block).strip()
+        if "\n" in visible:
+            first, _, rest = visible.partition("\n")
+            if _PIPEFAIL_LINE.match(first) and "\n" not in rest:
+                return {"type": "command", "command": visible, "confirmed_breaks": True}
+            return {"type": "command", "command": "", "ambiguous": True, "visible": visible}
     cmd, ambiguous = _join_command(block)
     if ambiguous:
         return {"type": "command", "command": "", "ambiguous": True,
@@ -258,7 +265,83 @@ def _codex_prompt(lines):
     return {"type": "command", "command": cmd.strip()}
 
 
+def _hook_command(rows, width):
+    if not rows or not rows[0].startswith(" "):
+        return ""
+    framed = rows[0].startswith(" │ ")
+    command = rows[0][3:] if framed else rows[0][1:]
+    if not command.strip() or (len(rows) > 1 and not framed):
+        return ""
+    for previous, row in zip(rows, rows[1:]):
+        if not re.match(r" │  \S", row):
+            return ""
+        word = row[4:].split()[0]
+        if sum(2 if unicodedata.east_asian_width(c) in "WF" else 1
+               for c in previous + " " + word) <= width:
+            return ""
+        command += row[3:]
+    if re.search(r"Do you want to proceed\?|❯|[12]\. (Yes|No)\b", command):
+        return ""
+    return command
+
+
+def _hook_prompt(lines):
+    conflict = {"type": "conflict"}
+    question = " Do you want to proceed?"
+    if lines.count(question) != 1 or lines.count(" Bash command") != 1:
+        return conflict
+    q = lines.index(question)
+    title = lines.index(" Bash command")
+    if not title or not re.fullmatch("─+", lines[title - 1]):
+        return conflict
+    width = len(lines[title - 1])
+    if lines[q:q + 3] != [question, " ❯ 1. Yes", "   2. No"]:
+        return conflict
+    if not re.fullmatch("─+ [\\w.-]+ ─", lines[-1]) or len(lines[-1]) != width:
+        return conflict
+    if " ".join(line.strip() for line in lines[q + 3:-1] if line) != (
+            "tab to amend · ctrl+x r to report unwanted prompt · esc to cancel"):
+        return conflict
+    rules = [i for i in range(title + 1, q) if re.fullmatch("─+|╌+", lines[i])]
+    if len(rules) != 2:
+        return conflict
+    start, end = rules
+    if len(lines[start]) != width or lines[start] != lines[end]:
+        return conflict
+    command = _hook_command(lines[start + 1:end], width)
+    if not command:
+        return conflict
+    details = [line for line in lines[end + 1:q] if line]
+    if details and details[-1].strip() == "settings.json to update hooks":
+        details.pop()
+    if any(not line.startswith(" │ ") for line in details):
+        return conflict
+    marker = "Hook PreToolUse:Bash requires confirmation for this command:"
+    message = " ".join(line[3:].strip() for line in details)
+    if not message.startswith(marker + " ") or message.count(marker) != 1:
+        return conflict
+    reason = message[len(marker):].removesuffix(" [settings]").strip()
+    if not reason:
+        return conflict
+    return {"type": "command", "command": command, "hook_reason": reason}
+
+
 def _claude_prompt(lines):
+    if any(line.startswith(" │ Hook PreToolUse:Bash") for line in lines):
+        return _hook_prompt(lines)
+    if "Bash command" in lines and " Do you want to proceed?" in lines:
+        menu = [" Do you want to proceed?", " ❯ 1. Yes", "   2. No"]
+        if lines.count("Bash command") != 1 or lines[-3:] != menu:
+            return {"type": "conflict"}
+        block = lines[lines.index("Bash command") + 1:-3]
+        if any(line and (not line.startswith("   ") or _OPTION.match(line)) for line in block):
+            return {"type": "conflict"}
+        command = "\n".join(line[3:] for line in block).strip()
+        if not command:
+            return {"type": "conflict"}
+        if "\n" in command:
+            return {"type": "command", "claude_bash": True, "ambiguous": True, "visible": command, "command": ""}
+        return {"type": "command", "claude_bash": True, "command": command}
     if lines and re.fullmatch("─+", lines[-1]):
         lines = [line.removeprefix(" ") for line in lines[:-1]]
     questions = [i for i, line in enumerate(lines) if _CLAUDE_READ_Q.fullmatch(line)]
@@ -276,7 +359,7 @@ def _claude_prompt(lines):
     return {"type": "read_outside", "path": ""}
 
 
-def parse_prompt(screen, kind=None):
+def parse_prompt(screen, kind=None, *, preserve_lines=False):
     lines = [line.rstrip() for line in (screen or "").rstrip().splitlines()]
     if lines:
         lines[0] = re.sub(r"^[\w-]+：", "", lines[0])
@@ -284,7 +367,10 @@ def parse_prompt(screen, kind=None):
         return {"type": "trust"}
     parsers = {"codex": _codex_prompt, "claude": _claude_prompt, "agy": _agy_prompt}
     if kind is not None:
-        prompt = parsers[kind](lines) if kind in parsers else None
+        if kind == "codex":
+            prompt = _codex_prompt(lines, preserve_lines)
+        else:
+            prompt = parsers[kind](lines) if kind in parsers else None
         if prompt:
             return prompt
         for other, parse in parsers.items():

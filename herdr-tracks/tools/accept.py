@@ -21,6 +21,7 @@ import commit_lint  # noqa: E402
 from file_runner import check_execution, configured_command, file_command  # noqa: E402
 from go_runner import configured_go_command, go_red_markers, validate_go_test_args  # noqa: E402
 from path_rules import configured_paths, is_test_path  # noqa: E402
+from replay_config import checked_config, dispatched_config  # noqa: E402
 from pr_gates import CODE_RX, PRIVACY  # noqa: E402
 from red_message import (  # noqa: E402
     bats_failure_names, has_legacy_python_name, python_failure_names, replay_commands, summary_failure_details,
@@ -127,7 +128,15 @@ def checkout(args, run):
     head = require(run, ["git", "rev-parse", "--verify", "HEAD"], "無法讀取 HEAD")
     if head != target:
         raise ValueError("HEAD 與目標提交不符")
-    return args.base or base
+    base = args.base or base
+    remote = re.fullmatch(r"(?:refs/remotes/)?origin/(.+)", base)
+    if remote:
+        branch = remote.group(1)
+        if any(c in branch for c in ":*"):
+            raise ValueError("基底分支格式錯誤")
+        refspec = f"refs/heads/{branch}:refs/remotes/origin/{branch}"
+        require(run, ["git", "fetch", "origin", refspec], "無法更新基底分支")
+    return base
 
 
 def run_checks(run, base):
@@ -422,11 +431,12 @@ def _base_sync(repo, sha, parents):
     return not git_in(repo, "show", "--remerge-diff", "--format=", "--raw", "--no-ext-diff", sha)
 
 
-def replay_pairs(repo, base, target):
-    history = git_in(repo, "rev-list", "--reverse", "--parents", f"{base}..{target}")
+def replay_pairs(repo, base, target, *, report_replaced=False):
+    history = git_in(repo, "rev-list", "--reverse", "--topo-order", "--parents", f"{base}..{target}")
     parents = {sha: rest for sha, *rest in (line.split() for line in history.splitlines())}
     commits = list(parents)
-    pairs = []
+    latest = {}
+    replaced = []
     cfg = configured_paths()
     premise_only = True
     premises = set()
@@ -447,8 +457,13 @@ def replay_pairs(repo, base, target):
                 red = git_in(repo, "rev-parse", "--verify", f"{ref}^{{commit}}")
             except ValueError:
                 red = ref
-            pairs.append((red, green, red in commits[:index]))
-    return pairs, premises, bool(premises) and premise_only
+            if red in latest and latest[red][1] != green:
+                replaced.append((red, latest[red][1]))
+            latest[red] = (red, green, red in commits[:index])
+    if report_replaced:
+        for red, old in replaced:
+            print(f"紅 {red[:12]} 綠 {old[:12]}：已由後面的提交補齊（綠 {latest[red][1][:12]}）")
+    return list(latest.values()), premises, bool(premises) and premise_only
 
 
 def apply_replay_diff(clone, tmp, patch, tests):
@@ -568,7 +583,7 @@ def replay(args):
         raise ValueError(f"分支 {args.branch} 在 {target}，已不是審查對象 {args.head}")
     base = git_in(repo, "rev-parse", "--verify", f"{args.base}^{{commit}}")
     print(f"目標提交：{target}")
-    pairs, premises, premise_only = replay_pairs(repo, base, target)
+    pairs, premises, premise_only = replay_pairs(repo, base, target, report_replaced=True)
     if premise_only:
         print("只有測試調整，無須重播紅綠快照")
         return 0
@@ -675,6 +690,7 @@ def main(argv=None, *, run=run_command):
     target.add_argument("--branch", help="本機分支名稱")
     parser.add_argument("--base", help="提交掃描的基底 ref")
     parser.add_argument("--replay", action="store_true", help="逐組重跑紅綠，不檢出、不跑全套")
+    parser.add_argument("--config", help="--replay 使用的設定檔")
     parser.add_argument("--worktree", help="--replay 讀取的 worktree")
     parser.add_argument("--box", help="--replay 建立暫時快照的目錄")
     parser.add_argument("--head", help="--replay 的審查對象（40 位 SHA），分支不等於它就拒絕")
@@ -687,6 +703,9 @@ def main(argv=None, *, run=run_command):
         if args.head is not None and not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", args.head):
             parser.error("--head 須是完整的提交 SHA")
         try:
+            config = checked_config(dispatched_config(args.box, args.worktree), args.config)
+            if config is not None:
+                os.environ["HERDR_TRACKS_CONFIG"] = config
             return replay(args)
         except (ValueError, OSError) as exc:
             print(f"紅綠重跑不通過：{exc}")

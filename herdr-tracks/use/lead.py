@@ -1,11 +1,13 @@
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+import decisions as decision_log  # noqa: E402
 import evidence  # noqa: E402
 import handoff  # noqa: E402
 import herdr_drive  # noqa: E402
@@ -62,7 +64,7 @@ def prompt(issue, config_path, cmd=None, coordinator=None):
                 f"指令；有 approve_cmds 就逐一執行其中全部指令（每位停在核准畫面的角色各一個，已含 approve_cmd）（approvals.py，依政策判定後才回應核准提示並留稽核紀錄；結束碼 0 已批准、2 已拒絕、3 上報、4 沒有提示），"
                 f"不要自己手動送按鍵；blocked 但沒有 approve_cmd（下層畫面暫時無法辨識）就稍候再以相同指令重跑，同一畫面持續太久 lead_run 會自己上報；approvals 結束碼 3 就依 references/lead.md 上報：重大清單標 ready-for-human 交給人，信任等下層需要人介入的提示標 needs-coordinator，不請使用者操作下層 pane；running 就直接重跑），"
                 f"處理後以相同指令重跑即可接續，不會重複交派；"
-                f"2 或 3 = 已完成上報，送出 session message 後結束；1 = 參數或設定錯誤，回報給使用者；"
+                f"2 且 reason 為 start_failed 時由 lead 依 detail 重跑或換家，不送訊息。其餘 2 或 3 = 已完成上報，送出 session message 後結束；1 = 參數或設定錯誤，回報給使用者；"
                 f"6 = use 預檢未過（init 未完成，沒有啟動任何 agent）：把 stdout 的缺項與修正指令回報給使用者，由使用者執行 init，結束；"
                 f"8 = herdr 名稱衝突或查詢失敗，停止派工並回報衝突資訊。"
                 f"7 = 沙箱預檢擋下（沒有啟動任何 agent）：把 stdout JSON 的 report 欄位（blocked #<n> <issue 連結>）以 session message 原樣送給 coordinator，結束。"
@@ -144,6 +146,8 @@ def root_cause_report(feedback):
 def judge(result, failures, max_failures=MAX_FAILURES):
     if result.get("blocker"):
         kind = result.get("reason") or "unrecoverable"
+        if kind == "start_failed":
+            return {"action": "start_failed", "detail": result["blocker"]}
         if kind not in report.STOP_REASONS:
             raise ValueError(f"停止點的原因不合法：{kind!r}（可用：{', '.join(report.STOP_REASONS)}）")
         return {"action": "escalate", "escalation": {"kind": kind, "question": result["blocker"]}}
@@ -157,6 +161,7 @@ def judge(result, failures, max_failures=MAX_FAILURES):
         if d.get("kind") not in LEAD_DECIDES:
             return {"action": "escalate", "escalation": {
                 "kind": "needs_decision", "question": d.get("question", ""), "decision_kind": d.get("kind"),
+                **{key: d[key] for key in ("is_defect", "defect_issue") if key in d},
                 "options": d.get("options"), "recommendation": d.get("recommendation")}}
         decisions.append(d)
     if result.get("gates_ok") and result.get("review") == "pass":
@@ -257,6 +262,8 @@ def _run_issue(issue, io, max_failures):
         act = judge(res, failures, max_failures)
         if act["action"] != "merge":
             _hook(io, "release_final", None)
+        if act["action"] == "start_failed":
+            return {"status": "blocked", "reason": "start_failed", "detail": act["detail"]}
         if "cap_feedback" in act:
             if _hook(io, "local_fix", False, act["cap_feedback"]):
                 act = judge(res, 0, 1)
@@ -315,6 +322,7 @@ def _run_issue(issue, io, max_failures):
             break
         _hook(io, "release_final", None)
         return close_team(issue, io, "merged", m.get("pr"), m.get("head_sha"), False,
+                          merge_sha=m.get("merge_sha"),
                           decisions=[d.get("summary", "") for d in act["decisions"]],
                           pre_existing=act.get("pre_existing", ()))
     review_items = res.get("review_items")
@@ -325,7 +333,19 @@ def _run_issue(issue, io, max_failures):
 TEAM_SCOPE = "issue team（非 lead 的 agent 與 pane、worktree、信任記錄、位置表）"
 
 
-def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=(), pre_existing=(), resumed=False):
+def _needs_followup(item):
+    description = item.split(": ", 1)[-1].rsplit("（base ", 1)[0]
+    return not re.search(r"後續\s*issue\s*[:：]?\s*(?:#|https://[^\s]+/issues/)[1-9]\d*(?![A-Za-z0-9_])", description, re.I)
+
+
+def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=(), pre_existing=(), resumed=False,
+               merge_sha=None):
+    comments = lead_io.recorded_comments(io, issue, bodies=True) if hasattr(io, "issue_comments") else []
+    audit = decision_log.audit(decision_log.blocks_from(comments), comments)
+    if not audit["complete"]:
+        reasons = [f"{label}：{'、'.join(map(str, audit[key]))}" for key, label in (
+            ("missing", "缺少有效決策留言"), ("unauthorized", "無權決定"), ("invalid", "格式錯誤")) if audit[key]]
+        return _escalate(issue, io, {"kind": "unrecoverable", "question": "決策稽核失敗，停止收尾。" + "；".join(reasons)})
     _hook(io, "begin_close", None, outcome, pr)
     stop = outcome != "merged"
     incomplete = []
@@ -346,7 +366,9 @@ def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=
         try:
             fn()
         except Exception as e:  # noqa: BLE001
-            detail = str(e)[:200] if isinstance(e, lead_io.GhError) else type(e).__name__
+            detail = type(e).__name__
+            if isinstance(e, lead_io.GhError):
+                detail = str(e) if name == "cleanup" else str(e)[:200]
             if not stop:
                 incomplete.append(name)
                 if name != "close_agents":
@@ -363,6 +385,8 @@ def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=
     if not reported:
         if outcome == "merged":
             prose = f"issue #{issue} 已通過閘門與審查並以 merge commit 合併（PR #{pr}）。"
+            if merge_sha:
+                prose += f"目標分支的合併提交為 {merge_sha}。"
         elif outcome == "closed":
             prose = f"issue #{issue} 的 PR #{pr} 已關閉未合併，lead 依規則整組關閉 {TEAM_SCOPE}，不再保留。"
         else:
@@ -379,8 +403,9 @@ def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=
             prose += ("\n\n未完成項：" + "、".join(incomplete) +
                       "。已記錄，需要人工補做；重跑同一個指令只會補做收尾，不會再合併。")
         nxt = "無" if not incomplete else "補做未完成項：" + "、".join(incomplete)
-        if pre_existing:
-            nxt = ("" if nxt == "無" else nxt + "；") + f"為 {len(pre_existing)} 項既有問題開後續 issue"
+        missing = sum(_needs_followup(item) for item in pre_existing)
+        if missing:
+            nxt = ("" if nxt == "無" else nxt + "；") + f"為 {missing} 項既有問題開後續 issue"
         source = _step("issue_url", lambda: io.issue_url(issue), incomplete) or ""
         prose = f"結論：{prose}\n\n依據：{source}"
         block = _block(issue, "ok", pr, head_sha, [f"{item}（{source}）" for item in decisions], [], nxt)
@@ -411,8 +436,9 @@ def post_handoff(io, issue, prose, block, source, summary, pre_existing=()):
     for field in ("decisions", "blockers"):
         block[field] = [checked(item, field) for item in block[field]]
     if pre_existing:
-        prose += "\n\n## 既有問題（base 已重現，不擋本 PR；需開後續 issue）\n"
-        prose += "\n".join("- " + checked(item, "既有問題") for item in pre_existing)
+        prose += "\n\n## 既有問題（base 已重現，不擋本 PR）\n"
+        prose += "\n".join("- " + ("缺後續 issue：" if _needs_followup(item) else "已追蹤：")
+                           + checked(item, "既有問題") for item in pre_existing)
     if errors:
         _keep_original(issue, io, original, "；".join(errors))
 
@@ -454,6 +480,7 @@ def _keep_original(issue, io, original, error):
         with open(os.path.join(box, f"escalation-{issue}.jsonl"), "a", encoding="utf-8") as f:
             f.write(json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "issue": issue, "error": error,
                                 "escalation": raw}, ensure_ascii=False) + "\n")
+        return f"{os.path.basename(os.path.normpath(box))}/escalation-{issue}.jsonl"
     except OSError as oe:
         print(f"警告：#{issue} 上報原文未寫入本機紀錄：{type(oe).__name__}", file=sys.stderr)
 
@@ -488,6 +515,14 @@ def _review_blockers(items, escalation):
     return blockers
 
 
+class WorkerReport(str):
+    def __new__(cls, text, narrative, count=1):
+        value = super().__new__(cls, text)
+        value.narrative = narrative
+        value.record_count = count
+        return value
+
+
 def _escalate(issue, io, escalation, *, url=None, review_items=None, cause="other"):
     incomplete = []
     url = url or _step("issue_url", lambda: io.issue_url(issue), incomplete) or ""
@@ -501,21 +536,53 @@ def _escalate(issue, io, escalation, *, url=None, review_items=None, cause="othe
             "\n" + "\n".join("- " + item for item in blockers))
     status = "needs-decision" if e["kind"] == "needs_decision" else "blocked"
     date = time.strftime("%Y-%m-%d")
+    data = original["question"] if isinstance(original["question"], WorkerReport) else None
+    inline = located = False
     try:
         prose = report.format_decision_request(e, date)
         question = e["question"]
+        if data:
+            narrative = herdr_drive.redact(data.narrative)
+            errors = lead_io.item_errors(f"{narrative}（{url}）", "blockers", url)
+            errors.extend(lead_io.body_lint._privacy(prose))
+            if errors:
+                raise ValueError("；".join(errors))
+            inline = True
     except ValueError as ve:
         question = "上報內容未通過格式或隱私檢查，已改用泛用訊息；詳情見 lead 的終端輸出"
+        path = _keep_original(issue, io, original, str(ve))
+        if data and data.record_count and path:
+            question = f"未列出 {data.record_count} 筆重大指令紀錄，完整紀錄保存於 `{path}`。"
+            located = True
         prose = f"決策請求（{date}）\n\n問題：{question}（{ve}）\n"
-        _keep_original(issue, io, original, str(ve))
-    thash = escalation_hash(e["kind"], question)
+    thash = escalation_hash(e["kind"], f"worker|{e['question']}|{question}" if data else question)
     nxt = ("等待 owner 決定" if status == "needs-decision" else
            "等待 coordinator 依 contract 決定" if e["kind"] == "coordinator_decision" else "等待排除阻礙")
-    prose = f"結論：{nxt}（{url}）\n\n{prose}"
+    if getattr(io, "lead_first", False) and question == e["question"]:
+        options = e.get("options") or [
+            {"name": "保留現場", "impact": "由 coordinator 確認阻擋原因與權限"},
+            {"name": "退回原隊伍", "impact": "附上決定後由 lead 接續"},
+        ]
+        recommendation = e.get("recommendation") or "先保留現場，確認權限與驗收標準後再續派。"
+        choices = "\n".join(f"- {option['name']}：{option['impact']}" for option in options)
+        prose = f"結論：{question}（{url}）\n\n選項\n{choices}\n\n建議：{recommendation}"
+    else:
+        prose = f"結論：{nxt}（{url}）\n\n{prose}"
     block = _block(issue, "blocked", None, "", [], blockers or [f"{question}（{url}）"], nxt, thash)
     block["cause"] = cause
+
+    def send():
+        if not data:
+            return post_handoff(io, issue, prose, block, url, nxt)
+        body = handoff.render(prose, block)
+        if not inline:
+            return lead_io.send_generated(io, issue, body, "handoff")
+        checked = handoff.render(prose.replace(question, narrative, 1),
+                                 dict(block, blockers=[f"{narrative}（{url}）"]))
+        return lead_io.send_generated(io, issue, body, "handoff", narrative=checked)
+
     if not _already(io, "has_comment", False, issue, thash):
-        curl = _step("comment", lambda: post_handoff(io, issue, prose, block, url, nxt), incomplete)
+        curl = _step("comment", send, incomplete)
     else:
         curl = _step("comment_url", lambda: _hook(io, "escalation_comment_url", "", issue, thash), [])
     try:
@@ -535,6 +602,8 @@ def _escalate(issue, io, escalation, *, url=None, review_items=None, cause="othe
     msg = session_message(label, issue, curl) if confirmed else None
     if msg:
         res["session_message"] = msg
+        if data and data.record_count and (located or inline):
+            res["batch_delivered"] = True
     if incomplete:
         res["incomplete"] = incomplete
     return res

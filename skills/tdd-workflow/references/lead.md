@@ -74,12 +74,12 @@ python3 -I .herdr-tracks/app/use/lead_run.py --config <設定檔> --issue <n> --
 | 結束碼 | 意義 | lead 要做的事 |
 |---|---|---|
 | 0 | done | 結束 |
-| 2 | blocked（已上報） | coordinator 監看 forge 留言與標籤，舊隊伍若有常駐 lead 才由它轉送上報 |
+| 2 | blocked（角色啟動失敗或已上報） | `reason=start_failed` 由 lead 處理，不轉送。其餘由 coordinator 監看 forge 留言與標籤，舊隊伍若有常駐 lead 才由它轉送上報 |
 | 3 | 需要決定，或 GitHub 連續失敗達到等待上限 | 查看標準輸出的原因。GitHub 逾時時程式依序排入上報留言與 `needs-coordinator` 標籤，連線恢復後由既有佇列補送 |
 | 4 | 短暫重試後仍無法取得同一 issue 的執行鎖 | 保留原程序，由它繼續工作。狀態刷新時的短暫鎖定解除後，重試即可取得鎖 |
 | 1 | 參數或設定錯誤 | 回報使用者 |
 | 6 | use 預檢未過：`<ws>/.herdr-tracks/init.json` 不存在、損毀、缺項或未完成（#251；`--dry-run` 也受管，沒有略過旗標） | 不啟動；stdout 的 JSON 列出缺項與修正指令，回報使用者，由使用者執行 init（見 `preflight.md`「use 預檢」） |
-| 7 | 沙箱預檢擋下（`[sandbox]` 已啟用但預檢未過，#280；`--dry-run` 也受管，沒有略過旗標） | 不啟動；把 stdout JSON 的 `report` 欄位（`blocked #<n> <issue 連結>`）以 SendMessage 原樣送給 coordinator session（見「上報」）；結束。要暫時不用沙箱由使用者自己改設定 |
+| 7 | 沙箱預檢擋下（`[sandbox]` 已啟用但預檢未過，#280；`--dry-run` 也受管，沒有略過旗標） | 不啟動。`report` 是本機診斷（`blocked #<n> <issue 連結>`），不符合 coordinator 接收的 session message 的標籤與留言連結格式。lead 在 issue 記錄遮蔽後的失敗原因，不轉送該欄位 |
 
 起始留言遇到 GitHub 暫時錯誤時，程式保留待送項目，核對留言標記後補送，送達才派工。額度用盡時依重置時間等待。進入共用重試流程後，程式持有執行鎖，每隔 60 秒從已保存的進度接續，不啟動 lead。連續等待上限為 `RATE_LIMIT_TIMEOUT`（3660 秒）。
 
@@ -94,7 +94,7 @@ python3 -I .herdr-tracks/app/use/lead_run.py --config <設定檔> --issue <n> --
   - 刪除測試檔、變更檔案模式、移除分支自有斷言或無法核實變更時，照常派下一位。分支與本輪的差異都要檢查。若檔案已變更但 Git 未提供可解析的 `@@` 文字區塊，即使重產結果相同，也派下一位。讀不到基底、需要重產但未設定指令、重產失敗、逾時或內容不符時也照常派工。
   - 核對通過後，lead 在 issue 記錄略過依據。留言送達或同一則依據已進入該 issue 的待送佇列，才略過後續測試撰寫者。併入後的審查與完整測試照常執行。
 - **後綠：** builder 的任務改為不得修改紅燈 commit 的測試檔、寫最小實作提交綠燈（`Red:` 指向對應紅燈；一個實作讓多個紅燈通過時，一個綠燈可帶多行 `Red:`，#555），之後可做（REFACTOR）整理。派 builder 前身分記錄改標 `role=builder`。
-- **收掉已完成的寫測試 tester（#566）：** 寫測試的 tester 完成後不會再被沿用，`Runner.retire_writers` 以 `team_layout.retire_finished` 收掉它們的位置（`tester#2` 起）與同名 agent：一輪寫測試全部完成、寫入 `writers_done` 後、派 builder 前；新一輪寫測試開始前（收前幾輪）；每次 `verify` 依狀態檔的 `writers_done` 先收第 1..`writers_done` 輪（不論 builder 是否已完成，例如 PR 已建立、review 退回後又回到寫測試的重跑；進行中的那一輪不動），再派 builder、寫測試或 review。builder（修正輪沿用）、本輪 reviewer（補交接留言沿用）與 lead 不收；舊輪 reviewer／tester 仍由每輪重啟收。**新一輪寫測試開始前（#588）**，`Runner.finish_reviewers` 以 `team_layout.mark_finished` 把最後一輪 review 記錄的 reviewer-spec、reviewer-standards、reviewer-final 與驗收 tester（`tester` 位）標為已完成，只標記不關閉：空間足夠時留著（修正輪 builder 旁保留，#570），寫測試 tester 建立時右欄滿載才由 `ensure_slot` 先收再建立（Pilot C，#396：184 寬的 tab 累積上一輪四個 review 位置與 tester#6 後放不下 tester#7）。修正輪 builder 回報 `tests_wrong` 與重跑接續寫測試輪次都一樣；下一輪 review 仍由 `start_round` 重新啟動。agent 停在 `blocked` 的不收、寫入 layout log；herdr 呼叫失敗只印警告，交給 `ensure_slot` 的容量檢查（右欄滿載時它也會先收已標為完成的位置，見 `team-layout.md`）。狀態檔與結果檔保留。
+- **收掉已完成的寫測試 tester（#566）：** 寫測試的 tester 完成後不會再被沿用，`Runner.retire_writers` 以 `team_layout.retire_finished` 收掉它們的位置（`tester#2` 起）與同名 agent：一輪寫測試全部完成、寫入 `writers_done` 後、派 builder 前；新一輪寫測試開始前（收前幾輪）；每次 `verify` 依狀態檔的 `writers_done` 先收第 1..`writers_done` 輪（不論 builder 是否已完成，例如 PR 已建立、review 退回後又回到寫測試的重跑；進行中的那一輪不動），再派 builder、寫測試或 review。builder（修正輪沿用）、lead 保留。`Runner.finish_reviewers` 用 `team_layout.mark_finished` 立即回收完成的審查位置。已被取代的寫測試 tester 即使停在 `blocked` 也會回收，工作中的位置留待重試。
 - **測試有誤：** builder 不自行修改測試，結果檔回報 `tests_wrong` 並填 `needs_decision` 與說明；續派與上報一律依 [達上限後的續派與上報表](#達上限後的續派與上報852) 判定，任何續派前先檢查 `needs_decision`（非 `none` 或缺少分類時第 1 次即上報，經白名單驗證加強測試後直接續派也計次，第 3 次一律上報，新的 coordinator 決定生效後次數歸零）。續派時 lead 以全新的寫測試 tester 重跑一輪（序號接續），第一位的任務附 builder 的說明，第二次交回原 test_writer 後須通過前提驗證再派 builder。builder 的說明與輪次記在 box 狀態檔（`writer_feedback`、`writer_cycle`）；寫測試的一輪中斷（例如等候核准）後重跑，接續同一輪、同名同任務的 tester，不退回第 1 輪（#514）。
   - 每輪派寫測試的 tester 前，lead_run 都走同一套檢查，包括首輪、退回測試、達上限後以 `return` 重開及中斷續跑。新一輪若有未提交的實作，程式先把暫存區與工作樹的差異（含未忽略的新增檔）分別存為 `<box>/i<編號>-builder-*/index.patch` 與 `work.patch`，確認工作樹回到 HEAD 才派 tester。全部 tester 完成後，程式依序還原兩份變更再派 builder，同一檔的暫存與未暫存內容也會分開保留（#682）。
   - 每輪只檢查一次是否需要存檔。起初乾淨也會記錄輪次，同輪重跑保留 tester 尚未提交的修改。若有 `MERGE_HEAD`，程式保留現場並上報，先依合併流程處理完再重跑。
@@ -128,7 +128,8 @@ python3 -I .herdr-tracks/app/use/lead_run.py --config <設定檔> --issue <n> --
 
 ## 每輪重啟（#247）
 reviewer（Spec、Standards 各一）與 tester **每一輪 review 都是全新 agent**（新 session，不帶上一輪對話，避免被上一輪判斷錨定）；包含退回修正後的下一輪。builder 沿用同一個 agent 與 session（續跑，保留實作 context）。這由 `lead_run.py` 的程式強制（`use/round_restart.py`），沒有續用上一輪 reviewer 或 tester 的路徑，不靠文字約定。
-- **重啟檢查（`round_restart.start_round`）：** `Runner.verify` 在每輪閘門通過後、派工前呼叫。依序：① 檢查 issue 上的輪次標記沒有倒退或重複；② 對 tester、reviewer-spec、reviewer-standards 各自先呼叫 `team_layout.retire_slot` 關閉舊 pane，再依 `herdr agent list` 以 pane id 關掉該角色殘留的 agent（失敗重試一次），驗證 agent 與 pane 都不在；③ 寫入本輪記錄；④ 之後 `herdr_drive` 以 `ensure_slot` 在同一位置啟動新 agent（位置表順序不變，見 `team-layout.md`）。**派工前**：該角色所有還活著的 agent 一律先關閉（不判斷它新舊，所以舊 agent 不可能被沿用）；agent 名稱沿用先前任何一輪的記錄就拒絕派工；herdr 呼叫失敗（無法確認舊 agent 已關）一律不派工；仍關不掉就丟 `RestartFailed`，`verify` 回傳阻礙，`lead.judge` 以 `coordinator_decision` 上報，issue 加 `needs-coordinator`（#367），issue team 保留。上報訊息只寫角色與 pane（不含 CLI 名稱，交接區塊不得有 agent 名稱，#24）；完整名稱只在狀態檔與每輪留言的敘述。
+- **重啟檢查（`round_restart.start_round`）：** `Runner.verify` 在每輪閘門通過後、派工前呼叫。依序：① 檢查 issue 上的輪次標記沒有倒退或重複；② 對 tester、reviewer-spec、reviewer-standards 各自先呼叫 `team_layout.retire_slot` 關閉舊 pane，再依 `herdr agent list` 以 pane id 關掉該角色殘留的 agent（失敗重試一次），驗證 agent 與 pane 都不在；③ 寫入本輪記錄；④ 之後 `herdr_drive` 以 `ensure_slot` 在同一位置啟動新 agent（位置表順序不變，見 `team-layout.md`）。**派工前**：該角色所有還活著的 agent 一律先關閉（不判斷它新舊，所以舊 agent 不可能被沿用）；agent 名稱沿用先前任何一輪的記錄就拒絕派工；herdr 呼叫失敗（無法確認舊 agent 已關）一律不派工；仍關不掉就丟 `RestartUnavailable`，保留隊伍，停給 lead 檢查角色與 pane 後重跑。重啟檢查訊息只寫角色與 pane，不含 CLI 名稱（#24）。
+- **角色啟動失敗（#977）**：初派或換輪重啟失敗由該 issue 的 lead 查看 `detail` 中的角色和原因，沿用同一決定與任務重跑，或換用設定中的另一家。只有 `detail` 列出候選時才換家。在本 issue 原先使用的專用設定檔 `[roles]` 指定候選，保持 `--config` 路徑不變重跑同一任務。寫測試者用 `test_writers`，只替換失敗者所在的項目，保留順序、供應商不得重複，並遵守與 builder 的隔離規則。驗收用 `acceptance`，規格或標準審查用 `code_review`，最後把關用 `final_review`，builder 用 `coding`，研究用 `research`。兩個審查角色共用 `code_review`，換家只套用到失敗的角色。保留 init 記錄、帳號與角色隔離，換家後仍失敗或同輪其他角色停住時可沿用同一指令與設定接續，該輪完成後還原設定。同一 PR 同一輪會記住換家後完成審查或驗收的供應商，沿用已完成的結果，不要求新決定。同一任務跨次累計嘗試次數與原因，已耗盡的供應商不再列為候選。只有 lead 無法處理時才上報，附已試次數與原因，例如登入失效交給人、額度耗盡且沒有其他家可用才交 coordinator。coordinator 只介入 lead 本身停住的情況。
 - **同時派出（#317）：** 每輪的 tester、reviewer-spec、reviewer-standards 同時派出：`Runner.verify` 先以 `herdr_drive --poll-s 0` 逐一交派（只交派不等；交派依序以免同時改 issue team 版面），三位都在跑之後才等結果：以 10 秒為單位輪流查看仍在工作的角色，合計最多 480 秒（`ROUND_SLICE_S`、`ROUND_POLL_S`）；任一角色停在核准畫面就立即連同其他停住的角色回報，不等其他角色完成（#665）。某一位仍在跑（結束碼 4 等待中）時其他位已在工作，重跑只繼續等待，不重複交派。
 - **名稱與識別：** 第 1 輪沿用 `i<n>-<agent>-review-spec`、`-review-standards`、`-tester`；第 2 輪起加 `-r<輪次>`（例如 `i7-claude-review-spec-r2`）。識別是 `spec-r2`、`standards-r2`、`tester-r2`（不含 agent 或模型名稱，#24），寫入審查任務、狀態檔與 issue 留言。**派工後** `confirm_fresh` 再確認新 agent 的 session 不同於先前任何一輪，且（herdr 有提供啟動時間時）不早於本輪開始；不符就不採用這一輪的結果並上報（herdr 目前沒有啟動時間欄位，所以主要靠 session 與本輪開始時間記錄）。
 - **狀態檔：** `<box>/lead-<n>.state.json` 的 `rounds` 記每輪的開始時間、各面向的識別、名稱、pane、session，以及被取代的上一輪 agent 與關閉結果；與 `fix_rounds` 合併寫入，互不覆蓋。重跑（結束碼 4 處理後以相同指令重跑）時輪次不變：本輪已重啟過就**不再動任何 agent**，不會關掉正在工作的 reviewer。
@@ -191,7 +192,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 | 需要使用者決定：範圍、seam、跳過、不可逆操作（lead 無權，#124） | `needs_decision` |
 | 真正需要人處理的阻礙：重大清單、權限不足、登入、人工測試 | `unrecoverable` |
 | 與其他 issue 的改動衝突 | `cross_issue_conflict` |
-| lead_run 內建停止點：達上限且無法依 #852 續派、head 未變、驅動 agent 失敗、換輪重啟失敗（#367） | `coordinator_decision` |
+| lead_run 內建停止點：達上限且無法依 #852 續派、head 未變、沒有其他家可用且額度耗盡 | `coordinator_decision` |
 
 上報動作：在 issue 留決策請求留言（結尾有交接區塊）、依原因加標籤（`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`，對應表見 `escalation.md`，程式用同一張表 `report.REASON_LABELS`）；決策請求留言寫好後，`lead_run.py` 在結果 JSON 之後多印一行 `<標籤> #<n> <留言連結>`，lead 以 Claude Code 的 SendMessage 把這一行原樣送給 coordinator session（設定檔 `[coordinator] name`，派工時必填），不加其他內容；done 不送（session message 固定格式（#380，程式強制），見下方「session message」）。套用時 `LeadIO.add_label` 一併移除同一 issue 的其他狀態標籤（含 `needs-triage`），同一 issue 只留一個狀態標籤。使用者決定後由 lead 以同一個指令加 `--decision "<決定>"` 重跑（見下方「上報後接續」），記錄決策、移除 label 與重新派工都由程式完成。
 
@@ -242,10 +243,10 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 `lead_run.py` 結束（done、blocked、needs-decision）時，stdout 第一行是結果 JSON，回報行在 `report` 欄位；上報且決策請求留言已在 issue 上時，第二行是 session message（`<標籤> #<n> <留言連結>`，#380），done 沒有第二行；不寫回報檔（#371：狀態以 forge 為準，見 `coordinator.md`「狀態來源：forge」；`--report-file` 只剩警告）。`--coordinator` 已不使用，給了只警告。
 
 ## 完成即關閉（#188、#233）
-- 階段（builder、reviewer 的 Spec 與 Standards、tester）結果收齊後只寫交接，**不關 agent**；整組在 PR 合併或關閉後由收尾一次關閉，不做階段性關閉。唯一例外是**每輪取代關閉**（#247）：每輪 review 開始前，lead 先關閉上一輪的 reviewer 與 tester（記錄輪次、agent 名稱、關閉結果）再啟動全新的；builder 不受影響。
+- 審查、驗收與寫測試的角色完成並保存結果後即回收位置。每輪取代關閉（#247）仍會檢查殘留位置。等待與退回修正時沿用同一個 builder，PR 合併或關閉後整組收尾，由 coordinator 關閉 lead 與 `i<n>` tab。暫停單一 issue 是例外（#939）。`pause` 遇到工作中的 agent 或 lead 鎖會延後關閉，監看與 `sweep --close` 會重試。位置記入 layout log，保留 worktree、分支、狀態與結果檔。`resume` 在 lead 執行鎖釋放後沿用或重建位置，以原命令接續。位置表無法判讀或啟動失敗時保留暫停，修復後可重試。
 - 退回修正沿用同一個 builder：任務文字帶回饋後再次呼叫 `herdr_drive`，它對仍存在的 agent 以 `herdr agent prompt` 送回新任務，agent 已不在才重新啟動；builder 的 agent 由 `herdr_drive` 啟動，`lead_run.py` 不關閉它。reviewer 與 tester **不沿用**：每一輪都是全新 agent（見下一節），第 N 輪審查的任務文字帶輪次與新識別，要求獨立檢查、不參考其他面向的結論。
 - 收尾順序：整組關閉 agent 與 pane（先關，避免占用 worktree）→ `cleanup.py` 刪 worktree 與信任記錄 → 清理留言 → 最終交接留言，由 coordinator 依 forge 判定完成後關閉 lead 與 `i<n>` tab（lead 無法關閉自己）→ 驗證 `herdr agent list`、`tab list` 無 `i<n>` 殘留。`cleanup.py` 整組關閉時不關 lead，也不關 lead 所在的 tab，清理留言有說明。
-- 只有 blocked、needs-decision、needs-info、ready-for-human 這四種情況 issue team 不關閉、整組保留（含 tab）；PR 關閉（合併或關閉未合併）一律整組關閉。放棄 issue 的做法見下方與 `cleanup.md`。
+- 只有 blocked、needs-decision、needs-info、ready-for-human 這四種情況 issue team 不關閉、保留 builder 與 tab；PR 關閉（合併或關閉未合併）一律整組關閉。放棄 issue 的做法見下方與 `cleanup.md`。
 - **放棄 issue：`lead_run.py ... --abandon "<原因>"`（#243）。** 只允許 PR 已關閉未合併或尚無 PR；PR 開著或已合併時拒絕並說明（結束碼 1，不留言、不關閉任何東西）。通過後先在 issue 留記錄（機器標記 `<!-- herdr-tracks:abandon:<hash> -->`，同一原因不重複），再呼叫與自動路徑共用的 `close_team`（agent 與 pane → 掛鉤 → worktree、信任、位置表 → 清理留言 → 最終交接留言，由 coordinator 依 forge 判定完成後關閉 lead 與 tab）。重跑冪等；任一步失敗停在該步、記錄並加 `ready-for-human`。agent 不得自行 `gh pr close`、`gh issue close` 或 `herdr tab／pane close`（政策 deny，訊息附本指令範例）。
 - **整組關閉的掛鉤點：** `lead.register_cleanup_hook(<名稱>, fn)`；docker 資源清理（#248）之後掛在「關閉 agent 之後、清理 worktree 之前」，本 issue 不實作。
 - 詳見 `cleanup.md` 的「完成即關閉、整組一次關閉」。
@@ -280,7 +281,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 lead 負責把 issue 做到結案。只有以下四種情況需要回報，前三種先在 issue 留言並加上對應標籤，再傳送留言連結給 coordinator。
 
 1. 需要使用者決定或核准，例如對外發布或不可還原的動作。列出待決事項與影響。
-2. issue 包含多件事，需要 coordinator 拆分。列出各自的範圍與驗收條件。
+2. 開工後發現 issue 包含多件事，停止實作並以固定類型 `split_issue` 上報（#982）。沿用 `kind=coordinator_decision` 與 `needs-coordinator` 標籤，問題欄以 `[split_issue]` 開頭，列出各自的根因、修法、範圍與驗收條件。lead 沒有開 issue 的權限，由 coordinator 拆分後重新派工。
 3. lead 自己處理後仍無法解決。附上試過的方法、結果與剩餘阻礙。
 4. 已完成或確定不做。在 forge 留最終交接，寫明結果或不做的理由，不另傳訊。
 

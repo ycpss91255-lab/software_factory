@@ -21,11 +21,13 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import handoff  # noqa: E402
 import herdr_drive  # noqa: E402
+import lead_io  # noqa: E402
 import target  # noqa: E402
 import team_layout  # noqa: E402
 import herdr_space  # noqa: E402
@@ -190,10 +192,16 @@ def merge_problems(ws, branch, pr, run, fast_forward=True):
     if not base or not oid:
         return ["查不到 PR 的目標分支或合併 commit，無法確認已併入"]
     remote_ref = f"refs/remotes/origin/{base}"
-    rc, out = run(["git", "-C", src, "-c", "credential.helper=", "-c", f"credential.helper={_CRED}",
-                   "fetch", "-q", "origin", f"+refs/heads/{base}:{remote_ref}"])
-    if rc != 0:
-        return [f"git fetch origin {base} 失敗（{out.strip()[:120]}），本機的遠端 ref 可能過期，無法確認已併入"]
+    for attempt in range(3):
+        rc, out = run(["git", "-C", src, "-c", "credential.helper=", "-c", f"credential.helper={_CRED}",
+                       "fetch", "-q", "origin", f"+refs/heads/{base}:{remote_ref}"])
+        if not rc:
+            break
+        if f"fetching ref {remote_ref} failed: incorrect old value provided" not in out:
+            return [f"git fetch origin {base} 失敗（{out.strip()[:120]}），本機的遠端 ref 可能過期，無法確認已併入"]
+        if attempt == 2:
+            return [f"git fetch origin {base} 失敗（{out.strip()}），無法確認已併入"]
+        time.sleep(1)
     rc, _ = run(["git", "-C", src, "merge-base", "--is-ancestor", oid, remote_ref])
     if rc != 0:
         return [f"PR 的合併 commit {oid[:12]} 不在 fetch 後的 origin/{base} 上"]
@@ -378,7 +386,7 @@ def render_comment(issue, pr, head_sha, result, ws):
         if r["status"] == "failed":
             continue
         left += [f"- {_rel(ln[len('警告：'):], ws)}" for ln in r["output"].splitlines() if ln.startswith("警告：")]
-    left += [f"- {names.get(r['kind'], r['kind'])} {_rel(str(r['name']), ws)}：失敗（{_rel(r['output'].strip(), ws)[:200]}）" for r in failed]
+    left += [f"- {names.get(r['kind'], r['kind'])} {_rel(str(r['name']), ws)}：失敗（{_rel(r['output'].strip(), ws)}）" for r in failed]
     lines.append("\n未清理的項目與原因：" if left else "\n未清理的項目：無")
     lines += left
     residual = result.get("residual")
@@ -444,6 +452,49 @@ def _step_run(cmd):
     return _run(cmd, timeout=300 if cmd and cmd[0] == "bash" else 120)
 
 
+def add_retry_cleanup(p, a, comments, env):
+    current = next((it for it in p["items"] if it["kind"] == "worktree"), None)
+    if not current or not current["command"] or "--issue" not in current["command"]:
+        return
+    cmd = current["command"]
+    if local_branch_gone(a.ws, a.branch, _step_run):
+        cmd.append("--allow-empty")
+    seen = {a.branch}
+    for number in sorted(lead_io.ignored_prs(c["body"] for c in comments), reverse=True):
+        fields = "state,headRefName,baseRefName,isCrossRepository"
+        rc, out = _run(["gh", "pr", "view", str(number), "-R", a.repo, "--json", fields], env=env, stdout_only=True)
+        if rc:
+            continue
+        old = json.loads(out)
+        branch = old.get("headRefName")
+        parsed = wtlayout.parse_branch(branch)
+        if not parsed or parsed[0] != str(a.issue) or branch in seen or old.get("isCrossRepository"):
+            continue
+        seen.add(branch)
+        if local_branch_gone(a.ws, branch, _step_run):
+            continue
+        cmd.extend(["--exclude-branch", branch])
+        wt = wtlayout.locate(a.ws, branch)
+        item = {"kind": "worktree", "id": branch, "name": branch, "command": None}
+        if old.get("state") != "CLOSED":
+            problems = [f"PR #{number} 狀態為 {old.get('state')}，未確認關閉未合併"]
+        else:
+            problems = check_closed_unmerged(a.ws, branch, _step_run, base=old.get("baseRefName"))
+        if not problems:
+            rc, head = _step_run(["git", "-C", wt, "symbolic-ref", "-q", "HEAD"])
+            if rc or head.strip() != f"refs/heads/{branch}":
+                problems = [f"找不到分支 {branch} 的 worktree"]
+        if problems:
+            item["blocked"] = f"{wt}：" + "；".join(problems)
+        else:
+            item["command"] = ["bash", a.prune, a.ws, "--branch", branch, "--closed-unmerged"]
+        p["items"].insert(p["items"].index(current), item)
+        if a.trust_script and not problems:
+            p["items"].insert(p["items"].index(current), {
+                "kind": "trust", "id": wt, "name": _rel(wt, a.ws),
+                "command": ["python3", a.trust_script, "--path", wt, "--role", "lead", "--ws", a.ws, "--remove", "--apply"]})
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--issue", type=int, required=True)
@@ -459,6 +510,13 @@ def main(argv=None):
     ap.add_argument("--agents-result", help="agents 階段把結果寫到這個檔，rest 階段讀入，合併進同一則清理留言（#243）")
     ap.add_argument("--execute", action="store_true", help="真的清理；預設只 dry-run")
     a = ap.parse_args(argv)
+    assigned = os.environ.get("HERDR_TRACKS_ISSUE")
+    role = os.environ.get("HERDR_TRACKS_ROLE")
+    if a.execute and role != "coordinator" and (assigned or role or os.environ.get("HERDR_TRACKS_AGENT")):
+        parsed = wtlayout.parse_branch(a.branch)
+        if assigned != str(a.issue) or not parsed or parsed[0] != assigned:
+            print(json.dumps({"error": "只能清理負責的 issue，其他 issue 請交由 coordinator 清理"}, ensure_ascii=False))
+            return 2
 
     rc, tok = _run(["gh", "auth", "token", "--user", a.gh_user], stdout_only=True)
     if rc != 0:
@@ -470,8 +528,18 @@ def main(argv=None):
         pr = json.loads(out) if rc == 0 else {"state": "UNKNOWN", "headRefOid": ""}
     else:
         pr = {"state": "NONE", "headRefOid": ""}
-    rc, out = _run(["gh", "issue", "view", str(a.issue), "-R", a.repo, "--json", "state"], env=env, stdout_only=True)
-    closed = rc == 0 and json.loads(out).get("state") == "CLOSED"
+    rc, out = _run(["gh", "issue", "view", str(a.issue), "-R", a.repo, "--json", "state,comments"], env=env, stdout_only=True)
+    issue = json.loads(out) if rc == 0 else {}
+    closed = issue.get("state") == "CLOSED"
+    if closed and pr["state"] == "OPEN" and pr.get("baseRefName") and pr.get("headRefOid"):
+        try:
+            merged = lead_io.target_merge(
+                a.repo, pr["baseRefName"], pr["headRefOid"],
+                lambda path: _run(["gh", "api", path], env=env, stdout_only=True))
+        except lead_io.GhError:
+            merged = None
+        if merged:
+            pr.update(state="MERGED", mergeCommit={"oid": merged})
     closing = a.closed_unmerged and pr["state"] in ("CLOSED", "NONE")
     problems = (check_closed_unmerged(a.ws, a.branch, _step_run, no_pr=pr["state"] == "NONE", base=pr.get("baseRefName"))
                 if closing else ())
@@ -492,6 +560,8 @@ def main(argv=None):
     if not p["allowed"]:
         print(json.dumps(p, ensure_ascii=False))
         return 1
+    if pr["state"] == "MERGED" and a.phase != "agents":
+        add_retry_cleanup(p, a, issue.get("comments", []), env)
     result = execute(p, _step_run, dry_run=not a.execute)
     if list_error and a.phase != "rest":
         result["results"].append({"kind": "herdr_list", "id": "herdr", "name": "agent／tab 清單", "status": "failed",

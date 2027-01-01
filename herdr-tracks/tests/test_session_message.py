@@ -5,7 +5,7 @@ import unittest
 from contextlib import redirect_stdout
 
 import _paths  # noqa: F401
-from init_helpers import complete_marker  # noqa: E402
+from init_helpers import complete_marker, topic_record  # noqa: E402
 import approvals  # noqa: E402
 import coordinator  # noqa: E402
 import herdr_drive  # noqa: E402
@@ -130,6 +130,7 @@ class DispatchTest(unittest.TestCase):
         with open(p, "w", encoding="utf-8") as f:
             f.write(BASE_CFG % coord_table)
         complete_marker(tmp + "/p_ws")
+        topic_record(tmp + "/p_ws")
         seen = {}
 
         def launcher(issue, config_path, workspace, cwd, gh_user, **kw):
@@ -398,8 +399,11 @@ class WorkerTest(unittest.TestCase):
 
     def runner(self, screens, reason="unknown"):
         r = lead_run.Runner.__new__(lead_run.Runner)
+        r.ctx = {"pr": None, "round": 0}
+        r.resource_cfg = {}
         r.box, r.n, r.ws, r.cwd, r.wt_path = _paths.tmpdir(), 7, "/w", "/w", "/w/wt"
         r.driver, r.workspace, r.settings = "d", "w1", {}
+        r.herdr_run = lambda argv: (0, json.dumps({"result": {"agents": [{"name": "i7-claude-review-spec"}]}}))
         r.policy_file = None
         r.config = None
         r.now = 1000.0

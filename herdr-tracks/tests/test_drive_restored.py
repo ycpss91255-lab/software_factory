@@ -9,6 +9,7 @@ from unittest import mock
 
 import _paths
 import herdr_drive as drive
+from idle_screens import COMPOSER
 
 
 class RestoredWorkerTest(unittest.TestCase):
@@ -35,6 +36,8 @@ class RestoredWorkerTest(unittest.TestCase):
             result = {"agent": self.agent}
         elif key == ["agent", "list"]:
             result = {"agents": [self.agent] if self.agent else []}
+        elif key == ["agent", "read"]:
+            return subprocess.CompletedProcess(argv, 0, COMPOSER[self.kind], "")
         elif key == ["pane", "layout"]:
             result = {"layout": {"panes": [{"pane_id": "anchor", "rect": {"width": 80, "height": 30}}]}}
         elif key == ["pane", "split"]:
@@ -103,6 +106,67 @@ class RestoredWorkerTest(unittest.TestCase):
             self.assertIn(setting, new_init[3])
         self.assertEqual(restart, ["p2" if arg == "p1" else arg for arg in start])
         self.assertEqual(resend, prompt)
+
+    def check_empty_read(self, empty_file, outcome):
+        self.kind = "claude"
+        _, start, prompt = self.poll()
+        flags = start[start.index("--") + 1:]
+        author = b"worker"
+        if outcome == "different":
+            if empty_file == "cmdline":
+                flags[-1] += "-changed"
+            else:
+                author = b"other"
+        self.pid = 12345
+        root = Path("/proc") / str(self.pid)
+        data = {
+            root / "cmdline": "\0".join([self.kind, *flags, ""]).encode(),
+            root / "environ": (b"GH_TOKEN=dummy\0HERDR_TRACKS_AGENT=1\0GIT_AUTHOR_NAME=" + author + b"\0"
+                               b"GIT_AUTHOR_EMAIL=worker@example.invalid\0GIT_COMMITTER_NAME=worker\0"
+                               b"GIT_COMMITTER_EMAIL=worker@example.invalid\0"),
+        }
+        original = Path.read_bytes
+        reads = 0
+
+        def read(path):
+            nonlocal reads
+            if path == root / empty_file:
+                reads += 1
+                if reads > 1000:
+                    self.fail("空內容重讀未停止")
+                if reads == 1 or outcome == "empty":
+                    return b""
+            return data[path] if path in data else original(path)
+
+        with mock.patch.object(Path, "read_bytes", read):
+            actions = self.poll()
+        if outcome == "match":
+            self.assertEqual([c[:2] for c in self.calls if c[:2] in
+                              (["pane", "close"], ["pane", "split"], ["agent", "start"])], [])
+        else:
+            self.assertEqual([c[:2] for c in actions], [["pane", "close"], ["pane", "run"],
+                                                       ["agent", "start"], ["agent", "prompt"]])
+            self.assertEqual(actions[0][-1], "p1")
+            self.assertEqual(actions[2], ["p2" if arg == "p1" else arg for arg in start])
+            self.assertEqual(actions[3], prompt)
+
+    def test_empty_cmdline_then_match_keeps_worker(self):
+        self.check_empty_read("cmdline", "match")
+
+    def test_empty_environ_then_match_keeps_worker(self):
+        self.check_empty_read("environ", "match")
+
+    def test_empty_cmdline_then_different_flags_restarts_worker(self):
+        self.check_empty_read("cmdline", "different")
+
+    def test_empty_environ_then_different_identity_restarts_worker(self):
+        self.check_empty_read("environ", "different")
+
+    def test_persistently_empty_cmdline_restarts_worker(self):
+        self.check_empty_read("cmdline", "empty")
+
+    def test_persistently_empty_environ_restarts_worker(self):
+        self.check_empty_read("environ", "empty")
 
     def test_codex_resume_restarts_and_resends(self):
         self.check_recovery("codex", "resume")

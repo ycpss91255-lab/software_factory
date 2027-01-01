@@ -167,6 +167,34 @@ class FakeEnv:
         return sorted(t["label"] for t in self.h.tabs.values())
 
 
+class OpenQueueEnv(FakeEnv):
+    head = "a" * 40
+
+    def __call__(self, cmd, **kwargs):
+        if cmd[:3] == ["gh", "pr", "view"]:
+            return 0, json.dumps({"state": "OPEN", "headRefOid": self.head,
+                                  "baseRefName": "agent", "mergeCommit": None})
+        if cmd[:3] == ["gh", "issue", "view"]:
+            return 0, json.dumps({"state": "CLOSED", "comments": []})
+        if cmd[:3] == ["gh", "api", f"repos/o/r/compare/{self.head}...agent"]:
+            if self.outcome == "unavailable":
+                return 1, "HTTP 503"
+            included = self.outcome == "included"
+            commit = {"sha": "c" * 40, "parents": [{"sha": "b" * 40},
+                                                   {"sha": self.head if included else "d" * 40}]}
+            return 0, json.dumps({"status": "ahead" if included else "diverged", "ahead_by": 1,
+                                  "behind_by": 0 if included else 1, "commits": [commit],
+                                  "merge_base_commit": {"sha": self.head if included else "b" * 40}})
+        if cmd[0] == "git":
+            if "rev-parse" in cmd:
+                return 0, self.head
+            if "fetch" in cmd and self.outcome == "unavailable":
+                return 1, "fetch failed"
+            if "merge-base" in cmd and self.head in cmd and self.outcome != "included":
+                return 1, ""
+        return super().__call__(cmd, **kwargs)
+
+
 class MainFlowTest(unittest.TestCase):
     def setUp(self):
         self._t = tempfile.TemporaryDirectory()
@@ -222,6 +250,21 @@ class MainFlowTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("尚無 PR", json.loads(out)["reason"])
         self.assertEqual(env.names(), ["i7-claude-lead", "i7-codex-builder"])
+
+    def test_open_pr_cleanup_requires_confirmed_head_in_target(self):
+        for phase in ("agents", "rest"):
+            for outcome in ("missing", "unavailable", "included"):
+                with self.subTest(phase=phase, outcome=outcome):
+                    env = OpenQueueEnv(os.path.join(self.tmp, phase, outcome), pr_state="OPEN")
+                    env.outcome = outcome
+                    rc, out = env.main("--phase", phase)
+                    allowed = outcome == "included"
+                    self.assertEqual(rc, 0 if allowed else 1, out)
+                    expected = ["i7-claude-lead"]
+                    if not allowed or phase != "agents":
+                        expected.append("i7-codex-builder")
+                    self.assertEqual(env.names(), expected)
+                    self.assertEqual(any(c[0] == "bash" for c in env.calls), allowed and phase == "rest")
 
     def test_open_pr_with_flag_is_still_refused(self):
         env = FakeEnv(self.tmp, pr_state="OPEN")

@@ -23,13 +23,15 @@ lead 對 builder 的批准與拒絕（記錄指令類型與理由，不貼完整
 沒有權限的人做的決定，稽核會標為 `unauthorized`。
 
 ## 決定的結構與決策留言
-交接區塊 `decisions` 的每一筆是物件，不能只是一句話：
+交接區塊的 `decisions` 是字串陣列。每筆字串摘要一項決定，沒有決定時填 `[]`。
 
 ```json
-{"id": "d1", "kind": "approve", "by": "supervisor", "summary": "核准 builder 在 worktree 內安裝測試相依"}
+["核准 builder 在 worktree 內安裝測試相依"]
 ```
 
-`decisions.format_comment` 依 `by` 欄位產生留言標題。此例中的 `supervisor` 是 lead 在決策協定中沿用的舊別名。
+稽核只將字串摘要計入 `string_count`。舊交接陣列中的決策物件仍可讀取，稽核會檢查欄位、決策權限與對應的決策留言。
+
+交接摘要不能取代決策留言。`decisions.format_comment` 依 `by` 欄位產生留言標題。下例中的 `supervisor` 是 lead 在決策協定中沿用的舊別名。
 
 ```text
 supervisor 決定（2026-12-03）
@@ -41,7 +43,7 @@ supervisor 決定（2026-12-03）
 [decision:d1]
 ```
 
-`[decision:<id>]` 是稽核用的標記。內容聚焦：決定、理由、依據連結；不貼冗長的對話或輸出。
+`[decision:<id>]` 是稽核用的標記。內容聚焦：決定、理由、依據連結；撰寫者送出前刪去冗長的對話或輸出，以連結指向證據，將核對後的摘要留在 issue 決策留言。
 
 ## coordinator 的決定與問使用者前的查詢（#377）
 使用者與 coordinator 在對話中討論；決定之後，coordinator 以 `coordinator.py decide` 把決定記錄到相關 issue 或 PR，只在對話裡的決定同樣視為沒發生。
@@ -53,18 +55,18 @@ python3 -I .herdr-tracks/app/use/coordinator.py decide --config <設定檔> --is
 - 用 `--acceptance` 寫明變更後的驗收條件。省略、傳入空字串或只填空白時，留言顯示「驗收條件：不變」。
 - 實際決定者寫在標題與標記（#377，程式強制）：`--by` 預設 `coordinator`，留言標題「coordinator 決定（日期）」、標記 `[decision:coordinator-<hash>]`；只有使用者在對話中親自決定的才給 `--by owner`（「owner 決定（日期）」、`[decision:owner-<hash>]`）。`--pr <n>` 留在 PR。以 lead 帳號（coordinator 讀寫 forge 用的帳號）留言；缺 `--basis`、類型不在決定者權限內（coordinator 只能 `approve`、`reject`、`return`）或含個資時拒絕，不留言。
 - 轉給 lead 的決定（`lead_run.py --decision`）同樣標明決定者：預設記成 coordinator 決定，只有 `lead_run_command(..., decided_by="owner")`（`--decided-by owner`）才記成 owner 決定。標記只由決定者與決定文字決定，coordinator 先 `decide` 再轉給 lead 時，lead 看到同一個標記就不重貼。
-- 問使用者前先查已決議內容（#377，程式強制）：先跑 `decisions.py lookup <關鍵字>…`（搜尋本 skill 的 `references/`、已關閉 issue 的標題與內文、所有 issue 的決策留言，列出命中位置），再把結果交給 `relay_to_user`（或 `coordinator.py relay --lookup-file`）。缺 lookup 結果、「已查」是空的、沒搜 references 或 issue、關鍵字都不在問題裡就拒絕送出；無命中照送，請求附「已查：…」一行。已決議的事不再問使用者，照決議做並以 `decide` 記錄依據。
+- 問使用者前先查已決議內容（#377，程式強制）：先跑 `decisions.py lookup <關鍵字>…`（搜尋本 skill 的 `references/`、已關閉 issue 的標題與內文、所有 issue 的決策留言，列出命中位置），再把結果交給 `relay_to_user`（或 `coordinator.py relay --lookup-file`）。缺 lookup 結果、「已查」是空的、沒搜 references 或 issue、關鍵字都不在問題裡就拒絕送出；轉問使用者時若未提供決定類型（`--decision-kind`）也未提供缺陷判斷（`--is-defect`），同樣退回。副作用須判斷是否為缺陷，確認缺陷須附 `--defect-issue` 編號。查詢無命中且其餘檢查通過時照送，請求附「已查：…」一行。已決議的事不再問使用者，照決議做並以 `decide` 記錄依據。
 
 ```bash
 python3 -I .herdr-tracks/app/use/decisions.py lookup 紅綠 commit --config <設定檔> > <box>/lookup.json
-python3 -I .herdr-tracks/app/use/coordinator.py relay --line "needs-decision #<n> <連結>" --question "<要問的事>" --lookup-file <box>/lookup.json
+python3 -I .herdr-tracks/app/use/coordinator.py relay --line "needs-decision #<n> <連結>" --question "紅綠分開的 commit 偏好哪種標題格式？" --decision-kind preference --lookup-file <box>/lookup.json
 ```
 
 lookup 只比對字面：語意相近但用詞不同的決議查不到，關鍵字由 coordinator 選。
 
 ## 討論記錄（#858）
 
-coordinator 在回覆使用者的同一輪，將有意義的討論留在相關 issue。沒有相關 issue 就新開。引用原話前也要遮蔽姓名、信箱、家目錄路徑與憑證。
+coordinator 在回覆使用者的同一輪，將有意義的討論留在相關 issue。沒有相關 issue 就請 admin 開 issue 後再記錄。引用原話前也要遮蔽姓名、信箱、家目錄路徑與憑證。
 
 - 使用者的要求、偏好與優先順序要附原話。例如「請先做匯出」要記下匯出排在其他工作之前。
 - 記下決定、理由與放棄的選項。例如為了相容既有讀取器，保留舊格式，放棄直接替換。

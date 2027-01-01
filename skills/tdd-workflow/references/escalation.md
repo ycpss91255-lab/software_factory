@@ -1,5 +1,108 @@
 # lead 與 coordinator 的回報與上報（#145）
 
+## 停止點清單（#1082）
+
+依程式出現順序列出同名呼叫。自動模式下，none 與只新增介面的 seam 由 lead 處理。同一代碼與分類再次停止、分類缺漏或未知、目標或驗收標準變動、移除或縮小介面，交 coordinator。上報只列結論、選項與建議。花費、對外發布、刪除他人資料或產品方向由 coordinator 請使用者決定。
+
+| 呼叫位置 | 處理者 | 理由 |
+|---|---|---|
+| `self._local_stop:pane_capacity` | lead | 回收閒置且有完成結果的位置並重試一次後仍不足，需安排位置 |
+| `self._local_stop:red_handoff` | lead | 紅燈衝突交接失敗，需確認暫存內容後重試 |
+| `self._local_stop:premise` | lead | 測試前提檢查失敗，修復後必須再驗證斷言與重播 |
+| `self._local_stop:tests_wrong` | lead | builder 要求新增測試介面，保留原介面與驗收標準 |
+| `self._local_stop:review` | lead | 審查要求新增測試介面，需確認未縮小範圍 |
+| `self._local_stop:seam_change` | lead | 缺少 Test seams 段落，需補上介面後重新檢查 |
+| `self._local_stop:handoff` | lead | 同一版本補件後交接仍不合格，需確認補件再驗收 |
+| `_local_stop:self._judgment` | lead | 單題判斷先看分類與原驗收條件 |
+| `_step:self._judgment` | lead | 停滯依固定代碼與分類分流 |
+| `_drive_step:Waiting` | coordinator | 連續核准達上限 |
+| `_drive_step:Waiting` | coordinator | 等待手動核准 |
+| `_drive_step:self._judgment` | lead | 可辨識的工作中斷可重試 |
+| `_drive_step:Waiting` | coordinator | 重試仍卡住或無法辨識 |
+| `_drive_step:Waiting` | coordinator | 需核准畫面操作 |
+| `_drive_step:Waiting` | coordinator | 畫面持續無法辨識 |
+| `_writer_backup:self._hold` | coordinator | 人工復原須避免覆蓋 |
+| `_writer_backup:self._hold` | coordinator | 備份失敗有資料風險 |
+| `_merge_blocks_writer:self._hold` | coordinator | 合併狀態不明 |
+| `_merge_blocks_writer:self._hold` | coordinator | 未完成合併需保留現場 |
+| `_writers:self._hold` | coordinator | 寫測試者無法完成或缺分類 |
+| `_resolve_red:self._hold` | coordinator | 合併雙親不明 |
+| `_resolve_red:self._hold` | lead | 紅燈衝突先由 lead 協調，重大或重複才上報 |
+| `_resolve_red:self._hold` | coordinator | 無法確認衝突檔案 |
+| `_resolve_red:self._hold` | coordinator | 重派後仍有衝突 |
+| `_resolve_red:self._hold` | lead | 紅燈交接可重試，再失敗上報 |
+| `_finish_merge_confirmation:self._hold` | coordinator | 合併確認受阻 |
+| `_finish_merge_confirmation:self._hold` | coordinator | 紅燈清單與提交矛盾 |
+| `_builder:self._hold_tests_wrong` | lead | 前提修復後重驗斷言，仍失敗上報 |
+| `_builder:self._hold` | coordinator | 過期合併無法安全復原 |
+| `_builder:self._hold` | coordinator | 實作受阻或缺分類 |
+| `_hold_tests_wrong:self._hold` | coordinator | 前提檢查無法放行 |
+| `_tests_wrong:self._hold_tests_wrong` | lead | 新增介面由 lead 判斷，重大或重複才上報 |
+| `_hold:self._stop` | coordinator | 保留阻擋原因 |
+| `_held:self._stop` | coordinator | 回傳既有阻擋 |
+| `resume_cap:self._hold` | coordinator | 退回已達上限 |
+| `resume_cap:self._hold` | coordinator | 缺有效續派決定 |
+| `resume_cap:self._hold` | coordinator | 無法核對修正基準 |
+| `_complete_sections:self._stop` | coordinator | 需求段落不完整 |
+| `_complete_sections:self._stop` | coordinator | 補件角色無法完成 |
+| `_complete_sections:self._stop` | coordinator | 補件涉及隱私 |
+| `_complete_sections:self._stop` | coordinator | 補件文字違規 |
+| `_complete_sections:self._stop` | coordinator | 補件仍不完整 |
+| `_complete_sections:self._stop` | coordinator | 補件發布失敗 |
+| `_complete_sections:self._stop` | coordinator | 補件留言不合規 |
+| `verify:self._stop` | coordinator | 取得資料失敗 |
+| `_fetch:FetchFailed` | coordinator | 認證或遠端讀取失敗 |
+| `_verify:self._stop` | coordinator | 同步對象衝突 |
+| `_verify:self._stop` | coordinator | 缺 PR 編號 |
+| `_verify:self._stop` | coordinator | 驗收對象讀取失敗 |
+| `_verify:self._stop` | coordinator | 修正後版本未變 |
+| `_verify:self._stop` | coordinator | 同步後版本未變 |
+| `_verify:self._stop` | coordinator | 合併確認對象不明 |
+| `_verify:self._stop` | coordinator | 分支不符 |
+| `_verify:self._stop` | coordinator | 同步無法安全對齊 |
+| `_verify:self._stop` | coordinator | 驗收無法安全對齊 |
+| `_verify:self._stop` | coordinator | 快照不可讀 |
+| `_verify:self._stop` | coordinator | 合併確認未推送 |
+| `_verify:self._stop` | coordinator | 重推仍缺確認 |
+| `_verify:self._stop` | lead | 交接補件不合格先重驗，重複才上報 |
+| `_verify:self._stop` | coordinator | 無法辨識補件角色 |
+| `_verify:self._stop` | coordinator | 審查角色獨立性不足 |
+| `_verify:self._stop` | lead | 畫面不足先回收有結果的閒置位置並重試一次，仍不足交 lead |
+| `_verify:self._stop` | coordinator | 無法重啟角色 |
+| `_verify:self._stop` | coordinator | 重啟檢查失敗 |
+| `_poll_steps:Waiting` | coordinator | 政策要求上報 |
+| `_collect_round:Waiting` | coordinator | 多角色仍受阻 |
+| `_read_packet:Waiting` | coordinator | 審查資料不可讀 |
+| `_read_packet:Waiting` | coordinator | 審查資料缺漏 |
+| `_pick_round:self._stop` | coordinator | 修正後仍為同一版本 |
+| `_repeat_final:self._stop` | coordinator | 最後把關角色衝突 |
+| `_verdict_result:self._stop` | coordinator | 同一問題第二次退回 |
+| `sync_base:self._hold` | coordinator | 同步驅動失敗 |
+| `fix:self._hold` | coordinator | 補件驅動失敗 |
+| `fix:self._hold` | coordinator | 修正驅動失敗 |
+| `run_locked:lead._escalate` | coordinator | 遠端持續失敗 |
+| `run_locked:lead._escalate` | coordinator | 重大政策事件 |
+| `run_locked:lead._escalate` | coordinator | 重大事件交付失敗 |
+| `run_locked:lead._escalate` | coordinator | 名稱衝突 |
+| `run_locked:lead._escalate` | coordinator | 其餘等待未解除 |
+| `lead.py:judge:escalate` | coordinator | 已確認阻擋 |
+| `lead.py:judge:escalate` | coordinator | 跨題衝突需排順序 |
+| `lead.py:judge:escalate` | coordinator | 超出單題權限 |
+| `lead.py:judge:escalate` | coordinator | 連續失敗達上限 |
+| `lead.py:_run_issue:_escalate` | coordinator | 無法續跑 PR |
+| `lead.py:_run_issue:_escalate` | coordinator | 同步次數已用完 |
+| `lead.py:_run_issue:_escalate` | coordinator | 驗收發生例外 |
+| `lead.py:_run_issue:escalate` | coordinator | 合併閘門拒絕 |
+| `lead.py:_run_issue:escalate` | coordinator | 驗收後版本反覆變動 |
+| `lead.py:_run_issue:_escalate` | coordinator | 合併衝突反覆發生 |
+| `lead.py:_run_issue:escalate` | coordinator | 必要 CI 逾時 |
+| `lead.py:_run_issue:escalate` | coordinator | 合併失敗 |
+| `lead.py:_run_issue:_escalate` | coordinator | 送出已判定的重大或重複事件 |
+| `lead.py:close_team:_escalate` | coordinator | 收尾前決策稽核發現缺漏、越權或格式錯誤，須先補正決策紀錄 |
+| `lead.py:close_team:_escalate` | coordinator | 清理未完成 |
+| `lead.py:close_team:_escalate` | coordinator | 清理例外 |
+| `lead.py:_guarded:_escalate` | coordinator | 未預期失敗 |
+
 ## coordinator_decision 停止點（#852）
 
 達上限後的續派與上報條件、各退回來源的次數上限與 `needs_decision` 分類，一律依 [達上限後的續派與上報表](lead.md#達上限後的續派與上報852) 判定，不比對失敗訊息、測試名稱或原因文字。先在 issue 留言，再加標籤，讀回確認後才能傳訊；恢復後移除上報標籤。
@@ -12,8 +115,8 @@
 | tests_wrong、審查要求調整前提 | 依 [達上限後的續派與上報表](lead.md#達上限後的續派與上報852) 檢查 `needs_decision` 與次數；前提驗證以寫測試前 HEAD 為基準，斷言或重播驗證失敗停止上報 |
 | cap 類型不明、缺新決定、缺 head、修後 head 未變、無法辨認 PR | 無法確認授權或修正對象，上報 |
 | 補件缺資料、隱私或措辭仍違規、補件寫入或檢查失敗、角色不明、同一交接仍失敗 | 補交未解決或找不到原作者，上報 |
-| 驅動審查者、補件者或 builder | pane 忙碌或任務未送達以原參數最多再試兩次，仍失敗附錯誤上報 |
-| 換輪重啟失敗、最後把關廠商不符、合併閘門拒絕 | 無法保證獨立審查或必要驗收，上報 |
+| 驅動審查者、補件者或 builder | pane 忙碌或任務未送達以原參數最多再試兩次，仍失敗或換輪重啟失敗交由 lead 重跑或換家，無法處理才附次數與原因上報（#977） |
+| 最後把關廠商不符、合併閘門拒絕 | 無法保證獨立審查或必要驗收，上報 |
 | 驗收後 PR 持續變動、必要 CI 逾時 | 已重驗或等待仍無有效結果，上報 |
 | 未預期例外、啟動檢查拒絕 | 無法確認流程狀態，上報 |
 | 已合併 PR 清理讀到 UNKNOWN | 等待後只重跑清理，最多再試兩次，仍失敗上報，不重複合併 |
@@ -67,16 +170,16 @@ lead 完成、受阻或需要決定時，在自己的輸出（stdout 結果 JSON
 | `cross_issue_conflict` | `needs-decision` | 需要決定：與其他 issue 的順序或範圍 |
 | `seam_change` | `needs-info` | 規格或資訊不足，例如 Test seams 缺漏（`needs_decision` 且 `decision_kind=seam_change`） |
 | `unrecoverable` | `ready-for-human` | 需要人處理：重大清單（`uncovered.MAJOR`）、登入、外部權限、人工測試、合併失敗、builder 回報的阻礙 |
-| `coordinator_decision` | `needs-coordinator` | 需要 coordinator 依 contract 決定：達上限且無法依 #852 續派、builder 回報完成但 head 未變、驅動 agent 失敗、換輪重啟失敗、lead 未預期的例外 |
+| `coordinator_decision` | `needs-coordinator` | 需要 coordinator 依 contract 決定：達上限且無法依 #852 續派、builder 回報完成但 head 未變、無其他家可用且額度耗盡、lead 未預期的例外 |
 
 規則：
-- **`ready-for-human` 只留給真正需要人的事（#367）。** lead_run 的內建停止點（達上限且無法依 #852 續派、head 未變、驅動 agent 失敗、換輪重啟失敗等工具或流程缺陷）一律以 `coordinator_decision` 上報、標 `needs-coordinator`，轉述寫「需要 coordinator 依 contract 決定」，不寫「需要人處理」。lead_run 每個停止點都要指定原因（`Runner._stop`／`_hold`，`report.STOP_REASONS`），由 `test_needs_coordinator` 掃描強制。coordinator 收到後依目標 repo 的 `AGENTS.md` 決定，以 `--decision` 轉給 lead（見 `coordinator.md`）；只有 contract 決定不了的才轉給使用者。
+- **`ready-for-human` 只留給真正需要人的事（#367）。** lead_run 的內建停止點（達上限且無法依 #852 續派、head 未變、無其他家可用且額度耗盡等工具或流程缺陷）一律以 `coordinator_decision` 上報、標 `needs-coordinator`，轉述寫「需要 coordinator 依 contract 決定」，不寫「需要人處理」。lead_run 每個停止點都要指定原因（`Runner._stop`／`_hold`，`report.STOP_REASONS`），由 `test_needs_coordinator` 掃描強制。coordinator 收到後依目標 repo 的 `AGENTS.md` 決定，以 `--decision` 轉給 lead（見 `coordinator.md`）；只有 contract 決定不了的才轉給使用者。
 - **同一 issue 只留一個狀態標籤。** 狀態標籤為 `needs-triage`、`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`。套用上報標籤時，`LeadIO.add_label` 在同一個 `gh issue edit` 一併移除其他狀態標籤（含 `needs-triage`）並回傳原因；`needs-triage` 不得套在已有決定狀態的 issue 上。這是程式強制，不靠文字約定（測試：`test_lead_io` 的 `StatusLabelTest`）。
 - 已移除 `needs-owner`（常數 `report.LEGACY_LABELS`）：程式與文件不再使用，也不得再套用。舊 issue 上殘留的 `needs-owner` 讀取時視為 `needs-decision`（去重、coordinator 轉述都如此），套用新的狀態標籤時會一併移除。全 repo 不得出現這個舊標籤，只有本檔的這段說明與 `report.py` 的相容常數例外，由 `test_label_vocab_docs` 強制。repo 上舊標籤定義本身的移除是獨立步驟，由使用者決定時機。
 
 上報三步：
-1. 在 issue 依上表加標籤。
-2. 留一則決策請求留言：問題、選項、各選項影響、lead 的建議（`needs_decision` 必填選項與建議）。格式依 #16 與 #122。
+1. 留一則決策請求留言：問題、選項、各選項影響、lead 的建議（`needs_decision` 必填選項與建議）。格式依 #16 與 #122。
+2. 依上表為 issue 補上缺少的標籤。即使留言失敗，lead 也會將留言步驟記入 `incomplete` 後繼續加標籤。
 3. `lead_run.py` 在結果 JSON 之後多印一行 `<標籤> #7 <決策請求留言連結>`（例如 `needs-info #7 https://…/issues/7#issuecomment-…`），lead 以 SendMessage 原樣送給 coordinator session，不加其他內容（session message 固定格式（#380，程式強制））；留言失敗沒有連結就不印。done 不送。狀態仍以 forge 的標籤為準（#371），session message 只是提醒。
 
 ## 補建標籤

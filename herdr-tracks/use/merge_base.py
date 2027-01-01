@@ -3,6 +3,7 @@ import argparse
 import ast
 import hashlib
 from collections import Counter, defaultdict
+from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from pathlib import Path
 import json
@@ -22,6 +23,27 @@ from path_rules import merge_test_paths  # noqa: E402
 EXIT_CONFLICT = 3
 MARKER = re.compile(r"^(?:<{7}|>{7}|\|{7})(?: |$)")
 USAGE = f"用法：python3 -I {tool_paths.tool('use/merge_base.py')} --worktree <該 issue 的 worktree>"
+
+
+@dataclass(frozen=True)
+class Check:
+    expression: str
+    line: int = field(compare=False)
+    shape: tuple | None = None
+    items: tuple = ()
+
+    @classmethod
+    def from_node(cls, node):
+        expression = ast.dump(node)
+        if (isinstance(node, ast.Call) and len(node.args) >= 2
+                and getattr(node.func, "attr", "") in {"assertEqual", "assertListEqual",
+                                                      "assertSequenceEqual", "assertCountEqual"}):
+            for index, arg in enumerate(node.args[:2]):
+                if isinstance(arg, ast.List) and not isinstance(node.args[1 - index], ast.List):
+                    shape = (ast.dump(node.func), index, ast.dump(node.args[1 - index]),
+                             tuple(map(ast.dump, node.args[2:])), tuple(map(ast.dump, node.keywords)))
+                    return cls(expression, node.lineno, shape, tuple(map(ast.dump, arg.elts)))
+        return cls(expression, node.lineno)
 
 
 class Refused(Exception):
@@ -118,16 +140,26 @@ class Merge:
                 raise Refused("暫存區有尚未提交的內容，不開始合併；先以 commit_tdd 提交或 git restore --staged 還原")
         tree = self.base_red(target)
         if not heads:
+            local = self.names("diff", "--name-only", "--no-renames", "HEAD")
+            local += self.names("ls-files", "--others", "--exclude-standard")
             rc, out, err = self.git("merge", "--no-ff", "--no-commit", target)
             if rc != 0 and not (self.rev("MERGE_HEAD") and self.unmerged()):
                 raise Failed(f"git merge 失敗：{(err or out).strip()[:300]}")
+            record, key = self.local_record()
+            record.write_text(json.dumps({"merge": key, "paths": local}), encoding="utf-8")
+        left = self.unmerged()
+        if tree and self.role == "builder":
+            changed = self.names("diff", "--cached", "--name-only", "--no-renames", tree)
+            hit = sorted(merge_test_paths(changed + left, self.red_locked(), self.cfg) - self.red_conflicts)
+            if hit:
+                self.abort_test_edit("暫存內容改了紅燈 commit 的測試檔，與自動合併結果不符", hit, tree)
         if self.red_conflicts:
-            result = self.handoff(target, not heads)
+            result = self.handoff(target, not heads, tree)
             if result:
                 return result
         elif self.role == "test_writer":
             raise Refused("沒有可交接的紅燈衝突")
-        return self.finish(tree)
+        return self.finish(left)
 
     def merge_heads(self):
         path = self.out("rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD").strip()
@@ -206,18 +238,22 @@ class Merge:
     def unmerged_red(self):
         return self.red_conflicts.intersection(self.unmerged())
 
-    def handoff(self, target, starting):
+    def handoff(self, target, starting, tree):
         path = Path(self.out("rev-parse", "--absolute-git-dir").strip()) / "red-conflict.json"
         key = [self.rev("HEAD"), target, sorted(self.red_conflicts), (path.parent / "MERGE_HEAD").stat().st_ctime_ns]
         if starting:
             state = {"merge": key, "outside": self.outside_snapshot(), "initial": self.red_index()}
             path.write_text(json.dumps(state), encoding="utf-8")
             raise RedConflict(sorted(self.red_conflicts))
-        if not path.exists():
-            raise Refused("缺少紅燈衝突交接記錄：" + "、".join(sorted(self.red_conflicts)))
-        state = json.loads(path.read_text(encoding="utf-8"))
-        if state["merge"] != key:
-            raise Refused("紅燈交接不屬於目前的合併")
+        state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        if state.get("merge") != key:
+            reason = "紅燈交接不屬於目前的合併" if state else "缺少紅燈衝突交接記錄"
+            if self.role == "builder":
+                changed = self.names("diff", "--cached", "--name-only", "--no-renames", tree)
+                edited = self.red_conflicts.intersection(changed) - self.unmerged_red()
+                if edited:
+                    self.abort_test_edit(reason, sorted(edited), tree)
+            raise Refused(reason + "：" + "、".join(sorted(self.red_conflicts)))
         if self.role == "test_writer":
             if "resolved" in state or state["outside"] != self.outside_snapshot():
                 raise Refused("已交接或 tester 改動了紅燈衝突以外的檔案")
@@ -228,9 +264,37 @@ class Merge:
             return {"status": "resolved", "files": sorted(self.red_conflicts)}
         if "resolved" not in state and state.get("initial") == self.red_index():
             raise RedConflict(sorted(self.red_conflicts))
-        if state.get("resolved") != self.resolution():
-            raise Refused("紅燈測試檔與 tester 交接版本不符")
+        if state.get("resolved") != self.red_index() or self.out("diff", "--name-only", "-z", "--", *sorted(self.red_conflicts)):
+            self.abort_test_edit("紅燈測試檔與 tester 交接版本不符", sorted(self.red_conflicts), tree)
         return None
+
+    def local_record(self):
+        directory = Path(self.out("rev-parse", "--absolute-git-dir").strip())
+        key = [self.rev("HEAD"), self.rev("MERGE_HEAD"), (directory / "MERGE_HEAD").stat().st_ctime_ns]
+        return directory / "merge-local.json", key
+
+    def abort_test_edit(self, reason, files, tree):
+        record, key = self.local_record()
+        state = json.loads(record.read_text(encoding="utf-8")) if record.exists() else {}
+        if state.get("merge") == key:
+            local = set(state["paths"])
+            staged = self.names("diff", "--cached", "--name-only", "--no-renames", "HEAD")
+            saved = local.intersection(staged)
+            if saved:
+                self.out("--literal-pathspecs", "restore", "--staged", "--", *sorted(saved))
+        for source in ("HEAD", tree):
+            deleted = self.names("diff", "--cached", "--name-only", "--no-renames", "--diff-filter=D", source)
+            if deleted:
+                copies = set(deleted).intersection(self.names("ls-files", "--others"))
+                if copies:
+                    self.out("--literal-pathspecs", "restore", "--source", source,
+                             "--staged", "--worktree", "--", *sorted(copies))
+        staged = self.names("diff", "--cached", "--name-only", "--no-renames", "--diff-filter=AMT", "HEAD")
+        dirty = set(staged).intersection(self.names("diff", "--name-only", "--no-renames"))
+        if dirty:
+            self.out("--literal-pathspecs", "restore", "--worktree", "--", *sorted(dirty))
+        self.out("merge", "--abort")
+        raise Refused(reason + "：" + "、".join(files) + "；已執行 git merge --abort 還原，請交由寫測試的 tester 處理")
 
     def check_tests(self, file):
         if self.markers(file) or not self.rev(":" + file):
@@ -257,7 +321,7 @@ class Merge:
                         test_scopes.update(scope[:i] for i in range(1, len(scope) + 1))
                 if isinstance(node, ast.Assert) or (isinstance(node, ast.Call) and
                         getattr(node.func, "attr", getattr(node.func, "id", "")).startswith(("assert", "raises", "fail"))):
-                    result[scope].append(ast.dump(node))
+                    result[scope].append(Check.from_node(node))
                 for child in ast.iter_child_nodes(node):
                     visit(child, scope)
             visit(tree, ())
@@ -272,16 +336,27 @@ class Merge:
         for scope in ours.keys() | theirs.keys():
             original = ancestor.get(scope, [])
             left, right = ours.get(scope, []), theirs.get(scope, [])
-            if not self.preserves_checks(original, left, right, resolved.get(scope, [])):
-                raise Refused(f"{file} 未保留雙方測試與斷言")
+            missing = self.missing_checks(original, left, right, resolved.get(scope, []))
+            if missing:
+                lines = sorted({check.line for check in missing if isinstance(check, Check)})
+                location = "、".join(f"第 {line} 行" for line in lines)
+                raise Refused(f"{file} 未保留雙方測試與斷言：{'.'.join(scope)} {location}")
 
     @staticmethod
-    def preserves_checks(original, left, right, resolved):
+    def missing_checks(original, left, right, resolved):
         def replacements(side):
             changes = {}
             for tag, i, j, start, end in SequenceMatcher(None, original, side, autojunk=False).get_opcodes():
                 if tag == "replace" and j - i == end - start:
                     changes.update(enumerate(side[start:end], i))
+                elif tag == "replace":
+                    for index in range(i, j):
+                        old = original[index]
+                        if isinstance(old, Check) and old.shape:
+                            matches = [c for c in side[start:end] if isinstance(c, Check) and c.shape == old.shape]
+                            if len(matches) == 1 and sum(isinstance(c, Check) and c.shape == old.shape
+                                                         for c in original[i:j]) == 1:
+                                changes[index] = matches[0]
             return changes
 
         base, ours, theirs = map(Counter, (original, left, right))
@@ -289,14 +364,28 @@ class Merge:
         required = (ours - base) | (theirs - base)
         available = Counter(resolved)
         if not common <= available:
-            return False
+            return common - available
         available -= common
         if required <= available:
-            return True
+            return Counter()
         first, second = replacements(left), replacements(right)
         for index in sorted(first.keys() & second.keys()):
             a, b = first[index], second[index]
             if a == b or not required[a] or not required[b]:
+                continue
+            old = original[index]
+            if isinstance(old, Check) and old.shape:
+                if not (isinstance(a, Check) and isinstance(b, Check) and old.shape == a.shape == b.shape):
+                    continue
+                before, one, two = (Counter(check.items) for check in (old, a, b))
+                needed = (before & one & two) + ((one - before) | (two - before))
+                for candidate in available - (required - Counter((a, b))):
+                    if (isinstance(candidate, Check) and candidate.shape == old.shape
+                            and needed <= Counter(candidate.items)):
+                        required[a] -= 1
+                        required[b] -= 1
+                        available[candidate] -= 1
+                        break
                 continue
             for missing, chosen in ((a, b), (b, a)):
                 if available[missing] < required[missing] and available[chosen]:
@@ -304,16 +393,9 @@ class Merge:
                     required[chosen] -= 1
                     available[chosen] -= 1
                     break
-        return required <= available
+        return required - available
 
-    def finish(self, tree):
-        left = self.unmerged()
-        if tree:
-            changed = self.names("diff", "--cached", "--name-only", "--no-renames", tree)
-            hit = sorted(merge_test_paths(changed + left, self.red_locked(), self.cfg) - self.red_conflicts)
-            if hit:
-                raise Refused("暫存內容改了紅燈 commit 的測試檔，與自動合併結果不符：" + "、".join(hit)
-                              + "；以 git merge --abort 還原並回報 blocked_real")
+    def finish(self, left):
         if left:
             raise Conflicted(left)
         mb = self.out("merge-base", "HEAD", "MERGE_HEAD").strip()

@@ -57,6 +57,7 @@ class Item:
     explicit_consent: bool = False
     interactive_only: bool = False
     manual_only: bool = False
+    refusal: Optional[tuple] = None
 
 
 REGISTRY = []
@@ -300,6 +301,10 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
     require_consent(consent)
     plan["applied"], plan["failed"] = True, False
     for item, row in sorted(zip(chosen, rows), key=lambda pair: pair[0].name == "trust"):
+        if ctx.options.get("grant") and row["state"] != "done" and (
+                row["state"] == "conflict" or item.name not in apply_only):
+            raise InitError(tr("upgrade.trust_failed" if item.name == "trust" else "upgrade.install_failed",
+                               error=row["detail"]))
         if row["state"] != "missing" or item.questions or item.manual_only:
             continue
         if item.interactive_only and apply_only is None:
@@ -319,6 +324,9 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
         row["state"], row["diff"], row["fingerprint"], row["paths"] = st.state, st.diff, st.fingerprint, list(st.paths)
         if row["action"] == "applied":
             row["detail"] = st.detail
+        if ctx.options.get("grant") and (plan["failed"] or st.state != "done"):
+            raise InitError(tr("upgrade.trust_failed" if item.name == "trust" else "upgrade.install_failed",
+                               error=row["detail"]))
     if any(r["name"] == "trust" and r["action"] == "applied" for r in rows):
         for item, row in zip(chosen, rows):
             if item.name == "ws-harness" and row["state"] == "done":
@@ -391,12 +399,12 @@ def _choose(item, inp, out):
         out.write(f"  {retry}; {tr('init.choose_help', enter=enter)}\n")
 
 
-def _final_trust(plan, home, approved, answers):
+def _final_trust(plan, home, approved, answers, accepted=None):
     import target
     item = next((i for i in approved if i.name == "trust"), None)
     if item is None:
         return
-    options = {"plan_harness": any(i.name == "ws-harness" for i in approved)}
+    options = {"plan_harness": any(i.name == "ws-harness" for i in approved), "accepted": accepted}
     for q, value in answers:
         if q.key == target.KEY:
             options["preview_target"] = value
@@ -448,8 +456,10 @@ def interact(ws, inp, out, home=None, registry=None, only=None, env=None, option
                     skipped.append(item.name)
                 else:
                     answers.append((q, v))
-        elif _choose(item, inp, out) == "y":
+        elif (choice := _choose(item, inp, out)) == "y":
             approved.append(item)
+        elif choice == "n" and item.refusal:
+            answers.append(item.refusal)
         else:
             skipped.append(item.name)
     pending = bool(skipped)
@@ -502,7 +512,8 @@ def _plan_once(out, plan, ws, bulk, values, risky, excluded, done):
         out.write(tr("init.once_done", n=done) + "\n")
 
 
-def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, options=None, now=None, config=None):
+def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, options=None, now=None, config=None,
+                 grant_prompt=None):
     import guided
     guided.require_interactive(inp, out, env, registry, only, interactive_command(ws, config))
     ws = os.path.abspath(ws)
@@ -522,8 +533,14 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
             risky.append(item)
         else:
             bulk.append(item)
+    if grant_prompt and values and not excluded and by_name["trust"] not in bulk:
+        bulk.append(by_name["trust"])
     deferred = [i for i in bulk if i.name == "trust" and values]
     _plan_once(out, plan, ws, [i for i in bulk if i not in deferred], values, risky, excluded, done)
+    if grant_prompt and excluded:
+        row = excluded[0]
+        raise InitError(tr("upgrade.preview_failed" if row["name"] == "trust" else "upgrade.install_failed",
+                           error=row["detail"]))
     approved, answers, skipped = list(bulk), [], []
     if values or risky:
         out.write("\n" + tr("init.once_answers", hint=guided.skip_once()) + "\n")
@@ -544,24 +561,35 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
     marker_only = not approved and not answers and not skipped and plan["marker"]["changed"]
     res = {"plan": plan, "approved": [i.name for i in approved], "answered": [q.id for q, _ in answers],
            "skipped": sorted(set(skipped)), "written": False}
-    if approved or answers or marker_only:
+    if grant_prompt and skipped:
+        raise InitError(tr("upgrade.install_failed", error=", ".join(skipped)))
+    if approved or answers or marker_only or grant_prompt:
         if deferred:
-            _final_trust(plan, home, approved, answers)
+            _final_trust(plan, home, approved, answers, (options or {}).get("accepted"))
             _preview(out, plan, deferred, answers, ws)
         elif answers:
             out.write("\n" + tr("init.will_write") + "\n")
             for q, v in answers:
                 out.write(f"  {guided.settings_path(ws, q.key)}  ←  {v}\n")
-        out.write("\n" + tr("init.once_confirm"))
+        if grant_prompt:
+            for row in plan["items"]:
+                if row["state"] == "missing":
+                    for path in row["paths"]:
+                        out.write(f"  {path}\n")
+        out.write("\n" + (grant_prompt or tr("init.once_confirm")))
         out.flush()
         answer = inp.readline().strip().lower()
         out.write("\n")
+        if grant_prompt and answer != "yes":
+            raise InitError(tr("upgrade.cancel"))
         if answer == "e":
             out.write(tr("init.once_item_by_item") + "\n")
             return interact(ws, inp, out, home=home, registry=registry, only=only, env=env, options=options, now=now,
                             config=config)
         if answer in ("y", "yes"):
             options = dict(options or {}, interactive=True, approved_plan=plan)
+            if grant_prompt:
+                options["grant"] = True
             ctx = Context(ws, home, True, options)
             if answers:
                 guided.write_answers(ctx, answers)
@@ -625,6 +653,11 @@ def main(argv=None):
     ap.add_argument("--base", help=tr("init.help_base"))
     ap.add_argument("--config", help=tr("init.help_config"))
     ap.add_argument("--json", action="store_true", help=tr("init.help_json"))
+    upgrade = ap.add_mutually_exclusive_group()
+    upgrade.add_argument("--grant-upgrade", action="store_true")
+    upgrade.add_argument("--revoke-upgrade", action="store_true")
+    upgrade.add_argument("--delegated-upgrade", action="store_true")
+    upgrade.add_argument("--restore-upgrade", metavar="BACKUP")
     a = ap.parse_args(argv)
     if a.config:
         os.environ["HERDR_TRACKS_CONFIG"] = os.path.abspath(a.config)
@@ -632,11 +665,14 @@ def main(argv=None):
     if (a.apply or a.yes) and guided.is_agent():
         print(agent_flag_help(os.path.abspath(a.ws), a.config), file=sys.stderr)
         return 2
-    if a.apply and not a.yes:
+    if a.apply and not a.yes and not a.grant_upgrade:
         print(consent_help(), file=sys.stderr)
         return 2
     options = {"base": a.base} if a.base else None
     try:
+        if a.grant_upgrade or a.revoke_upgrade or a.delegated_upgrade or a.restore_upgrade is not None:
+            import delegated_upgrade
+            return delegated_upgrade.run(a)
         if a.apply and a.yes:
             plan = run(a.ws, dry_run=False, consent=True, home=a.home, options=options, only=a.only)
             print(json.dumps(plan, ensure_ascii=False) if a.json else render(plan))

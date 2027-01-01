@@ -9,6 +9,7 @@ from unittest import mock
 
 import _paths  # noqa: F401
 import herdr_drive as hd  # noqa: E402
+from test_drive_login_screen import COMPOSER  # noqa: E402
 
 
 class DispatchReturnsTest(unittest.TestCase):
@@ -23,6 +24,8 @@ class DispatchReturnsTest(unittest.TestCase):
         spent = []
 
         def fake_herdr(*a, **k):
+            if a[:2] == ("agent", "read"):
+                return {"raw": COMPOSER["claude"]}
             if a[:2] == ("agent", "prompt"):
                 states = [a[i + 1] for i, x in enumerate(a) if x == "--until"] or ["idle", "done", "blocked"]
                 spent.append(1 if "working" in states else self.TURN_S)
@@ -284,16 +287,21 @@ class CodexHookReviewTest(unittest.TestCase):
                 self.assertEqual([args[:2] for args in sent], [("agent", "prompt")], result)
                 self.assertEqual((code, result["status"], result.get("reason")), (3, "blocked", "codex_hook_review"))
 
-    def test_review_screen_followed_by_other_content_allows_one_task(self):
+    def test_quoted_review_allows_one_task_only_with_composer(self):
         quotes = {"menu": self.MENU, "full menu": self.NARROW_STARTUP_MENU,
                   "list": HOOK_REVIEW, "events": self.EVENTS_PAGE,
                   "untrusted hook": self.UNTRUSTED_HOOK_PAGE, "managed hook": self.MANAGED_HOOK_PAGE}
         endings = {"text": "以上為畫面說明。",
+                   "empty_composer": "以上為畫面說明。\n\n› ",
                    "composer": "› Ask Codex to do anything\n\n\n  ? for shortcuts          100% context left  "}
         for name, quote in quotes.items():
             for kind, ending in endings.items():
                 with self.subTest(quote=name, ending=kind):
                     code, result, sent = self.dispatch(f"文件中的提示如下：\n{quote}\n\n{ending}")
+                    if kind == "text":
+                        self.assertEqual(sent, [], result)
+                        self.assertEqual((code, result["status"], result.get("reason")), (3, "blocked", "unknown"))
+                        continue
                     self.assertEqual([args[:2] for args in sent], [("agent", "prompt")], result)
                     self.assertIn(self.task, sent[0][3])
                     self.assertEqual(code, 5, result)

@@ -16,7 +16,7 @@ import lead_run  # noqa: E402
 import report  # noqa: E402
 import sandbox  # noqa: E402
 from fake_docker import FakeDocker, NoRealProcess  # noqa: E402
-from init_helpers import complete_marker, snapshot  # noqa: E402
+from init_helpers import complete_marker, snapshot, topic_record  # noqa: E402
 from sandbox_helpers import DOCKERFILE  # noqa: E402
 
 CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
@@ -188,6 +188,7 @@ class LeadRunTest(Env):
 class CoordinatorTest(Env):
     def setUp(self):
         super().setUp()
+        topic_record(self.ws)
         self.state = os.path.join(self.tmp, "s.json")
         self.herdr_calls = []
         self.launcher = mock.Mock(return_value="i7-claude-lead")

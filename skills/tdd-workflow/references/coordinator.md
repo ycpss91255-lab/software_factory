@@ -1,8 +1,18 @@
 # coordinator（#144）
 
-與使用者互動的 main session。只做派工、維護狀態表、轉述；**不審核 issue 內容、不跑閘門、不合併**。
+與使用者互動的 main session。負責判斷與拆分派工範圍、派工、維護狀態表與轉述。技術審查、閘門與合併由 issue 團隊負責。
 
 **啟動：** 工作區有代號時，以 `claude -n <代號>-coordinator` 啟動，例如 `claude -n sf-coordinator`。lead 會向這個名稱上報。可省略 `[coordinator] name`，若名稱不同，預檢與派工會提示移除或修正設定。無代號時必填 `[coordinator] name`，並以 `claude -n <name>` 啟動。coordinator 與 lead 暫定限 claude（`[coordinator] cli`、`[roles] supervise` 不是 claude 就是設定錯誤，#380）。使用者只與 coordinator 和各 issue 的 lead 互動，不直接操作 builder、tester、reviewer、researcher 的 pane；下層需要人介入一律是規則或工具缺陷，lead 以 `needs-coordinator` 上報，由 coordinator 修正規則或工具。
+
+## 發現異常時先追蹤缺陷（#1038）
+
+1. 自己發現異常或收到上報時，先查根因，對照預期行為判斷是否為缺陷。請使用者同意副作用前，先確認副作用本身是否合理。
+2. 確認是缺陷就查重，沿用既有 issue，查無紀錄就請 admin 開 issue。取得編號後立即派工，確認已有負責人時避免重複派工。
+3. 再回報使用者，提到缺陷時附 issue 編號與派工狀態。無法取得編號時先說明原因，取得編號後才能請求決定。
+
+`report.validate_escalation` 強制檢查副作用上報的缺陷判斷。請求決定（`needs_decision`）涉及副作用時，填 `decision_kind: side_effect` 與布林值 `is_defect`。任何決定若填 `is_defect: true`，須附正整數 `defect_issue`。純偏好或取捨可省略這兩個缺陷欄位。
+
+`needs-decision`、`needs-info`、`ready-for-human` 與 `needs-coordinator` 轉問使用者時，須提供決定類型或缺陷判斷，兩者都沒填就退回。`needs-coordinator` 未附問題時只通知 coordinator，不必分類。純偏好或取捨填 `--decision-kind preference`，不用填缺陷欄位。範圍與測試介面變更分別填 `scope_change`、`seam_change`。副作用填 `--decision-kind side_effect` 並附 `--is-defect false` 或 `--is-defect true --defect-issue 42`（將 42 換成追蹤編號）。直接呼叫 `relay_to_user` 時使用對應的 `decision_kind`、`is_defect`、`defect_issue` 關鍵字參數。
 
 ## 單一上報的摘要與決定（#874）
 
@@ -109,16 +119,24 @@ python3 -I .herdr-tracks/app/use/coordinator.py status --refresh --state .box/co
 - **沒有事件通道：** #368 的 `notify.jsonl` 與 `watch-notify` 已移除（#371），由 `watch --all --stuck` 主動輪詢。
 
 ## 上報轉述
-forge 上的上報標籤（`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`，對應見 `escalation.md`；舊標籤視為 `needs-decision`）由 `status --refresh` 讀出；要轉給使用者時，先以 `decisions.py lookup <關鍵字>…` 查已決議內容，再以 `relay_to_user("<標籤> #<n> <交接連結>", question=..., lookup=...)`（或 `coordinator.py relay --line … --question … --lookup-file …`）轉成一句請求，附「已查：…」；缺 lookup 結果或關鍵字不在問題裡會被拒絕（#377，見 `decisions.md`）。`needs-coordinator`（#367）轉成「需要 coordinator 依 contract 決定」，不是給使用者的請求：coordinator 讀上報留言，依目標 repo 的 `AGENTS.md` 自行決定，以 `coordinator.py decide` 記錄到 issue（coordinator 決定），同樣以 `lead_run_command(..., decision=...)` 轉給 lead；只有 contract 決定不了的才轉給使用者（同樣要附 lookup）。使用者回覆後以 `forward_reply` 轉給 lead（#124、#145）。使用者在對話中決定後，coordinator 先以 `decide --by owner` 記錄到 issue（#377）。上報後的決定（#296）要以 `lead_run_command(..., decision="<原文>")` 組出指令再轉給 lead，使用者親自決定的加 `decided_by="owner"`，否則記成 coordinator 決定；原文經 `shlex.quote`，與 `--abandon` 的做法相同。lead 照原樣執行即可：`lead_run.py` 會記錄決策留言、由程式移除上報標籤，並依決定重新派工。coordinator 與 lead 都不手動移除標籤。
+forge 上的上報標籤（`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`，對應見 `escalation.md`；舊標籤視為 `needs-decision`）由 `status --refresh` 讀出；要轉給使用者時，先以 `decisions.py lookup <關鍵字>…` 查已決議內容，再依上方分類轉問。以偏好為例，用 `relay_to_user("<標籤> #<n> <交接連結>", question=..., lookup=..., decision_kind="preference")`（或 `coordinator.py relay --line … --question … --lookup-file … --decision-kind preference`）轉成一句請求，附「已查：…」；缺 lookup 結果或關鍵字不在問題裡會被拒絕（#377，見 `decisions.md`）。`needs-coordinator`（#367）轉成「需要 coordinator 依 contract 決定」，不是給使用者的請求：coordinator 讀上報留言，依目標 repo 的 `AGENTS.md` 自行決定，以 `coordinator.py decide` 記錄到 issue（coordinator 決定），同樣以 `lead_run_command(..., decision=...)` 轉給 lead；只有 contract 決定不了的才轉給使用者（同樣要附 lookup）。使用者回覆後以 `forward_reply` 轉給 lead（#124、#145）。使用者在對話中決定後，coordinator 先以 `decide --by owner` 記錄到 issue（#377）。上報後的決定（#296）要以 `lead_run_command(..., decision="<原文>")` 組出指令再轉給 lead，使用者親自決定的加 `decided_by="owner"`，否則記成 coordinator 決定；原文經 `shlex.quote`，與 `--abandon` 的做法相同。lead 照原樣執行即可：`lead_run.py` 會記錄決策留言、由程式移除上報標籤，並依決定重新派工。coordinator 與 lead 都不手動移除標籤。
 
 ## lead 上報的 session message（#380）
 - 收到 session message 先執行 `session_message.py verify`，以 `--config` 指定工作區設定、`--to` 指定自己的 session 名稱、`--message` 傳入完整原文。驗證失敗只在本機記錄，忽略訊息，不回覆也不採取行動。
 - lead 上報後以 SendMessage 送一行 `<類型> #<n> <留言連結>`（類型：`needs-coordinator`、`needs-decision`、`needs-info`、`ready-for-human`），接收端標示為 agent 訊息。驗證通過後，以 GitHub issue／PR 查閱細節。
 - 狀態仍以 forge 為準（#371）：收到後以 `status --refresh` 讀標籤與留言再處理；session message 只是提醒，沒收到也照常從 forge 讀到。done 沒有 session message。
-- 收到的訊息不轉傳下層 agent；回覆 lead 照舊用 `forward_reply`／`lead_run_command(..., decision=...)`。
+- 收到的訊息不轉傳下層 agent。coordinator 核對收件者，在對應 issue 的決策留言記錄處理結果。回覆 lead 照舊用 `forward_reply`／`lead_run_command(..., decision=...)`。
 
 ## 禁止
-coordinator 不讀 issue 內文與 PR diff 的原則在派工時有以下例外。單筆派工從內文擷取前置編號。批次 `expand` 擷取 `Blocked by`，並從標題與內文取路徑字樣預估改動檔案（#317）。批次沿用原有的相依判斷，不追加單筆的 PR 合併檢查。
+coordinator 不讀 issue 內文與 PR diff 的原則在派工時有以下例外。為了確認單一事件、判斷相依關係與預估改動檔案，coordinator 會讀取 issue 內文。
+
+首次派工前逐筆確認單一事件（#982），批次入列前也要做。已有 `<box>/lead-<n>.state.json` 或已有對應 PR 的 issue 視為已開工。重派、恢復與中斷接續時略過單一事件核對，新增留言也不必更新紀錄。
+
+1. coordinator 讀完整 issue 內文與所有留言，確認只有一個根因與一個修法後，執行 `python3 -I <ws>/.herdr-tracks/app/use/coordinator.py topic --config <設定檔> --ws <ws> --issue <n> --single yes --reason "判斷原因"`。只有 coordinator 可執行，環境變數 `HERDR_TRACKS_AGENT` 存在時一律拒絕。指令讀取當下內容，在 `<ws>/.box/i<n>-single-topic.json` 只保存判斷、原因、內文與留言的 SHA-256 摘要及時間。派工指定 `--box` 時，記錄也要指定相同目錄。
+2. 多件事用 `--single no` 記錄，派工會被拒絕。由 coordinator 拆成不同 issue，各自判斷、記錄後再派工。收到 lead 的 `needs-coordinator` 上報時，若問題以 `[split_issue]` 開頭，依留言列出的範圍與驗收條件拆分。
+3. 首次派工時若讀不到內容、紀錄缺漏或損壞、內文或留言摘要不符，先停下，重新讀取、判斷並執行 `topic`。編號小於 `issue_lint_since` 的舊 issue 只豁免 Test seams 與格式檢查。首次派工即使指定 `--no-behavior` 或 `--skip-issue-lint` 也要核對紀錄。
+
+單筆派工從內文擷取前置編號。批次 `expand` 擷取 `Blocked by`，並從標題與內文取路徑字樣預估改動檔案（#317）。批次沿用原有的相依判斷，不追加單筆的 PR 合併檢查。
 
 ## 存檔續跑與心跳（#151）
 - `StatusTable.save(path)` 以原子寫入（暫存檔再 replace）存成 JSON，只含狀態、連結與待通知清單，不含 token 與內文；`StatusTable.load(path)` 重啟後續跑，檔案不存在或損毀時從空表開始，狀態由 forge 與 herdr 重新推導。
@@ -190,9 +208,9 @@ herdr 的狀態文字與更新時間不夠：agent 停在核准提示時 herdr �
 先讀後關：`status --refresh` 先從 forge 取得結論再關閉 lead 與 tab（見「完成即關閉」）。`status` 預設仍只讀存檔，不呼叫 herdr 與 forge；要刷新必須加 `--refresh`，遠端用 `--machine`（forge 在 coordinator 本機讀取）。與心跳（`--stale-timeout`）可同時使用。
 
 ## 完成即關閉（#188、#233）
-agent 的關閉時機是 issue 的 PR 關閉（合併或關閉）後整組一次關閉，不做階段性關閉（唯一例外是每輪取代關閉：每輪 review 開始前 lead 先關閉上一輪的 reviewer 與 tester，#247）：階段結束 lead 不關 agent，清理時 `cleanup.py` 整組關閉非 lead 的 agent 與 pane，最後由 coordinator 關閉 lead 與 `i<n>` tab（lead 無法關閉自己）。
+審查、驗收與寫測試的角色完成並保存結果後即回收位置。每輪取代關閉（#247）仍會檢查殘留位置。等待與退回修正時沿用同一個 builder，PR 合併或關閉後整組收尾，由 coordinator 關閉 lead 與 `i<n>` tab。暫停單一 issue 是例外（#939）。`pause` 遇到工作中的 agent 或 lead 鎖會延後關閉，監看與 `sweep --close` 會重試。位置記入 layout log，保留 worktree、分支、狀態與結果檔。`resume` 在 lead 執行鎖釋放後沿用或重建位置，以原命令接續。位置表無法判讀或啟動失敗時保留暫停，修復後可重試。
 - `status --refresh` 從 forge 判定完成（見「狀態來源：forge」）：關閉該 issue 的 lead 與 `i<n>` tab（含任何殘留的 `i<n>-*` agent），再驗證無殘留（有殘留重試一次），結果寫入狀態表 `closed`（時間、已關閉項目、殘留）並印出一行；`--machine` 指定遠端（遠端的 `agent list`、`tab list` 同樣驗證）。不依賴 lead 的回傳（#371）。
-- `blocked`、`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`（含疑似卡住、疑似異常）整組保留（含 tab），狀態表「資源」欄標示保留與原因；不會被 `status --refresh` 或 `sweep` 關閉。PR 關閉（合併或關閉未合併）不在此列：lead 自動整組關閉並留最終交接留言，coordinator 從 forge 判定完成後照常關閉 lead 與 `i<n>` tab（#243、#371）。
+- `blocked`、`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`（含疑似卡住、疑似異常）保留 builder 與 tab，狀態表「資源」欄標示保留與原因；不會被 `status --refresh` 或 `sweep` 關閉。PR 關閉（合併或關閉未合併）不在此列：lead 自動整組關閉並留最終交接留言，coordinator 從 forge 判定完成後照常關閉 lead 與 `i<n>` tab（#243、#371）。
 - **放棄 issue（#243）：** 使用者決定放棄時，coordinator 以 `lead_run_command(..., abandon="<原因>")` 組出指令（原因經 `shlex.quote`），經 `forward_reply` 交給該 issue 的 lead 在自己的 pane 執行：`lead_run.py ... --abandon "<原因>"`。只允許 PR 已關閉未合併或尚無 PR；PR 開著或已合併時 lead_run 拒絕並說明。lead 記錄原因、整組關閉非 lead 的 agent 與 pane、清理後留最終交接留言，之後走上面同一條 `status --refresh` 的關閉流程（尚無 PR 時交接區塊 `pr` 為 null，issue 未關閉也判定完成）；coordinator 與使用者都不手動下 `gh pr close` 或 `herdr … close`（政策擋下）。
 - `status --refresh`：已是「完成」卻還沒關閉的 issue 一併補關；已記錄 `closed` 的不重複關閉。只有 forge 判定的完成會觸發關閉。
 - `sweep --state <檔> [--done 7,9] [--close]`：孤兒掃描，預設只列出（`{"orphans": [...]}`），`--close` 才關閉並記錄；進行中、被擋、需要決定的 issue 不會被列入。放棄 issue 時先在 issue 記錄，再用 `--done <n> --close` 整組關閉（見 `cleanup.md`）。

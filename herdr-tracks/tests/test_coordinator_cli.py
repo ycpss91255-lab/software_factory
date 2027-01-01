@@ -6,7 +6,7 @@ import unittest
 from contextlib import redirect_stdout
 
 import _paths  # noqa: F401
-from init_helpers import complete_marker  # noqa: E402
+from init_helpers import complete_marker, topic_record  # noqa: E402
 import coordinator  # noqa: E402
 import report  # noqa: E402
 
@@ -36,6 +36,7 @@ class Env(unittest.TestCase):
         self.state = os.path.join(self.tmp, "s.json")
         complete_marker(self.tmp)
         complete_marker(self.tmp + "/p_ws")
+        topic_record(self.tmp + "/p_ws")
 
 
 class DispatchTest(Env):
@@ -70,6 +71,7 @@ class DispatchTest(Env):
         home = _paths.tmpdir()
         ws = os.path.join(home, "p_ws")
         complete_marker(ws, home=home)
+        topic_record(ws)
         with patch.dict(os.environ, HOME=home):
             rc, out = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo",
                            "--ws", "~/p_ws", "--cwd", self.tmp, "--state", self.state], launcher=launcher, now=1)
@@ -79,9 +81,11 @@ class DispatchTest(Env):
         self.assertEqual((args[args.index("--ws") + 1], seen["cwd"], seen["box"]),
                          (ws, ws, os.path.join(ws, ".box")))
 
-    def test_exempt_issue_is_dispatched_when_its_content_is_unreadable(self):
+    def test_exempt_issue_is_dispatched_with_current_topic_record(self):
         from test_expand import FakeGh, issue
 
+        body = "舊格式"
+        topic_record(self.tmp, body=body)
         calls = []
 
         def launcher(issue, config_path, workspace, cwd, gh_user, **kw):
@@ -90,8 +94,8 @@ class DispatchTest(Env):
 
         def gh(*args):
             if "graphql" in args:
-                return FakeGh({7: issue(7)})(*args)
-            raise RuntimeError("gh 失敗")
+                return FakeGh({7: issue(7, body=body)})(*args)
+            return json.dumps({"body": body, "labels": [], "comments": []})
         rc, out = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo", "--ws", self.tmp,
                        "--cwd", self.tmp, "--state", self.state], launcher=launcher, now=1, gh=gh)
         self.assertEqual(rc, 0, out)
@@ -344,7 +348,9 @@ class DispatchClassifyTest(Env):
         return ScreenHerdr(screen, agents=self.AGENTS, tabs=self.TABS)
 
     def test_trust_prompt_is_classified(self):
-        h = self.herdr("Accessing workspace\n1. Yes, I trust this folder\n2. No, exit")
+        h = self.herdr("─" * 110 + "\n Trust this folder?\n\n /w/demo\n\n Files here can run code without asking. "
+                       "Learn more: https://code.claude.com/docs/en/permissions\n\n ❯ No, exit\n"
+                       "   Yes, I trust this folder\n\n enter to confirm · esc to cancel")
         rc, out = cli(self.argv(), launcher=self.failing(), run=h, now=1)
         self.assertEqual(rc, 5)
         res = json.loads(out.splitlines()[0])
@@ -352,7 +358,10 @@ class DispatchClassifyTest(Env):
         self.assertIn("trust.py", res["hint"])
 
     def test_login_prompt_is_classified(self):
-        h = self.herdr("Please sign in to continue")
+        h = self.herdr(" Select login method:\n\n"
+                       " ❯ 1. Claude account with subscription · Individual, Team, or Enterprise\n"
+                       "   2. Anthropic Console account · API usage billing\n"
+                       "   3. 3rd-party platform · Bedrock, Microsoft Foundry, Google Vertex AI")
         rc, out = cli(self.argv(), launcher=self.failing(), run=h, now=1)
         self.assertEqual(json.loads(out.splitlines()[0])["reason"], "login_required")
 

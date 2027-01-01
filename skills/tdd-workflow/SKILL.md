@@ -18,7 +18,7 @@ coordinator 與 lead 不得向使用者提出違反 references/rules.md 的選�
 
 ## 主控 session 規則
 
-main session 在 `<name>_ws` 啟動（skill、hook 與指示由 init 安裝在 `<ws>` 層，#620；lead 同樣開在 `<ws>`，見 `references/coordinator.md`）。main session 只做：與使用者討論、分派任務、監控進度。實作、長時間指令、測試、批次 gh 操作一律放背景（run_in_background）或交給 subagent；不要在前景阻塞。
+main session 在 `<name>_ws` 啟動（skill、hook 與指示由 init 安裝在 `<ws>` 層，#620；lead 同樣開在 `<ws>`，見 `references/coordinator.md`）。main session 只做：與使用者討論、分派任務、監控進度。實作、長時間指令、測試、批次 gh 操作由主控交給背景程序或 subagent。主控派工後核對工作識別碼，在對應 issue 進度留言記錄執行方式。
 
 ## 以 token 換時間（#317）
 
@@ -51,15 +51,15 @@ issue、PR、留言建立後一律不編輯。明文禁止：`gh issue edit`／`
 - `references/verify.md`：如何驗證（單元測試與 Windows 端對端）
 - `references/worktree.md`：一個 workflow 一個 worktree（`<name>_ws/src` 加 `worktree/<issue>/<slug>`）、建立、merge 後清理、遠端佈局
 - `references/issue-scope.md`：「夠小」的標準、何時先拆 parent／sub-issue
-- `references/templates.md`：issue 與 PR 模板（YAML forms、PR 範本、commit 範本）、init 建立到目標 repo、建立前的格式檢查與 gh 實測行為
+- `references/templates.md`：issue 與 PR 模板（YAML forms、PR 範本、commit 範本）、init 建立到`<ws>/.github`、建立前的格式檢查與 gh 實測行為
 - tdd-workflow-init skill 的 `references/init-settings.md`：init 設定（資料夾信任、`init/init.py` 互動模式與標記、引導式設定）；本 skill 只讀標記，不執行設定
 - `references/preflight.md` 的「use 預檢」：issue team 啟動前由 `use/use_check.py` 唯讀讀 `init.json`，缺項、損毀、版本落後都擋或警告（lead_run 與 coordinator dispatch 共用，結束碼 6，沒有略過旗標）
 - `references/hooks.md`：hook 範本——缺明確帳號的 gh 一律擋下；`no_edit_guard.py` 擋下編輯與刪除 issue、PR、留言（init 自動安裝到 Claude Code 與 Codex）
 - `references/boundaries.md`：操作邊界——agent 可做與禁止做的路徑與指令（政策檔 `policy.default.toml`）、worktree 刪除為何會卡住與處理
 - `references/team-layout.md`：issue team 版面（#271）——一個 issue 的所有 agent 在同一個 `i<n>` tab，左欄依序放 lead、reviewer-spec、reviewer-standards，右欄放 researcher（研究類）、builder、tester、reviewer-final 與額外 tester，由 `use/team_layout.py` 建立、重啟補回原位，agent 不得自己 split；含 herdr 實測與限制
 - `references/lead.md`：issue lead——herdr 長駐 agent，全權負責單一 issue、依上報清單處理例外並在 forge 交接
-- 每輪重啟（#247）：reviewer（Spec、Standards）與 tester 每一輪 review 都是全新 agent（lead 先關舊的、再於同一位置啟動，新 session），builder 沿用；由 `lead_run` 的 `round_restart` 程式強制（沒有續用路徑；關不掉就上報 `needs-coordinator`，#367），輪次與 agent 識別寫入狀態檔與交接留言；見 `references/lead.md`、`references/team-layout.md`
-- 完成即關閉、整組一次關閉（#188、#233、#243）：階段結束不關 agent（唯一例外：每輪取代關閉，#247），PR 合併或關閉未合併後由 lead 自動整組關閉 issue team——先關 builder、tester、reviewer、researcher 的 agent 與 pane，再（docker 掛鉤，#248）清 worktree、信任與位置表，`done` 後 coordinator 關閉 lead 與 `i<n>` tab、驗證無殘留；只有 blocked、needs-decision、needs-info、ready-for-human、needs-coordinator 整組保留；放棄 issue 用 `lead_run.py --abandon "<原因>"`（只限 PR 已關閉未合併或尚無 PR），agent 不得自行 `gh pr close` 或 `herdr tab／pane close`；見 `references/cleanup.md`、`references/lead.md`、`references/coordinator.md`
+- 每輪重啟（#247）：reviewer（Spec、Standards）與 tester 每一輪 review 都是全新 agent（lead 先關舊的、再於同一位置啟動，新 session），builder 沿用；由 `lead_run` 的 `round_restart` 程式強制（沒有續用路徑；關不掉就停給 lead 處理，#977），輪次與 agent 識別寫入狀態檔與交接留言；見 `references/lead.md`、`references/team-layout.md`
+- 完成即關閉、整組一次關閉（#188、#233、#243）：審查與測試完成後釋放位置，等待與退回時沿用 builder，暫停時等工作結束再關閉全隊（#939），PR 合併或關閉未合併後由 lead 自動整組關閉 issue team——先關 builder、tester、reviewer、researcher 的 agent 與 pane，再（docker 掛鉤，#248）清 worktree、信任與位置表，`done` 後 coordinator 關閉 lead 與 `i<n>` tab、驗證無殘留；只有 blocked、needs-decision、needs-info、ready-for-human、needs-coordinator 保留 builder；放棄 issue 用 `lead_run.py --abandon "<原因>"`（只限 PR 已關閉未合併或尚無 PR），agent 不得自行 `gh pr close` 或 `herdr tab／pane close`；見 `references/cleanup.md`、`references/lead.md`、`references/coordinator.md`
 - `references/handoff.md`：階段交接留言的格式與時機
 - `references/decisions.md`：決策記錄（需要使用者決定時的選項、影響與建議）
 - `references/comments.md`：issue／PR 留言的格式規則

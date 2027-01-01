@@ -12,8 +12,6 @@ __doc__ = """核准提示處理（#205）：agent 在 herdr pane 內遇到核准
   - 提示辨識在 approval_prompt.parse_prompt，herdr_drive.classify_block（lead_run 的 blocked 歸類）共用同一個函式
   - 讀取工作目錄外的提示：以 policy.decide_path(read) 判定，同上
   - 信任資料夾提示：永遠不代按，上報給使用者（信任記錄見 #168、#180）
-  - 只會送出三種按鍵：y（codex 單次批准）、4（claude 單次批准，「Yes, but ask again next time」）、esc（拒絕）。
-    永遠允許（codex 的 p、claude 的 1、2）與 Enter 一律不送；其他 tools 的原始碼不得自己送 send-keys
   - 每次判定都追加一行稽核紀錄（JSON Lines，<box>/approvals-<issue>.jsonl）：時間、角色、類型、動作、判定、
     分類（policy／auto／contract／major）與規則 id、指令摘要（經 redact、去除家目錄、截斷）、依據；
     `audit_section()` 把紀錄整理成留言的「## 核准紀錄」段落與自動判定摘要（只寫角色，不寫 agent 名稱，#24）
@@ -26,6 +24,7 @@ import argparse
 import datetime
 import json
 from collections import Counter
+from itertools import product
 import os
 import re
 import subprocess
@@ -38,14 +37,14 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import herdr_drive  # noqa: E402
 import herdr_space  # noqa: E402
 import team_layout  # noqa: E402
-from approval_prompt import parse_prompt  # noqa: E402,F401
+from approval_prompt import _PIPEFAIL_LINE, parse_prompt  # noqa: E402,F401
 import policy  # noqa: E402
 import report  # noqa: E402
 from command_approval import classify_command, test_writer_may_edit, test_writer_shell  # noqa: E402,F401
 import uncovered  # noqa: E402
 
 ALLOWED_KEYS = {"y": "codex 單次批准", "4": "claude 單次批准（Yes, but ask again next time）", "esc": "拒絕"}
-ALLOWED_KEYS["1"] = "agy 單次批准"
+ALLOWED_KEYS["1"] = "agy 或 hook 指令單次批准"
 APPROVE_KEY = {"codex": "y", "claude": "4", "agy": "1"}
 REJECT_KEY = "esc"
 TARGET_MAX = 120
@@ -106,6 +105,24 @@ def _quote_head(text):
     return ""
 
 
+def _classify_wraps(pol, role, cmd, ctx, cwd):
+    lines = cmd.split("\n")
+    gaps = [("\n", " ")] * (len(lines) - 1)
+    if gaps and _PIPEFAIL_LINE.match(lines[0]):
+        gaps[0] = ("\n",)
+    if sum(len(gap) == 2 for gap in gaps) > 4:
+        return "escalate", "無法確認的換行超過四處", "major", "ambiguous"
+    result = None
+    for separators in product(*gaps):
+        candidate = "".join(line + sep for line, sep in zip(lines, separators)) + lines[-1]
+        verdict = classify_command(pol, role, candidate, ctx, cwd)
+        if result is None:
+            result = verdict
+        elif verdict[0] != result[0]:
+            return "escalate", "畫面折行的不同解讀判定不一致", "major", "ambiguous"
+    return result
+
+
 def classify_prompt(pol, role, prompt, ctx, cwd=None):
     t = prompt.get("type")
     if t == "conflict":
@@ -127,11 +144,24 @@ def classify_prompt(pol, role, prompt, ctx, cwd=None):
         return "escalate", ("codex 的指令核准提示被收合（[… N lines] ^a view all），讀不到完整指令（#527）：不送按鍵，"
                             "避免 esc 後 agent 誤判為沙箱阻礙；把該 pane 調高並加寬（worker 欄至少 60 寬，#531、#557）、取消 tab 的 zoom 後以相同指令重跑"), "major", "collapsed"
     if t == "command" and prompt.get("ambiguous"):
+        if prompt.get("claude_bash"):
+            return "escalate", "Claude Bash 指令換行無法確認", "major", "ambiguous"
         return "escalate", ("codex 的指令核准提示在窄 pane 被硬切成多行，無法確定續行是否以空白相接（#536）：不送按鍵、不猜原指令；"
                             "把該 pane 加寬（worker 欄至少 60 寬，#531）後以相同指令重跑"), "major", "ambiguous"
     if t == "command":
         cmd = prompt.get("command") or ""
-        return classify_command(pol, role, cmd, ctx, cwd)
+        if not prompt.get("claude_bash") and (prompt.get("unverified") or prompt.get("unchanged_wrap")):
+            return _classify_wraps(pol, role, cmd, ctx, cwd)
+        result = classify_command(pol, role, cmd, ctx, cwd)
+        if prompt.get("claude_bash"):
+            if result[0] == "approve":
+                return "escalate", "政策允許，但 Claude Bash 沒有可用的單次批准鍵", "major", "unverifiable"
+            return result
+        if "\n" in cmd and result[0] == "reject" and not prompt.get("confirmed_breaks"):
+            joined = classify_command(pol, role, cmd.replace("\n", " "), ctx, cwd)
+            if joined[0] == "escalate":
+                return joined
+        return result
     if t == "edit" and prompt.get("collapsed"):
         return "escalate", ("codex 的檔案編輯提示被收合，暫時調高 pane 後仍讀不到寫入路徑（#513）：不送按鍵，避免 esc 後重試又被收合；"
                             "把該 pane 調高（至少 11 行）、取消 tab 的 zoom 後以相同指令重跑"), "major", "collapsed"
@@ -237,7 +267,37 @@ def _unreadable_prompt(p):
     return _collapsed_prompt(p) or _ambiguous_prompt(p)
 
 
-def _grow_and_read(herdr, pane, kind, grow="up", back="down", unreadable=_collapsed_prompt, then=None):
+def _restore_command(original, current):
+    if not current or current.get("type") != "command" or current.get("collapsed"):
+        return original
+    narrow = original["visible"]
+    wide = current.get("visible") or current["command"]
+    if narrow == wide:
+        return original
+
+    def gaps(text):
+        result = {}
+        removed = 0
+        for match in re.finditer(r"\s+", text):
+            result[match.start() - removed] = match.group()
+            removed += len(match.group())
+        return result
+
+    left, right = gaps(narrow), gaps(wide)
+    chars = re.sub(r"\s+", "", narrow)
+    if chars != re.sub(r"\s+", "", wide):
+        return original
+    parts = []
+    for i, char in enumerate(chars):
+        x, y = left.get(i, ""), right.get(i, "")
+        if x != y and "\n" not in (x, y):
+            return original
+        parts.extend((y if x == "\n" else x, char))
+    command = "".join(parts)
+    return dict(current, command=command, ambiguous="\n" in command)
+
+
+def _grow_and_read(herdr, pane, kind, grow="up", back="down", unreadable=_collapsed_prompt, then=None, original=None):
     try:
         lay = _layout(herdr("pane", "layout", "--pane", pane))
         if lay.get("zoomed") is not False:
@@ -248,19 +308,35 @@ def _grow_and_read(herdr, pane, kind, grow="up", back="down", unreadable=_collap
         return None
     if not nb:
         if grow == "left":
-            return _grow_and_read(herdr, pane, kind, "right", "left", unreadable, then)
+            return _grow_and_read(herdr, pane, kind, "right", "left", unreadable, then, original)
         return then() if then else None
     before = _ratios(lay)
     after = before
+    unchanged = False
     try:
         for _ in range(GROW_STEPS):
             after = _ratios(_layout(herdr("pane", "resize", "--pane", pane, "--direction", grow,
                                           "--amount", str(GROW_STEP)))) or after
             for _ in range(READ_TRIES):
                 _sleep(READ_WAIT_S)
-                p = parse_prompt(_read_screen(herdr, pane), kind)
+                screen = _read_screen(herdr, pane)
+                p = parse_prompt(screen, kind, preserve_lines=True)
+                if original:
+                    unchanged = p == original
+                    p = _restore_command(original, p)
+                    if not _moved(before, after):
+                        continue
+                elif grow in ("left", "right") and _ambiguous_prompt(p) and not _ambiguous_prompt(parse_prompt(screen, kind)):
+                    p = {"type": "command", "command": p["visible"], "unverified": True}
                 if p is None or not unreadable(p):
-                    return then() if then and _ambiguous_prompt(p) else p
+                    return then(p) if then and _ambiguous_prompt(p) else p
+        if original and _moved(before, after):
+            if not original.get("claude_bash") and _ambiguous_prompt(parse_prompt(screen, kind)):
+                return None
+            if p.get("command"):
+                return dict(p, ambiguous=False, unverified=True)
+            if unchanged:
+                return dict(original, command=original["visible"], ambiguous=False, unchanged_wrap=kind == "codex")
         return None
     except Exception:  # noqa: BLE001
         return None
@@ -273,21 +349,35 @@ def _grow_and_read(herdr, pane, kind, grow="up", back="down", unreadable=_collap
                 pass
 
 
+def _notify_hook_rejection(herdr, pane, agent, reason):
+    for _ in range(10):
+        time.sleep(0.1)
+        screen = _read_screen(herdr, pane)
+        if screen.strip() and not parse_prompt(screen) and not any(
+                line.rstrip() == " Do you want to proceed?" for line in screen.splitlines()):
+            herdr_drive.prompt_agent(lambda argv: herdr(*argv), lambda: _read_screen(herdr, pane),
+                                     agent, f"指令已拒絕。{reason}。請改用政策允許的做法繼續。")
+            return
+
+
 def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None, *, expected_screen=None, resolve=False,
            before_send=None):
     pane = _pane_of(herdr, agent, ctx.get("box"), ctx.get("issue"), ctx.get("ws"))
     if not pane:
         return {"action": "none", "reason": f"找不到 agent {agent}"}
     screen = _read_screen(herdr, pane)
-    prompt = parse_prompt(screen, kind)
+    prompt = parse_prompt(screen, kind, preserve_lines=True)
     if expected_screen is not None:
-        if expected_screen.strip() not in (screen.strip(), herdr_drive.redact(screen).strip()) or _unreadable_prompt(prompt):
+        if expected_screen.strip() not in (screen.strip(), herdr_drive.redact(screen).strip()) or _collapsed_prompt(prompt):
             return {"action": "none", "reason": "提示已改變或無法辨識"}
-    elif _collapsed_prompt(prompt):
-        prompt = _grow_and_read(herdr, pane, kind, then=lambda: _grow_and_read(herdr, pane, kind, "left", "right",
-                                                                          _unreadable_prompt)) or prompt
+
+    def widen(original=None):
+        return _grow_and_read(herdr, pane, kind, "left", "right", _unreadable_prompt, original=original)
+
+    if _collapsed_prompt(prompt):
+        prompt = _grow_and_read(herdr, pane, kind, then=widen) or prompt
     elif _ambiguous_prompt(prompt):
-        prompt = _grow_and_read(herdr, pane, kind, "left", "right", _ambiguous_prompt) or prompt
+        prompt = widen(prompt) or prompt
     if prompt is None:
         return {"action": "none", "reason": "畫面上沒有核准提示"}
     rctx = dict(ctx, agent=agent)
@@ -296,14 +386,14 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None, *, exp
     verdict, why, cls, rule = classify_prompt(pol, role, prompt, rctx, cwd)
     if bool(prompt.get("agy")) != (kind == "agy"):
         verdict, why, cls, rule = "escalate", "提示與 agent 種類不符", "major", "unverifiable"
-    elif kind == "agy" and verdict != "escalate" and _read_screen(herdr, pane) != screen:
+    elif (kind == "agy" or prompt.get("hook_reason")) and verdict != "escalate" and _read_screen(herdr, pane) != screen:
         verdict, why, cls, rule = "escalate", "提示已改變", "major", "unverifiable"
     if expected_screen is not None and ((not resolve and verdict != "approve") or _read_screen(herdr, pane) != screen):
         return {"action": "none", "reason": "未獲准或提示已改變"}
     action = {"approve": "approved", "reject": "rejected", "escalate": "escalate"}[verdict]
     key = None
     if verdict == "approve":
-        key = APPROVE_KEY.get(kind)
+        key = "1" if prompt.get("hook_reason") else APPROVE_KEY.get(kind)
         if prompt["type"] == "edit" and kind != "codex":
             key = None
         if key is None:
@@ -311,6 +401,8 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None, *, exp
             cls, rule = "major", "unverifiable"
     elif verdict == "reject":
         key = REJECT_KEY
+        if prompt.get("hook_reason"):
+            why = f"{prompt['hook_reason']}。{why}"
     if key is not None:
         if before_send is not None:
             before_send(action)
@@ -324,6 +416,8 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None, *, exp
     entry = {"ts": now or _now(), "role": role, "type": audit_type, "action": action, "verdict": verdict_name,
              "class": cls, "rule": rule, "target": _mask(target), "basis": _mask(why)}
     _log(audit_file, entry)
+    if action == "rejected" and prompt.get("hook_reason"):
+        _notify_hook_rejection(herdr, pane, agent, _mask(why, truncate=False))
     result = {"action": action, "type": prompt["type"], "target": entry["target"], "basis": entry["basis"]}
     if prompt.get("agy") and action == "escalate":
         result.update(pane=pane, reason=_mask(prompt["reason"], truncate=False), target=_mask(target, truncate=False))

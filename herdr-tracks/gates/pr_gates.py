@@ -15,6 +15,7 @@ import os
 import re
 import sys
 import tomllib
+from datetime import datetime, timezone
 from html.parser import HTMLParser
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -23,7 +24,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import evidence  # noqa: E402
 import single_issue  # noqa: E402
 from path_rules import is_test_path, merge_test_paths  # noqa: E402
-from decisions import DECIDERS  # noqa: E402
+import decisions  # noqa: E402
 import handoff  # noqa: E402
 import full_suite  # noqa: E402
 import no_comment_lint  # noqa: E402
@@ -97,8 +98,11 @@ def gate_closes(pr):
 
 
 SHA_TOKEN = re.compile(r"(?<![0-9A-Za-z])[0-9a-f]{7,40}(?![0-9A-Za-z])")
-DECISION_PREFIXES = "|".join(re.escape(prefix) for _, prefix in DECIDERS.values())
-DECISION_ID = re.compile(rf"(?<![0-9A-Za-z_-])(?:{DECISION_PREFIXES})[0-9a-f]{{10}}(?![0-9A-Za-z])")
+DECISION_PREFIXES = "|".join(re.escape(prefix) for _, prefix in decisions.DECIDERS.values())
+DECISION_ID = re.compile(
+    rf"(?<![0-9A-Za-z_-])(?:(?:{DECISION_PREFIXES})[0-9a-f]{{10}}|lead-[0-9a-f]{{16}})(?![0-9A-Za-z])")
+BARE_DECISION_ID = re.compile(
+    r"(?:決定|決策)(?:編號)?\s*[:：]?\s*`?([0-9a-f]{10}|[0-9a-f]{16})(?![0-9A-Za-z])")
 DESC_SECTIONS = ("事件", "Commit 對照表", "Test seams", "未涵蓋", "檢查結果")
 EVIDENCE_HEAD_RX = re.compile(r"^##\s*(?:Red|Green) evidence\b", re.I | re.M)
 
@@ -205,15 +209,20 @@ def gate_chain(pr, cfg=None):
 
 
 def gate_description_shas(pr):
-    shas = [c.get("sha", "") for c in pr.get("commits", [])]
+    shas = [c.get("sha", "").lower() for c in pr.get("commits", [])]
     bad = []
     body = DECISION_ID.sub(" ", pr.get("body", ""))
-    for t in SHA_TOKEN.findall(body):
+    bare = sorted(t for t in set(BARE_DECISION_ID.findall(body)) if not any(s.startswith(t) for s in shas))
+    for t in SHA_TOKEN.findall(BARE_DECISION_ID.sub(" ", body)):
         if (any(ch.isdigit() for ch in t) and any(ch in "abcdef" for ch in t)) or len(t) == 40:
-            if not any(s.lower().startswith(t) for s in shas):
+            if not any(s.startswith(t) for s in shas):
                 bad.append(t)
-    return _res("description_shas", "gate", "fail" if bad else "pass",
-                ("描述中的 SHA 不存在於此 PR 歷史：" + "、".join(sorted(set(bad)))) if bad else "描述中的 SHA 都存在")
+    errors = []
+    if bad:
+        errors.append("描述中的 SHA 不存在於此 PR 歷史：" + "、".join(sorted(set(bad))))
+    if bare:
+        errors.append("決策編號缺少前綴：" + "、".join(bare))
+    return _res("description_shas", "gate", "fail" if errors else "pass", "；".join(errors) or "描述中的 SHA 都存在")
 
 
 def gate_table(pr):
@@ -235,7 +244,7 @@ def gate_messages(pr):
     for c in pr.get("commits", []):
         if c.get("subject", "").startswith("Merge ") and not is_merge(c):
             errs.append(f"{c.get('sha', '')[:7]} 主旨以 Merge 開頭但不是 merge commit（parent 少於 2）")
-        for e in cl.check(_full(c)):
+        for e in cl.check(_full(c), sha=c.get("sha")):
             errs.append(f"{c.get('sha', '')[:7]} {e}")
     return _res("commit_messages", "gate", "fail" if errs else "pass", "；".join(errs) or "commit 訊息格式正確")
 
@@ -392,32 +401,63 @@ def gate_privacy(pr):
 def _latest_handoffs(pr, cfg):
     trusted = cfg.get("trusted_authors")
     trusted = None if trusted is None else {str(a).strip().lower() for a in trusted}
-    items, bodies = [], {}
+    items, comments = [], {}
     for c in pr.get("comments", []):
         author = c.get("author")
         if trusted is not None and (author or "").strip().lower() not in trusted:
             continue
         for raw in handoff.blocks(c.get("body", "")):
             items.append((author, raw))
-            bodies[(author, raw)] = c.get("body", "")
-    return [(a, raw, bodies[(a, raw)]) for a, raw in handoff.latest_per_author_role(items)]
+            comments[(author, raw)] = c
+    return [(a, raw, comments[(a, raw)]) for a, raw in handoff.latest_per_author_role(items)]
 
 
-def _handoff_errors(raw, body):
-    return handoff.check_raw(raw) + evidence.check_comment(body)
+def _handoff_time(value, label):
+    if value is None or value == "":
+        return None, f"缺少{label}"
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", value):
+        return None, f"{label}格式錯誤"
+    try:
+        stamp = datetime.fromisoformat(value)
+    except ValueError:
+        return None, f"{label}無效"
+    if stamp > datetime.now(timezone.utc):
+        return None, f"{label}晚於現在"
+    return stamp, ""
+
+
+def _handoff_cutoff():
+    data, reason = _commit_lint().read_upgrade_snapshot()
+    if reason:
+        return None, reason
+    return _handoff_time(data.get("since"), "交接起算時間")
+
+
+def _handoff_errors(raw, comment, cutoff):
+    errors = handoff.check_raw(raw)
+    since, reason = cutoff
+    if since is not None:
+        created, reason = _handoff_time(comment.get("createdAt"), "GitHub 留言或審查時間")
+        if created is not None and created < since:
+            return errors
+    violations = evidence.check_comment(comment["body"])
+    if violations and reason:
+        errors.append(f"{reason}，仍檢查交接根據")
+    return errors + violations
 
 
 def handoff_failures(pr, cfg):
     out = []
-    for author, raw, body in _latest_handoffs(pr, cfg):
-        errs = _handoff_errors(raw, body)
+    cutoff = _handoff_cutoff()
+    for author, raw, comment in _latest_handoffs(pr, cfg):
+        errs = _handoff_errors(raw, comment, cutoff)
         if errs:
             try:
                 data = json.loads(raw)
             except ValueError:
                 data = None
             role = data.get("role") if isinstance(data, dict) and isinstance(data.get("role"), str) else None
-            out.append({"author": author, "role": role, "raw": raw, "body": body, "errors": errs})
+            out.append({"author": author, "role": role, "raw": raw, "body": comment["body"], "errors": errs})
     return out
 
 
@@ -490,13 +530,13 @@ def _legacy_suite_snapshot(pr, cfg):
     final = cfg.get("final_reviewer_account")
     verifier = (final or cfg.get("tester_account") or "").strip().lower()
     phase, role = ("review", "reviewer") if final else ("test", "tester")
-    for author, raw, body in _latest_handoffs(pr, cfg):
+    for author, raw, comment in _latest_handoffs(pr, cfg):
         if not verifier or (author or "").strip().lower() != verifier or handoff.check_raw(raw):
             continue
         data = json.loads(raw)
         if (data["phase"] == phase and data["role"] == role and data["status"] == "ok"
                 and pr.get("number") and data["pr"] == pr["number"] and data["head_sha"] == head
-                and _has_suite_record(body, raw)):
+                and _has_suite_record(comment["body"], raw)):
             return _res("full_suite", "gate", "pass", f"最終驗證者在 {head} 完整測試通過")
     return _res("full_suite", "gate", "fail", f"缺少最終驗證者在 {head} 的完整測試通過紀錄")
 
@@ -508,9 +548,109 @@ def gate_handoff(pr, cfg):
             return _res("handoff_schema", "gate", "fail", "要求交接留言，但沒有找到 JSON 區塊")
         return _res("handoff_schema", "gate", "skip", "沒有交接留言，且未要求")
     errs = []
-    for i, (_, raw, body) in enumerate(blocks):
-        errs += [f"區塊 {i}：{e}" for e in _handoff_errors(raw, body)]
+    cutoff = _handoff_cutoff()
+    for i, (_, raw, comment) in enumerate(blocks):
+        errs += [f"區塊 {i}：{e}" for e in _handoff_errors(raw, comment, cutoff)]
     return _res("handoff_schema", "gate", "fail" if errs else "pass", "；".join(errs) or f"{len(blocks)} 個區塊通過")
+
+
+def _records(pr, cfg):
+    trusted = cfg.get("decision_authors", cfg.get("trusted_authors")) or ()
+    comments = [*pr.get("comments", []), *pr.get("issue_decisions", [])]
+    for _, key, body in decisions.trusted_decisions(comments, trusted):
+        body = body.replace("\r\n", "\n")
+        title = re.search(r"(?m)^(owner|coordinator|supervisor|lead) 決定（", body)
+        summary = re.search(r"(?ms)^決定：(.*?)(?=^(?:類型|理由|依據)：)", body)
+        basis = re.search(r"(?m)^依據：(.+)$", body)
+        if not title or not summary or not basis:
+            continue
+        by = {"owner": "admin", "lead": "supervisor"}.get(title[1], title[1])
+        record = dict(id=key, by=by, summary=summary[1].strip())
+        if not decisions._matches_comment(record, body) or evidence.check_decision(record["summary"], basis[1]):
+            continue
+        kind = re.search(r"(?m)^類型：(.+)$", body)
+        if kind:
+            record["kind"] = kind[1].strip()
+            if decisions.check_decision(record):
+                continue
+        yield record
+
+
+def _matches_item(item, record):
+    if isinstance(item, dict):
+        if not all(isinstance(item.get(k), str) for k in ("id", "by", "kind", "summary")):
+            return False
+        if decisions.check_decision(item) or any(item[k] != record[k] for k in ("id", "by")):
+            return False
+        if "kind" in record and item["kind"] != record["kind"]:
+            return False
+        item = item["summary"]
+    if not isinstance(item, str):
+        return False
+    summary = record["summary"]
+    if item.strip() == summary:
+        return True
+    suffix = item.removeprefix(summary)
+    if suffix == item or not suffix.startswith((" ", "（", "(", "\n")):
+        return False
+    source = suffix.strip(" \n()（）\x60")
+    return bool(re.fullmatch(r"https?://\S+", source) or evidence.FILE_LINE.fullmatch(source))
+
+
+def _defer_review_blockers(block, pr, cfg):
+    if cfg.get("merging") or block["role"] not in ("reviewer", "tester"):
+        return False
+    head = pr.get("head_sha") or ""
+    reviewed = block["head_sha"]
+    if not head or not reviewed:
+        return False
+    if head.startswith(reviewed) or reviewed.startswith(head):
+        return cfg.get("review_in_progress_head") == head
+    return any(c["sha"].startswith(reviewed) for c in pr.get("commits", []))
+
+
+def _decision_cutoff():
+    try:
+        with open(".herdr-tracks/settings/decision_records_since.json", encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return _handoff_cutoff()[0]
+    except (OSError, ValueError, RecursionError):
+        return None
+    return _handoff_time(data.get("since"), "決策起算時間")[0] if isinstance(data, dict) else None
+
+
+def gate_decision_records(pr, cfg):
+    since = _decision_cutoff()
+    created, _ = _handoff_time(pr.get("createdAt"), "PR 建立時間")
+    if since and created and created < since:
+        return _res("decision_records", "gate", "skip", "PR 早於升級")
+    records = list(_records(pr, cfg))
+    paths = set(_paths(pr.get("files", [])))
+    for commit in reversed(_own_commits(pr)):
+        for change in commit.get("files", []):
+            if change["path"] in paths and change.get("previous_filename"):
+                paths.add(change["previous_filename"])
+    missing = []
+    names = {os.path.basename(p) for p in paths}
+    for name in sorted(names):
+        if name != cfg.get("policy_name") and not re.fullmatch(r"policy(?:\.[^.]+)*\.toml", name):
+            continue
+        token = rf"(?<![\w.-]){re.escape(name)}(?![A-Za-z0-9_.-])"
+        if not any(re.search(token, r["summary"]) and r.get("kind", "approve") == "approve" for r in records):
+            missing.append(name)
+    for _, raw, _ in _latest_handoffs(pr, cfg):
+        if handoff.check_raw(raw):
+            continue
+        block = json.loads(raw)
+        for field in ("decisions", "blockers"):
+            if field == "blockers" and _defer_review_blockers(block, pr, cfg):
+                continue
+            for index, item in enumerate(block[field]):
+                if not any(_matches_item(item, r) for r in records):
+                    missing.append(f"{block['role']} {field}[{index}]")
+    return _res("decision_records", "gate", "fail" if missing else "pass",
+                "缺少對應決策留言：" + "、".join(missing) if missing else "決策留言齊全")
 
 
 def gate_no_comments(pr):
@@ -552,7 +692,7 @@ def evaluate(pr, config=None):
     gates = [gate_closes(pr), gate_description_format(pr), gate_chain(pr, cfg), gate_description_shas(pr), gate_table(pr),
              gate_messages(pr), gate_refactor(pr, cfg), gate_privacy(pr), gate_handoff(pr, cfg), gate_no_comments(pr),
              gate_red_author(pr, cfg), gate_builder_tests(pr, cfg),
-             gate_red_tests_only(pr, cfg)]
+             gate_red_tests_only(pr, cfg), gate_decision_records(pr, cfg)]
     if cfg.get("require_full_suite"):
         gates.append(gate_full_suite(pr, cfg) if "statuses" in pr else _legacy_suite_snapshot(pr, cfg))
     return gates + [warn_evidence_in_description(pr), warn_merge_overlap(pr, cfg)] + warnings(pr, cfg)

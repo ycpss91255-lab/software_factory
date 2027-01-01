@@ -72,4 +72,17 @@ class NamedInputBoxTest(unittest.TestCase):
                 d.draft = "一般輸出"
                 d.reply = None
                 code, data = d.run("claude")
+                self.assertEqual((code, data["status"], data["reason"], d.keys, d.prompts),
+                                 (3, "blocked", "unknown", [], []))
+                self.assertEqual((code, data["status"], d.prompts, d.keys), (3, "blocked", [], []))
+
+    def test_empty_input_below_output_separators_needs_no_clear(self):
+        for top, bottom in ((RULE + " build output ─", RULE), (RULE + " sf-i682-review-final", RULE),
+                            (RULE, NAMED)):
+            with self.subTest(top=top, bottom=bottom):
+                d = WrappedDrive()
+                d.banner = f"{top}\n❯ 一般輸出\n{bottom}"
+                d.reply = None
+                code, data = d.run("claude")
                 self.assertEqual((code, data.get("agent_status"), d.keys), (5, "working", []))
+                self.assertEqual(len(d.prompts), 1)

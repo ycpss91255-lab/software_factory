@@ -187,7 +187,7 @@ class FinalBypassTest(unittest.TestCase):
 
         def reuse_spec_session(name):
             if name.startswith("i7-claude-review-final"):
-                spec = next(a for a in s.fh.agents if a["name"] == "i7-codex-review-spec")
+                spec = s.drive.launched["i7-codex-review-spec"]
                 s.fh.agents[-1]["agent_session"] = dict(spec["agent_session"])
         s.drive.after_start = reuse_spec_session
         res = s.r.verify(7)
@@ -278,7 +278,8 @@ class ResumeTest(unittest.TestCase):
         second.ctx.update(pr=12, built=True)
         self.assertEqual(second.verify(7)["review"], "pass")
         self.assertNotIn("i7-codex-review-spec-r2", called(s))
-        self.assertIn("i7-codex-review-spec", drive.cached_hits)
+        self.assertNotIn("i7-claude-review-final-r2", called(s))
+        self.assertEqual(called(s).count("i7-codex-review-spec"), 1)
         self.assertIsNone(second.merge_guard(7, None))
 
 

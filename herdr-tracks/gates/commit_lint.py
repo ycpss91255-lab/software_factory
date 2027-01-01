@@ -12,17 +12,22 @@ __doc__ = """commit 訊息格式檢查（#226）：紅、綠、整理三種 comm
 結束碼：0 通過；1 有錯誤（輸出錯誤與範例）。範本見 .agents/skills/tdd-workflow/templates/commit-*.txt。
 """
 import argparse
+import json
 import os
 import re
 import sys
+from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import bounded_run  # noqa: E402
+import target  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pr_gates import PRIVACY  # noqa: E402
 import red_message  # noqa: E402
 
+COMMIT_LINT_SINCE_VERSION = 2
+FULL_SHA = re.compile(r"[0-9a-fA-F]{40}")
 SHA_LINE = r"[0-9a-f]{7,40}"
 RED_SUBJECT = re.compile(r"^test\([^)]+\): red\s+[—-]\s+\S")
 PREMISE_SUBJECT = re.compile(r"^test\([^)]+\): premise\s+[—-]\s+\S")
@@ -100,7 +105,47 @@ def _replay_errors(text):
     return errs
 
 
-def check(message):
+def read_upgrade_snapshot():
+    ws = Path.cwd()
+    snapshot = ws / ".herdr-tracks/settings/commit_lint_since.json"
+    try:
+        data = json.loads(snapshot.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None, "未設定起算點"
+    except (OSError, ValueError, RecursionError):
+        return None, "無法讀取或解析起算點"
+    if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != COMMIT_LINT_SINCE_VERSION:
+        return None, "起算點版本無效，請更新"
+    tips = data.get("shas")
+    if not isinstance(tips, list) or not all(isinstance(t, str) and FULL_SHA.fullmatch(t) for t in tips):
+        return None, "起算點 SHA 清單格式錯誤"
+    return data, ""
+
+
+def _before_upgrade(sha):
+    data, reason = read_upgrade_snapshot()
+    if data is None:
+        return False, reason
+    tips = data["shas"]
+    ws = Path.cwd()
+    if not isinstance(sha, str) or not FULL_SHA.fullmatch(sha):
+        return False, "提交 SHA 無效"
+    try:
+        repo = target.path(ws)
+    except (OSError, ValueError):
+        return False, "無法讀取目標目錄設定"
+    reason = "找不到可比對的起算點 SHA"
+    for tip in tips:
+        result = bounded_run.capture(["git", "--no-replace-objects", "-C", repo,
+                                      "merge-base", "--is-ancestor", sha, tip])
+        if result.returncode == 0:
+            return True, ""
+        if result.returncode == 1:
+            reason = ""
+    return False, reason
+
+
+def check(message, *, sha=None):
     text = _clean(message)
     s = _subject(text)
     if not s or s.startswith(("Merge ", "Revert ")):
@@ -119,7 +164,14 @@ def check(message):
         if not _section_text(text, name):
             errs.append(f"{k} commit 本文缺必填段落「{name}：」或內容為空")
     if k == "red":
-        errs += _replay_errors(text)
+        replay = _replay_errors(text)
+        if replay and sha is not None:
+            exempt, reason = _before_upgrade(sha)
+            if exempt:
+                replay = []
+            elif reason:
+                replay.append(reason)
+        errs += replay
     if k == "premise" and (RED_REF.search(text) or GREEN_REF.search(text)):
         errs.append("測試調整不參與配對，不可帶 Red: 或 Green: 引用")
     if k == "green" and not RED_REF.search(text):

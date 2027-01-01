@@ -8,6 +8,7 @@ from unittest import mock
 
 import _paths  # noqa: F401
 import herdr_drive as hd  # noqa: E402
+from idle_screens import COMPOSER  # noqa: E402
 
 
 class PollTest(unittest.TestCase):
@@ -20,6 +21,8 @@ class PollTest(unittest.TestCase):
                 "--use-pane", "p", "--box", os.path.join(d, "box"), *extra]
 
         def fake_herdr(*a, **k):
+            if a[:2] == ("agent", "read"):
+                return {"raw": COMPOSER["claude"]}
             return wait_result if a[:2] == ("agent", "wait") else {}
 
         out = io.StringIO()

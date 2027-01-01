@@ -2,11 +2,13 @@ import argparse
 import ast
 from collections import Counter
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
+import unittest
 
 
 def snapshot(root):
@@ -21,16 +23,24 @@ def snapshot(root):
     return files
 
 
-def discovered(tree, aliases):
+def discovered(tree, aliases, inherited=None):
     classes = [node for node in tree.body if isinstance(node, ast.ClassDef)]
     names = {node.name for node in classes}
     if len(names) != len(classes):
         raise ValueError
+    local_names = set()
+    if inherited is not None:
+        for method in ast.walk(tree):
+            if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                globals_ = {name for stmt in ast.walk(method) if isinstance(stmt, ast.Global) for name in stmt.names}
+                local_names.update(n for n in ast.walk(method) if isinstance(n, ast.Name) and n.id not in globals_)
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "load_tests":
             raise ValueError
         if isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, (ast.Store, ast.Del)):
             name = node.id if isinstance(node, ast.Name) else node.attr
+            if node in local_names and name.startswith("test") and name not in names:
+                continue
             if name in names or name.startswith("test") or name == "load_tests":
                 raise ValueError
     for cls in classes:
@@ -39,7 +49,9 @@ def discovered(tree, aliases):
         if not methods:
             continue
         bases = {ast.unparse(base) for base in cls.bases}
-        if not bases.intersection(aliases) or len({m.name for m in methods}) != len(methods):
+        if not bases.intersection(aliases) and cls.name not in (inherited or {}):
+            raise ValueError
+        if len({m.name for m in methods}) != len(methods):
             raise ValueError
         for method in methods:
             yield cls.name, method
@@ -81,7 +93,7 @@ def preserves_node(before, after):
     return True
 
 
-def inventory(files, paths):
+def inventory(files, paths, inherited=None):
     tests, bodies, skips = Counter(), {}, Counter()
     for path in paths:
         tree = ast.parse(files[path])
@@ -97,7 +109,7 @@ def inventory(files, paths):
                  if target in ("unittest.TestCase", "unittest.IsolatedAsyncioTestCase")}
         bases.update(f"{name}.{case}" for name, target in aliases.items() if target == "unittest"
                      for case in ("TestCase", "IsolatedAsyncioTestCase"))
-        for owner, method in discovered(tree, bases):
+        for owner, method in discovered(tree, bases, inherited):
             key = path, owner, method.name
             tests[key] += 1
             for decorator in method.decorator_list:
@@ -126,10 +138,46 @@ def local_imports(method, scope=()):
             yield from local_imports(node, scope)
 
 
-def fixed_structure(source, methods, classes, imports, bound):
+def plain_definition(node, decorators=()):
+    if getattr(node, "type_params", ()) or any(
+        not isinstance(item, ast.Name) or item.id not in decorators for item in node.decorator_list
+    ):
+        return False
+    for value in (*node.args.defaults, *node.args.kw_defaults):
+        if value is not None:
+            ast.literal_eval(value)
+    annotations = [arg.annotation for arg in ast.walk(node.args) if isinstance(arg, ast.arg)]
+    return all(isinstance(value, (ast.Name, ast.Constant)) or value is None
+               for value in [*annotations, node.returns])
+
+
+def bind_literal(node, reserved):
+    if not isinstance(node, ast.Assign) or not all(
+        isinstance(target, ast.Name) and not target.id.startswith("__") and target.id not in reserved
+        for target in node.targets
+    ):
+        return False
+    if any(isinstance(item, ast.Call) for item in ast.walk(node.value)):
+        return False
+    ast.literal_eval(node.value)
+    reserved.update(target.id for target in node.targets)
+    return True
+
+
+def fixed_structure(source, methods, classes, imports, bound, keep_bodies=False, inherited=None):
+    additions = inherited is not None
     tree = ast.parse(source)
     retained = []
+    if additions:
+        bound.update(("setUpModule", "tearDownModule", "load_tests"))
     for node in tree.body:
+        if additions and bind_literal(node, bound):
+            continue
+        if (additions and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and node.name not in bound
+                and not node.name.startswith("__") and plain_definition(node)):
+            bound.add(node.name)
+            continue
         if isinstance(node, (ast.Import, ast.ImportFrom)) and not imports[ast.dump(node)]:
             check_import(node, bound)
             continue
@@ -139,7 +187,32 @@ def fixed_structure(source, methods, classes, imports, bound):
             if node.name not in classes and node.name in bound:
                 raise ValueError
             members = []
+            reserved_names = bound | set(dir(unittest.IsolatedAsyncioTestCase)) if additions else set()
+            if additions:
+                reserved_names.update(inherited.get(node.name, ()))
+            new_class = additions and node.name not in classes
+            if new_class:
+                bound.add(node.name)
+                reserved_names = set()
+            decorators = {"classmethod", "staticmethod"} - bound if new_class else set()
             for member in node.body:
+                if new_class and isinstance(member, ast.Pass):
+                    continue
+                if additions and (new_class or node.name in inherited) and bind_literal(member, reserved_names):
+                    decorators.difference_update(reserved_names)
+                    continue
+                if additions and isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    if (node.name not in classes or
+                            (node.name in inherited and member.name not in reserved_names
+                             and not member.name.startswith("__"))):
+                        if not plain_definition(member, decorators):
+                            raise ValueError
+                        decorators.discard(member.name)
+                        reserved_names.add(member.name)
+                        if not member.name.startswith("test"):
+                            continue
+                    elif member.name.startswith("test") and (node.name, member.name) not in methods:
+                        raise ValueError
                 if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)) and member.name.startswith("test"):
                     key = node.name, member.name
                     previous = methods.get(key, Counter()).copy()
@@ -149,13 +222,20 @@ def fixed_structure(source, methods, classes, imports, bound):
                             previous[signature] -= 1
                         else:
                             check_import(statement, reserved)
-                    member.body = []
+                    if not keep_bodies:
+                        member.body = []
                     if key not in methods:
                         continue
                 members.append(member)
             node.body = members
             if node.name not in classes and not members and not node.decorator_list:
+                if new_class and not node.bases and not node.keywords and not getattr(node, "type_params", ()):
+                    continue
                 if len(node.bases) != 1 or node.keywords:
+                    raise ValueError
+                if additions and (getattr(node, "type_params", ()) or any(
+                    not isinstance(item, (ast.Name, ast.Attribute, ast.Load)) for item in ast.walk(node.bases[0])
+                )):
                     raise ValueError
                 continue
         retained.append(node)
@@ -163,7 +243,8 @@ def fixed_structure(source, methods, classes, imports, bound):
     return ast.dump(tree)
 
 
-def allowed_edits(before, after, paths, tests):
+def allowed_edits(before, after, paths, tests, inherited=None):
+    keep_bodies = inherited is not None
     for path in paths:
         source = before.get(path, b"")
         tree = ast.parse(source)
@@ -180,10 +261,199 @@ def allowed_edits(before, after, paths, tests):
         bound.update(node.name for node in ast.walk(tree)
                      if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)))
         bound.update(node.asname or node.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.alias))
-        prior = fixed_structure(source, methods, classes, imports.copy(), set())
-        if prior != fixed_structure(after[path], methods, classes, imports, bound):
+        prior = fixed_structure(source, methods, classes, imports.copy(), set(), keep_bodies)
+        if keep_bodies:
+            bound.update(node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute))
+        if prior != fixed_structure(after[path], methods, classes, imports, bound, keep_bodies, inherited):
             return False
     return True
+
+
+def class_names(node):
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        yield node.name
+    elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+        yield node.id
+    elif isinstance(node, ast.alias):
+        yield node.asname or node.name.split(".")[0]
+    elif not isinstance(node, (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+        for child in ast.iter_child_nodes(node):
+            yield from class_names(child)
+
+
+def member_order(bases):
+    chains = [list(base) for base in bases] + [[next(iter(base)) for base in bases]]
+    while any(chains):
+        for chain in chains:
+            if chain and all(chain[0] not in other[1:] for other in chains):
+                first = chain[0]
+                break
+        else:
+            raise ValueError
+        yield first
+        for chain in chains:
+            if chain and chain[0] == first:
+                chain.pop(0)
+
+
+def class_hierarchy(source, path, read, seen=()):
+    if path in seen:
+        return {}
+    tree = ast.parse(source)
+    known = {"object": (False, {("builtins", "object"): set()})}
+    imported = {}
+    modules = {}
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            for item in node.names:
+                modules[item.asname or item.name] = item.name
+                if item.name == "unittest":
+                    for case in ("TestCase", "IsolatedAsyncioTestCase"):
+                        known[f"{item.asname or item.name}.{case}"] = (True, {("unittest", case): set()})
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            for item in node.names:
+                name = item.asname or item.name
+                if node.module == "unittest" and item.name in ("TestCase", "IsolatedAsyncioTestCase"):
+                    known[name] = (True, {("unittest", item.name): set()})
+                else:
+                    imported[name] = (node.module, item.name)
+
+    def resolve(base):
+        if base in known:
+            return known[base]
+        prefix, _, original = base.rpartition(".")
+        if base in imported:
+            module, original = imported[base]
+        elif prefix in modules:
+            module = modules[prefix]
+        else:
+            return None
+        relative = Path(*module.split(".")).with_suffix(".py")
+        for candidate in dict.fromkeys((Path(path).parent / relative, relative)):
+            data = read(candidate.as_posix())
+            if data:
+                parents = class_hierarchy(data, candidate.as_posix(), read, (*seen, path))
+                known[base] = parents.get(original)
+                return known[base]
+        return None
+
+    result = {}
+    for cls in tree.body:
+        if not isinstance(cls, ast.ClassDef):
+            continue
+        bases = [resolve(ast.unparse(base)) for base in cls.bases]
+        if None in bases:
+            continue
+        names = class_members(cls)
+        parents = [order for _, order in bases]
+        members = {owner: attrs for order in parents for owner, attrs in order.items()}
+        order = {(path, cls.name): names}
+        order.update((owner, members[owner]) for owner in member_order(parents))
+        result[cls.name] = known[cls.name] = (any(is_test for is_test, _ in bases), order)
+    return result
+
+
+def class_members(cls):
+    return {name for stmt in cls.body for name in class_names(stmt)}
+
+
+def shadows_other_base(before, after, sources):
+    old = {cls.name: class_members(cls) for cls in ast.parse(before).body if isinstance(cls, ast.ClassDef)}
+    additions = {cls.name: class_members(cls) - old[cls.name] for cls in ast.parse(after).body
+                 if isinstance(cls, ast.ClassDef) and cls.name in old}
+    if not any(additions.values()):
+        return False
+
+    parents, children, members = {}, {}, {}
+    for data in sources:
+        for cls in ast.walk(ast.parse(data)):
+            if not isinstance(cls, ast.ClassDef):
+                continue
+            members.setdefault(cls.name, set()).update(class_members(cls))
+            for base in cls.bases:
+                if not isinstance(base, (ast.Name, ast.Attribute)):
+                    return True
+                name = base.id if isinstance(base, ast.Name) else base.attr
+                parents.setdefault(cls.name, set()).add(name)
+                children.setdefault(name, set()).add(cls.name)
+
+    def reachable(names, edges):
+        seen = set()
+        pending = list(names)
+        while pending:
+            name = pending.pop()
+            if name not in seen:
+                seen.add(name)
+                pending.extend(edges.get(name, ()))
+        return seen
+
+    for name, added in additions.items():
+        if not added:
+            continue
+        descendants = reachable(children.get(name, ()), children)
+        bases = {base for child in descendants for base in parents[child] if base != name}
+        for base in reachable(bases, parents):
+            if base in ("object", "TestCase", "IsolatedAsyncioTestCase") and base not in members:
+                continue
+            if base not in members or added & members[base]:
+                return True
+    return False
+
+
+def only_new_reds(root, branch, prior, head, kind):
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=root, stderr=subprocess.PIPE)
+
+    def source(sha, path):
+        entry = git("ls-tree", sha, "--", ":(literal)" + path)
+        if not entry:
+            return {}
+        if not entry.startswith(b"100644 blob "):
+            raise ValueError
+        return {path: git("cat-file", "blob", entry.split()[2])}
+
+    def test_sources(revision, path):
+        parts = Path(path).parts
+        directory = Path(*parts[:parts.index("tests") + 1])
+        files = git("ls-tree", "-r", "--name-only", "-z", revision, "--", ":(literal)" + str(directory))
+        for file in files.decode().split("\0")[:-1]:
+            if file.endswith(".py"):
+                yield source(revision, file)[file]
+
+    def test_bases(files, path, revision):
+        if not files:
+            return {}
+        hierarchy = class_hierarchy(files[path], path, lambda p: source(revision, p).get(p))
+        return {name: {attr: owner for owner in reversed(order) for attr in order[owner]}
+                for name, (is_test, order) in hierarchy.items() if is_test}
+
+    if not prior or not head or prior == head:
+        return False
+    parent = prior
+    for line in git("rev-list", "--reverse", "--parents", f"{prior}..{head}").decode().splitlines():
+        sha, *parents = line.split()
+        if parents != [parent] or kind(git("log", "-1", "--format=%B", sha).decode()) != "red":
+            return False
+        paths = git("diff", "--no-renames", "--name-only", "-z", parent, sha).decode().split("\0")[:-1]
+        if not paths:
+            return False
+        for path in paths:
+            if gated(path) or "tests" not in Path(path).parts[:-1] or not Path(path).match("test_*.py"):
+                return False
+            before, after = source(parent, path), source(sha, path)
+            inherited = test_bases(before, path, parent)
+            updated = test_bases(after, path, sha)
+            if any(not members.items() <= updated.get(name, {}).items() for name, members in inherited.items()):
+                return False
+            old, _, _ = inventory(before, before, inherited)
+            new, _, _ = inventory(after, after, updated)
+            if not old < new or (before and not allowed_edits(before, after, before, old, inherited)):
+                return False
+            if before and shadows_other_base(before[path], after[path], test_sources(parent, path)):
+                return False
+        parent = sha
+    return (parent == head and git("branch", "--show-current").decode().strip() == branch
+            and not git("status", "--porcelain") and git("rev-parse", "HEAD").decode().strip() == head)
 
 
 def gated(name):
@@ -259,6 +529,7 @@ def verified_change(args):
     sys.path.insert(0, str(tools))
     import accept
     from red_message import summary_names
+    from replay_config import dispatched_config
 
     def git(*cmd):
         return accept.git_in(args.worktree, *cmd)
@@ -267,26 +538,48 @@ def verified_change(args):
         return (git("branch", "--show-current") == args.branch and not git("status", "--porcelain")
                 and git("rev-parse", "HEAD") == head)
 
+    def rejected(key, sha, reason):
+        return {key: dict(command=f"git show --stat {sha}", result=f"{reason}（{sha}）", passed=False)}
+
     if args.category != "strengthen_tests" or not args.branch or not args.base or not args.box:
         raise ValueError
     head = git("rev-parse", "HEAD")
     ref = f"{args.prior}^{{commit}}" if args.prior else f"refs/remotes/origin/{args.branch}^{{commit}}"
-    prior = git("rev-parse", "--verify", ref)
+    try:
+        prior = git("rev-parse", "--verify", ref)
+    except ValueError:
+        return rejected("prior", head, "找不到指定起點" if args.prior else "找不到遠端分支")
     if not args.prior and args.pr_head and args.pr_head != prior:
-        raise ValueError
-    if not clean() or prior == head or git("merge-base", prior, head) != prior:
-        raise ValueError
-    base = git("rev-parse", "--verify", f"{args.base}^{{commit}}")
+        return rejected("pr_head", prior, "PR HEAD 與遠端分支不符")
+    if git("branch", "--show-current") != args.branch:
+        return rejected("branch", head, "目前分支與指定分支不符")
+    if git("status", "--porcelain") or git("rev-parse", "HEAD") != head:
+        return rejected("worktree", head, "工作樹不乾淨或 HEAD 已變動")
+    if prior == head:
+        return rejected("prior", head, "起點等於 HEAD，沒有新提交")
+    try:
+        ancestor = git("merge-base", prior, head)
+    except ValueError:
+        return rejected("ancestor", prior, f"無法確認起點與 HEAD {head} 的共同祖先")
+    if ancestor != prior:
+        return rejected("ancestor", prior, f"起點不是 HEAD {head} 的祖先")
+    try:
+        base = git("rev-parse", "--verify", f"{args.base}^{{commit}}")
+    except ValueError:
+        return rejected("base", head, "找不到基底提交")
     scope = git("diff", "--no-renames", "--name-only", f"{base}...{prior}").splitlines()
     paths = git("diff", "--no-renames", "--name-only", prior, head).splitlines()
-    if not paths or not set(paths) <= set(scope) or any(
-        gated(p) or "tests" not in Path(p).parts[:-1] or not Path(p).match("test_*.py") for p in paths
-    ):
-        raise ValueError
-    for sha in git("rev-list", f"{prior}..{head}").splitlines():
+    commits = git("rev-list", "--reverse", f"{prior}..{head}").splitlines()
+    for sha in commits:
+        if len(git("rev-list", "--parents", "-1", sha).split()) != 2:
+            return rejected("scope", sha, "不是單一父提交")
         files = git("diff", "--no-renames", "--name-only", sha + "^", sha).splitlines()
-        if not set(files) <= set(paths) or len(git("rev-list", "--parents", "-1", sha).split()) != 2:
-            raise ValueError
+        if not set(files) <= set(paths) & set(scope) or any(
+            gated(p) or "tests" not in Path(p).parts[:-1] or not Path(p).match("test_*.py") for p in files
+        ):
+            return rejected("scope", sha, "超出測試檔範圍")
+    if not paths:
+        return rejected("scope", head, "沒有變更")
 
     def contents(sha):
         result = {}
@@ -301,22 +594,42 @@ def verified_change(args):
             result[path] = subprocess.check_output(["git", "cat-file", "blob", entry.split()[2]], cwd=args.worktree)
         return result
 
-    before, after = contents(prior), contents(head)
+    try:
+        before, after = contents(prior), contents(head)
+    except ValueError:
+        return rejected("tests_only", head, "測試檔格式不符")
     if set(paths) != {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}:
-        raise ValueError
-    pairs, _, _ = accept.replay_pairs(args.worktree, base, head)
+        return rejected("scope", head, "檔案內容與變更範圍不符")
+    try:
+        config = dispatched_config(args.box, args.worktree)
+        if config:
+            accept.configured_command(config)
+            os.environ["HERDR_TRACKS_CONFIG"] = config
+    except (OSError, ValueError):
+        return rejected("replay", head, "無法讀取派工紀錄或重播設定檔")
+    try:
+        pairs, _, _ = accept.replay_pairs(args.worktree, base, head)
+    except ValueError:
+        return rejected("replay", head, "無法建立重播配對")
     paired = {red for red, _, ordered in pairs if ordered}
     names = []
     for sha in git("rev-list", f"{base}..{head}").splitlines():
         message = git("log", "-1", "--format=%B", sha)
         if accept.commit_lint.kind(message) == "red":
             failures = summary_names(message)
-            if sha not in paired or not failures:
-                raise ValueError
+            if sha not in paired:
+                return rejected("replay", sha, "紅燈缺少配對綠燈")
+            if not failures:
+                return rejected("red_names", sha, "缺少失敗測試名稱")
             names.extend(failures)
     cmd = [sys.executable, "-I", str(tools / "accept.py"), "--replay", "--worktree", args.worktree,
            "--branch", args.branch, "--base", base, "--box", args.box, "--head", head]
-    output = subprocess.check_output(cmd, text=True, stderr=subprocess.STDOUT)
+    if config:
+        cmd.extend(["--config", config])
+    try:
+        output = subprocess.check_output(cmd, text=True, stderr=subprocess.STDOUT)
+    except subprocess.CalledProcessError:
+        return rejected("replay", head, "重播失敗")
     seen = [name for group in re.findall(r"^  紅燈原因：符合（([^）]+)）$", output, re.M)
             for name in group.split("、")]
 
@@ -329,12 +642,28 @@ def verified_change(args):
                 verify_results(clone, tests, directory)
 
     if not clean() or len(re.findall(r"^  紅燈原因：符合", output, re.M)) != len(pairs):
-        raise ValueError
+        return rejected("replay", head, "工作樹變動或重播數量不符")
     evidence = dict(scope=scope, reversible=git("merge-base", prior, head) == prior,
                     external_writes=["comment"], red_names=names, replay=dict(red=seen, green=True))
-    checks = evaluate(args.category, before, after, evidence, verify)
+    try:
+        checks = evaluate(args.category, before, after, evidence, verify)
+    except (ValueError, SyntaxError, subprocess.SubprocessError):
+        return rejected("tests_only", head, "測試結構或執行結果不符")
+    failed = {key for key, item in checks.items() if not item["passed"]}
+    for sha in commits:
+        if not failed:
+            break
+        try:
+            partial = checks if sha == head else evaluate(
+                args.category, before, contents(sha), evidence, lambda old, new: None)
+        except (ValueError, SyntaxError):
+            return rejected("tests_only", sha, "測試結構不符")
+        for key in list(failed):
+            if not partial[key]["passed"]:
+                checks[key]["result"] += f"（{sha}）"
+                failed.remove(key)
     if not clean():
-        raise ValueError
+        return rejected("reversible", head, "工作樹已變動")
     for key, item in checks.items():
         item["command"] = f"lead_decision.py --category {args.category} --worktree <workdir> --branch {args.branch} --base {base} --box <box>"
     checks["external_writes"]["result"] += "（只授權 issue 留言）"

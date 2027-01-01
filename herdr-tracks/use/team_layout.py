@@ -399,17 +399,22 @@ def _finished(t):
     return [k for k in f if isinstance(k, str) and k in t["slots"] and k not in KEEP] if isinstance(f, list) else []
 
 
-def _retire_finished(h, t, box, n, tab_id, names=(), only=None, *, target=None, cap=None):
+def _retire_finished(h, t, box, n, tab_id, names=(), only=None, *, target=None, cap=None, idle_only=False):
     keys = [k for k in _finished(t) if only is None or k in only]
     wanted = set() if herdr_space.box_code(box) else set(names)
     if not keys and not wanted:
         return []
     agents = h.agents(tab_id)
     busy = {a.get("pane_id"): a["agent_status"] for a in agents if a.get("agent_status") in (BLOCKED, "working")}
+    if idle_only:
+        eligible = {a.get("pane_id") for a in agents if a.get("name") in names} - busy.keys()
+        excluded = {k for k in keys if t["slots"][k] not in eligible}
+        t["finished"] = [k for k in t["finished"] if k not in excluded]
+        keys = [k for k in keys if k not in excluded]
     available = []
     for k in keys:
         pane = t["slots"][k]
-        if pane in busy:
+        if pane in busy and not (busy[pane] == BLOCKED and k.partition("#")[0] == "tester"):
             record(box, n, f"{k}（pane {pane}）已完成但 agent 狀態為 {busy[pane]}（等待處理），不收")
             continue
         available.append(k)
@@ -474,17 +479,19 @@ def mark_finished(tab, box, keys, *, workspace=None, machine=None, run=None):
     got = _mark(tab, box, keys, workspace, machine, run)
     if not got:
         return []
-    _, t, n, _ = got
+    h, t, n, tab_id = got
+    marked = list(t["finished"])
+    _retire_finished(h, t, box, n, tab_id)
     save_table(box, n, t)
-    return list(t["finished"])
+    return marked
 
 
-def retire_finished(tab, box, keys, *, names=(), workspace=None, machine=None, run=None):
+def retire_finished(tab, box, keys, *, names=(), workspace=None, machine=None, run=None, idle_only=False):
     got = _mark(tab, box, keys, workspace, machine, run)
     if not got:
         return []
     h, t, n, tab_id = got
-    out = _retire_finished(h, t, box, n, tab_id, names, only=set(keys))
+    out = _retire_finished(h, t, box, n, tab_id, names, only=set(keys), idle_only=idle_only)
     save_table(box, n, t)
     return out
 
@@ -556,6 +563,10 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
     for k in [k for k, p in t["slots"].items() if p not in live]:
         del t["slots"][k]
     t["column"] = [k for k in t["column"] if k in t["slots"]]
+    if LEAD in t["slots"] and _finished(t):
+        _retire_finished(h, t, box, n, tab_id)
+        save_table(box, n, t)
+        live = set(h.tab_panes(tab_id))
     restoring = LEAD not in t["slots"]
     if restoring and (key != LEAD or not live or live != set(t["slots"].values())):
         raise TeamLayoutError(f"i{n} 的 lead 位已消失，無法確認補位位置")
