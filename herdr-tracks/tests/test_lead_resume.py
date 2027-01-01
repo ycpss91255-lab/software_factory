@@ -316,6 +316,13 @@ class MergedRerunTest(unittest.TestCase):
         self.assertIn("PR #12", message)
         self.assertIn("issue #7", message)
 
+    def test_merged_rerun_confirms_already_closed_issue_and_only_posts_final_report(self):
+        run = MergedRun()
+        run.state = "CLOSED"
+        result, error = self.rerun(run)
+        self.assertEqual(result["status"], "done", error)
+        self.assertEqual(run.events, ["CLOSED", "comment"])
+
 
 class LeadIOResumeQueriesTest(unittest.TestCase):
     def test_issue_comments_returns_bodies_oldest_first(self):
