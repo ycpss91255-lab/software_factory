@@ -775,7 +775,8 @@ def select_role(ws, issue, key, current, *, box=None, waiting=False, completed_w
     if key in selected:
         current[key] = selected[key]
     stats = weekly(ws, box)
-    if not informed(rules, stats):
+    known = informed(rules, stats)
+    if not known and current[key] == preferred.get(key, current[key]):
         return {}
     for kind in exhausted:
         stats[kind] = dict(stats[kind], remaining=0, limited=True)
@@ -803,6 +804,11 @@ def select_role(ws, issue, key, current, *, box=None, waiting=False, completed_w
                     return []
                 unknown[role] = prior
             return prior
+        if not known:
+            wanted = preferred.get(role, old)
+            return [name for name in dict.fromkeys([*(wanted if isinstance(wanted, list) else [wanted]), *prior])
+                    if quota[name] is None and stats[name].get("logged_in") is True
+                    and stats[name].get("approval") is True]
         retained = [name for name in prior if can_resume(name) and quota[name] is None
                     and stats[name].get("logged_in") is not False and stats[name].get("approval") is not False]
         if retained:
@@ -848,13 +854,16 @@ def select_role(ws, issue, key, current, *, box=None, waiting=False, completed_w
         if names:
             chosen[key] = names[0]
     if not chosen:
+        if not known:
+            return {}
         raise NoCandidate(key, stats)
     unknown = {k for k, names in unknown.items() if k in chosen
                and any(name in names for name in (chosen[k] if isinstance(chosen[k], list) else [chosen[k]]))}
     changes = {k: v for k, v in chosen.items() if current[k] != v or k in unknown}
     if changes:
         with locked_journal(ws):
-            reason = "依每週剩餘百分比、保留值、優先順序與分工規則選派"
+            reason = ("依每週剩餘百分比、保留值、優先順序與分工規則選派" if known
+                      else "用完標記已到期，優先換回設定的人選")
             if "final_review" in chosen and chosen["final_review"] == chosen.get("coding", current.get("coding")):
                 reason += "，沒有不同家可用，寫程式與最後審查由同一家擔任"
             if unknown:
