@@ -194,6 +194,24 @@ class BatsReplayTest(unittest.TestCase):
 
 
 class ReplayPassTest(unittest.TestCase):
+    def test_unittest_green_replays_the_corrected_premise(self):
+        r = ReplayRepo(self)
+        red = r.red(want=4)
+        r.green(red)
+        r.write("tests/test_calc.py", TEST_CALC.format(a=1, b=2, want=3), r.wt)
+        premise = r.commit("test(calc): premise — 修正相加案例（#1）\n\n原因：預期值寫錯。", r.wt)
+        r.write("tests/test_other.py", "import unittest\n", r.wt)
+        r.commit("test(calc): premise — 補充其他案例（#1）\n\n原因：補足其他環境。", r.wt)
+
+        status, out = r.replay()
+
+        self.assertEqual(status, 0, out)
+        self.assertIn(red[:7], out)
+        self.assertIn("紅 退出碼 1", out)
+        self.assertIn("AssertionError: 0 != 4", out)
+        self.assertIn("綠 退出碼 0", out)
+        self.assertIn(premise[:7], out)
+
     def test_premise_after_base_sync_skips_replay_only_without_extra_code(self):
         for extra in (False, True):
             with self.subTest(extra=extra):
