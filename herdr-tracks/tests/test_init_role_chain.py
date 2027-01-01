@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import unittest
 from unittest import mock
 
@@ -9,7 +10,6 @@ from init_helpers import WsCase, init, snapshot
 
 import guided
 import init_contract
-import role_chain
 import roles
 
 CHAIN = "role-chain"
@@ -107,6 +107,41 @@ class RoleChainItemTest(Base):
                 with self.assertRaises(ValueError):
                     qs["role_final_review"].validate(bad)
 
+    def test_each_role_choice_explains_its_consequences_in_three_lines(self):
+        for lang in ("zh_TW", "en"):
+            with self.subTest(lang=lang):
+                with open(self.cfg_path, "w", encoding="utf-8") as f:
+                    f.write(f'[init]\nlang = "{lang}"\n[roles]\n')
+                os.environ["HERDR_TRACKS_CONFIG"] = self.cfg_path
+                init.reset_registry()
+                self.addCleanup(init.reset_registry)
+                _, screen = self.interact("\n\n\n\nn\n", [CHAIN])
+                explanations = re.findall(
+                    r"(?im)^.*(?:現在的情況|目前|now:|currently).*\n"
+                    r".*(?:同意後|若同意|if you agree|if accepted).*\n"
+                    r".*(?:不同意|拒絕|if you (?:do not|don't) agree|if declined).*", screen)
+                self.assertEqual(len(explanations), 4, screen)
+                for explanation, job in zip(explanations, (
+                    r"測試|test", r"驗收|acceptance", r"規格|品質|code review", r"最後|最終|final review",
+                )):
+                    self.assertRegex(explanation, "(?i)" + job)
+                self.assertNotRegex(screen, r"role_(?:test_writers|acceptance|code_review|final_review)|\[roles\]")
+
+    def test_automatic_role_change_explains_its_consequences_in_three_lines(self):
+        for lang in ("zh_TW", "en"):
+            with self.subTest(lang=lang):
+                with open(self.cfg_path, "w", encoding="utf-8") as f:
+                    f.write(f'[init]\nlang = "{lang}"\n[roles]\n')
+                os.environ["HERDR_TRACKS_CONFIG"] = self.cfg_path
+                init.reset_registry()
+                self.addCleanup(init.reset_registry)
+                _, screen = self.interact("", ["role-switch"])
+                self.assertRegex(
+                    screen,
+                    r"(?im)^.*(?:現在的情況|目前|now:|currently).*\n"
+                    r"(?=.*(?:自動|automatic))(?=.*(?:切換|更換|改由|switch|change)).*(?:同意後|若同意|if you agree|if accepted).*\n"
+                    r".*(?:不同意|拒絕|if you (?:do not|don't) agree|if declined).*")
+
     def test_single_confirmation_shows_and_accepts_the_suggested_roles(self):
         cfg = self.config("[roles]\n")
         res, out = self.interact("\n\n\n\ny\n", [CHAIN])
@@ -185,6 +220,170 @@ class RoleChainRecordTest(Base):
 SAME = '[roles]\ncoding = "codex"\nfinal_review = "codex"\n'
 
 
+class OverrideScreenTest(Base):
+    def setUp(self):
+        super().setUp()
+        with open(self.cfg_path, "w", encoding="utf-8") as f:
+            f.write(SAME.replace("codex", "claude"))
+        os.environ["HERDR_TRACKS_CONFIG"] = self.cfg_path
+        init.reset_registry()
+        self.addCleanup(init.reset_registry)
+        for q in self.item(CHAIN).questions:
+            self.setting(q.key, guided.default_for(q, self.ws))
+
+    draft ={"HERDR_TRACKS_SAME_VENDOR_REASON_DRAFT": "其他工具本週額度已用完"}
+
+    def test_combined_grant_marks_high_risk_before_the_only_confirmation(self):
+        from init_helpers import FakeItem
+
+        image = FakeItem("sandbox-image")
+        risky = init.Item(image.name, 1, image.check, "建置映像？", image.apply,
+                          explicit_consent=True, interactive_only=True)
+        registry = [FakeItem("alpha").item(), risky]
+        prompt = "確認安裝並委託升級？"
+
+        def screen_for(reply):
+            out = io.StringIO()
+            try:
+                init.interact_all(self.ws, FakeTTY(reply), out, home=self.home,
+                                  registry=registry, env={}, grant_prompt=prompt)
+            except init.InitError:
+                if reply == "yes\n":
+                    raise
+            return out.getvalue()
+
+        for reply in ("no\n", "\n", "y\n", "yes\n"):
+            with self.subTest(reply=reply):
+                screen = screen_for(reply)
+                self.assertEqual(screen.count(prompt), 1, screen)
+                self.assertNotRegex(screen, r"單獨確認|建置映像？|全部套用？|\[y/N\]")
+                before, after = screen.split(prompt)
+                pending = screen_for("").split(prompt)[0]
+                for name in ("alpha", "sandbox-image"):
+                    self.assertIn(name, before)
+                    self.assertEqual(name in pending, reply != "yes\n", pending)
+                    self.assertEqual(bool(re.search(rf"{name} .*已寫入", after)), reply == "yes\n", after)
+                self.assertRegex(before, r"sandbox-image.*高風險|高風險.*sandbox-image")
+
+    def test_situation_limits_the_gap_to_the_affected_job(self):
+        for lang in ("zh_TW", "en"):
+            for tests_only in (False, True):
+                with self.subTest(lang=lang, tests_only=tests_only):
+                    final = "codex" if tests_only else "claude"
+                    writers = '["claude"]' if tests_only else '["codex", "claude"]'
+                    with open(self.cfg_path, "w", encoding="utf-8") as f:
+                        f.write(f'[init]\nlang = "{lang}"\n[roles]\ncoding = "claude"\n'
+                                f'code_review = "codex"\nfinal_review = "{final}"\ntest_writers = {writers}\n')
+                    init.reset_registry()
+                    for q in self.item(CHAIN).questions:
+                        self.setting(q.key, guided.default_for(q, self.ws))
+                    _, screen = self.interact("", [OVERRIDE])
+                    situation = next((line for line in screen.splitlines()
+                                      if "claude" in line.lower() and self.tmp not in line), "")
+                    self.assertRegex(situation, r"(?i)寫程式|開發|撰寫程式|code")
+                    self.assertRegex(situation, r"(?i)測試|tests" if tests_only else r"(?i)最後審查|最後把關|final review")
+                    self.assertNotRegex(situation, r"(?i)沒有另一家的工具把關|no tool from another company checking the work")
+
+    def test_agent_draft_is_visible_before_terminal_consent(self):
+        _, screen = self.interact("", [OVERRIDE], self.draft)
+        self.assertIn("其他工具本週額度已用完", screen)
+        self.assertRegex(screen, r"(?i)agent.{0,20}草稿|草稿.{0,20}agent")
+        self.assertRegex(screen, r"改寫|修改|編輯|另輸入")
+        self.assertRegex(
+            screen,
+            r"(?i)(?=[^\n]*claude)(?=[^\n]*(?:寫程式|開發|撰寫程式))[^\n]*(?:審查|把關|審核)[^\n]*\n"
+            r"[^\n]*(?:同意|允許)[^\n]*(?:記錄|儲存|寫入|允許|放行|繼續)[^\n]*\n"
+            r"[^\n]*(?:不同意|拒絕)[^\n]*(?:不會|無法|不能|停止|需|改|取消)",
+        )
+        self.assertNotRegex(screen, r"final_review|≠|指紋|sha256|同廠牌|廠牌分離|角色組|\[roles\]|allow_same_vendor")
+        self.assertIn("沒有寫入", screen)
+
+    def test_one_y_accepts_the_displayed_draft(self):
+        _, screen = self.interact("y\n", [OVERRIDE], self.draft)
+        self.assertIn("其他工具本週額度已用完", screen)
+        self.assertNotIn("沒有寫入", screen)
+        self.assertRegex(screen, r"(?:已確認|已寫入|已記錄|已儲存|已允許|完成).*其他工具本週額度已用完")
+
+
+    def test_install_and_delegation_share_one_confirmation_with_the_draft(self):
+        out = io.StringIO()
+        prompt = "確認安裝並委託升級？"
+        try:
+            init.interact_all(self.ws, FakeTTY("n\n"), out, home=self.home,
+                              only=["trust", OVERRIDE], env=self.draft, grant_prompt=prompt)
+        except init.InitError:
+            pass
+        screen = out.getvalue()
+        self.assertEqual(screen.count(prompt), 1, screen)
+        self.assertIn("其他工具本週額度已用完", screen.split(prompt)[0])
+        self.assertNotRegex(screen, r"全部套用？|\[y/N\]|必須親手輸入")
+
+
+    def test_explains_the_choice_in_three_plain_lines(self):
+        _, screen = self.interact(f"{REASON}\nn\n", [OVERRIDE])
+        self.assertRegex(
+            screen,
+            r"(?i)(?=[^\n]*claude)(?=[^\n]*(?:寫程式|開發|撰寫程式))[^\n]*(?:審查|把關|審核)[^\n]*\n"
+            r"[^\n]*(?:同意|允許)[^\n]*(?:記錄|儲存|寫入|允許|放行|繼續)[^\n]*\n"
+            r"[^\n]*(?:不同意|拒絕)[^\n]*(?:不會|無法|不能|停止|需|改|取消)",
+        )
+        self.assertNotRegex(screen, r"final_review|≠|指紋|同廠牌|廠牌分離|角色組|\[roles\]|allow_same_vendor")
+
+    def configure(self, extra="", lang="zh_TW"):
+        with open(self.cfg_path, "w", encoding="utf-8") as f:
+            f.write(f'[init]\nlang = "{lang}"\n' + SAME.replace("codex", "claude") + extra)
+        init.reset_registry()
+        for q in self.item(CHAIN).questions:
+            self.setting(q.key, guided.default_for(q, self.ws))
+
+    def test_situation_names_exactly_the_shared_jobs(self):
+        for extra, writes_tests in (("", False), ('test_writers = ["claude"]\n', True)):
+            with self.subTest(extra=extra):
+                self.configure(extra)
+                _, screen = self.interact("", [OVERRIDE])
+                lines = [ln for ln in screen.splitlines()
+                         if re.search(r"(?i)claude", ln) and re.search(r"寫程式|開發|撰寫程式", ln)]
+                self.assertTrue(lines, screen)
+                self.assertRegex(lines[0], r"審查|把關|審核")
+                self.assertEqual("測試" in lines[0], writes_tests, lines[0])
+
+    def test_no_reply_path_shows_internal_terms(self):
+        for lang in ("zh_TW", "en"):
+            for reply in ("y\n", f"{REASON}\nn\n"):
+                with self.subTest(lang=lang, reply=reply):
+                    self.configure(lang=lang)
+                    _, screen = self.interact(reply, [OVERRIDE])
+                    self.assertNotRegex(screen, r"(?i)final_review|≠|指紋|fingerprint|sha256|\[roles\]")
+
+    def test_typed_reason_replaces_the_draft(self):
+        _, screen = self.interact("改用自己寫的說明\ny\n", [OVERRIDE], self.draft)
+        shown, _, result = screen.rpartition("其他工具本週額度已用完")
+        self.assertTrue(shown, screen)
+        self.assertRegex(result, r"(?:已確認|已寫入|已記錄|已儲存|已允許|完成).*改用自己寫的說明")
+
+    def draft_is_pending(self):
+        _, screen = self.interact("", [OVERRIDE], self.draft)
+        return "其他工具本週額度已用完" in screen and "草稿" in screen
+
+    def test_draft_stays_pending_until_confirmed_in_a_terminal(self):
+        self.assertTrue(self.draft_is_pending())
+        with self.assertRaises(guided.NotInteractive):
+            init.interact_all(self.ws, io.StringIO("y\n"), io.StringIO(), home=self.home, only=[OVERRIDE],
+                              env=self.draft)
+        self.assertTrue(self.draft_is_pending())
+        with self.assertRaises(guided.AgentRefused):
+            self.interact("y\n", [OVERRIDE], {**self.draft, "HERDR_TRACKS_AGENT": "1"})
+        self.assertTrue(self.draft_is_pending())
+        with mock.patch.dict(os.environ, self.draft):
+            init.run(self.ws, dry_run=False, consent=True, home=self.home, only=[OVERRIDE])
+        self.assertTrue(self.draft_is_pending())
+        for reply in ("\n", "n\n"):
+            self.interact(reply, [OVERRIDE], self.draft)
+            self.assertTrue(self.draft_is_pending(), reply)
+        self.interact("y\n", [OVERRIDE], self.draft)
+        self.assertFalse(self.draft_is_pending())
+
+
 class OverrideItemTest(Base):
     def answer_chain(self):
         for q in self.item(CHAIN).questions:
@@ -237,27 +436,18 @@ class OverrideItemTest(Base):
         self.answer_chain()
         res, out = self.interact(f"{REASON}\ny\n", [OVERRIDE])
         self.assertTrue(res["written"], out)
-        before = out.split("Apply all?")[0]
-        plan = before.split("Answer below")[0]
-        confirm = before.split("Will write:")[1] if "Will write:" in before else ""
-        return self.record()["waive"], plan, confirm
+        before, prompt, _ = out.partition("Apply all?")
+        self.assertTrue(prompt, out)
+        _, header, summary = before.rpartition("Will write:")
+        self.assertTrue(header, before)
+        self.assertIn(REASON, summary)
+        return self.record()["waive"]
 
-    def assert_lists_exactly(self, waive, plan, confirm):
-        self.assertTrue(waive)
-        for rule in role_chain.VIOLATION_IDS:
-            self.assertEqual(rule in plan, rule in waive, (rule, plan))
-            self.assertEqual(rule in confirm, rule in waive, (rule, confirm))
-        self.assertIn(REASON, confirm)
+    def test_single_confirmation_records_the_one_rule_as_waived(self):
+        self.assertEqual(self.listed(""), ["final_review≠coding"])
 
-    def test_single_confirmation_lists_the_one_rule_written_as_waived(self):
-        waive, plan, confirm = self.listed("")
-        self.assertEqual(waive, ["final_review≠coding"])
-        self.assert_lists_exactly(waive, plan, confirm)
-
-    def test_single_confirmation_lists_every_rule_written_as_waived(self):
-        waive, plan, confirm = self.listed('test_writers = ["codex"]\n')
-        self.assertEqual(waive, ["final_review≠coding", "test_writers≠coding"])
-        self.assert_lists_exactly(waive, plan, confirm)
+    def test_single_confirmation_records_every_rule_as_waived(self):
+        self.assertEqual(self.listed('test_writers = ["codex"]\n'), ["final_review≠coding", "test_writers≠coding"])
 
     def test_record_stops_covering_after_the_config_changes(self):
         self.config(SAME)

@@ -3,7 +3,9 @@ import sys
 import tempfile
 import unittest
 
+import json
 import _paths  # noqa: F401
+from fake_herdr import idle_pane
 import coordinator  # noqa: E402
 import report  # noqa: E402
 from test_drive_login_screen import COMPOSER  # noqa: E402
@@ -22,6 +24,8 @@ class FakeHerdr:
         if argv[:2] == ["agent", "get"]:
             return 0, '{"result":{"agent":{"agent_status":"%s"}}}' % self.status
         joined = " ".join(argv)
+        if "pane process-info" in joined:
+            return 0, json.dumps(idle_pane())
         if "tab list" in joined:
             return 0, '{"result":{"tabs":[]}}'
         if "tab create" in joined:
