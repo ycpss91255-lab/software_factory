@@ -43,6 +43,9 @@ class PremiseRed(unittest.TestCase):
                  "        self.assertEqual(calc.add(0, 3), 3)\n")
         self.mixed_round(lambda source: source + guard, True)
 
+    def test_same_failure_after_red_edit_resumes_builder(self):
+        self.mixed_round(lambda source: source.replace("calc.add(100, 1)", "calc.add(1, 100)"), True)
+
     def test_only_new_reds_resume_builder_but_existing_test_edits_stop(self):
         for edit in (False, True):
             with self.subTest(edit=edit):
