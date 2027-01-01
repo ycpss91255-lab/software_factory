@@ -11,6 +11,43 @@ GUARD = Path(__file__).resolve().parents[1] / "hooks" / "policy_guard.py"
 
 
 class RolePolicyTest(unittest.TestCase):
+    def test_remote_policy_compound(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            tree = ws / "worktree/1227/example"
+            (tree / "tests").mkdir(parents=True)
+            (ws / ".box").mkdir()
+            config = ws / "config.toml"
+            entry = f"python3 -I {ws}/.herdr-tracks/app/use/role_test.py"
+            chosen = f"{entry} --file tests/test_sample.py"
+
+            def guard(command):
+                payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                           "cwd": str(tree), "tool_input": {"command": command}}
+                env = {"PATH": os.defpath, "HERDR_TRACKS_AGENT": "1",
+                       "HERDR_TRACKS_ROLE": "builder", "HERDR_TRACKS_ISSUE": "1227",
+                       "HERDR_TRACKS_WS": tmp, "HERDR_TRACKS_WORKTREE": str(tree),
+                       "HERDR_TRACKS_CONFIG": str(config)}
+                return subprocess.run([sys.executable, "-I", str(GUARD)], cwd=tree,
+                                      env=env, input=json.dumps(payload), capture_output=True, text=True)
+
+            local = "python3 -I -m unittest discover -s tests -p test_sample.py"
+            commands = ((f"{local} -q", chosen),
+                        (f"set -o pipefail; {local} 2>&1 | tail -n 20", chosen),
+                        ("cd tests && python3 -I -m unittest discover -p test_sample.py", entry))
+            config.write_text('[forge]\nfull_suite_command = "test-all"\n')
+            for command, _ in commands:
+                with self.subTest(local=command):
+                    result = guard(command)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+            config.write_text('[remote_test]\nssh_target="runner"\ntmp_dir="/tmp/suites"\n'
+                              'max_parallel=2\ntmpfs_mb=1024\nmemory_mb=512\n')
+            for command, replacement in commands:
+                with self.subTest(remote=command):
+                    result = guard(command)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn(replacement, result.stderr)
+
     def test_remote_policy_switch(self):
         with tempfile.TemporaryDirectory() as tmp:
             ws = Path(tmp)
