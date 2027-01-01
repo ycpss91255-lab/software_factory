@@ -523,7 +523,7 @@ def _owned_label(n, label):
     return bool(parts) and parts[-1] == f"i{n}"
 
 
-def recorded_targets(n, run, machine, box, keep_tabs=()):
+def _team_survey(n, run, machine, box, code):
     table, problem = team_layout.load_table(box, n)
     if problem:
         raise RuntimeError(problem)
@@ -532,14 +532,24 @@ def recorded_targets(n, run, machine, box, keep_tabs=()):
     if table.get("machine") != machine or not table.get("tab_id"):
         raise RuntimeError("位置表與目標機器或分頁不符")
     h = team_layout.Herdr(run, machine, table.get("workspace"))
-    tab = table["tab_id"]
     panes = h.call("pane", "list", *h._ws())["panes"]
-    live = {p["pane_id"] for p in panes if p.get("tab_id") == tab
-            and (not h.workspace or p.get("workspace_id", h.workspace) == h.workspace)}
-    recorded = set(table["slots"].values())
-    if tab not in keep_tabs and live and live <= recorded:
+    agents = h.call("agent", "list")["agents"]
+    return table["tab_id"], team_layout.survey(herdr_space.prefix(code, n), table, agents, panes)
+
+
+def _survey_targets(tab, found, keep_tabs=()):
+    owned = found["recorded"] | found["team"]
+    if tab not in keep_tabs and owned and not found["unknown"]:
         return [("tab", tab)]
-    return [("pane", pane) for pane in sorted(live & recorded)]
+    return [("pane", pane) for pane in sorted(owned)]
+
+
+def _survey_residual(tab, found):
+    names = found["names"]
+    left = [f"{kind} {target}" for kind, target in _survey_targets(tab, found) if target not in found["team"]]
+    left += [f"agent {names[pane]}（pane {pane}）" for pane in sorted(found["team"])]
+    left += [team_layout.describe_unconfirmed(pane, names.get(pane)) for pane in sorted(found["unknown"])]
+    return left + [team_layout.describe_unconfirmed(a["pane_id"], a["name"]) for a in found["stray"]]
 
 
 def _live_team(n, run, machine, box, code):
@@ -576,8 +586,10 @@ def _dispatch_snapshot(run, machine, workspace):
 
 def close_issue_resources(n, run, machine=None, box=None, *, keep_tabs=(), keep_panes=()):
     code = herdr_space.box_code(box)
-    targets = recorded_targets(n, run, machine, box, keep_tabs) if code else None
-    if targets is None:
+    found = _team_survey(n, run, machine, box, code) if code else None
+    if found:
+        targets = _survey_targets(*found, keep_tabs)
+    else:
         mine, tabs = _live_team(n, run, machine, box, code)
         tabs = [tab for tab in tabs if tab not in keep_tabs]
         targets = [("tab", tab) for tab in tabs]
@@ -595,9 +607,9 @@ def close_issue_resources(n, run, machine=None, box=None, *, keep_tabs=(), keep_
 def residual_resources(n, run, machine=None, box=None):
     try:
         code = herdr_space.box_code(box)
-        targets = recorded_targets(n, run, machine, box) if code else None
-        if targets is not None:
-            return [f"{kind} {target}" for kind, target in targets]
+        found = _team_survey(n, run, machine, box, code) if code else None
+        if found:
+            return _survey_residual(*found)
         mine, tabs = _live_team(n, run, machine, box, code)
         return [f"agent {a['name']}" for a in mine] + [f"tab {tab}" for tab in tabs]
     except RuntimeError as exc:
@@ -653,6 +665,28 @@ def sweep(table, run, machine=None, extra=(), box=None):
         if left:
             out.append({"issue": n, "items": left})
     return out
+
+
+def _orphan_candidates(table, run, machine):
+    closed = {n for n, row in table.rows.items() if row["state"] == "完成" and _cleanly_closed(row)}
+    if not closed:
+        return closed
+    try:
+        agents = team_layout.Herdr(run, machine).call("agent", "list")["agents"]
+        found = (re.match(r"[a-z0-9]{1,5}-i([0-9]+)-", a.get("name") or "") for a in agents)
+        return closed & {int(m[1]) for m in found if m}
+    except (team_layout.TeamLayoutError, KeyError, TypeError, AttributeError):
+        return set()
+
+
+def _has_orphans(n, run, machine, box):
+    try:
+        code = herdr_space.box_code(box)
+        if not code or lead_running(box, n) or os.path.exists(team_layout.table_path(box, n)):
+            return False
+        return any(_live_team(n, run, machine, box, code))
+    except (RuntimeError, ValueError, KeyError, TypeError, OSError):
+        return False
 
 
 def read_issue_screens(n, run, machine=None, lines=80, box=None):
@@ -1546,10 +1580,18 @@ def watch_all(a, run, now, git, forge, readers, launcher=None, gh=None, resource
             if _is_dispatcher() and row["state"] in ESCALATED_STATES:
                 alerts[n] = _dispatcher_alert(a, row, message, seen.get("text"))
             row["watch_alert"] = {"message": message, "at": ts}
+        orphans = _orphan_candidates(table, run, a.machine)
         for n, row in table.rows.items():
-            if row["state"] != "完成" or _cleanly_closed(row) or expand.paused(issues.get(n, {})):
+            if row["state"] != "完成" or expand.paused(issues.get(n, {})):
                 continue
             box = _team_box(a, row)
+            if _cleanly_closed(row):
+                if (n in orphans and _has_orphans(n, run, a.machine, box)
+                        and StatusTable.load(a.state).rows.get(n) == original[n]):
+                    res = close_verified(n, run, a.machine, box)
+                    table.on_closed(n, ts, res["closed"], res["residual"])
+                    alerts[n] = "掃描到已完成的 issue 有殘留，" + close_summary(n, res)
+                continue
             if n not in active and unresolved_team(n, run, a.machine, box):
                 _emit({"error": f"#{n} 無法辨識工作區，請指定 --ws 或 --box"})
                 return 1
