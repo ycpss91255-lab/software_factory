@@ -70,6 +70,7 @@ import tool_paths  # noqa: E402
 import pr_gates  # noqa: E402
 import full_suite  # noqa: E402
 import roles  # noqa: E402
+import remote_consent  # noqa: E402
 import remote_suite  # noqa: E402
 import resources  # noqa: E402
 import round_restart  # noqa: E402
@@ -5780,6 +5781,19 @@ def apply_same_vendor_warning(io, issue, resolved):
     return None
 
 
+def apply_remote_consent(io, issue, ws, config):
+    def post(marker):
+        if any(marker in str(body) for body in lead_io.recorded_comments(io, issue, bodies=True)):
+            return True
+        return lead_io.send_generated(io, issue, remote_consent.request(io.issue_url(issue), marker))
+
+    try:
+        remote_consent.ask_once(ws, config, post)
+    except (lead_io.GhError, OSError, ValueError) as e:
+        return str(e)
+    return None
+
+
 def apply_decision(io, issue, text, by="coordinator"):
     try:
         text = (text or "").strip()
@@ -6122,6 +6136,10 @@ def startup_records(io, a, resolved, lint_since, skip_reason):
         err = apply_skip_issue_lint(io, a.issue, skip_reason)
         if err:
             return f"--skip-issue-lint 留言失敗：{err}"
+    if a.abandon is None:
+        err = apply_remote_consent(io, a.issue, a.ws, a.config)
+        if err:
+            return f"遠端測試同意提示留言失敗：{err}"
     if a.decision is not None:
         err = apply_decision(io, a.issue, a.decision, by=a.decided_by)
         if err:
