@@ -159,6 +159,8 @@ class RoleDuties(unittest.TestCase):
         self.assertEqual((cli.returncode, cli.stdout.strip()), (2, "deny"), cli.stderr)
         self.assertEqual(hook.returncode, 2, hook.stderr)
         self.assertRegex(hook.stderr, "lead")
+        hook, cli = self.decisions("coordinator", f"{USE}/merge_pretest.py --config /w/sf.toml", "/w")
+        self.assertEqual((hook.returncode, cli.returncode), (0, 0), hook.stderr + cli.stderr)
 
     def test_denial_names_the_role_to_hand_over_to(self):
         to = r"(?:交給|交由|轉交|委託|通知|請|派)\s*(?:由\s*)?(?:{})"
