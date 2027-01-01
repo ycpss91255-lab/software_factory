@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -152,6 +153,21 @@ class RoleDuties(unittest.TestCase):
         self.assertEqual((cli.returncode, cli.stdout.strip()), (2, "deny"), cli.stderr)
         self.assertEqual(hook.returncode, 2, hook.stderr)
         self.assertRegex(hook.stderr, "lead")
+
+    def test_denial_names_the_role_to_hand_over_to(self):
+        to = r"(?:交給|交由|轉交|委託|通知|請|派)\s*(?:由\s*)?(?:{})"
+        for role, command, owner in (
+            *((role, DISPATCH, "coordinator|主控")
+              for role in ("builder", "tester", "reviewer", "researcher", "test_writer", "lead")),
+            ("lead", "git commit -m x", "builder"),
+            ("coordinator", f"{GH} pr diff 3", "lead|reviewer"),
+            ("coordinator", "echo x >> herdr-tracks/use/coordinator.py", "lead|builder"),
+            ("coordinator", f"{USE}/merge_pretest.py --config /w/sf.toml --queue 3,2", "lead"),
+        ):
+            with self.subTest(role=role, command=command):
+                result = self.hook(role, command)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertRegex(re.sub(r"\S+\.py\b", "", result.stderr), to.format(owner))
 
     def test_coordinator_delegates_issue_work(self):
         for command, owner in (
