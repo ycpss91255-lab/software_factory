@@ -138,3 +138,26 @@ class LocalRoleLimitTest(unittest.TestCase):
                 self.assertTrue((second / "started").exists())
                 if cores == 64:
                     self.assertIsNone(holder.poll())
+
+    def test_killed_entry_releases_slot_without_exceeding_limit(self):
+        first, second = self.trees("first", "second")
+        holder, probe = self.hold(first)
+        waiter = self.assert_queued(second)
+        os.kill(holder.pid, signal.SIGKILL)
+        holder.wait(timeout=5)
+        deadline = time.monotonic() + 1.5
+        while time.monotonic() < deadline and not (second / "started").exists():
+            time.sleep(0.02)
+        if (second / "started").exists():
+            self.assertFalse(self.running(probe), "前一個測試仍在執行，等待者已取得名額")
+        elif self.running(probe):
+            os.kill(probe, signal.SIGKILL)
+        self.assertEqual(waiter.wait(timeout=6), 0, (second / "output").read_text())
+        self.assertTrue((second / "started").exists())
+
+    def running(self, pid):
+        try:
+            state = Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0]
+        except (FileNotFoundError, ProcessLookupError):
+            return False
+        return state not in ("Z", "X")
