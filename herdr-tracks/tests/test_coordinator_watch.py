@@ -68,6 +68,14 @@ class WatchTest(unittest.TestCase):
         self.assertNotIn("#7 被擋", notices)
         self.assertEqual(notices.count("#7 疑似異常"), 1, notices)
 
+    def test_blocked_issue_without_any_lead_is_reported_once(self):
+        table = running()
+        table.blocked(7, 0)
+        table.save(self.state)
+        self.herdr = FakeHerdr({})
+        notices = [line for now in (100, 110, 450) for line in self.poll(now).splitlines()]
+        self.assertEqual(notices, ["#7 被擋"])
+
     def test_alternating_samples_never_confirm_blocked_or_recovery(self):
         def alternate(start):
             notices = []
