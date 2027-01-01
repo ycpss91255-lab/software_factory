@@ -1,7 +1,12 @@
 import multiprocessing
+from pathlib import Path
+import time
 import unittest
+from unittest.mock import patch
 
 import _paths
+import final_queue
+import round_restart
 import test_final_gate_queue as queue
 
 
@@ -106,6 +111,36 @@ class ReusedReviewTest(unittest.TestCase):
         forge = queue.Forge(7, 12, 1)
         code, result = queue.execute(self.ws, forge, patch_id_fn=lambda: "same")
         self.assertEqual(self.events(forge), ["suite-a", "final-a", "sync", "suite-b", "merge"], result)
+        self.assertEqual(code, 0, result)
+
+    def test_running_review_after_sync_yields_slot_on_timeout(self):
+        config = Path(self.ws, "config.toml")
+        config.write_text("[forge]\nfinal_timeout_s = 1\n")
+        forge = queue.Forge(7, 12, 1)
+        create = queue.lead_run.Runner
+        keys, owners, merging = [], [], []
+
+        def observe(event):
+            if event == "final" and "sync" in forge.events and not owners:
+                state = round_restart.read_state(str(Path(self.ws, ".box")), 7)
+                keys.append(state["active_final"]["key"])
+                forge.running = True
+            if event == "running":
+                owners.append(final_queue.owner(keys[0]))
+                forge.running = owners[-1] is not None and len(owners) < 50
+                time.sleep(0.1)
+            if event == "merging":
+                merging.append(final_queue.owner(keys[0]))
+
+        def runner(*args, **kwargs):
+            return create(*args, config=str(config), **kwargs)
+
+        forge.on_merge = observe
+        with patch.object(queue.lead_run, "Runner", runner):
+            code, result = queue.execute(self.ws, forge, observe)
+        self.assertEqual(owners[0], 12)
+        self.assertIsNone(owners[-1], "審查執行中逾時，仍占用順位")
+        self.assertEqual(merging, [12], "逾時後沒有重新取得順位就合併")
         self.assertEqual(code, 0, result)
 
     def test_failed_suite_on_synced_head_blocks_merge(self):
