@@ -243,3 +243,26 @@ fi
         result = self.review.verify_with_restarts()
         self.assertEqual(result.get("review"), "pass", result)
         self.assertEqual(seen, self.names[:2])
+
+    def test_remote_runs_uploaded_copy_with_either_runner(self):
+        for runner in ([], ["python3", "-m", "unittest"]):
+            with self.subTest(runner=runner):
+                self.setUp()
+                self.remote()
+                if runner:
+                    with Path(self.runner.config).open("a") as config:
+                        config.write(f"[test]\ncommand={json.dumps(runner)}\n")
+                for name in self.names:
+                    (Path(self.runner.wt_path) / name).write_text(
+                        "import os, unittest\nclass Example(unittest.TestCase):\n"
+                        "    def test_case(self):\n        print('source', os.path.realpath(__file__))\n")
+                result = self.review.verify_with_restarts()
+                self.assertNotIn("related", self.review.events)
+                self.assertEqual(result.get("review"), "pass", result)
+                packet = json.loads(self.review.packet().read_text())
+                checks = [c for c in packet["checks"] if c["kind"] == "related"]
+                self.assertCountEqual([Path(c["command"][-1]).name for c in checks],
+                                      [Path(n).name for n in self.names])
+                for check in checks:
+                    self.assertRegex(check["output"], rf"source \S+/{Path(check['command'][-1]).name}")
+                    self.assertNotIn(os.path.realpath(self.runner.wt_path), check["output"])
