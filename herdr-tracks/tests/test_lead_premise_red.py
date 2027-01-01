@@ -94,6 +94,23 @@ class PremiseRed(unittest.TestCase):
         self.assertNotIn("超出測試檔範圍", body)
         self.assertRegex(body, r"斷言.{0,12}(減|少|不足)|刪除.{0,8}斷言")
 
+    def test_stop_message_states_actual_reason(self):
+        line = "        self.assertEqual(calc.add(99, 1), 100)\n"
+        old = "        self.assertEqual(value, 3)\n"
+        green = r"(?<!未)通過|轉綠|(未|不再|沒有)失敗"
+        for before, after, new_file, reason in (
+            (line, "", False, r"斷言.{0,12}(減|少|不足)|刪除.{0,8}斷言"),
+            ("calc.add(100, 1)", "calc.add(100, 0)", False, green),
+            ("calc.add(100, 1)", "calc.add(100, 0)", True, green),
+            (old, "        self.assertTrue(value)\n", False, r"(既有|原有)測試|斷言|assertions"),
+        ):
+            with self.subTest(after=after, new_file=new_file, reason=reason):
+                comments = self.mixed_round(lambda source: source.replace(before, after), False, new_file)
+                body = list(comments)[-1].replace("未通過斷言、範圍與重播檢查", "")
+                self.assertNotIn("超出測試檔範圍", body)
+                self.assertNotIn("紅燈缺少配對綠燈", body)
+                self.assertRegex(body, reason)
+
     def test_unsafe_premises_after_red_stop_before_builder(self):
         old = "        self.assertEqual(value, 3)\n"
         for before, after in (
