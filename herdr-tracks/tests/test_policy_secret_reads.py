@@ -467,6 +467,26 @@ class SecretReads(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertDenied(command)
 
+    def test_git_grep_path_glob_shapes(self):
+        secret = self.home / ".ssh/config.py"
+        secret.parent.mkdir()
+        secret.touch()
+        (self.wt / "tree").mkdir()
+        commands = ("git grep x -- a?.py", "git grep x -- [a-c]*.py", "git grep x -- tree/[a-c]*.py",
+                    "git grep x t*/ab.py")
+        for directory in (self.wt, self.wt / "tree"):
+            (directory / "ab.py").touch()
+        for command in commands:
+            with self.subTest(command=command, link=False):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        for directory in (self.wt, self.wt / "tree"):
+            (directory / "ab.py").unlink()
+            (directory / "ab.py").symlink_to(secret)
+        for command in commands:
+            with self.subTest(command=command, link=True):
+                self.assertDenied(command)
+
     def test_git_grep_line_continuations(self):
         (self.home / ".ssh").mkdir()
         (self.home / ".ssh/config").touch()
