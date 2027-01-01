@@ -135,6 +135,7 @@ RESEARCH_SCHEMA = {
     "type": "object",
     "properties": {
         "status": {"type": "string", "enum": ["done", "blocked_real", "stalled"]},
+        "reason_code": {"type": "string", "enum": list(STOP_CODES)},
         "summary": {"type": "string"},
         "blockers": {"type": "array", "items": {"type": "string"}},
         "approvals": {"type": "array", "items": {"type": "string"}},
@@ -158,9 +159,15 @@ RERUN_RUN = {"type": "object", "properties": {"command": {"type": "string"}, "ex
                                               "output": {"type": "string"}},
              "required": ["command", "exit_code", "output"]}
 FIX_ROLE = {"type": "string", "enum": ["builder", "test_writer"]}
+REVIEW_STOP = {
+    "status": {"type": "string", "enum": ["done", "stalled"]},
+    "reason_code": {"type": "string", "enum": [REMOTE_DENIED]},
+    "blockers": {"type": "array", "items": {"type": "string"}},
+}
 FIND_SCHEMA = {
     "type": "object",
     "properties": {
+        **REVIEW_STOP,
         "axis": {"type": "string", "enum": ["spec", "standards", "tester"]},
         "findings": {"type": "array", "items": {"type": "object", "properties": {
             "needs_decision": DECISION_FIELD,
@@ -184,6 +191,7 @@ FIND_SCHEMA = {
 FINAL_SCHEMA = {
     "type": "object",
     "properties": {
+        **REVIEW_STOP,
         "verdict": {"type": "string", "enum": ["pass", "fixes"]},
         "return_reasons": {"type": "array", "items": {"type": "string", "enum": ["behind_base", "full_suite", "defect"]}},
         "summary": {"type": "string"},
@@ -280,6 +288,10 @@ def screen_key(screen):
 
 class WorkerNeedsHuman(DriveFailed):
     pass
+
+
+class RemoteTestDenied(DriveFailed):
+    reason = "unrecoverable"
 
 
 class ReviewUnsent(DriveFailed):
@@ -492,16 +504,19 @@ def decision_value(item):
 
 
 def remote_denied(result):
-    return result.get("reason_code") == REMOTE_DENIED and result.get("status") in ("stalled", "blocked_real")
+    return (result.get("reason_code") == REMOTE_DENIED
+            and result.get("status", "stalled") in ("stalled", "blocked_real"))
 
 
 def blocked_reason(result):
-    reason = "；".join(result["blockers"]) or result["summary"] or result["status"]
+    reason = "；".join(result.get("blockers") or []) or result.get("summary") or result.get("status") or "未說明"
     if result.get("reason_code") == REMOTE_DENIED:
         reason = handoff._AGENT_NAME.sub("agent", " ".join(herdr_drive.redact(reason).split()))
         for name, pattern in report.PRIVACY.items():
             reason = pattern.sub(f"〈已遮蔽{name}〉", reason)
         reason = f"遠端測試被自動核准拒絕，未重試也未換人。拒絕原文（轉述，未驗證）：{reason}"
+        if "needs_decision" not in result:
+            return reason
     return f"{reason}（needs_decision={decision_value(result)}）"
 
 
@@ -1388,10 +1403,13 @@ class Runner:
                 pinned[task_key] = kind
                 round_restart.update_state(self.box, self.n, role_tasks=pinned)
             self._keep_report(name, role, f"{task_key}:{attempt}", result)
+            if remote_denied(result):
+                if role in REPLAY_ROLES:
+                    raise RemoteTestDenied(f"{team_layout.role_of_agent(name) or role} 無法完成：{blocked_reason(result)}"
+                                           "。處理後須帶新的 --decision 續跑，直接重跑會沿用舊結果。")
+                return result
             blocked = self.autonomous and result.get("status") == "blocked_real"
             if not blocked and result.get("status") != "stalled":
-                return result
-            if remote_denied(result):
                 return result
             if role == "test_writer" and result["status"] == "stalled" and attempt == 0:
                 attempts = round_restart.read_state(self.box, self.n).get("lead_attempts", {})
@@ -2035,8 +2053,8 @@ class Runner:
                 "任務中要求在本機跑的相關測試都以此入口的結果為準。需要核准時申請在沙箱外執行。"
                 "結束碼 75 表示遠端暫時連不上，請稍後重試，不得改在本機執行，也不算紅燈。"
                 "自動核准拒絕此入口時立即停止，不重試、不換方式，也不改在本機執行。"
-                f"結果檔有 reason_code 的角色填 status 為 stalled、reason_code 為 {REMOTE_DENIED}，blockers 填拒絕原文。"
-                "其他角色在結果檔寫明未實跑的項目與拒絕原文。"
+                f"結果檔有 reason_code 的角色填 status 為 stalled、reason_code 為 {REMOTE_DENIED}，blockers 填拒絕原文，"
+                "其他必填欄位照格式填寫，不把拒絕列為程式缺陷。沒有此欄位時在結果檔寫明未實跑的項目與拒絕原文。"
                 "commit 訊息的測試指令仍寫 python3 -I -m unittest discover -s <測試目錄> -p <檔名> 等原格式。")
 
     def _changed_tests(self):
@@ -3555,6 +3573,8 @@ class Runner:
             retry = {}
         while titles:
             result = self._research_sections(text, titles, retry.get("feedback", ""))
+            if remote_denied(result):
+                return self._stop("researcher 無法完成：" + blocked_reason(result), "unrecoverable")
             if result["status"] != "done":
                 reason = "coordinator_decision" if result["status"] == "blocked_real" else "unrecoverable"
                 return self._stop("；".join(result["blockers"]) or result["summary"] or result["status"], reason)
