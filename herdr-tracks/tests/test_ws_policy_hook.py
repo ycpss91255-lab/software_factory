@@ -47,6 +47,36 @@ class WorkspacePolicyTest(WsCase):
                            if reply.get("permissionDecision") == "deny" else None)
         return results
 
+    def test_git_path_restoration_respects_protected_trees(self):
+        target = ".herdr-tracks/harness.json"
+        for command in (
+            "git checkout agent",
+            f"git log -- {target}",
+            "git checkout HEAD -- src/README.md",
+            "git checkout -- src/README.md",
+            "git restore --source HEAD -- src/README.md",
+            "git -C src checkout -- .",
+            "git -C src restore .",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(self.denial("Bash", command=command))
+        for command in (
+            f"git checkout HEAD -- {target}",
+            f"git checkout -- {target}",
+            f"git restore --source HEAD -- {target}",
+            f"git restore {target}",
+            f"git checkout -- src/README.md {target}",
+            f"git restore src/README.md {target}",
+            "git checkout -- .",
+            "git restore .",
+            "git -C .herdr-tracks checkout HEAD -- harness.json",
+            "git -C .herdr-tracks restore harness.json",
+        ):
+            with self.subTest(command=command):
+                reason = self.denial("Bash", command=command)
+                self.assertIsNotNone(reason)
+                self.assertIn("保護路徑", reason)
+
     def test_sed_only_prints_numbered_lines(self):
         for command in (
             "sed -i '1d' src/README.md",
