@@ -107,6 +107,26 @@ class RoleChainItemTest(Base):
                 with self.assertRaises(ValueError):
                     qs["role_final_review"].validate(bad)
 
+    def test_each_role_choice_explains_its_consequences_in_three_lines(self):
+        for lang in ("zh_TW", "en"):
+            with self.subTest(lang=lang):
+                with open(self.cfg_path, "w", encoding="utf-8") as f:
+                    f.write(f'[init]\nlang = "{lang}"\n[roles]\n')
+                os.environ["HERDR_TRACKS_CONFIG"] = self.cfg_path
+                init.reset_registry()
+                self.addCleanup(init.reset_registry)
+                _, screen = self.interact("\n\n\n\nn\n", [CHAIN])
+                explanations = re.findall(
+                    r"(?im)^.*(?:現在的情況|目前|now:|currently).*\n"
+                    r".*(?:同意後|若同意|if you agree|if accepted).*\n"
+                    r".*(?:不同意|拒絕|if you (?:do not|don't) agree|if declined).*", screen)
+                self.assertEqual(len(explanations), 4, screen)
+                for explanation, job in zip(explanations, (
+                    r"測試|test", r"驗收|acceptance", r"規格|品質|code review", r"最後|最終|final review",
+                )):
+                    self.assertRegex(explanation, "(?i)" + job)
+                self.assertNotRegex(screen, r"role_(?:test_writers|acceptance|code_review|final_review)|\[roles\]")
+
     def test_single_confirmation_shows_and_accepts_the_suggested_roles(self):
         cfg = self.config("[roles]\n")
         res, out = self.interact("\n\n\n\ny\n", [CHAIN])
