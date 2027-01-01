@@ -30,6 +30,8 @@ CONFIG_OPTIONS = [name[2:] for name in CONFIG_READS | CONFIG_WRITES if name.star
 GIT_SHORT_OUTPUT = {"archive", "bugreport", "diagnose", "format-patch", "index-pack", "mailsplit"}
 UNCLEAR = re.compile(r"`|\$['{\[(]")
 MAX_STATES = 32
+SED_PRINT = re.compile(r"[0-9]+(?:,[0-9]+)?p")
+SED_FILE = re.compile(r"[^-*?\[$`{][^$`{]*")
 SORT_OPTIONS = {
     "sort": ("bdfgiMhnRrVcCmo:k:sS:t:T:uz", [
         "ignore-leading-blanks", "dictionary-order", "ignore-case", "general-numeric-sort",
@@ -108,6 +110,11 @@ def sort_allowed(prog, words, cwd, writable):
     return all(name != "--compress-program" and (
         name not in ("-o", "--output", "-T", "--temporary-directory") or writable(value, cwd))
         for name, value in options)
+
+
+def sed_allowed(words):
+    return (words[:1] == ["-n"] and len(words) > 1 and bool(SED_PRINT.fullmatch(words[1]))
+            and all(SED_FILE.fullmatch(word) for word in words[2:]))
 
 
 def path_changes(prog, args, redirects):
@@ -283,6 +290,9 @@ def segment_allowed(segment, cwd, writable):
             return denied
     elif prog in SORT_OPTIONS:
         if not sort_allowed(prog, without_redirects(args, redirects), cwd, writable):
+            return denied
+    elif prog == "sed":
+        if not sed_allowed(without_redirects(args, redirects)):
             return denied
     elif prog not in uncovered.READ_ONLY | uncovered.LOCAL_WRITE:
         return denied
