@@ -142,6 +142,15 @@ class WorkspacePolicyTest(WsCase):
         with self.subTest(command="redirect"):
             self.assert_protected(f"grep '>' a.json > {path}")
 
+    def test_quoted_parenthesis_is_a_search_pattern(self):
+        path = ".herdr-tracks/app/use/lead_run.py"
+        for command in (f'grep -n "def main(" {path}', f"rg -n 'main\\(' {path}"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.denial("Bash", command=command))
+        for command in (f"(cp a.json {path})", f"cat <(cp a.json {path})", f"grep 'main(' a.json > {path}"):
+            with self.subTest(command=command):
+                self.assert_protected(command)
+
     def test_sorting_workspace_state_is_a_read(self):
         path = ".herdr-tracks/identity/i762-builder.json"
         for command in (f"sort {path}", f"cat {path} | sort | uniq -c"):
