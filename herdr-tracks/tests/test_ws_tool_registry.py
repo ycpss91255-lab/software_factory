@@ -149,6 +149,23 @@ class RegistryGuard(RegistryCase):
             with self.subTest(tool=tool):
                 self.check_hook(tool, "lead", r"\S", file_path=str(self.root / self.script))
 
+    def test_chained_parts_follow_the_original_rules(self):
+        suffixes = (
+            (" | tail -n 1", None),
+            (" > tool.log", None),
+            (" && git status", None),
+            (" | python3 tools/other.py", r"\S"),
+            (" | tee .herdr-tracks/init.json", r"\S"),
+            (" $(bash tools/other.sh)", r"\S"),
+        )
+        for suffix, reason in suffixes:
+            with self.subTest(suffix=suffix, state="original"):
+                self.check_hook("Bash", "lead", reason, command="echo ok" + suffix)
+        self.register()
+        for suffix, reason in suffixes:
+            with self.subTest(suffix=suffix, state="registered"):
+                self.check_hook("Bash", "lead", reason, command=self.command + suffix)
+
     def test_registration_covers_only_the_original_location(self):
         other = self.root / "other"
         (other / "tools").mkdir(parents=True)
