@@ -8,6 +8,7 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 import _paths  # noqa: F401
+from fake_herdr import idle_pane
 import herdr_drive as hd  # noqa: E402
 from test_drive_login_screen import COMPOSER  # noqa: E402
 
@@ -54,7 +55,7 @@ HOOK_REVIEW = """  PreToolUse hooks
 
 
 class CodexHookReviewTest(unittest.TestCase):
-    READS = ("read", "wait", "get", "list", "wait-output")
+    READS = ("read", "wait", "get", "list", "wait-output", "process-info")
 
     def setUp(self):
         self.tmp = _paths.tmpdir()
@@ -74,6 +75,8 @@ class CodexHookReviewTest(unittest.TestCase):
             command = args[:2]
             if command == ("agent", "get") and not started:
                 return subprocess.CompletedProcess(argv, 1, "", "agent not found")
+            if command == ("pane", "process-info"):
+                return subprocess.CompletedProcess(argv, 0, json.dumps(idle_pane()), "")
             if command == ("pane", "run") and not started:
                 return subprocess.CompletedProcess(argv, 0, "{}", "")
             if command == ("agent", "start") and not started:

@@ -66,24 +66,23 @@ def dispatch(n, run, cwd, machine=None, kind="claude", workspace=None, box=None)
                                   machine=machine, cwd=cwd, run=run)
     pane = got["pane_id"]
     extra = ["--", *herdr_drive.NO_SUGGEST_ARGS] if kind == "claude" and not machine else []
-    def call(*args):
-        rc, out = run(_h(machine, args))
-        return {"error": out} if rc else {}
-    herdr_drive.wait_shell_ready(call, pane, lambda m: herdr_drive.shell_ready_cmd(m, bool(machine)))
-    def start():
-        rc, out = run(_h(machine, ["agent", "start", lead_name(n, box), "--kind", kind, "--pane", pane, "--timeout", "120000",
-                                   *extra]))
-        if rc:
-            raise RuntimeError(f"herdr agent start {lead_name(n, box)} 失敗：{out}")
+    team_box = box or herdr_drive.default_box(cwd)
     def read(*args):
         rc, out = run(_h(machine, args))
         try:
             return {"error": out} if rc else json.loads(out)
         except ValueError:
-            return {}
+            return {"raw": out}
+    herdr_drive.wait_shell_ready(read, pane, lambda m: herdr_drive.shell_ready_cmd(m, bool(machine)),
+                                 close=bool(got.get("created")), box=team_box)
+    def start():
+        rc, out = run(_h(machine, ["agent", "start", lead_name(n, box), "--kind", kind, "--pane", pane, "--timeout", "120000",
+                                   *extra]))
+        if rc:
+            raise RuntimeError(f"herdr agent start {lead_name(n, box)} 失敗：{out}")
     herdr_drive.start_with_retry(start, new_pane=bool(got.get("created")),
-                                 settle=lambda: herdr_drive.settle_shell(call, pane, remote=bool(machine),
-                                                                         close=bool(got.get("created"))),
+                                 settle=lambda: herdr_drive.settle_shell(read, pane, remote=bool(machine),
+                                                                         close=bool(got.get("created")), box=team_box),
                                  inspect_pane=lambda: herdr_drive.process_info(read, pane))
     import lead
     sent = _prompt_lead(n, f"你是 issue #{n} 的 lead，依設定檔執行該 issue 的 workflow。"
@@ -1703,7 +1702,11 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         return forge if forge is not None else readers(t.rows.get(n))
 
     if a.cmd == "dispatch":
+        import herdr_drive
         import roles
+        if lead_running(_team_box(a), a.issue):
+            _emit({"running": a.issue, "message": "lead 已在執行，不重複啟動"})
+            return 0
         try:
             import tomllib
             with open(a.config, "rb") as f:
@@ -1812,6 +1815,9 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             name = launcher(a.issue, a.config, workspace, a.ws, gh_user, cmd=cmd, box=_team_box(a),
                             coordinator=coord, **({"test_host": test_host} if test_host else {}))
         except Exception as e:  # noqa: BLE001
+            if isinstance(e, herdr_drive.PaneBusy) and lead_running(_team_box(a), a.issue):
+                _emit({"running": a.issue, "message": "lead 已在執行，不重複啟動"})
+                return 0
             reason, hint = classify_failure(str(e))
             try:
                 reason, hint = refine_reason(a.issue, run or _herdr_run, a.machine, reason, hint, _team_box(a))
