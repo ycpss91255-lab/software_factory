@@ -237,3 +237,10 @@ class ReviewOnlyTest(unittest.TestCase):
         evidence = [record for result in results for record in result.get("rounds", {}).values()
                     if record.get("head") == self.head and isinstance(record.get("verdict"), dict)]
         self.assertEqual(evidence, [])
+
+    def test_rejected_range_starts_no_agent(self):
+        for start, target in ((self.base, self.head[:8]), (self.base, "b" * 40),
+                              (self.head, self.head), (self.head, self.base)):
+            with self.subTest(start=start, target=target):
+                self.assertEqual(self.cli(start, target).returncode, 1)
+                self.assertEqual(self.dispatched(), [])
