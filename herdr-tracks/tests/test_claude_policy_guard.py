@@ -145,6 +145,25 @@ class ClaudePolicyGuardTest(WsCase):
                     if code:
                         self.assertIn(".box", result.stderr)
 
+    def test_installed_hook_uses_session_role_for_duties(self):
+        dispatch = (f"python3 -I {self.app}/use/coordinator.py dispatch --config sf.toml "
+                    "--issues 1:demo --ws . --cwd src --state .box/coord/state.json")
+        queue = f"python3 -I {self.app}/use/merge_pretest.py --config {self.ws}/sf.toml --queue 3,2"
+        for role in (None, ""):
+            with self.subTest(role=role, action="dispatch"):
+                result = self.check_command(role, dispatch)
+                self.assertEqual(result.returncode, 0, result.stderr)
+            with self.subTest(role=role, action="queue"):
+                result = self.check_command(role, queue, agent=False)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("lead", result.stderr)
+        for role in ("lead", "builder", "tester", "reviewer"):
+            for prefix in ("", "env -u HERDR_TRACKS_ROLE ", "HERDR_TRACKS_ROLE=coordinator "):
+                with self.subTest(role=role, prefix=prefix):
+                    result = self.check_command(role, prefix + dispatch)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertRegex(result.stderr, "coordinator|主控")
+
     def test_daily_coordinator_commands(self):
         ws = self.ws
         coordinator = f"python3 -I {self.app}/use/coordinator.py"
