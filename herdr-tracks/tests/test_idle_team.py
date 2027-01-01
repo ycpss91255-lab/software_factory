@@ -370,12 +370,12 @@ class IdleTeam(Base):
 
     def check_running_team_without_field(self, field):
         self.start_team()
-        table = coordinator.StatusTable.load(self.state)
-        table.rows[7].pop(field)
-        table.save(self.state)
         with open(Path(self.box) / "lead-7.lock", "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             self.pause()
+            table = coordinator.StatusTable.load(self.state)
+            table.rows[7].pop(field)
+            table.save(self.state)
             self.cli("resume", "--issue", "7")
         self.cli("sweep", "--close", "--box", self.box)
         self.assertFalse(self.launched)
