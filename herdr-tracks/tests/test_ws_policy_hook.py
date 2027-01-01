@@ -47,6 +47,22 @@ class WorkspacePolicyTest(WsCase):
                            if reply.get("permissionDecision") == "deny" else None)
         return results
 
+    def test_sed_only_prints_numbered_lines(self):
+        for command in (
+            "sed -i '1d' src/README.md",
+            "sed -n -i 1,5p src/README.md",
+            "sed -n 'w .box/out' src/README.md",
+            "sed -n '1e uptime' src/README.md",
+            "sed -f .box/script src/README.md",
+            "sed -n '1,5p;w .box/out' src/README.md",
+            "sed -n '/title/p' src/README.md",
+            "sed 1,5p src/README.md",
+            "sed -n 1,5p src/README.md > .herdr-tracks/settings/out",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNotNone(self.denial("Bash", command=command))
+        self.assertIsNone(self.denial("Bash", command="sed -n 1,5p src/README.md"))
+
     def test_registered_hooks_block_protected_writes(self):
         target = ".herdr-tracks/identity/i762-builder.json"
         for tool, args in (
