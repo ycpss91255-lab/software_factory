@@ -38,6 +38,24 @@ class SecretReads(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertTrue(result.stderr.strip())
 
+    def test_git_quoted_dollar(self):
+        for template in (
+            'git grep "原則{}" -- AGENTS.md',
+            'git grep -n "return{}" -- herdr-tracks',
+            'git grep -n -e "return{}" -- herdr-tracks',
+            'git grep -nE "(True|False){}" -- herdr-tracks/shared',
+            'git diff --stat -G "return False{}" HEAD~2',
+            'git diff --stat -S "return False{}" HEAD~2',
+        ):
+            command = template.format("$")
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+            for expansion in ("$UNKNOWN", "${X}", "$(pwd)"):
+                command = template.format(expansion)
+                with self.subTest(command=command):
+                    self.assertDenied(command)
+
     def test_raw_command_protected_paths(self):
         for command in (
             "cat notes # ~/.s's'h/config",
