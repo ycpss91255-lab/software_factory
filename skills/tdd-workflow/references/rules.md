@@ -46,7 +46,7 @@ coordinator、lead 與各角色每次陳述、判斷或決定時，都要附 iss
 - 夠小（單一事件、單一 PR、最小單元 commit）就直接執行。
 - 大型 issue：先拆成 parent／sub-issue，每個 sub-issue 各一個 workflow、各一個 PR。判斷標準與例子見 `issue-scope.md`。
 - 用詞：一個 issue 開啟的所有 herdr agent（lead、builder、tester、reviewer、researcher，在同一個 `i<n>` tab）合稱「issue team」；herdr 指令只限自己的 issue team（見 `boundaries.md`）。
-- 開 issue 與 parent／sub 連結只由 owner 帳號（admin）處理，只有 admin 可以開 issue（政策只對 admin 放行 `gh issue create`）；triage 角色在政策角色裡沒有對應（設定檔的 triage 只是 agent 分配），對應待確認，確認前不放行。builder、lead、tester、reviewer、researcher、coordinator 不開 issue（政策 deny），發現問題在自己的 issue 留言並上報。所有 agent 帳號都不能連結 sub-issue、不能 `gh pr close`／`gh issue close`（關閉由 admin 執行，政策 deny），也不自己下 `gh pr merge`（見「合併規則」）。
+- 開 issue 由 coordinator 或 admin 處理（政策只對這兩個角色放行 `gh issue create`）。coordinator 必須帶 `--label` 與 `--body-file`，建立前由 `policy_guard.py` 以 `body_lint` 檢查內文，不合格就擋下並列出缺少的項目（#1210）。triage 角色在政策角色裡沒有對應（設定檔的 triage 只是 agent 分配），對應待確認，確認前不放行。builder、lead、tester、test_writer、reviewer、researcher 不開 issue（政策 deny），發現問題在自己的 issue 留言並上報。parent／sub 連結只由 owner 帳號（admin）處理。所有 agent 帳號都不能連結 sub-issue、不能 `gh pr close`／`gh issue close`（關閉由 admin 執行，政策 deny），也不自己下 `gh pr merge`（見「合併規則」）。
 
 連結 sub-issue（owner 帳號，REST）：
 
@@ -137,7 +137,7 @@ builder 宣告完成前，必須在本機實際跑過全部相關測試。TDD �
 | 種類 | 主旨 | 本文必填 |
 |---|---|---|
 | 測試調整 | `test(<範圍>): premise — <調整>（#n）` | 以「原因：」說明修改或刪除的理由，不帶 `Red:` 或 `Green:` |
-| 紅 | `test(<範圍>): red — <行為>（#n）` | 執行的指令、失敗輸出摘要（已遮蔽）、**為何因預期的原因失敗**（避免「錯因的紅」）、對應 seam；指令要能由 `accept.py --replay` 重跑，摘要列出失敗的測試名稱（#664）；Bats 名稱須與暫存測試檔裡的名稱完全相同，名稱後不加附註，否則 `commit_tdd.py` 拒絕並列出可用名稱（#1182）；系統測試的指令寫 `just test system`，另以「測試檔：」段列出 `test/bats/system/` 下的檔案，重跑時以 `[test] command` 逐檔執行，每個檔案都要有摘要列出的失敗（#1029） |
+| 紅 | `test(<範圍>): red — <行為>（#n）` | 執行的指令、失敗輸出摘要（已遮蔽）、**為何因預期的原因失敗**（避免「錯因的紅」）、對應 seam；指令要能由 `accept.py --replay` 重跑，摘要列出失敗的測試名稱（#664）；指令從 repo 根目錄執行，每條都要找得到該 commit 修改的測試檔，unittest、pytest、go test 與 Bats 都適用（可用 `cd <目錄> &&` 開頭），否則 `commit_tdd.py` 與 `commit_lint.py --range` 擋下並列出正確寫法（#798）；Bats 名稱須與暫存測試檔裡的名稱完全相同，名稱後不加附註，否則 `commit_tdd.py` 拒絕並列出可用名稱（#1182）；系統測試的指令寫 `just test system`，另以「測試檔：」段列出 `test/bats/system/` 下的檔案，重跑時以 `[test] command` 逐檔執行，每個檔案都要有摘要列出的失敗（#1029） |
 | 綠 | `feat／fix(<範圍>): <行為>（#n）` | 同一指令通過的輸出，以及 `Red: <紅 commit SHA>`；同一實作讓多個紅燈通過時可寫多行 `Red:`（一行一個，#555） |
 | 整理（可選） | `refactor(<範圍>): （REFACTOR）<整理>（#n）` | 整理前後測試皆綠的指令與結果、確認未改行為與未動測試檔，以及 `Green: <綠 commit SHA>` |
 
@@ -178,7 +178,7 @@ lead 派出的各角色都不自行發布留言與 review，只寫入派工訊�
 
 | 角色 | 負責什麼 | 可以做什麼 | 不可以做什麼 | 範圍外的事交給誰 |
 | --- | --- | --- | --- | --- |
-| 主 session（coordinator） | 與使用者對話、啟動派工 sub agent、轉達決定、回報結果 | 派工時讀取 issue 內文與留言，確認單一事件、相依關係與預估改動檔案；讀取上報留言，依 contract 批准、拒絕或退回 | 派工以外不讀 issue 內文；不讀 PR diff；不實作、測試或審查；不開 PR、不合併、不開關 issue；不自行變更範圍或 seam | 單一 issue 的實作、測試、審查與合併交給 lead；查根因、長時間指令與批次 gh 操作交給背景程序或 subagent；開關 issue 交給 admin；變更範圍、seam 與不可逆操作交給使用者決定 |
+| 主 session（coordinator） | 與使用者對話、啟動派工 sub agent、轉達決定、回報結果 | 派工時讀取 issue 內文與留言，確認單一事件、相依關係與預估改動檔案；讀取上報留言，依 contract 批准、拒絕或退回；以合格內文開 issue | 派工以外不讀 issue 內文；不讀 PR diff；不實作、測試或審查；不開 PR、不合併、不關閉 issue 或 PR；不自行變更範圍或 seam | 單一 issue 的實作、測試、審查與合併交給 lead；查根因、長時間指令與批次 gh 操作交給背景程序或 subagent；PR 合併後由 `lead_run` 關閉 issue，其餘關閉交給 admin；變更範圍、seam 與不可逆操作交給使用者決定 |
 | 派工 sub agent | 派工、確認單一事件、拆分 issue、處理 lead 的上報 | 派工時讀取 issue 內文與留言；執行派工與監看指令 | 不直接詢問使用者；不處理單一 issue 內的判斷、實作與審查 | 需要使用者決定的事整理成一則問題交給主 session；單一 issue 內的事交給 lead |
 | lead | 單一 issue 從開工到合併與收尾 | 驅動 issue team、核對閘門、批准或拒絕單次指令、退回修正、經 `lead_run` 將各角色的交接與 review 排入佇列送出並合併 | 不自己下 `gh pr merge`；不開 PR、不撰寫 review、不開關 issue；不修改測試；不決定範圍或 seam 變更、跳過與破壞性操作 | 實作交給 builder；測試交給寫測試的 tester；拆分 issue、需要使用者決定或無法排除的阻礙以既有標籤上報，由派工 sub agent 處理 |
 | 寫測試的 tester | 確認失敗原因、提交紅燈 | 修改測試檔、評估後修改或刪除既有測試、以 `commit_tdd.py` 提交紅燈與測試調整 | 不修改測試以外的檔案；不推送、不開 PR、不合併、不開關 issue | 實作交給 builder；seam 或需求有疑問交給 lead |
