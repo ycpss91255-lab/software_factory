@@ -319,6 +319,14 @@ class NoEditGuardTest(unittest.TestCase):
                 self.assertEqual(rc, 2)
                 self.assertIn("coordinator.py decide", err)
 
+    def test_api_call_cut_short_inside_substitution_is_rejected(self):
+        for cmd in ("gh api -X $(echo ')' | tr ')' x) repos/o/r/issues/5/labels/needs-decision",
+                    "gh api $(echo ')' | tr ')' x) -X DELETE"):
+            with self.subTest(cmd=cmd):
+                rc, err = run_hook(cmd)
+                self.assertEqual(rc, 2)
+                self.assertIn("coordinator.py decide", err)
+
     def test_label_removal_cannot_carry_content_edit(self):
         for cmd in ("gh issue edit 5 --remove-label bug --body x",
                     "gh pr edit 3 --remove-label bug --title x"):
