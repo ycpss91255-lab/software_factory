@@ -71,6 +71,7 @@ import tool_paths  # noqa: E402
 import pr_gates  # noqa: E402
 import full_suite  # noqa: E402
 import roles  # noqa: E402
+import remote_consent  # noqa: E402
 import remote_suite  # noqa: E402
 import resources  # noqa: E402
 import round_restart  # noqa: E402
@@ -106,7 +107,8 @@ def stable_root(root):
 
 
 DECISION_FIELD = {"type": "string", "enum": ["none", "seam", "scope", "acceptance", "permission", "irreversible", "rule"]}
-STOP_CODES = ("format", "branch_behind", "approval_stuck", "denied_stuck", "prompt_changed", "stalled")
+REMOTE_DENIED = "remote_test_denied"
+STOP_CODES = ("format", "branch_behind", "approval_stuck", "denied_stuck", "prompt_changed", REMOTE_DENIED, "stalled")
 BUILD_SCHEMA = {
     "type": "object",
     "properties": {
@@ -133,6 +135,7 @@ RESEARCH_SCHEMA = {
     "type": "object",
     "properties": {
         "status": {"type": "string", "enum": ["done", "blocked_real", "stalled"]},
+        "reason_code": {"type": "string", "enum": list(STOP_CODES)},
         "summary": {"type": "string"},
         "blockers": {"type": "array", "items": {"type": "string"}},
         "approvals": {"type": "array", "items": {"type": "string"}},
@@ -156,9 +159,15 @@ RERUN_RUN = {"type": "object", "properties": {"command": {"type": "string"}, "ex
                                               "output": {"type": "string"}},
              "required": ["command", "exit_code", "output"]}
 FIX_ROLE = {"type": "string", "enum": ["builder", "test_writer"]}
+REVIEW_STOP = {
+    "status": {"type": "string", "enum": ["done", "stalled"]},
+    "reason_code": {"type": "string", "enum": [REMOTE_DENIED]},
+    "blockers": {"type": "array", "items": {"type": "string"}},
+}
 FIND_SCHEMA = {
     "type": "object",
     "properties": {
+        **REVIEW_STOP,
         "axis": {"type": "string", "enum": ["spec", "standards", "tester"]},
         "findings": {"type": "array", "items": {"type": "object", "properties": {
             "needs_decision": DECISION_FIELD,
@@ -182,6 +191,7 @@ FIND_SCHEMA = {
 FINAL_SCHEMA = {
     "type": "object",
     "properties": {
+        **REVIEW_STOP,
         "verdict": {"type": "string", "enum": ["pass", "fixes"]},
         "return_reasons": {"type": "array", "items": {"type": "string", "enum": ["behind_base", "full_suite", "defect"]}},
         "summary": {"type": "string"},
@@ -278,6 +288,10 @@ def screen_key(screen):
 
 class WorkerNeedsHuman(DriveFailed):
     pass
+
+
+class RemoteTestDenied(DriveFailed):
+    reason = "unrecoverable"
 
 
 class ReviewUnsent(DriveFailed):
@@ -489,8 +503,20 @@ def decision_value(item):
     return str(item.get("needs_decision", "缺少欄位")) if isinstance(item, dict) else "缺少欄位"
 
 
+def remote_denied(result):
+    return (result.get("reason_code") == REMOTE_DENIED
+            and result.get("status", "stalled") in ("stalled", "blocked_real"))
+
+
 def blocked_reason(result):
-    reason = "；".join(result["blockers"]) or result["summary"] or result["status"]
+    reason = "；".join(result.get("blockers") or []) or result.get("summary") or result.get("status") or "未說明"
+    if result.get("reason_code") == REMOTE_DENIED:
+        reason = handoff._AGENT_NAME.sub("agent", " ".join(herdr_drive.redact(reason).split()))
+        for name, pattern in report.PRIVACY.items():
+            reason = pattern.sub(f"〈已遮蔽{name}〉", reason)
+        reason = f"遠端測試被自動核准拒絕，未重試也未換人。拒絕原文（轉述，未驗證）：{reason}"
+        if "needs_decision" not in result:
+            return reason
     return f"{reason}（needs_decision={decision_value(result)}）"
 
 
@@ -1377,6 +1403,11 @@ class Runner:
                 pinned[task_key] = kind
                 round_restart.update_state(self.box, self.n, role_tasks=pinned)
             self._keep_report(name, role, f"{task_key}:{attempt}", result)
+            if remote_denied(result):
+                if role in REPLAY_ROLES:
+                    raise RemoteTestDenied(f"{team_layout.role_of_agent(name) or role} 無法完成：{blocked_reason(result)}"
+                                           "。處理後須帶新的 --decision 續跑，直接重跑會沿用舊結果。")
+                return result
             blocked = self.autonomous and result.get("status") == "blocked_real"
             if not blocked and result.get("status") != "stalled":
                 return result
@@ -1803,6 +1834,8 @@ class Runner:
                         stream.write(json.dumps(record) + "\n")
                 except OSError as exc:
                     print(f"警告：寫入用量派工對應失敗：{type(exc).__name__}", file=sys.stderr)
+            if remote_denied(result):
+                return result
             path = Path(self.box) / f"{name}.{digest}.comment.md"
             generated = role != "research" and handoff_fields.provided(result)
             if (generated or path.is_file()) and hasattr(self.io, "worker_record"):
@@ -2019,6 +2052,9 @@ class Runner:
                 "未提交的修改與新檔會一併送出，忽略的檔案不送。直接在本機執行 unittest 或 pytest 會被政策拒絕，"
                 "任務中要求在本機跑的相關測試都以此入口的結果為準。需要核准時申請在沙箱外執行。"
                 "結束碼 75 表示遠端暫時連不上，請稍後重試，不得改在本機執行，也不算紅燈。"
+                "自動核准拒絕此入口時立即停止，不重試、不換方式，也不改在本機執行。"
+                f"結果檔有 reason_code 的角色填 status 為 stalled、reason_code 為 {REMOTE_DENIED}，blockers 填拒絕原文，"
+                "其他必填欄位照格式填寫，不把拒絕列為程式缺陷。沒有此欄位時在結果檔寫明未實跑的項目與拒絕原文。"
                 "commit 訊息的測試指令仍寫 python3 -I -m unittest discover -s <測試目錄> -p <檔名> 等原格式。")
 
     def _changed_tests(self):
@@ -2771,7 +2807,8 @@ class Runner:
                     round_restart.update_state(self.box, self.n, writer_progress=progress)
                 raise
             if r["status"] != "done":
-                self._hold(f"寫測試的 tester {st['name']} 無法完成：" + blocked_reason(r)
+                name = handoff._AGENT_NAME.sub("agent", st["name"])
+                self._hold(f"寫測試的 tester {name} 無法完成：" + blocked_reason(r)
                            + "。處理後須帶新的 --decision 重開一輪，直接重跑會沿用舊結果。",
                            "unrecoverable")
                 return
@@ -3536,6 +3573,8 @@ class Runner:
             retry = {}
         while titles:
             result = self._research_sections(text, titles, retry.get("feedback", ""))
+            if remote_denied(result):
+                return self._stop("researcher 無法完成：" + blocked_reason(result), "unrecoverable")
             if result["status"] != "done":
                 reason = "coordinator_decision" if result["status"] == "blocked_real" else "unrecoverable"
                 return self._stop("；".join(result["blockers"]) or result["summary"] or result["status"], reason)
@@ -5815,6 +5854,19 @@ def apply_same_vendor_warning(io, issue, resolved):
     return None
 
 
+def apply_remote_consent(io, issue, ws, config):
+    def post(marker):
+        if any(marker in str(body) for body in lead_io.recorded_comments(io, issue, bodies=True)):
+            return True
+        return lead_io.send_generated(io, issue, remote_consent.request(io.issue_url(issue), marker))
+
+    try:
+        remote_consent.ask_once(ws, config, post)
+    except (lead_io.GhError, OSError, ValueError) as e:
+        return str(e)
+    return None
+
+
 def apply_decision(io, issue, text, by="coordinator"):
     try:
         text = (text or "").strip()
@@ -6157,6 +6209,10 @@ def startup_records(io, a, resolved, lint_since, skip_reason):
         err = apply_skip_issue_lint(io, a.issue, skip_reason)
         if err:
             return f"--skip-issue-lint 留言失敗：{err}"
+    if a.abandon is None:
+        err = apply_remote_consent(io, a.issue, a.ws, a.config)
+        if err:
+            return f"遠端測試同意提示留言失敗：{err}"
     if a.decision is not None:
         err = apply_decision(io, a.issue, a.decision, by=a.decided_by)
         if err:
