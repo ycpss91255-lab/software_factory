@@ -244,7 +244,46 @@ def _scan(cmd):
     return [s.strip() for s in segs if s.strip()], balanced
 
 
-def _scan_seps(cmd):
+def _ambiguous_segments(cmd, shell):
+    if _hash_continuations(cmd):
+        return True
+    q, i = None, 0
+    word_start = True
+    parameter_depth = 0
+    while i < len(cmd):
+        ch = cmd[i]
+        if ch == "\\" and q != "'" and i + 1 < len(cmd):
+            if cmd[i + 1] != "\n":
+                word_start = False
+            i += 2
+            continue
+        if q:
+            if ch == q:
+                q = None
+        elif ch in "'\"":
+            q = ch
+        elif cmd.startswith("$$", i):
+            i += 1
+        elif cmd.startswith("${", i):
+            parameter_depth += 1
+        elif ch == "}" and parameter_depth:
+            parameter_depth -= 1
+        elif ch == "#" and word_start and not parameter_depth:
+            end = cmd.find("\n", i)
+            if end == -1:
+                end = len(cmd)
+            if cmd[end - 1] == "\\":
+                return True
+            i = end
+            continue
+        elif shell in ("sh", "dash") and cmd.startswith("&>", i):
+            return True
+        word_start = not q and ch in " \t\n;|&<>()"
+        i += 1
+    return False
+
+
+def _scan_seps(cmd, shell=None):
     segs, seps, buf, q, i, subst = [], [], [], None, 0, False
     while i < len(cmd):
         ch = cmd[i]
@@ -278,7 +317,7 @@ def _scan_seps(cmd):
             buf.append(ch)
         i += 1
     segs.append("".join(buf))
-    return segs, seps, q is None and not subst
+    return segs, seps, q is None and not subst and not _ambiguous_segments(cmd, shell)
 
 
 _HEREDOC = re.compile(
@@ -1088,7 +1127,7 @@ def _go_test_decision(role, names, body, cwd, worktree):
     return "allow", ""
 
 
-_SHELL_COMMAND = re.compile(r"^(?:\S*/)?(?:ba|da|z)?sh\s+-\w*c\w*\s+(\S.*)$", re.S)
+_SHELL_COMMAND = re.compile(r"^(?:\S*/)?(?P<shell>(?:ba|da|z)?sh)\s+-\w*c\w*\s+(\S.*)$", re.S)
 
 
 def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
@@ -1156,15 +1195,16 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
         return "uncovered", f"cd 只允許切到可寫範圍內的路徑：{cd.group(1)[:80]}；請上報"
     wrapped = _SHELL_COMMAND.match(body)
     if wrapped:
+        ctx = dict(ctx, shell=wrapped["shell"])
+        raw = wrapped.group(2)
         try:
-            toks = shlex.split(wrapped.group(1))
+            toks = shlex.split(raw)
         except ValueError:
             return "uncovered", "shell -c 的指令字串無法解析，視為禁止，請上報"
         if len(toks) != 1:
             return "uncovered", "shell -c 後面有多餘參數，視為禁止，請上報"
         if names:
             ctx = dict(ctx, repo_commands_blocked=True)
-        raw = wrapped.group(1)
         error = outer_error or _git_expansion_error(raw)
         if "\\" in raw and not _GIT_WRAPPER.fullmatch(raw):
             error = "雙引號包裝的指令不可含反斜線，請改用單引號包裝或直接執行"
@@ -1370,6 +1410,23 @@ _LITERAL_QUERY = re.compile(
 )
 
 
+def _hash_continuations(cmd):
+    if "#" not in cmd or "\\" not in cmd:
+        return []
+    joined = cmd.replace("\\\n", "")
+    if "$" not in joined and "`" not in joined:
+        return []
+    lines = cmd.split("\n")
+    starts = []
+    for i, line in enumerate(lines):
+        if "#" not in line or not line.endswith("\\"):
+            continue
+        if i + 1 < len(lines) and re.fullmatch(r"[^#$`]*\s\$\$#\\", line):
+            continue
+        starts.append(i + 1)
+    return starts
+
+
 def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_error=None):
     if role not in ROLES:
         raise ValueError(f"未知角色：{role!r}（可用：{', '.join(ROLES)}）")
@@ -1383,11 +1440,24 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
         ctx = dict(ctx, add_prefix={"blocked": False})
     worst = ("allow", "")
     rank = {"allow": 0, "uncovered": 1, "deny": 2}
-    masked = _mask_data(cmd)
-    parts, seps, balanced = _scan_seps(masked)
+    visible = _mask_heredoc(cmd) if "<<" in cmd else cmd
+    starts = _hash_continuations(visible)
+    if starts:
+        worst = ("uncovered", "井字號續行與展開符號使切段有歧義")
+        lines = visible.split("\n")
+        for start, end in zip(starts, starts[1:] + [len(lines)]):
+            tail = _join_shell_lines("\n".join(lines[start:end]))
+            if ctx.get("shell") in ("sh", "dash"):
+                tail = _INIT_REDIRECT.sub(lambda m: ";" if (m["redirect"] or "").startswith("&>") else m[0], tail)
+            for seg in _split(tail):
+                result = _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error)
+                if result[0] == "deny":
+                    return result
+    masked = _TOKEN_SUBST.sub("<tok>", visible)
+    parts, seps, balanced = _scan_seps(masked, ctx.get("shell"))
     segs = [s.strip() for s in parts if s.strip()]
     if not balanced:
-        worst = ("uncovered", "指令的引號不平衡、含指令展開（$( ) 或反引號）或 heredoc 未結束，無法逐段判斷；視為禁止，請上報")
+        worst = ("uncovered", "指令的引號不平衡、含指令展開（$( ) 或反引號）、heredoc 未結束或切段有歧義，無法逐段判斷；視為禁止，請上報")
     if "<<" in masked:
         worst = ("uncovered", "請分開執行並使用單一 heredoc，結束標記單獨一行")
     compound = _compound_deny(pol, role, segs) if len(segs) > 1 else None
