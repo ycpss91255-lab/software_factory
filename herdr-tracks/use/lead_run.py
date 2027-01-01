@@ -195,6 +195,8 @@ REQUIRED_CHECKS = {
     "standards": ("seam_only", "no_internal_mock", "independent_expected", "red_reason_match", "slice_pairs"),
     "tester": (),
 }
+EVIDENCE_CHECKS = ("evidence_verified", "red_reason_match", "slice_pairs")
+SEVERITIES = ("blocker", "major", "minor")
 
 
 _IDENTITY = re.compile(r"\b(spec|standards|tester|final)-r(\d+)\b")
@@ -453,7 +455,29 @@ def blocked_reason(result):
     return f"{reason}（needs_decision={decision_value(result)}）"
 
 
-def review_outcome(results, pr_shas=(), need_rerun=True):
+def check_severity(check):
+    level = check.get("severity")
+    if level not in SEVERITIES or (level == "minor" and check["id"] in EVIDENCE_CHECKS):
+        return "major"
+    return level
+
+
+def waived_checks(records, pr, head):
+    if not pr or not head:
+        return {}
+    waived = {}
+    for record in records:
+        if (decisions.check_decision(record) or record["kind"] != "approve"
+                or record.get("pr") != pr or record.get("head") != head):
+            continue
+        for check in record.get("checks") or ():
+            if check not in EVIDENCE_CHECKS:
+                waived[check] = record["id"]
+    return waived
+
+
+def review_outcome(results, pr_shas=(), need_rerun=True, pr=None, head=None, decisions=()):
+    waived = waived_checks(decisions, pr, head)
     by = {r["axis"]: r for r in results if r}
     writer_first = False
     lines, sugg, pre, minor, problems = [], [], [], [], []
@@ -469,10 +493,17 @@ def review_outcome(results, pr_shas=(), need_rerun=True):
                 lines.append(f"{axis} review 缺必填檢查項 {need}")
         for c in r.get("checks", []):
             if not c["pass"]:
+                level, reason = check_severity(c), " ".join(c["reason"].split())
+                if c["id"] in waived:
+                    sugg.append(f"[{axis}] {c['id']}: {reason}（原判定 {level} 未通過，依決定 {waived[c['id']]} 豁免）")
+                    continue
+                if level == "minor":
+                    sugg.append(f"[{axis}] {c['id']}: {reason}（檢查項未通過，等級 minor，不退回）")
+                    continue
                 classifications[len(lines)] = decision_value(c)
                 sources[len(lines)] = f"{axis}:{c['id']}"
-                problems.append([axis, c["id"], " ".join(c["reason"].split())])
-                lines.append(f"[major] ({axis}:{c['id']}) 未通過：{c['reason']}")
+                problems.append([axis, c["id"], reason])
+                lines.append(f"[{level}] ({axis}:{c['id']}) 未通過：{c['reason']}")
             elif need_rerun and axis == "spec" and c["id"] == "evidence_verified" and rerun_gaps(c):
                 sources[len(lines)] = "spec:evidence_verified"
                 lines.append(f"[major] (spec:evidence_verified) 重跑產物不齊，不算通過：{'；'.join(rerun_gaps(c))}")
