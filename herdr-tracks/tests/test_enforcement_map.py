@@ -13,6 +13,8 @@ MARKER = "強制"
 LINE_MARKERS = ("強制", "政策 deny")
 TABLE_MARKERS = ("強制", "禁止")
 NONE = ("", "—", "-")
+LAST_SERIAL = 140
+ID_FORMAT = "R<issue 編號>-<序號>"
 
 
 def read(p):
@@ -105,8 +107,10 @@ def check_rows(rows, root, docs):
     errors, seen = [], set()
     for r in rows:
         where = f"{r['id'] or '?'}（第 {r['line']} 行）"
-        if not re.fullmatch(r"R\d+", r["id"]):
-            errors.append(f"{where}：ID 應為 R<數字>")
+        serial = re.fullmatch(r"R([1-9][0-9]*)", r["id"])
+        by_issue = re.fullmatch(r"R[1-9][0-9]*-[1-9][0-9]*", r["id"])
+        if not by_issue and not (serial and int(serial[1]) <= LAST_SERIAL):
+            errors.append(f"{where}：新增規則的 ID 應為 {ID_FORMAT}，例如 R1050-1；流水號只到 R{LAST_SERIAL}")
         if r["id"] in seen:
             errors.append(f"{where}：ID 重複")
         seen.add(r["id"])
