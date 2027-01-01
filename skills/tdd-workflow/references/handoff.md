@@ -29,6 +29,8 @@
 | `next` | 字串 | 下一步與交給哪個角色 |
 | `task_hash` | 字串 | 任務內容的 hash；同一階段同一 hash 已成功交接就不重貼 |
 
+builder、tester、reviewer、researcher 沒有決定權，`decisions` 一律填 `[]`（#1171）。測試說明寫在摘要或留言內文，需要別人決定的事寫在 `blockers`。lead 送出留言前檢查，不合格就要求同一個 agent 改正，不另開一輪。已貼出的舊交接仍照 PR 閘門處理。
+
 不寫 agent 名稱與模型名稱（`next`、`decisions`、`blockers` 內也不寫）；驗證會擋下。
 
 一般交接區塊恰為上表 10 個欄位，不得新增或刪除（#364）。本輪識別（如 `tester-r3`）寫在留言內文，不寫成 `id` 之類的欄位。lead 派給 builder、tester、reviewer 的任務結尾附區塊骨架（`handoff.skeleton`），含本任務 `task_hash` 的實際值，照抄後只改值。
