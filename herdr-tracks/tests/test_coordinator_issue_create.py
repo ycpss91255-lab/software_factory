@@ -112,6 +112,13 @@ class CoordinatorIssueCreate(unittest.TestCase):
                     self.assertEqual(result.returncode, 2, result.stderr)
                     self.assertIn(missing, result.stderr)
 
+    def test_body_rewritten_by_same_command_is_denied(self):
+        body = shlex.quote(str(self.body))
+        for command in (f"printf bad > {body} && {TOKEN}{self.command}", f"{self.command} > {body}"):
+            with self.subTest(command=command):
+                result = self.guard(command)
+                self.assertEqual(result.returncode, 2, result.stderr)
+
     def test_required_sections_follow_label(self):
         repair = ["Root cause", "最小範例"]
         for label, missing in (("enhancement", repair), ("research", repair + ["Test seams"])):
