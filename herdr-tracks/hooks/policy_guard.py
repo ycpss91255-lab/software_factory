@@ -738,7 +738,7 @@ def command_policy(command, cwd, denial, role=None):
     if not management:
         denial = commit_denial(command, cwd, ctx) or denial
     if denial:
-        result = "reject", denial, "contract", "guard"
+        result = "reject", policy.prefix_denial(rules, command, denial), "contract", "guard"
     elif management:
         result = management_policy(rules, role, command, ctx, cwd)
     else:
