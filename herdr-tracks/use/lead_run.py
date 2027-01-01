@@ -245,6 +245,7 @@ MAX_CONSECUTIVE_APPROVALS = 3
 MAX_HANDOFF_FIXES = 3
 ROUND_POLL_S = 480
 ROUND_SLICE_S = 10
+WINDOW_RETRY_S = 10
 
 
 def screen_key(screen):
@@ -635,8 +636,8 @@ def fetch_snapshot(io, repo, pr, worktree=None):
             if f["path"] not in previous:
                 raise IncompleteSnapshot("files", head, len(previous), len(renamed), "缺少改名前的路徑")
             f["previous_filename"] = previous[f["path"]]
-    info["comments"] = _pull_rows(io, repo, pr, head, "comments", "createdAt body author { login }")
-    info["reviews"] = _pull_rows(io, repo, pr, head, "reviews", "submittedAt body author { login }")
+    info["comments"] = _pull_rows(io, repo, pr, head, "comments", "url createdAt body author { login }")
+    info["reviews"] = _pull_rows(io, repo, pr, head, "reviews", "url submittedAt body author { login }")
     commits = []
     for entry in entries:
         c = entry["commit"]
@@ -686,6 +687,8 @@ def _comments_and_reviews(info):
         row = {"body": c.get("body", ""), "author": (c.get("author") or {}).get("login")}
         if stamp:
             row["createdAt"] = stamp
+        if c.get("url"):
+            row["url"] = c["url"]
         comments.append(row)
     return comments
 
@@ -1267,6 +1270,18 @@ class Runner:
             if reset <= time.time():
                 raise WorkerNeedsHuman(f"{kind} 額度仍未恢復，畫面恢復時間 {reset}")
 
+    def _wait_for_window(self, name, error):
+        waits = round_restart.read_state(self.box, self.n).get("window_waits", [])
+        if not waits:
+            reason = handoff._AGENT_NAME.sub("agent", herdr_drive.redact(error))
+            lead_io.send_generated(self.io, self.n, f"結論：{team_layout.WINDOW_SMALL}，流程等待中，視窗恢復後會自動接續。\n\n"
+                                                    f"原因：{reason}\n"
+                                                    f"依據：https://github.com/{self.repo}/issues/{self.n}")
+        if name not in waits:
+            round_restart.update_state(self.box, self.n, window_waits=[*waits, name])
+        time.sleep(WINDOW_RETRY_S)
+        raise Waiting("running", error)
+
     def _drive_step(self, name, kind, gh_user, role, task, schema, poll_s, instance, corrected=False):
         if kind == "claude" and role not in CLAUDE_GUARD_ROLES:
             raise DriveFailed(f"claude 角色 {role} 沒有指定寫檔與指令檢查，拒絕啟動（#1151）")
@@ -1367,6 +1382,11 @@ class Runner:
         while True:
             rc, data = self._drive_with_quota(argv, kind, name, role, digest)
             error = data.get("error") or ""
+            if rc == 4 and team_layout.WINDOW_SMALL in error:
+                self._wait_for_window(name, error)
+            waits = round_restart.read_state(self.box, self.n).get("window_waits", [])
+            if rc != 4 and name in waits:
+                round_restart.update_state(self.box, self.n, window_waits=[w for w in waits if w != name])
             if rc == 4 and re.search(r"每欄最多 \d+ 個 \d+ 行的 pane；.+ 未建立", error):
                 if not reclaimed:
                     reclaimed = True
@@ -1908,6 +1928,7 @@ class Runner:
                 f"worktree：{self.wt_path}（已建立；分支 {self.branch}；只在這裡修改與 commit，不動 src）。\n"
                 f"開一個 PR 到 {self.base}，描述含 Closes #{self.n}。{self._open_pr()}")
         body = (f"\n\n第 {self.fix_rounds() + self.sync_rounds() + int(new_sync)} 次退回修正。本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在留言檔回覆理由；修正完 push 新 commit）：\n{feedback}\n"
+                "回饋中要求重跑的完整測試由最後把關負責。builder 只跑相關測試，按失敗檔名逐檔執行，沒有完整測試結果不算未完成。\n"
                 "修正一律以新增 commit 完成：不得改寫、重排、刪除或合併既有 commit（含既有的紅綠 commit 對），不 force push；"
                 "新的行為仍各自先紅後綠；新增的 commit 對照以留言補充，不編輯 PR 描述。"
                 if feedback else "")
@@ -2053,7 +2074,12 @@ class Runner:
             ready = []
             for step in done:
                 try:
-                    path = self.ctx.get("writer_results", {})[step["name"]]
+                    path = self.ctx.get("writer_results", {}).get(step["name"])
+                    if path is None:
+                        state = herdr_drive.load_state(Path(self.box, f"{step['name']}.state.json"))
+                        if state.get("phase") != "done":
+                            continue
+                        path = Path(self.box, f"{step['name']}.{state['hash']}.result.json")
                     if json.loads(path.read_text(encoding="utf-8")).get("status") == "done":
                         ready.append(step)
                 except (KeyError, OSError, ValueError, AttributeError):
@@ -3347,6 +3373,7 @@ class Runner:
                 return {"gates_ok": False, "review": "return", "feedback": fb}
             if not self.ctx["pr"]:
                 return self._stop("builder 沒有回報可辨識的 PR", "coordinator_decision")
+            self.retire_writers(self.ctx.get("writer_cycle", 1), require_result=True)
             attempted = set()
             push = round_restart.read_state(self.box, self.n).get("pending_merge_push")
             while True:
@@ -3821,7 +3848,22 @@ class Runner:
         result = data["suite"]
         if result["exit_code"] or not full_suite.passed(row) or not full_suite.passed(result["status"]):
             output = result["output"]
-            names = re.findall(r"^(?:(?:FAIL|ERROR): .+|(?:FAILED|ERROR) \S+::.+)$", output, re.M)
+            names = re.findall(r"^(?:(?:FAIL|ERROR|TIMEOUT): .+|(?:FAILED|ERROR) \S+::.+)$", output, re.M)
+            files = set()
+            for name in names:
+                path = re.match(r"^\w+:? (\S+\.py)(?:\s|::|$)", name)
+                if path:
+                    files.add(path[1])
+                elif setup := re.search(r"(?:setUp|tearDown)Class \((?:\w+\.)*(\w+)\.\w+\)", name):
+                    files.add(setup[1] + ".py")
+                elif setup := re.search(r"(?:setUp|tearDown)Module \((?:\w+\.)*(\w+)\)", name):
+                    files.add(setup[1] + ".py")
+                elif broken := re.search(r"\(unittest\.loader\._FailedTest\.(?:\w+\.)*(\w+)\)", name):
+                    files.add(broken[1] + ".py")
+                elif module := re.search(r"\((?:\w+\.)*(\w+)\.\w+\.\w+\)", name):
+                    files.add(module[1] + ".py")
+            if files:
+                names.insert(0, "相關測試檔：" + "、".join(sorted(files)))
             tail = output[-3000:]
             summary = "\n".join([name for name in names if name not in tail] + [tail])
             failure = f"full-suite 失敗 (exit {result['exit_code'] or 1})\n{summary}"

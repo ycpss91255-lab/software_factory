@@ -892,7 +892,7 @@ class LeadIO:
 
     def issue_comment_records(self, issue, fresh=False):
         return [{"author": str((c.get("author") or {}).get("login") or ""), "body": str(c.get("body") or ""),
-                 **({"url": str(c["url"])} if c.get("url") else {})}
+                 **{key: str(c[key]) for key in ("url", "createdAt") if c.get(key)}}
                 for c in self._issue(issue, fresh)["comments"]]
 
     def _issue_prs(self, issue):
