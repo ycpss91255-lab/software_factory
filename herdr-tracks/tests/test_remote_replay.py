@@ -1,0 +1,266 @@
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import unittest
+
+from test_accept_replay import DISCOVER, ReplayRepo, red_message
+
+
+SSH = r"""#!/usr/bin/env python3
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+root = Path(__file__).parent
+if "-G" in sys.argv:
+    print("hostname runner")
+    sys.exit()
+(root / "contact").touch()
+if (root / "offline").exists():
+    print("Connection refused", file=sys.stderr)
+    sys.exit(255)
+cmd = sys.argv[-1]
+if cmd == "sh -s":
+    sys.stdin.read()
+    print("cpu_cores=8\nload_1m=0\nmem_total_kb=16000000\nmem_available_kb=12000000\ndocker=1\nprobe_ok=1")
+elif "RESIDUE_DIR=" in cmd:
+    run = Path(shlex.split(cmd)[-1])
+    (root / "verified" / run.name).touch()
+    sys.exit(int(run.exists()))
+elif "unshare " in cmd and "tar " in cmd and "sh -c " in cmd:
+    args = shlex.split(cmd)
+    run = Path(args[5])
+    assert run.parent == root / "remote"
+    (root / "started" / run.name).touch()
+    if (root / "residue").exists():
+        run.mkdir()
+    if (root / "disconnect").exists():
+        sys.exit(255)
+    if (root / "cut").exists() and len(list((root / "started").iterdir())) > 1:
+        (root / "offline").touch()
+        sys.exit(255)
+    with tempfile.TemporaryDirectory(dir=run.parent) as cwd:
+        with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as archive:
+            archive.extractall(cwd, filter="data")
+        os.environ["HERDR_REMOTE_PARALLEL"] = args[9]
+        sys.exit(subprocess.call(args[12:], cwd=cwd))
+"""
+
+
+class RemoteReplay(unittest.TestCase):
+    def setUp(self):
+        self.r = ReplayRepo(self)
+        self.root = Path(self.r.root)
+        for folder in ("started", "verified", "remote"):
+            (self.root / folder).mkdir()
+        ssh = self.root / "ssh"
+        ssh.write_text(SSH)
+        ssh.chmod(0o755)
+        self.trace = self.root / "events"
+        self.trace.touch()
+        self.config = self.root / "config.toml"
+        Path(self.r.box, "lead-1.state.json").write_text(json.dumps({
+            "replay": {"worktree": self.r.wt, "config": str(self.config)}
+        }))
+
+    def pair(self, n, name=None):
+        test = f"test_case_{n}"
+        source = f"""from pathlib import Path
+import time
+import unittest
+
+
+class Case(unittest.TestCase):
+    def {test}(self):
+        value = Path('value').read_text() if Path('value').exists() else '0'
+        with open({str(self.trace)!r}, 'a') as log:
+            print('start', {n}, value, Path.cwd(), file=log, flush=True)
+            if Path({str(self.root / 'delay')!r}).exists():
+                time.sleep(0.6 if {n} == 1 else 0.2)
+            if Path({str(self.root / 'gather')!r}).exists():
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline and Path({str(self.trace)!r}).read_text().count('start ') < 3:
+                    time.sleep(0.05)
+                time.sleep(0.2)
+            print('end', {n}, value, Path.cwd(), file=log)
+        self.assertEqual(value, '{n}')
+"""
+        self.r.write("tests/test_calc.py", source, self.r.wt)
+        red = self.r.commit(red_message(DISCOVER, f"FAIL: {name or test}"), self.r.wt)
+        self.r.green(red, body=str(n), rel="value")
+        return red[:12]
+
+    def launch(self, limit=None):
+        config = '[init]\nlang = "en"\n'
+        if limit:
+            config += (f'[remote_test]\nssh_target = "runner"\ntmp_dir = "{self.root / "remote"}"\n'
+                       f'max_parallel = {limit}\ntmpfs_mb = 512\nmemory_mb = 512\n')
+        self.config.write_text(config)
+        script = Path(__file__).resolve().parents[1] / "tools" / "accept.py"
+        result = subprocess.run(
+            [sys.executable, "-I", str(script), "--replay", "--worktree", self.r.wt,
+             "--branch", "topic", "--base", "base", "--box", self.r.box, "--config", str(self.config)],
+            env=dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"]),
+            capture_output=True, text=True, timeout=45,
+        )
+        self.assertFalse(list(Path(self.r.box, "replay").glob("*")))
+        return result.returncode, result.stdout + result.stderr
+
+    def replay(self, limit=None):
+        code, report = self.launch(limit)
+        self.assertFalse(list((self.root / "remote").iterdir()))
+        self.assertEqual(*({p.name for p in (self.root / folder).iterdir()}
+                           for folder in ("started", "verified")))
+        return code, report
+
+    def test_remote_matches_local_verdict_and_failure_names(self):
+        self.pair(1)
+        self.pair(2, "test_other")
+        code, local = self.replay()
+        self.assertEqual(code, 1, local)
+        self.assertFalse((self.root / "contact").exists())
+        self.assertEqual(self.trace.read_text().count("start "), 4)
+        self.trace.write_text("")
+        remote_code, remote = self.replay(2)
+        self.assertEqual(remote_code, code, remote)
+        pattern = r"紅 \w+ 綠 \w+：不?通過|FAIL: \w+"
+        expected = re.findall(pattern, local)
+        self.assertEqual(len(expected), 4, local)
+        self.assertEqual(re.findall(pattern, remote), expected, remote)
+        runs = [line.split(maxsplit=3) for line in self.trace.read_text().splitlines() if line.startswith("start")]
+        self.assertCountEqual([(n, value) for _, n, value, _ in runs],
+                              [("1", "0"), ("1", "1"), ("2", "1"), ("2", "2")])
+        for _, _, _, cwd in runs:
+            self.assertIn(self.root / "remote", Path(cwd).parents)
+
+    def test_parallel_pairs_preserve_order_and_limit(self):
+        reds = [self.pair(n) for n in range(1, 4)]
+        (self.root / "delay").touch()
+        code, report = self.replay(2)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(re.findall(r"紅 (\w+) 綠", report), reds, report)
+        active = set()
+        peak = 0
+        for line in self.trace.read_text().splitlines():
+            event, group, value, cwd = line.split(maxsplit=3)
+            if event == "start":
+                self.assertNotIn(group, active)
+                active.add(group)
+                peak = max(peak, len(active))
+            else:
+                active.remove(group)
+        self.assertFalse(active)
+        self.assertEqual(peak, 2)
+
+    def test_connection_fault_is_retryable_without_local_fallback(self):
+        self.pair(1)
+        for mode in ("offline", "disconnect"):
+            with self.subTest(mode=mode):
+                flag = self.root / mode
+                flag.touch()
+                self.trace.write_text("")
+                code, report = self.replay(1)
+                flag.unlink()
+                self.assertGreater(code, 2, report)
+                self.assertLess(code, 126, report)
+                self.assertRegex(report, r"環境|連線|重試|遠端")
+                self.assertNotRegex(report, r"紅綠重跑不?通過|紅 \w+ 綠 \w+：不?通過")
+                self.assertEqual(self.trace.read_text(), "")
+                self.assertTrue((self.root / "contact").exists())
+                self.assertEqual(any((self.root / "started").iterdir()), mode == "disconnect")
+
+    def test_remote_residue_prevents_success(self):
+        self.pair(1)
+        (self.root / "residue").touch()
+        code, report = self.launch(1)
+        self.assertNotEqual(code, 0, report)
+        self.assertNotIn("紅綠重跑通過", report)
+        self.assertTrue(list((self.root / "verified").iterdir()), report)
+
+    def test_lost_link_during_replay_is_retryable_without_verdict(self):
+        self.pair(1)
+        (self.root / "cut").touch()
+        code, report = self.launch(1)
+        self.assertGreater(code, 2, report)
+        self.assertLess(code, 126, report)
+        self.assertNotRegex(report, r"紅綠重跑不?通過|紅 \w+ 綠 \w+：不?通過")
+        self.assertTrue((self.root / "offline").exists(), report)
+        for line in self.trace.read_text().splitlines():
+            self.assertIn(self.root / "remote", Path(line.split(maxsplit=3)[3]).parents)
+
+    def test_parallel_runs_follow_configured_limit(self):
+        for n in range(1, 4):
+            self.pair(n)
+        (self.root / "gather").touch()
+        for limit in (1, 3):
+            with self.subTest(limit=limit):
+                self.trace.write_text("")
+                code, report = self.replay(limit)
+                self.assertEqual(code, 0, report)
+                running = peak = 0
+                for line in self.trace.read_text().splitlines():
+                    running += 1 if line.startswith("start ") else -1
+                    peak = max(peak, running)
+                self.assertEqual(peak, limit)
+
+    def test_remote_keeps_diff_premise_and_retraction_rules(self):
+        def source(name, want):
+            return f"""from pathlib import Path
+import sys
+import unittest
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import {name}
+
+
+class Case(unittest.TestCase):
+    def test_{name}(self):
+        with open({str(self.trace)!r}, 'a') as log:
+            print({name!r}, Path.cwd(), file=log)
+        self.assertEqual({name}.value(), {want})
+"""
+
+        def red(name, folder="", hunk=""):
+            self.r.write(f"{folder}tests/test_{name}.py", source(name, 1), self.r.wt)
+            command = DISCOVER.replace("test_calc", f"test_{name}")
+            message = red_message(f"cd {folder} && {command}" if folder else command, f"FAIL: test_{name}")
+            if hunk:
+                path = f"{folder}{name}.py"
+                message += f"\n```diff\n--- a/{path}\n+++ b/{path}\n@@ -2 +2 @@\n-    return 1\n+{hunk}\n```\n"
+            return self.r.commit(message, self.r.wt)
+
+        def premise(name, text):
+            self.r.write(f"tests/test_{name}.py", text, self.r.wt)
+            return self.r.commit("test(calc): premise — 調整案例（#1）\n\n原因：修正前提。", self.r.wt)
+
+        for path, value in (("pkg/patched", 1), ("harmless", 1), ("adopted", 0), ("withdrawn", 0)):
+            self.r.write(f"{path}.py", f"def value():\n    return {value}\n", self.r.wt)
+        self.r.commit("chore: 準備既有程式（#1）", self.r.wt)
+        self.r.green(red("patched", "pkg/", "    return 0"), rel="patched.txt")
+        self.r.green(red("harmless", hunk="    return 0 + 1"), rel="harmless.txt")
+        self.r.green(red("adopted"), rel="adopted.py", body="def value():\n    return 2\n")
+        revised = premise("adopted", source("adopted", 2))
+        withdrawn = red("withdrawn")
+        retracted = premise("withdrawn", "import unittest\n")
+        self.r.green(withdrawn, rel="withdrawn.txt")
+        for limit in (None, 2):
+            with self.subTest(limit=limit):
+                self.trace.write_text("")
+                code, report = self.replay(limit)
+                self.assertEqual(code, 1, report)
+                self.assertEqual(re.findall(r"紅 \w+ 綠 \w+(（附diff）)?：(不?通過|已由 premise 撤回)", report), [
+                    ("（附diff）", "通過"), ("（附diff）", "不通過"), ("", "通過"), ("", "已由 premise 撤回"),
+                ], report)
+                self.assertEqual(re.findall(r"FAIL: \w+", report), ["FAIL: test_patched", "FAIL: test_adopted"])
+                self.assertIn(f"綠燈採用的提交：{revised}", report)
+                self.assertIn(f"已由 premise 撤回（{retracted}）", report)
+                runs = [line.split(maxsplit=1) for line in self.trace.read_text().splitlines()]
+                self.assertEqual({name for name, _ in runs}, {"patched", "harmless", "adopted"})
+                for _, cwd in runs:
+                    self.assertEqual(self.root / "remote" in Path(cwd).parents, limit is not None)
