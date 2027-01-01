@@ -405,6 +405,25 @@ os.execv({shutil.which("git")!r}, sys.argv)
                          ["通過", "通過", "通過", "不通過", "通過", "通過"], report)
         self.assertEqual(len((self.root / "crowded").read_text().splitlines()), 1)
 
+    def test_session_recovers_shared_connection(self):
+        reds = [self.pair(n) for n in range(1, 9)]
+        (self.root / "capacity").write_text("4")
+        cut = r"""
+    if len(list((root / "started").iterdir())) == 8 and not (root / "dropped").exists():
+        (root / "dropped").touch()
+        drop()
+    deadline = time.monotonic() + 15
+    while not (root / "dropped").exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+"""
+        marker = '    if (root / "disconnect").exists():'
+        (self.root / "ssh").write_text(SSH.replace(marker, cut + marker))
+        code, report = self.replay(8)
+        self.assertFalse((self.root / "overload").exists(), report)
+        self.assertTrue((self.root / "dropped").exists(), report)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(re.findall(r"紅 (\w+) 綠", report), reds, report)
+
     def test_remote_matches_local_verdict_and_failure_names(self):
         self.pair(1)
         self.pair(2, "test_other")
