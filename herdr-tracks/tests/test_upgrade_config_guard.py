@@ -54,6 +54,26 @@ class UpgradeConfigGuard(unittest.TestCase):
                 command = f"{self.entry} --config {shlex.quote(str(path))} --delegated-upgrade"
                 self.assertEqual(self.guard(command).returncode, 2)
 
+    def test_same_command_without_upgrade_flag_is_allowed(self):
+        for entry in (self.entry, self.configured):
+            for role in ("coordinator", "lead", "builder", "tester", "reviewer"):
+                with self.subTest(role=role, entry=entry):
+                    result = self.guard(entry, role)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+            for suffix in (" --json", " | cat"):
+                with self.subTest(entry=entry, suffix=suffix):
+                    result = self.guard(entry + suffix)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_outside_config_cannot_be_hidden_by_argument_form(self):
+        outside = self.ws.parent / "other.toml"
+        outside.touch()
+        path = shlex.quote(str(outside))
+        for command in (f"{self.entry} --config={path}", f"{self.configured} --config {path}",
+                        f"{self.entry} --config {shlex.quote(str(self.ws))}/$NAME"):
+            with self.subTest(command=command):
+                self.assertEqual(self.guard(f"{command} --delegated-upgrade").returncode, 2)
+
     def test_denial_shows_a_complete_usable_upgrade_command(self):
         result = self.guard(f"{self.configured} --json --delegated-upgrade")
         self.assertEqual(result.returncode, 2, result.stderr)
