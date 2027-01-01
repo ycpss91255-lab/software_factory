@@ -47,6 +47,7 @@ RESTORE_OPTIONS = {
 NEW_HEAD = {"-b", "-B", "--orphan", "-d", "--detach", "-t", "--track"}
 OPTIONAL_VALUE = re.compile(r"^(--(?:track|recurse-submodules))=.*", re.DOTALL)
 PATHSPEC_GLOB = re.compile(r"[*?\[\\]")
+BRACE_EXPANSION = re.compile(r"\{.*(?:,|\.\.).*\}", re.DOTALL)
 UNCLEAR = re.compile(r"`|\$['{\[(]")
 PATCH_PATH = re.compile(r"^[ \t]*\*\*\* (?:(?:Add|Update|Delete) File|Move to):[ \t]*(.*?)[ \t\r]*$", re.M)
 MAX_STATES = 32
@@ -288,9 +289,13 @@ def pathspec_tree(spec, cwd):
 
 
 def restore_allowed(verb, words, cwd, writable):
+    if any(BRACE_EXPANSION.search(word) for word in words):
+        return False
     try:
         specs = restored_paths(verb, words, cwd)
     except getopt.GetoptError:
+        return False
+    if any(uncovered._resolve(spec, str(cwd or "")) is None for spec in specs):
         return False
     return all([writable(pathspec_tree(spec, cwd), cwd, tree=True) for spec in specs])
 
