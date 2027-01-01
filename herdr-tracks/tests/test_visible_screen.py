@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import _paths  # noqa: F401
+from fake_herdr import idle_pane
 import coordinator as co  # noqa: E402
 import herdr_drive as hd  # noqa: E402
 
@@ -64,6 +65,8 @@ class StartBlockedVisibleTest(unittest.TestCase):
         reads = []
 
         def fake_herdr(*a, **k):
+            if a[:2] == ("pane", "process-info"):
+                return idle_pane()
             if a[:2] == ("agent", "start"):
                 raise RuntimeError("agent_not_ready: blocked during startup")
             if a[:2] == ("pane", "read"):

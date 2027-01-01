@@ -22,6 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ESCALATION_KINDS = report.KINDS
 LEAD_DECIDES = ("approve", "reject", "return", "merge")
 MAX_FAILURES = 3
+SHELL_ATTEMPTS = 2
 ROLE = "supervisor"
 
 CLEANUP_HOOKS = []
@@ -106,21 +107,31 @@ def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, 
             return 0, json.dumps(herdr(*argv))
         except RuntimeError as e:
             return 1, str(e)
-    got = team_layout.ensure_slot(tab_label(issue), "lead", box or herdr_drive.default_box(cwd), workspace=workspace,
-                                  cwd=cwd, run=run)
-    pane = got["pane_id"]
-    if code and box and os.environ.get("HERDR_PANE_ID"):
-        table, _ = team_layout.load_table(box, issue)
-        table["coordinator_pane"] = os.environ["HERDR_PANE_ID"]
-        team_layout.save_table(box, issue, table)
-    herdr_drive.wait_shell_ready(_soft(herdr), pane, lambda m: herdr_drive.pane_init_cmd(gh_user, cwd, issue=issue, marker=m))
+    team_box = box or herdr_drive.default_box(cwd)
+    for attempt in range(1, SHELL_ATTEMPTS + 1):
+        got = team_layout.ensure_slot(tab_label(issue), "lead", team_box, workspace=workspace, cwd=cwd, run=run)
+        pane, created = got["pane_id"], bool(got.get("created"))
+        if code and box and os.environ.get("HERDR_PANE_ID"):
+            table, _ = team_layout.load_table(box, issue)
+            table["coordinator_pane"] = os.environ["HERDR_PANE_ID"]
+            team_layout.save_table(box, issue, table)
+        try:
+            herdr_drive.wait_shell_ready(_soft(herdr), pane,
+                                         lambda m: herdr_drive.pane_init_cmd(gh_user, cwd, issue=issue, marker=m),
+                                         close=created, box=team_box)
+            break
+        except herdr_drive.PaneBusy:
+            raise
+        except herdr_drive.ShellNotReady:
+            if not created or attempt == SHELL_ATTEMPTS:
+                raise
     if cmd:
         herdr("pane", "run", pane, cmd)
         return name
     herdr_drive.start_with_retry(lambda: herdr("agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", "120000",
                                                "--", *herdr_drive.start_args("claude", name, model, effort)),
-                                 new_pane=bool(got.get("created")), sleep=sleep,
-                                 settle=lambda: herdr_drive.settle_shell(_soft(herdr), pane, close=bool(got.get("created"))),
+                                 new_pane=created, sleep=sleep,
+                                 settle=lambda: herdr_drive.settle_shell(_soft(herdr), pane, close=created, box=team_box),
                                  inspect_pane=lambda: herdr_drive.process_info(_soft(herdr), pane))
     brief = prompt(issue, config_path, cmd, coordinator)
     if test_host:

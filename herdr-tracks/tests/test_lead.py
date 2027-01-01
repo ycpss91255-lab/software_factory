@@ -5,6 +5,7 @@ import unittest
 from unittest import mock
 
 import _paths  # noqa: F401
+from fake_herdr import idle_pane
 import handoff  # noqa: E402
 import lead  # noqa: E402
 import report  # noqa: E402
@@ -20,6 +21,8 @@ class FakeHerdr:
 
     def __call__(self, *args):
         self.calls.append(args)
+        if args[:2] == ("pane", "process-info"):
+            return idle_pane()
         if args[:2] == ("tab", "list"):
             return {"result": {"tabs": []}}
         if args[:2] == ("tab", "create"):
