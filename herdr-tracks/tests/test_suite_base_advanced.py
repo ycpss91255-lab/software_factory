@@ -25,14 +25,14 @@ if args[:2] == ["pr", "view"]:
     print(json.dumps(dict(url="https://github.com/" + repo + "/pull/" + args[2],
                           state="CLOSED" if changed and mode == "closed" else "OPEN",
                           headRefOid="d"*40 if changed and mode == "head" else head,
-                          baseRefName="agent")))
+                          baseRefName="release" if changed and mode == "retarget" else "agent")))
 elif args[:2] == ["api", "user"]:
     print("fin-acct")
 elif args[:2] == ["api", "graphql"]:
     if mode == "unavailable":
         sys.exit(1)
     print(queue)
-elif any(a.endswith("/branches/agent") for a in args):
+elif any(a.endswith(("/branches/agent", "/branches/release")) for a in args):
     print(("c" if changed else "b") * 40)
 elif "POST" in args and any(a.endswith("/statuses/" + head) for a in args):
     fields = dict(a.split("=", 1) for a in args if "=" in a)
@@ -179,6 +179,7 @@ class BaseAdvanceTest(unittest.TestCase):
             ("closed", "true", "error"), ("head", "true", "error"), ("dirty", "true", "error"),
             ("absent", "true", "error"), ("unavailable", "true", "error"),
             ("pass", "false", "error"), ("pass", None, "error"), ("pass", '"true"', "error"),
+            ("pass", "1", "error"), ("retarget", "true", "error"),
         ]:
             with self.subTest(mode=mode, setting=setting):
                 root = Path(_paths.tmpdir()) / "suite"
