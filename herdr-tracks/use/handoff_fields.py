@@ -15,6 +15,8 @@ REJECTED = "結果欄位不合格："
 NEXT = {"test_writer": "builder 依紅燈提交實作", "coding": "reviewer 與驗收 tester 審查"}
 IDENTITY = re.compile(r"本輪識別 ([a-z]+-r\d+)")
 SECTION = "【交接 JSON 區塊"
+AGENT_NAME = re.compile(handoff._AGENT_NAME.pattern, re.I | re.ASCII)
+SUBSCRIPT =re.compile(r"(?<=[A-Za-z0-9_)\]])\[(?:-?\d+|\"[^\"\[\]]*\")\]")
 
 
 def with_fields(schema):
@@ -51,13 +53,13 @@ def _title(text):
 
 def _has_json(text):
     decoder = json.JSONDecoder()
-    for match in re.finditer(r"\{", text):
+    text = SUBSCRIPT.sub("", text)
+    for match in re.finditer(r"[{\[]", text):
         try:
-            data, _ = decoder.raw_decode(text, match.start())
+            decoder.raw_decode(text, match.start())
         except (ValueError, RecursionError):
             continue
-        if data:
-            return True
+        return True
     return False
 
 
@@ -78,7 +80,7 @@ def _row_errors(text, source, prose):
     if _has_json(text):
         errors.append("含 JSON")
     words = evidence.FILE_LINE.sub("", re.sub(r"https?://\S+", "", prose))
-    if handoff._AGENT_NAME.search(words):
+    if AGENT_NAME.search(words):
         errors.append("含模型或工具名稱，請只寫角色")
     return errors or lead_io.item_errors(_flat(text), "", source)
 
