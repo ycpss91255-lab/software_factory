@@ -157,7 +157,7 @@ class DrivePaneBusyTest(unittest.TestCase):
     def test_exhausted_busy_error_lists_foreground_processes(self):
         class OccupiedPane(NewPaneHerdr):
             def __call__(self, *args, check=True):
-                if args[:2] == ("pane", "process-info"):
+                if args[:2] == ("pane", "process-info") and self.typed:
                     return {"result": {"process_info": {
                         "shell_pid": 10,
                         "foreground_processes": [

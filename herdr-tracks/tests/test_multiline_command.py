@@ -152,7 +152,7 @@ class RereadScreenTest(unittest.TestCase):
         return result, [call[-1] for call in herdr.keys()]
 
     def test_pipefail_line_only_approves_allowed_test_command(self):
-        test = "python3 -I -m unittest discover -s herdr-tracks/tests | rg x"
+        test = "python3 -I -m unittest discover -s herdr-tracks/tests -p test_a.py | rg x"
         for second in ("rm -rf x", test.replace("-I", "-I -W ignore"), test + " > file", test):
             with self.subTest(second=second):
                 prompt = "set -o pipefail\n" + second
@@ -163,7 +163,7 @@ class RereadScreenTest(unittest.TestCase):
                     self.assertIn((result["action"], keys), [("rejected", ["esc"]), ("escalate", [])])
 
     def test_pipefail_approves_allowed_test_command_without_widening(self):
-        prompt = CODEX.format("set -o pipefail\n  python3 -I -m unittest discover -s herdr-tracks/tests | rg x")
+        prompt = CODEX.format("set -o pipefail\n  python3 -I -m unittest discover -s herdr-tracks/tests -p test_a.py | rg x")
         for layout in ({"zoomed": True}, {"left": None, "right": None}):
             with self.subTest(layout=layout), tempfile.TemporaryDirectory() as cwd:
                 screen = WidthHerdr(prompt, prompt, **layout)
@@ -187,7 +187,7 @@ class RereadScreenTest(unittest.TestCase):
         return result, [call[-1] for call in screen.keys()]
 
     def test_pipefail_uses_policy_when_resize_keeps_ratio(self):
-        test = "set -o pipefail\npython3 -I -m unittest discover -s herdr-tracks/tests | rg x"
+        test = "set -o pipefail\npython3 -I -m unittest discover -s herdr-tracks/tests -p test_a.py | rg x"
         with tempfile.TemporaryDirectory() as cwd, patch.dict(os.environ, {
                 "HERDR_TRACKS_ROLE": "builder", "HERDR_TRACKS_WORKTREE": cwd}):
             verdict, reason = policy_guard.command_policy(test + " sudo ls", cwd, None)

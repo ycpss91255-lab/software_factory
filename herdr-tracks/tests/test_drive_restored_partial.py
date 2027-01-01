@@ -46,6 +46,10 @@ class PartialRestoredWorkerTest(unittest.TestCase):
         elif key == ["agent", "start"]:
             self.agent = {"name": cmd[2], "pane_id": cmd[cmd.index("--pane") + 1],
                           "agent_status": "working", "kind": self.kind}
+        elif key == ["pane", "process-info"] and not self.agent:
+            result = {"process_info": {"pane_id": cmd[cmd.index("--pane") + 1], "shell_pid": 1,
+                                       "foreground_process_group_id": 1,
+                                       "foreground_processes": [{"pid": 1, "name": "fish"}]}}
         elif key == ["pane", "process-info"]:
             self.assertEqual(cmd[cmd.index("--pane") + 1], self.agent["pane_id"])
             if self.pid is None:
