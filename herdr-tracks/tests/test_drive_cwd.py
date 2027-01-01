@@ -1,3 +1,4 @@
+import json
 import subprocess
 import sys
 import tempfile
@@ -7,6 +8,7 @@ from unittest import mock
 
 import _paths  # noqa: F401
 import herdr_drive as hd  # noqa: E402
+from fake_herdr import idle_pane
 
 
 class StartSent(Exception):
@@ -37,6 +39,8 @@ def check_start(case, remote, allowed, inside_git=False, first=False, code=128,
         if args[0] == "scp" or args[3:] == ["agent", "get", "worker"]:
             return subprocess.CompletedProcess(args, 1, "", "not found")
         if args[:3] == ["herdr", "--machine", "win"]:
+            if args[3:] == ["pane", "process-info", "--pane", "p1"]:
+                return subprocess.CompletedProcess(args, 0, json.dumps(idle_pane()), "")
             if args[3:6] == ["agent", "start", "worker"]:
                 raise StartSent
             if args[3:5] in (["pane", "wait-output"], ["pane", "run"]):
