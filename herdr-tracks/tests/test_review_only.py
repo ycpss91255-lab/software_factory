@@ -241,6 +241,15 @@ class ReviewOnlyTest(unittest.TestCase):
         self.assertEqual([p.name for p in (self.ws / "panes").iterdir()], ["p-lead"])
         return summary
 
+    def test_failed_dispatch_preflight_allows_review_only(self):
+        normal = self.run_cli()
+        self.assertNotEqual(normal.returncode, 0, normal.stdout)
+        self.assertIn("預檢失敗", json.loads(normal.stdout)["error"])
+        self.assertEqual(self.dispatched(), [])
+        summary = self.summary(self.review(self.head), 0)
+        self.assertEqual(summary["status"], "pass")
+        self.assertCountEqual([c["role"] for c in self.dispatched()], ["reviewer-spec", "reviewer-standards"])
+
     def test_two_read_only_reviews_without_pr(self):
         summary = self.summary(self.review(self.head), 0)
         self.assertEqual(summary["status"], "pass")
