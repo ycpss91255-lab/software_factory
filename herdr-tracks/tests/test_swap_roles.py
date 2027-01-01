@@ -239,6 +239,32 @@ class SwapRolesTest(ApprovalCase):
         self.screen.drive = record
         return kinds
 
+    def test_enabled_switch_timeout_after_recovery_reports_swap_without_start(self):
+        tmp = Path(_paths.tmpdir())
+        (tmp / "box").mkdir()
+        start = now = 1800000000
+        for kind in ("codex", "claude", "agy"):
+            (tmp / "box" / f"quota-{kind}.json").write_text(json.dumps(dict(kind=kind, reset_at=start + 37)))
+        self.free = 820
+        self.recovered = 211
+
+        def wait(seconds):
+            nonlocal now
+            if now < start + 37:
+                self.events.append("quota")
+                self.free = 173
+            now += seconds
+
+        main = partial(lead_run.main, wait_for_quota=True)
+        with patch("time.time", lambda: now), patch.object(self, "wait", wait), patch("lead_run.main", main):
+            rc, detail = self.run_writer(tmp=tmp)
+        self.assertIn("quota", self.events)
+        self.assertFalse(any(str(e).startswith("test-writer") for e in self.events), self.events)
+        self.assertNotEqual(rc, 0)
+        self.assertGreater(self.elapsed, 0)
+        self.assertIn("211", detail)
+        self.assertIn("512", detail)
+
     def test_enabled_switch_waits_while_every_vendor_is_exhausted(self):
         tmp = Path(_paths.tmpdir())
         (tmp / "box").mkdir()
