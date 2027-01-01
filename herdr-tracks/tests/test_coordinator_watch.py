@@ -435,6 +435,17 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(self.poll(100), "")
         self.assertIn("#7 疑似卡住", self.poll(3700))
 
+    def test_single_issue_watch_reports_escalation_during_pending_pause(self):
+        self.pause_running_team()
+        url = "https://example.invalid/issues/7#issuecomment-5"
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = coordinator.main(["watch", "--issue", "7", "--state", self.state, "--ws", self.ws],
+                                  run=self.herdr, now=100, git=FakeGit(),
+                                  forge=lambda n: {"kind": "needs-coordinator", "handoff_url": url})
+        self.assertEqual(rc, 0, out.getvalue())
+        self.assertIn(url, out.getvalue())
+
     def test_only_reasoned_pause_silences_stall_until_resume(self):
         self.save_pause({"reason": "  ", "basis": "#863"})
         self.assertEqual(self.poll(100), "")
