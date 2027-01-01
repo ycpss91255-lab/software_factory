@@ -95,7 +95,7 @@ def _prompt_lead(n, text, run, machine=None, kind="claude", box=None):
     import herdr_drive
 
     def read():
-        rc, out = run(_h(machine, ["agent", "read", lead_name(n, box), "--source", "visible"]))
+        rc, out = run(_h(machine, ["agent", "read", lead_name(n, box), *herdr_drive.visible_args(kind)]))
         return out if rc == 0 else ""
     return herdr_drive.prompt_agent(lambda argv: run(_h(machine, argv)), read, lead_name(n, box), text, kind=kind)
 

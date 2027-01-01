@@ -557,7 +557,7 @@ def gate_handoff(pr, cfg):
 def _records(pr, cfg):
     trusted = cfg.get("decision_authors", cfg.get("trusted_authors")) or ()
     comments = [*pr.get("comments", []), *pr.get("issue_decisions", [])]
-    for _, key, body in decisions.trusted_decisions(comments, trusted):
+    for index, key, body in decisions.trusted_decisions(comments, trusted):
         body = body.replace("\r\n", "\n")
         title = re.search(r"(?m)^(owner|coordinator|supervisor|lead) 決定（", body)
         summary = re.search(r"(?ms)^決定：(.*?)(?=^(?:類型|理由|依據)：)", body)
@@ -565,7 +565,8 @@ def _records(pr, cfg):
         if not title or not summary or not basis:
             continue
         by = {"owner": "admin", "lead": "supervisor"}.get(title[1], title[1])
-        record = dict(id=key, by=by, summary=summary[1].strip())
+        record = dict(id=key, by=by, summary=summary[1].strip(), basis=basis[1],
+                      created=comments[index].get("createdAt"))
         if not decisions._matches_comment(record, body) or evidence.check_decision(record["summary"], basis[1]):
             continue
         kind = re.search(r"(?m)^類型：(.+)$", body)
@@ -595,6 +596,55 @@ def _matches_item(item, record):
         return False
     source = suffix.strip(" \n()（）\x60")
     return bool(re.fullmatch(r"https?://\S+", source) or evidence.FILE_LINE.fullmatch(source))
+
+
+def _reports(pr, cfg):
+    trusted = cfg.get("decision_authors", cfg.get("trusted_authors")) or ()
+    for comment in [*pr.get("comments", []), *pr.get("issue_decisions", [])]:
+        block = handoff.parse(comment.get("body") or "")
+        if comment.get("author") not in trusted or block is None or handoff.validate(block):
+            continue
+        if (block["phase"], block["role"], block["status"]) == ("report", "supervisor", "blocked"):
+            yield comment, [b for b in block["blockers"] if isinstance(b, str)]
+
+
+REPORT_ITEM_START = r"(?:\A|；|無法完成：|無法解開紅燈衝突：|無法確認合併：|本輪回報的原因與依據：)\s*"
+REPORT_ITEM_END = r"(?=\Z|[\s；，。、（(])"
+
+
+def _lists_blocker(text, item):
+    return bool(re.search(REPORT_ITEM_START + re.escape(item.strip()) + REPORT_ITEM_END, text))
+
+
+def _check_blocker(item, comment, records, reports):
+    if not isinstance(item, str) or not item.strip():
+        return False, []
+    stopped, reason = _handoff_time(comment.get("createdAt"), "交接時間")
+    gaps = [] if comment.get("url") else ["缺少交接網址"]
+    gaps += [reason] if reason else []
+    confirmed = not gaps
+    urls = [comment["url"]] if comment.get("url") else []
+    for report, blockers in reports:
+        if not any(_lists_blocker(b, item) for b in blockers):
+            continue
+        reported, reason = _handoff_time(report.get("createdAt"), "上報時間")
+        if reported and stopped and reported < stopped:
+            continue
+        gaps += [] if report.get("url") else ["缺少上報網址"]
+        gaps += [reason] if reason else []
+        if report.get("url") and reported:
+            urls.append(report["url"])
+    deciders = {by for by, _ in decisions.DECIDERS.values()}
+    for record in records:
+        if record["by"] not in deciders or record.get("kind") not in ("approve", "return"):
+            continue
+        if not any(re.search(re.escape(url) + r"(?![0-9A-Za-z])", record["basis"]) for url in urls):
+            continue
+        created, reason = _handoff_time(record["created"], "決定時間")
+        if confirmed and created and created > stopped:
+            return True, []
+        gaps += [reason] if reason else []
+    return False, list(dict.fromkeys(gaps))
 
 
 def _defer_review_blockers(block, pr, cfg):
@@ -639,7 +689,8 @@ def gate_decision_records(pr, cfg):
         token = rf"(?<![\w.-]){re.escape(name)}(?![A-Za-z0-9_.-])"
         if not any(re.search(token, r["summary"]) and r.get("kind", "approve") == "approve" for r in records):
             missing.append(name)
-    for _, raw, _ in _latest_handoffs(pr, cfg):
+    reports = list(_reports(pr, cfg))
+    for _, raw, comment in _latest_handoffs(pr, cfg):
         if handoff.check_raw(raw):
             continue
         block = json.loads(raw)
@@ -647,8 +698,10 @@ def gate_decision_records(pr, cfg):
             if field == "blockers" and _defer_review_blockers(block, pr, cfg):
                 continue
             for index, item in enumerate(block[field]):
-                if not any(_matches_item(item, r) for r in records):
-                    missing.append(f"{block['role']} {field}[{index}]")
+                decided, gaps = _check_blocker(item, comment, records, reports) if field == "blockers" else (False, [])
+                if not decided and not any(_matches_item(item, r) for r in records):
+                    note = f"（{'、'.join(gaps)}）" if gaps else ""
+                    missing.append(f"{block['role']} {field}[{index}]{note}")
     return _res("decision_records", "gate", "fail" if missing else "pass",
                 "缺少對應決策留言：" + "、".join(missing) if missing else "決策留言齊全")
 
