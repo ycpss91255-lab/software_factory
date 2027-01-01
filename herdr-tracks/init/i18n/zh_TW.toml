@@ -331,6 +331,7 @@ no_apply = "init 不寫入 repo：請用 PR 補上 AGENTS.md（以及指向它�
 
 [roles_item]
 switch_prompt = "允許程式依下列 JSON 規則自動切換角色嗎？"
+switch_explain = "現在的情況：每項工作都有負責的工具，額度不足時能不能換工具，要由你決定。\n同意後：啟動工作前，若負責的工具每週額度不足，程式會把你列出的工作依順序自動切換到其他工具，不再逐次詢問。\n不同意：切換規則維持不變；從未同意過時，程式不會自動換工具。"
 switch_help = '角色順序與週額度保留百分比範例 {{"priority":{{"coding":["codex","agy"]}},"reserve":{{"codex":10,"agy":15}}}}'
 question = "TDD 角色鏈路由哪些 agent 擔任？（寫測試的 tester 依序、驗收 tester、code reviewer、最後把關；按 Enter 沿用由設定檔算出的建議值）"
 prompt_test_writers = "寫測試的 tester（以逗號分隔、依序；由他們提交紅燈測試）"

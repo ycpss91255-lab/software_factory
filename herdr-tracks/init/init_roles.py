@@ -191,7 +191,8 @@ def _override_check(ctx):
 def role_items():
     qs = _questions()
     switch = guided.Question("role-switch", "role_switch", tr("roles_item.switch_prompt"),
-                             tr("roles_item.switch_help"), role_chain.switch_policy, explicit_consent=True)
+                             tr("roles_item.switch_help"), role_chain.switch_policy, explicit_consent=True,
+                             explain=lambda ws: tr("roles_item.switch_explain"))
     reason = guided.Question("same-vendor-reason", role_chain.OVERRIDE_SETTING, tr("override_item.prompt"),
                              tr("override_item.help", n=role_chain.MIN_REASON), _validate_reason, explicit_consent=True,
                              explain=_explain, show=_reason_line, more=_more, draft_env=DRAFT_ENV)
