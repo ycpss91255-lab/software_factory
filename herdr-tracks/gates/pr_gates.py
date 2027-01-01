@@ -608,6 +608,14 @@ def _reports(pr, cfg):
             yield comment, [b for b in block["blockers"] if isinstance(b, str)]
 
 
+REPORT_ITEM_START = r"(?:\A|；|無法完成：|無法解開紅燈衝突：|無法確認合併：|本輪回報的原因與依據：)\s*"
+REPORT_ITEM_END = r"(?=\Z|[\s；，。、（(])"
+
+
+def _lists_blocker(text, item):
+    return bool(re.search(REPORT_ITEM_START + re.escape(item.strip()) + REPORT_ITEM_END, text))
+
+
 def _check_blocker(item, comment, records, reports):
     if not isinstance(item, str) or not item.strip():
         return False, []
@@ -617,7 +625,7 @@ def _check_blocker(item, comment, records, reports):
     confirmed = not gaps
     urls = [comment["url"]] if comment.get("url") else []
     for report, blockers in reports:
-        if not any(item.strip() in b for b in blockers):
+        if not any(_lists_blocker(b, item) for b in blockers):
             continue
         reported, reason = _handoff_time(report.get("createdAt"), "上報時間")
         if reported and stopped and reported < stopped:
