@@ -59,7 +59,7 @@ class ActivationQueue(Env):
         self.assertEqual(rc, 0, out + err)
         self.assertEqual(self.summary(out)["ready"], [801])
 
-    def test_status_keeps_waiting_after_final_handoff_until_closed(self):
+    def after_final_handoff(self):
         self.gh = FakeGh({790: issue(790)})
         rc, out, err = self.batch("790")
         self.assertEqual(rc, 0, out + err)
@@ -68,11 +68,17 @@ class ActivationQueue(Env):
         data = waiting()
         data["comments"].append({"author": {"login": "lead-acct"},
                                  "body": "結論：PR #800 已合併。\n\n```json\n" + json.dumps(block) + "\n```"})
+        return data
+
+    def test_status_keeps_waiting_until_closed_with_test_result(self):
+        data = self.after_final_handoff()
         for now in (101, 102):
             with self.subTest(now=now):
                 out = self.refreshed(data, now)
                 self.assertIn("等待啟用", out)
                 self.assertIn("#801", out)
+        data["comments"].append({"author": {"login": "lead-acct"},
+                                 "body": "部署後由 coordinator 實測結果：執行 `grep -c policy_guard.py .codex/hooks.json`，輸出 1。"})
         data.update(state="CLOSED", labels=[])
         out = self.refreshed(data, 103)
         self.assertIn("| #790 | 完成 |", out)
