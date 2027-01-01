@@ -164,6 +164,7 @@
 | R135 | 政策檔變更須有決策留言 | `boundaries.md`「改動政策屬於決策，要記錄」 | 硬性 | `gates/pr_gates.py#def gate_decision_records` | `tests/test_policy_record.py::PolicyRecordTest::test_policy_record_cannot_be_bypassed` | — |
 | R136 | 核對最新交接的決策與阻擋 | `gates.md`「每個 blocker、例外、批准都有對應留言」 | 硬性 | `gates/pr_gates.py#def _matches_item` | `tests/test_handoff_records.py::HandoffRecordsTest::test_record_requirement_cannot_be_bypassed` | — |
 | R137 | 既有問題列出缺少後續 issue 的項目 | `gates.md`「只引用規則編號仍列為缺項」 | 硬性 | `use/lead.py#def _needs_followup` | `tests/test_missing_followup.py::FollowupTest::test_citing_a_rule_issue_is_not_a_followup` | — |
+| R138 | claude 的 lead、coordinator 與 admin 執行指令前套用政策，主控 session 視為 coordinator（#1044） | `hooks.md`「的指令由 `hooks/policy_guard.py` 強制套用政策檔」 | 硬性 | `shared/ws_harness.py#policy_guard.py`、`hooks/policy_guard.py#def management_denial`、`hooks/policy_guard.py#def session_role` | `tests/test_claude_policy_guard.py::ClaudePolicyGuardTest::test_forbidden_commands_by_launch_role`、`tests/test_claude_policy_guard.py::ClaudePolicyGuardTest::test_main_session_follows_coordinator_rules`、`tests/test_claude_policy_guard.py::ClaudePolicyGuardTest::test_box_copy_is_not_a_fixed_entry` | — |
 
 ## 尚未有程式強制的硬性規則
 

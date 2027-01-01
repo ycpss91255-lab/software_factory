@@ -30,7 +30,8 @@ init 的 `ws-harness` 項目把下列 Bash 設定（節錄）寫在 `<ws>/.claud
     "PreToolUse": [
       { "matcher": "Bash", "hooks": [
         { "type": "command", "command": "python3 -I <ws>/.herdr-tracks/app/hooks/gh_explicit_account.py" },
-        { "type": "command", "command": "python3 -I <ws>/.herdr-tracks/app/hooks/no_edit_guard.py" }
+        { "type": "command", "command": "python3 -I <ws>/.herdr-tracks/app/hooks/no_edit_guard.py" },
+        { "type": "command", "command": "python3 -I <ws>/.herdr-tracks/app/hooks/policy_guard.py" }
       ] }
     ]
   }
@@ -58,6 +59,26 @@ init 的 `ws-harness` 項目把下列 Bash 設定（節錄）寫在 `<ws>/.claud
 一般工作階段中，只要有一個 `rm` 目標涉及 Git 工作樹或路徑無法解析，Codex hook 就會把原因寫到 stderr，以結束碼 2 擋下整條指令。Claude 對樹內目標仍回傳 `ask`。所有目標都確認在樹外時，兩者都回傳 `allow`。派工環境另依專屬暫存目錄規則處理。
 
 更完整的允許與禁止範圍（push 主線、`--admin`、改 repo 設定、`rm` 的範圍等）由 `boundaries.md` 的政策檔定義；hook 要套用政策時，呼叫 `policy.decide_command(...)`，或用命令列 `python3 -I .herdr-tracks/app/shared/policy.py check-command --role <角色> "<指令>"`（結束碼 0＝允許、2＝禁止、3＝未涵蓋）。預檢會檢查本 hook 是否已註冊在 `<ws>/.claude/settings.json`（唯讀）。
+
+# policy_guard 對 claude 管理角色套用政策（#1044）
+
+init 在 `<ws>/.claude/settings.json` 的 `PreToolUse`（matcher `Bash`）註冊 `policy_guard.py`。lead、coordinator、admin 的指令由 `hooks/policy_guard.py` 強制套用政策檔，從 `<ws>` 啟動的主控 session 也適用。
+
+角色依下列順序決定：
+
+1. `HERDR_TRACKS_ROLE` 有值時使用該值。
+2. 有 `HERDR_TRACKS_AGENT_NAME` 的是派工啟動的 worker，不套用管理角色規則，沿用各自的 shell 檢查。
+3. 只有 `HERDR_TRACKS_ISSUE` 的是 `lead.launch` 啟動的 lead。
+4. 其餘視為 coordinator。
+
+| 情況 | 結果 |
+|---|---|
+| 命中政策檔 deny、禁止路徑、`<box>` 控制檔或改寫歷史 | 擋下，結束碼 2，原因與可用的固定入口寫到 stderr |
+| `git -C`、`timeout` 等包裝程式、命令替換、`bash -c` 內含上述指令 | 展開後再判定，同樣擋下 |
+| 政策未涵蓋 | 放行，寫入 `<ws>/.box/approvals-<issue>.jsonl`，沒有 issue 編號時寫入 `approvals-<角色>.jsonl` |
+| 未加引號的 Shell 群組、程序替換與動態指令名稱 | 擋下，請改成單純的指令 |
+
+限制：只看 Bash 指令文字，腳本內部的呼叫看不到。從 `<ws>` 啟動且沒有角色變數的 Codex session 使用同一支 hook，也視為 coordinator。
 
 # hook 範本：no_edit_guard 擋下編輯與刪除 issue、PR、留言（#224）
 

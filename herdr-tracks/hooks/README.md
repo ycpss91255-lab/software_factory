@@ -1,6 +1,6 @@
 # Git、GitHub 與 herdr 保護 hook（#157、#690）
 
-`policy_guard.py` 是 Claude Code 的 PreToolUse hook 範本。在有 `HERDR_TRACKS_AGENT=1` 的 pane 中，它會檢查 Bash 工具的指令文字。拒絕時以結束碼 2 擋下工具呼叫，並在 stderr 顯示固定理由。
+`policy_guard.py` 是 PreToolUse hook。它會檢查 Bash 工具的指令文字，適用有 `HERDR_TRACKS_AGENT=1` 的 pane 與沒有角色變數的主控 session（#1044）。拒絕時以結束碼 2 擋下工具呼叫，並在 stderr 顯示固定理由。
 
 | 指令 | 判定 |
 | --- | --- |
@@ -12,7 +12,11 @@
 
 ## 安裝與停用
 
-init 安裝的 Claude Code、Codex 與 agy 預設命令 hook 已透過 `gh_explicit_account.py` 呼叫 `policy_guard.py` 的 space 檢查。更新既有工作區時，請由使用者重跑 init 同步程式。下列選用設定另啟用 Git 與 GitHub 保護，移除它仍會保留預設的 space 檢查。
+init 安裝的 Claude Code、Codex 與 agy 預設命令 hook 已透過 `gh_explicit_account.py` 呼叫 `policy_guard.py` 的 space 檢查。更新既有工作區時，請由使用者重跑 init 同步程式。
+
+init 也在 `<ws>/.claude/settings.json` 與 `<ws>/.codex/hooks.json` 直接註冊 `policy_guard.py`（#1044）。從 `<ws>` 啟動的 session 不需手動加入，角色判定見 [hooks.md](../../skills/tdd-workflow/references/hooks.md)。
+
+下列設定供 `<ws>` 以外的專案啟用 Git 與 GitHub 保護。沒有 `HERDR_TRACKS_AGENT=1` 的 session 也會套用 coordinator 的政策。
 
 在 Claude Code 的使用者或專案 `settings.json` 中，將下列設定加入現有的 `hooks.PreToolUse` 陣列。把 `<repo>` 換成 repo 的絕對路徑，並保留其他 hook 規則。
 
@@ -31,7 +35,7 @@ init 安裝的 Claude Code、Codex 與 agy 預設命令 hook 已透過 `gh_expli
 }
 ```
 
-移除這筆 command 即可停用。可與 [明確帳號 hook](../../skills/tdd-workflow/references/hooks.md) 並用；明確帳號 hook 由 init 以絕對路徑註冊在 `<ws>/.claude/settings.json`（#402、#622、#648），本 hook 不在其中。Builder 的分支推送仍須使用 `push_branch.py`。
+移除這筆 command 即可停用。可與 [明確帳號 hook](../../skills/tdd-workflow/references/hooks.md) 並用；明確帳號 hook 由 init 以絕對路徑註冊在 `<ws>/.claude/settings.json`（#402、#622、#648）。Builder 的分支推送仍須使用 `push_branch.py`。
 
 ## 限制
 
