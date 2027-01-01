@@ -1554,6 +1554,14 @@ def _unlisted_prefix(cmd, allowed):
     return None
 
 
+def prefix_denial(pol, cmd, denial=""):
+    name = _unlisted_prefix(cmd, pol["allowed_env_prefixes"])
+    reason = f"前置環境變數 {name} 未列入允許清單"
+    if not name or reason in denial:
+        return denial
+    return f"{denial}；{reason}" if denial else reason
+
+
 _SCRIPT_EXPANSION = re.compile(r"[$?*\[{~`]")
 
 
@@ -1783,13 +1791,8 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
             ctx["add_prefix"]["blocked"] = True
         if rank[v] > rank[worst[0]]:
             worst = (v, why)
-    name = _unlisted_prefix(cmd, pol["allowed_env_prefixes"])
-    if name:
-        reason = f"前置環境變數 {name} 未列入允許清單"
-        if worst[0] == "deny":
-            return "deny", worst[1] if reason in worst[1] else f"{worst[1]}；{reason}"
-        return "deny", reason
-    return worst
+    reason = prefix_denial(pol, cmd, worst[1] if worst[0] == "deny" else "")
+    return ("deny", reason) if reason else worst
 
 
 def main(argv=None):
