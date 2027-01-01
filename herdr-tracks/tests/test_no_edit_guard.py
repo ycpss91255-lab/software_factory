@@ -311,6 +311,13 @@ class NoEditGuardTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(run_hook(cmd)[0], 0)
 
+    def test_unresolved_api_method_without_separate_path_is_rejected(self):
+        path = "repos/o/r/issues/5/labels/needs-decision"
+        for cmd in (f'M="DELETE {path}"; gh api -X $M',
+                    f"gh api -X $(echo DELETE {path})"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(run_hook(cmd)[0], 2)
+
     def test_nested_substitution_cannot_hide_api_label_removal(self):
         for cmd in ("gh api -X $( (echo DELETE) ) repos/o/r/issues/5/labels/needs-decision",
                     "gh api $( (cat f) ) -X DELETE"):
