@@ -67,7 +67,7 @@ GH_TOKEN=$GH_TOKEN gh api -X POST repos/<owner>/<repo>/issues/$pid/sub_issues -F
 3. **commit 最小單元**：一個行為、一次文件同步、一個清理步驟各一個 commit。commit 訊息語言依下一條，結尾引用 issue，例如 `feat(herdr-tracks): ...（#90）`；不署名。
 4. **語言**：commit、PR、issue、留言依 `roles.resolve_all` 的 `language` 撰寫，預設中文（zh-TW）。組織外改用英文需設定 `internal_owners` 與 `external = "en"`（見 `config.md`）。撰寫者送出前對照預檢語言逐項核對，在 issue 交接留言記錄結果。
 5. **issue 與 PR 建立**：都必須帶 `--label` 與 `--body-file`（org #70、#703）。`open_pr.py` 依分支類型將 feat、fix、docs 分別對應到 enhancement、bug、documentation。其餘合法分支取對應 issue 的第一個非空標籤，沒有標籤就拒絕建立 PR。
-6. **建立後不編輯（#224）**：issue、PR、留言建立後**一律不編輯**。明文禁止：`gh issue edit`／`gh pr edit` 改內文或標題（`--title`、`--body`、`--body-file`）、`gh issue／pr comment` 的 `--edit-last`／`--delete-last`、`gh api` 以 PATCH／PUT／DELETE 改 issues／pulls／comments 的內容（含 graphql 的 update／delete mutation）、編輯或刪除任何留言。寫錯就關閉另開（關閉由 admin 執行，agent 不能 `gh pr close`／`gh issue close`），補充用新的留言。基底不算內容（#231）：`gh pr edit --base <分支>`（或 `-B`）只改目標分支，允許（疊 PR 時上一個合併後把基底改到預設分支用），但不得與 `--title`、`--body` 等內容旗標混用；`gh api` 改 PR 仍禁止。標籤、狀態、指派、里程碑不在此限（`--add-label`、`--remove-label`、`--add-assignee` 等仍允許，lead 需要）。強制方式：`policy.default.toml` 的 deny 規則與 `hooks/no_edit_guard.py`（見 `hooks.md`）。
+6. **建立後不編輯（#224）**：issue、PR、留言建立後**一律不編輯**。明文禁止：`gh issue edit`／`gh pr edit` 改內文或標題（`--title`、`--body`、`--body-file`）、`gh issue／pr comment` 的 `--edit-last`／`--delete-last`、`gh api` 以 PATCH／PUT／DELETE 改 issues／pulls／comments 的內容（含 graphql 的 update／delete mutation）、編輯或刪除任何留言。寫錯就關閉另開（關閉由 admin 執行，agent 不能 `gh pr close`／`gh issue close`），補充用新的留言。基底不算內容（#231）：`gh pr edit --base <分支>`（或 `-B`）只改目標分支，允許（疊 PR 時上一個合併後把基底改到預設分支用），但不得與 `--title`、`--body` 等內容旗標混用；`gh api` 改 PR 仍禁止。標籤、狀態、指派、里程碑不在此限（`--add-label`、依 `hooks.md` 單一固定格式移除一般標籤的 `--remove-label`、`--add-assignee` 等仍允許，lead 需要）。上報標籤（含舊標籤）不得手動移除。coordinator 使用 `coordinator.py decide` 記錄決定，lead 依決定續跑，由程式移除標籤。強制方式：`policy.default.toml` 的 deny 規則與 `hooks/no_edit_guard.py`（見 `hooks.md`）。
 
 ### 程式內不寫功能說明註解（#415）
 
@@ -160,7 +160,7 @@ reviewer 分成兩個面向，各用**全新的 context**（各自獨立的 agen
 
 - tester 面向沿用既有流程，`checks` 為空陣列。
 - **每一輪都是全新 agent（#247）：** reviewer（Spec、Standards 各一）與 tester 在每一輪 review（含退回修正後的下一輪）都由 lead 先關閉上一輪的、再啟動全新 agent（新 session，不帶上一輪對話），builder 沿用同一個 agent。由 `lead_run` 的 `round_restart` 程式強制，輪次與 agent 識別不得與上一輪相同；細節見 `lead.md`「每輪重啟（#247）」。
-- 未通過的檢查項由 workflow 轉成 major 意見，進入 Fix 由 builder 修正；缺必填檢查項時 workflow 回傳 `reviewIncomplete`，不進入 Fix。
+- 未通過的檢查項由 workflow 依 `severity` 轉成意見（沒填視為 major），`blocker`、`major` 進入 Fix 由 builder 修正，`minor` 與已豁免的項目列為建議（#803，見 `gates.md`）；缺必填檢查項時 workflow 回傳 `reviewIncomplete`，不進入 Fix。
 - refactor 需求只提出，不由 reviewer 自己改。
 
 ## 命名與 herdr 配置
