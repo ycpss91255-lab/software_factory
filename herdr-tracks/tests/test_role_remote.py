@@ -80,14 +80,15 @@ class RemoteRoleTest(unittest.TestCase):
         self.config.write_text('[remote_test]\nssh_target="runner"\ntmp_dir="/tmp/suites"\n'
                                'max_parallel=2\ntmpfs_mb=1024\nmemory_mb=512\n')
 
-    def invoke(self, mode):
+    def invoke(self, mode, assigned=True):
         (self.base / "mode").write_text(mode)
+        env = {"PATH": str(self.base) + os.pathsep + os.defpath, "HERDR_TRACKS_CONFIG": str(self.config)}
+        if assigned:
+            env["HERDR_TRACKS_WORKTREE"] = str(self.tree)
         self.assertTrue(ENTRY.is_file(), "缺少角色遠端測試入口 role_remote.py")
         result = subprocess.run(
             [sys.executable, "-I", str(ENTRY), "--file", "tests/test_sample.py", "-k", "chosen"],
-            cwd=self.tree, capture_output=True, text=True, timeout=15,
-            env={"PATH": str(self.base) + os.pathsep + os.defpath,
-                 "HERDR_TRACKS_CONFIG": str(self.config), "HERDR_TRACKS_WORKTREE": str(self.tree)})
+            cwd=self.tree, capture_output=True, text=True, timeout=15, env=env)
         self.assertFalse((self.tree / "local-execution").exists())
         return result
 
@@ -113,6 +114,13 @@ class RemoteRoleTest(unittest.TestCase):
         self.assertIn("test_sample.py", command)
         self.assertIn("tests", command)
         self.assertIn("-k chosen", command)
+
+    def test_remote_current_worktree(self):
+        result = self.invoke("pass", assigned=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((result.stdout, result.stderr), ("遠端輸出", "remote stderr\n"))
+        self.assertEqual((self.base / "value").read_text(), "modified")
+        self.assertTrue((self.base / "verified").exists())
 
     def test_remote_filtered_execution(self):
         self.sample.write_text(
