@@ -623,7 +623,14 @@ def _issue_create_args(words):
     return args[1:] if args[:1] in (["create"], ["new"]) else None
 
 
-def issue_create_denial(args, ctx, cwd):
+def _runs_alone(segments, nested):
+    if nested or len(segments) != 1:
+        return False
+    plain = segments[0].replace("<tok>", "").replace("2>&1", "")
+    return not any(match.group(1) for match in SHELL_REDIRECTION.finditer(plain))
+
+
+def issue_create_denial(args, ctx, cwd, alone, wrapped):
     labels, body_file = [], ""
     options = iter(args)
     for arg in options:
@@ -641,10 +648,14 @@ def issue_create_denial(args, ctx, cwd):
         elif flag in {"-F", "--body-file"}:
             body_file = value
     errors = []
+    if not alone:
+        errors.append("請單獨執行，不可串接其他指令、命令替換或重新導向，內文檔請先寫好")
     if not labels:
         errors.append("缺少 --label")
     if not body_file:
         errors.append("缺少 --body-file")
+    elif wrapped and not os.path.isabs(body_file):
+        errors.append("以 env、bash -c 等包裝執行時，--body-file 請使用絕對路徑")
     else:
         path = Path(cwd, body_file)
         try:
@@ -660,7 +671,7 @@ def issue_create_denial(args, ctx, cwd):
     return "gh issue create 不合格：" + "；".join(errors) + "（#1210）" if errors else None
 
 
-def management_denial(rules, role, command, ctx, cwd, depth=0, derived=False):
+def management_denial(rules, role, command, ctx, cwd, depth=0, derived=False, alone=True):
     import uncovered
     if depth > MAX_SHELL_DEPTH:
         return "Shell 指令巢狀層數超過檢查上限", "guard"
@@ -669,7 +680,9 @@ def management_denial(rules, role, command, ctx, cwd, depth=0, derived=False):
         return reason or "政策禁止此指令", "policy"
     masked = _mask_data(command)
     inner = [(body, cwd) for body in _substitutions(masked, split_groups=True)[1]]
-    for segment in policy._scan(masked)[0]:
+    segments = policy._scan(masked)[0]
+    alone = alone and _runs_alone(segments, inner)
+    for segment in segments:
         result = uncovered._segment(rules, role, segment, ctx, cwd)
         if result["verdict"] == "deny" and result["rule"] in CONTRACT_RULES:
             return result["reason"], result["rule"]
@@ -683,7 +696,7 @@ def management_denial(rules, role, command, ctx, cwd, depth=0, derived=False):
             continue
         created = _issue_create_args(words) if role == "coordinator" else None
         if created is not None:
-            denial = issue_create_denial(created, ctx, cwd)
+            denial = issue_create_denial(created, ctx, cwd, alone, derived or words != original)
             if denial:
                 return denial, "guard"
         nested = " ".join(words[1:]) if words[0] == "eval" else shell_command(words)
@@ -696,7 +709,7 @@ def management_denial(rules, role, command, ctx, cwd, depth=0, derived=False):
         elif words != original:
             inner.append((shlex.join(words), cwd))
     for body, directory in inner:
-        found = management_denial(rules, role, body, ctx, directory, depth + 1, True)
+        found = management_denial(rules, role, body, ctx, directory, depth + 1, True, alone)
         if found:
             return found
     return None
