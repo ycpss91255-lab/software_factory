@@ -180,6 +180,14 @@ class PremiseRed(unittest.TestCase):
                        f"        {original}\n")
                 self.mixed_round(lambda source: source.replace(before, after), False, red_source=red)
 
+    def test_same_failure_keeping_short_circuit_operand_resumes_builder(self):
+        red = ("\n    def test_limit(self):\n"
+               "        ready = True\n"
+               "        self.assertEqual(calc.add(100, 1), 100)\n"
+               "        ready and self.assertEqual(calc.add(98, 1), 99)\n")
+        self.mixed_round(lambda source: source.replace("calc.add(100, 1)", "calc.add(1, 100)"), True,
+                         red_source=red)
+
     def test_same_failure_after_red_edit_resumes_builder(self):
         self.mixed_round(lambda source: source.replace("calc.add(100, 1)", "calc.add(1, 100)"), True)
 
