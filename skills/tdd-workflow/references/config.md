@@ -128,6 +128,52 @@ remote_home = "C:/Users/<user>"
 - **init 記錄**：設定檔有 `[roles]` 時，init 的 `role-chain` 項目在一次確認中列出四個角色的建議值（由設定檔算出），使用者按 Enter 採用或輸入修改，答案寫到 `<ws>/.herdr-tracks/settings/role_<鍵>.json`。有工作區時（`roles.py --ws`、`lead_run`、預檢的 `[workspace] ws_dir`）以記錄為準；記錄與設定檔**明確寫的**鍵不同時是設定錯誤（不猜哪個對：移除設定檔的鍵，或刪除記錄後重跑 init），記錄不合法也拒絕。
 - **同廠牌例外（owner 決定，token 不足等）**：廠牌分離是預設，例外**只由 init 記錄**生效。使用者明確需要時，**在終端機**執行 `python3 -I <clone>/herdr-tracks/init/init.py --ws <ws> --config <設定檔>`：有角色組違反廠牌分離時，`same-vendor-override` 項目列出違規，使用者親手輸入原因（Enter、y、yes 不算），init 寫入 `<ws>/.herdr-tracks/settings/allow_same_vendor.json`（政策禁止 agent 寫入），內容為原因、被放行的違規清單（`waive`，例如 `final_review≠coding`）與 `[roles]` 表的指紋。`roles.same_vendor_override` 只在記錄格式正確、指紋等於目前的 `[roles]`、且 `waive` 涵蓋目前每一個違規時放行；記錄損壞、屬於不同設定或沒涵蓋目前違規都是設定錯誤（請刪除記錄後重跑 init）；沒有記錄就照常以同廠牌拒絕。設定檔的 `[roles] allow_same_vendor` 不論值為何都是設定錯誤：旗標永遠不能開啟例外，agent 加回旗標即被拒。生效時違規照列，另有 `vendor_warnings`：`roles.py --ws` 結束碼 0、預檢違規列改為 ✓ 並附「⚠ 使用者經 init 明確允許同廠牌（原因：…）」、`lead_run` 在 stderr 與 dry-run 輸出（`same_vendor`）警告，實際執行時在 issue 留一次警告留言。例外涵蓋本節的廠牌規則（舊記錄的 `waive` 含 `coding≠review` 仍視為格式正確）。讀得到記錄的入口：`lead_run.py`、`coordinator.py dispatch`（皆以 `--ws`）、`roles.py --ws`、預檢（`[workspace] ws_dir`）；預檢沒有設定 `ws_dir` 時讀不到記錄，同廠牌違規照常列為 ✗。
 
+## 依每週剩餘額度選派角色（#919）
+
+使用者在終端機執行 init 時加上 `--only role-switch`，輸入一行 JSON 並確認。再次指定同一項即可修改。若要調整原始人選和寫測試的人數，使用 `--only role-chain`。例如只允許程式調整第一關審查，可以輸入以下規則。
+
+```json
+{"priority":{"code_review":["codex","agy","claude"]},"reserve":{"codex":10,"agy":15,"claude":5},"allow_unknown":["agy"]}
+```
+
+`priority` 可列出 `coding`、`test_writers`、`acceptance`、`code_review`、`final_review`、`research`。每次啟動前，lead 依序找出可登入、有核准按鍵且剩餘百分比高於 `reserve` 的人選。最後審查和至少一位寫測試者須與寫程式者不同家，寫測試者維持設定人數。進行中的任務沿用原派工。
+
+現任額度未知時沿用並記錄。其他候選人額度未知時，只有使用者列入 `allow_unknown` 才能選用，省略此欄代表沒有例外。上例允許 agy 在額度未知時接替審查。若已因沒有合格人選停下，lead 只上報一次，等待期間讀取失敗會繼續等待。
+
+### 預設資料來源
+
+程式從本機讀取資料，不讀登入憑證，也不向廠商查詢。box 預設是 `<ws>/.box`，可由 lead 的 `--box` 指定。各家先檢查 box 的 `quota-<kind>.json`，若 `reset_at` 尚未到，一律視為剩餘 0%。否則依下表讀取。
+
+| 廠牌 | 本機來源 | 計算方式 |
+|---|---|---|
+| codex | 家目錄 `.codex/sessions` 下最近更新的 JSONL，最後一筆 `payload.rate_limits.primary` | 只採用 `window_minutes = 10080`，剩餘為 100 減 `used_percent`，重置時間為 `resets_at` |
+| claude | 家目錄 `.cache/ccstatusline` 最近更新的 `usage-*.json` | 超過 24 小時視為未知。剩餘為 100 減 `weeklyUsage`，重置時間為 `weeklyResetAt` |
+| agy | 只使用 box 的額度限制紀錄 | 限制已過或沒有紀錄時視為未知 |
+
+前兩家的有效資料若已過重置時間，視為剩餘 100%。讀不到資料的廠牌各自標為未知。執行檔須在 PATH，且 box 沒有 `login-required-<kind>`。啟動停在登入畫面時會留下該標記，成功啟動後清除。核准能力依 `use/approvals.py` 的 `APPROVE_KEY` 判定。
+
+當用盡紀錄的 `reset_at` 為空時，程式以該檔案的修改時間為用盡時間，暫按剩餘 0% 處理。選派、換回優先人選及等待期間都使用下列規則，符合任一項就解除限制。
+
+- 用盡後取得新的週額度資料，且剩餘大於 0%。codex 採用該筆事件的 `timestamp`，缺少時採用檔案修改時間。claude 採用快取檔修改時間。
+- 週額度的重置時間晚於用盡時間，且已經到達。
+- 用盡已滿一小時。即使來源沒有記錄時間，也可依原本的保留值、未知額度授權及分工規則重試。
+
+用盡前的舊資料無法提前解除限制。查詢指令與快照也適用上述規則，可在各家資料中提供 `recorded_at` 和 `reset_at`（Unix 秒數）。重試仍用盡時，程式更新用盡紀錄並重新計時，同一次等待只上報一次。
+
+等待狀態依角色分別保存。重試的角色開始執行後，程式只結束該角色的等待，並刪除啟動時已到期的用盡紀錄。同一角色的同一次等待只上報一次，全部角色都不再等待時才移除上報標籤。之後再次用盡時視為新的等待，會另外上報。
+
+用盡紀錄只影響之後的選派。已啟動的任務照常輪詢並收取結果，不因其他角色寫入的紀錄停下或改派，也不會刪除該紀錄。任務自己回報額度用完時，才改派下一個合格的人選。審查者啟動後，同一輪沿用相同的名稱。
+
+已同意換人規則時，不在 `priority` 內的固定角色若額度用完，也會等待該廠牌恢復後接續。同時有其他停止原因時，程式上報後結束，處理後須重跑 lead。
+
+等待期間，程式記下曾受用盡紀錄限制的廠牌。之後 `reset_at` 已到、符合上述解除規則，或紀錄已被其他角色刪除，都視為限制到期。此時額度未知的廠牌仍須列入 `allow_unknown` 才會選用。規則適用所有廠牌與資料來源，重跑 lead 也相同。未曾受限制的廠牌只是讀不到額度，或用盡紀錄無法讀取時，繼續等待。
+
+### 覆寫來源與還原
+
+可用 `HERDR_TRACKS_WEEKLY_QUOTA_COMMAND` 指定輸出 JSON 的查詢指令。未設定時，優先讀取 `<ws>/.herdr-tracks/weekly-quota.json`，沒有快照才使用本機預設來源。兩種覆寫方式都以廠牌為鍵，每家提供 `remaining`（百分比或 null）、`logged_in` 與 `approval`（布林值）。
+
+coordinator 可用 `roles.py switch` 搭配 `--ws`、`--config`、`--reason`、`--quota`（各家剩餘百分比的 JSON 物件）和 `--changes`（角色與人選的 JSON 物件）手動指定。指定後優先使用該人選，還原、額度降至保留值以下或等於保留值、授權範圍不再涵蓋時解除固定。用 `roles.py restore` 搭配相同參數並省略 `--changes` 還原最近一次切換，可加 `--issue` 指定隊伍。切換紀錄位於 `<ws>/.herdr-tracks/role-switch.jsonl`。
+
 ## model 與 effort（#117）
 
 - 每個角色都可以在 `[agents.<角色>]` 指定 `model` 與 `effort`；角色名為 `coding`、`supervise`、`review`、`triage`、`research`，加上 `tester`（沿用 `review` 的 agent）。`driver`（原 JS 流程腳本的薄驅動）已移除（#316）；`[agents]` 底下沒有程式使用的鍵（含舊的 `driver`）不是設定錯誤，只在標準錯誤警告一行並忽略。
@@ -197,7 +243,7 @@ Dockerfile 的 devel stage 與 glibc 基底由 `tests/test_sf_devel_dockerfile.p
 
 `[merge]` 的 `queue_runs_tests` 預設為 `false`，只接受 TOML 布林值。填入字串或數字會阻止合併。即使目標分支有 merge queue，預設仍會比較 PR head 與目標分支。落後時須先同步並重新驗收，無法取得有效比較結果時也會停止合併。
 
-只有確認佇列會對合併結果執行完整測試，且測試失敗會阻止合併，才可設為 `true`。此時目標分支有佇列就略過比較，沒有佇列仍會比較。程式信任這項宣告，不查核工作流程。若測試停用或只驗證 PR head，請將設定改回 `false`，避免未驗證的合併結果進入目標分支。
+只有確認佇列會對合併結果執行完整測試，且測試失敗會阻止合併，才可設為 `true`。此時目標分支有佇列，PR 只是落後就不同步，直接對目前的 head 執行完整測試與最後把關（#1168）。有衝突、沒有佇列或無法確認時，最後把關前落後仍會先同步，衝突交給 builder。合併時有佇列就略過比較，沒有佇列仍會比較。程式信任這項宣告，不查核工作流程。若測試停用或只驗證 PR head，請將設定改回 `false`，避免未驗證的合併結果進入目標分支。
 
 同一個 repo 與目標分支一次只有一個 PR 進行最後把關。設為 `true` 時，lead 查到 PR 已在佇列中，就讓下一個 PR 開始把關，再繼續等待合併（#1167）。PR 被移出佇列後要重新把關時，須重新排隊。設為 `false` 或目標分支沒有佇列時，要等 PR 合併或退回，下一個 PR 才能開始。
 

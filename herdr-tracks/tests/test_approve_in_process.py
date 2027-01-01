@@ -134,7 +134,7 @@ class ApprovalCase(unittest.TestCase):
         self.audit = Path(tmp, "box", "approvals-7.jsonl")
         return tmp
 
-    def cli(self, tmp):
+    def cli(self, tmp, flags=("--no-behavior",), *, wait_for_quota=False):
         cfg = Path(tmp, "c.toml")
         ws = str(Path(tmp, "p_ws"))
         home = str(Path(tmp, "home"))
@@ -148,8 +148,8 @@ class ApprovalCase(unittest.TestCase):
         out = io.StringIO()
         with mock.patch("subprocess.run", self.screen.run), mock.patch("time.sleep", side_effect=self.wait), redirect_stdout(out):
             rc = lead_run.main(["--config", str(cfg), "--issue", "7", "--slug", "demo",
-                                "--ws", ws, "--cwd", tmp, "--box", str(Path(tmp, "box")), "--no-behavior"],
-                               home=home)
+                                "--ws", ws, "--cwd", tmp, "--box", str(Path(tmp, "box")), *flags],
+                               home=home, wait_for_quota=wait_for_quota)
         return rc, json.loads(out.getvalue().splitlines()[0])
 
     def wait(self, seconds):
