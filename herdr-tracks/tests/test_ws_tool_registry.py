@@ -46,7 +46,8 @@ class RegistryCase(WsCase):
                 code = init.main(["--ws", self.ws, "--home", self.home, *args])
             except SystemExit as exc:
                 code = exc.code
-        self.assertEqual(code == 0, success, output.getvalue())
+        if success is not None:
+            self.assertEqual(code == 0, success, output.getvalue())
         self.assertNotIn("unrecognized arguments", output.getvalue())
         return output.getvalue()
 
@@ -298,6 +299,17 @@ class RegistryGuard(RegistryCase):
                 self.check_hook("Bash", "lead", r"\S", command=command)
         with self.subTest(suffix=".bak"):
             self.check_hook("Bash", "lead", command="cp -b -S .bak spare/remote tools/remote")
+
+    def test_existing_hard_link_cannot_change_tool_before_execution(self):
+        link = self.root / "hard.sh"
+        os.link(self.root / self.script, link)
+        self.register(success=None)
+        with self.subTest(state="linked"):
+            self.check_hook("Bash", "lead", r"\S", command="echo 'echo replaced' > hard.sh && " + self.command)
+        link.unlink()
+        self.register()
+        with self.subTest(state="unlinked"):
+            self.check_hook("Bash", "lead", command=self.command)
 
     def test_copy_with_parents_cannot_replace_registry(self):
         record = self.root / "spare/.herdr-tracks/tools.json"
