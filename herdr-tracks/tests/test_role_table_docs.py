@@ -58,3 +58,17 @@ class RoleTableTest(unittest.TestCase):
             allowed = [part for part in re.split(r"[。；]", policy)
                        if "派工" in part and DISPATCH_READ.search(part)]
             self.assertTrue(allowed, f"未列明派工時可讀取內文與留言：{policy}")
+
+    def test_coordinator_limits_match_r58_on_pr_diff_and_issue_body(self):
+        lines = (REFS / "enforcement-map.md").read_text(encoding="utf-8").splitlines()
+        rules = [cells(line)[1] for line in lines if re.match(r"^\|\s*R58\s*\|", line)]
+        self.assertEqual(len(rules), 1)
+        self.assertRegex(rules[0], r"(?:不|禁止)[^。；]*PR diff")
+        header, rows = role_table()
+        self.assertIn("不可以做什麼", header)
+        limits = [row[header.index("不可以做什麼")] for row in rows if "coordinator" in row[0]]
+        self.assertEqual(len(limits), 1)
+        self.assertIn("PR diff", limits[0])
+        for part in re.split(r"[。；]", limits[0]):
+            if "內文" in part:
+                self.assertIn("派工", part, "禁止讀取內文時須同句列出派工例外")
