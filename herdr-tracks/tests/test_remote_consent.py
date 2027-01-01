@@ -193,6 +193,7 @@ class ConsentScreens(ScriptedScreens):
             base = dict(verdict="fixes", fixes=[dict(issue=DENIAL, needs_decision="none")], return_reasons=["defect"])
         else:
             base = finding(self.role.removeprefix("review-"))
+            base["checks"] = [dict(check, needs_decision="none") for check in base["checks"]]
         return dict(base, status=self.status, reason_code="remote_test_denied", summary=DENIAL,
                     blockers=[DENIAL], needs_decision="none", **HANDOFF)
 
