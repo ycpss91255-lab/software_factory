@@ -8,7 +8,7 @@ class ReviewResumeTest(ReleaseCase):
 
     def wait(self, seconds):
         super().wait(seconds)
-        if seconds == 30 and "needs-coordinator" in self.screen.labels:
+        if "needs-coordinator" in self.screen.labels:
             self.polls += 1
             self.assertLess(self.polls, 12, self.calls)
             if self.polls == 1:
