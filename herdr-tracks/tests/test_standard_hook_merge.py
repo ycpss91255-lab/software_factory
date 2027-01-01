@@ -1,6 +1,8 @@
 import hashlib
 import json
 from pathlib import Path
+import re
+import shlex
 import unittest
 
 import test_init_delegated_upgrade as fixtures
@@ -48,6 +50,33 @@ class StandardHooks(unittest.TestCase):
 
     def missing_stop(self):
         return self.legacy(self.claude, "hooks", lambda events: events.pop("Stop"))
+
+    def test_manifest_only_preserves_local_hook_and_restores_stop(self):
+        manifest = self.case.root / ".herdr-tracks/harness.json"
+        self.assertIn(self.claude, json.loads(manifest.read_text())["files"])
+        self.assertNotIn("accepted", json.loads(self.record.read_text()))
+        expected = json.loads(self.settings.read_text())
+        expected["hooks"]["PreToolUse"].append(
+            {"matcher": "Local", "hooks": [{"type": "command", "command": "echo local"}]})
+        data = json.loads(json.dumps(expected))
+        del data["hooks"]["Stop"]
+        self.settings.write_text(json.dumps(data))
+        self.cli("--delegated-upgrade")
+        self.assert_merged(self.claude, "hooks", expected)
+
+    def test_restore_after_revocation_keeps_delegation_revoked(self):
+        self.missing_stop()
+        before = self.settings.read_bytes()
+        output = self.cli("--delegated-upgrade")
+        self.assertNotEqual(self.settings.read_bytes(), before)
+        restore = re.search(r"python3 -I [^\n]*--restore-upgrade[^\n]*", output)
+        self.assertIsNotNone(restore, output)
+        self.cli("--revoke-upgrade", agent=False, terminal=True)
+        self.assertFalse(self.record.exists())
+        self.cli(command=shlex.split(restore.group()), agent=False, terminal=True)
+        self.assertEqual(self.settings.read_bytes(), before)
+        self.assertFalse(self.record.exists())
+        self.cli("--delegated-upgrade", success=False)
 
     def test_restore_stop_and_repeat_without_changes(self):
         expected = self.missing_stop()
@@ -221,9 +250,5 @@ class StandardHooks(unittest.TestCase):
         data["hooks"]["PreToolUse"][0]["hooks"].pop(0)
         self.settings.write_text(json.dumps(data))
         self.disable("gh_explicit_account.py")
-        before = self.case.state()
-        output = self.cli("--delegated-upgrade", success=None)
-        if self.case.state() == before:
-            self.assertIn("gh_explicit_account.py", output)
-        else:
-            self.assert_merged(self.claude, "hooks", expected)
+        self.cli("--delegated-upgrade")
+        self.assert_merged(self.claude, "hooks", expected)
