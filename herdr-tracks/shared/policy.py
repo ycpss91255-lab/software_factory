@@ -1444,7 +1444,7 @@ def _remote_test_command(program, args, ctx, cwd, origin):
 
 
 def remote_test_denial(cmd, ctx, cwd, depth=0, origin=None):
-    if depth > 12 or not re.search(r"unittest|pytest", cmd) or not _remote_test_configured():
+    if depth > 12 or not re.search(r"unittest|pytest", cmd):
         return None
     origin = origin or cwd
     for segment in _split(cmd):
@@ -1464,6 +1464,9 @@ def remote_test_denial(cmd, ctx, cwd, depth=0, origin=None):
             continue
         found = _test_arguments(words)
         if found:
+            if not _remote_test_configured():
+                return ("本機測試受同時數上限管理，不得直接執行 unittest 或 pytest。請改用："
+                        + _remote_test_command(*found, ctx, cwd, origin) + "（#1234）")
             return ("已設定遠端測試機，不得直接在本機執行 unittest 或 pytest。請改用："
                     + _remote_test_command(*found, ctx, cwd, origin) + "（#1227）")
     return None
