@@ -970,10 +970,9 @@ class Runner:
 
     def _drive_corrected(self, name, kind, gh_user, role, task, schema, poll_s, instance):
         original = f"{name}.{task_digest(task, schema)}"
-        sent = 0
         while True:
             fixes = round_restart.read_state(self.box, self.n).get("handoff_fixes", {})
-            count = fixes.get(original, 0)
+            count, used = fixes.get(original, (0, 0))
             request = task
             if count:
                 request += (f"\n\n【第 {count} 次修正交接】\n你剛完成的交接留言未送出：{handoff.NO_DECISIONS}。\n"
@@ -983,11 +982,11 @@ class Runner:
             try:
                 return self._drive_step(name, kind, gh_user, role, request, schema, poll_s, instance, corrected=bool(count))
             except HandoffRejected as exc:
-                fixes[original] = count + 1
+                exhausted = used == MAX_HANDOFF_FIXES
+                fixes[original] = (count + 1, 1 if exhausted else used + 1)
                 round_restart.update_state(self.box, self.n, handoff_fixes=fixes)
-                if sent == MAX_HANDOFF_FIXES:
-                    raise DriveFailed(f"{name} 的交接留言修正 {sent} 次仍不合格：{exc}") from exc
-                sent += 1
+                if exhausted:
+                    raise DriveFailed(f"{name} 的交接留言修正 {used} 次仍不合格：{exc}") from exc
 
     def _prompt_agent(self, name):
         agents = self._approval_herdr("agent", "list").get("result", {}).get("agents", [])
