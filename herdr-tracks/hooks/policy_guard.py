@@ -438,6 +438,8 @@ def _decide(command, depth, *, space_only=False):
                 return verdict, reason
         if space_only:
             continue
+        if os.environ.get("HERDR_TRACKS_ROLE") != "coordinator" and policy.dispatches(words):
+            return "deny", policy.DISPATCH_DUTY
         if words[0] == "gh" and words[1:2] == ["pr"]:
             args = _pr_args(words[2:])
             if args[:1] == ["merge"] and any(
@@ -575,6 +577,19 @@ def command_policy(command, cwd, denial):
     return verdict, reason
 
 
+EDIT_TOOLS = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
+
+
+def edit_denial(data):
+    if os.environ.get("HERDR_TRACKS_AGENT") != "1" or os.environ.get("HERDR_TRACKS_ROLE") != "coordinator":
+        return None
+    tool_input = data.get("tool_input")
+    path = tool_input.get(EDIT_TOOLS[data["tool_name"]]) if isinstance(tool_input, dict) else None
+    if isinstance(path, str) and policy.edits_dispatch_script(path, data.get("cwd") or os.getcwd()):
+        return policy.SCRIPT_DUTY
+    return None
+
+
 def main():
     try:
         data = json.load(sys.stdin)
@@ -585,6 +600,11 @@ def main():
         from gh_explicit_account import agy_command, agy_deny
         reason = pr_denial(agy_command(data), data.get("cwd"))
         return agy_deny(reason) if reason else 0
+    if isinstance(data, dict) and data.get("tool_name") in tuple(EDIT_TOOLS):
+        reason = edit_denial(data)
+        if reason:
+            print("已擋下：" + reason, file=sys.stderr)
+        return 2 if reason else 0
     if not isinstance(data, dict) or data.get("tool_name") != "Bash":
         return 0
     tool_input = data.get("tool_input")

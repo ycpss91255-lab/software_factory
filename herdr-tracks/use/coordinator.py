@@ -805,7 +805,7 @@ def _dispatch_problems(a, cfg, accounts, gh):
     records = ({"author": (c.get("author") or {}).get("login"), "body": c["body"]} for c in data["comments"])
     body = lead_run.supplemented_issue(data["body"], records, trusted)
     return lead_run.issue_problems(body, a.branch_type == "fix", "research" in labels,
-                                   "bug" in labels, a.skip_issue_lint is None)
+                                   "bug" in labels, a.skip_issue_lint is None, a.ws)
 
 
 def _default_gh(cfg):
