@@ -159,6 +159,14 @@ class PremiseRed(unittest.TestCase):
         passing = "        self.assertEqual(calc.add(98, 1), 99)\n"
         self.mixed_round(lambda source: source.replace(failure, passing + failure), True)
 
+    def test_short_circuited_assertion_after_failure_stops_builder(self):
+        later = "self.assertEqual(calc.add(98, 1), 99)"
+        red = ("\n    def test_limit(self):\n"
+               "        self.assertEqual(calc.add(100, 1), 100)\n"
+               f"        {later}\n")
+        self.mixed_round(lambda source: source.replace(later, "False and " + later), False,
+                         red_source=red)
+
     def test_same_failure_after_red_edit_resumes_builder(self):
         self.mixed_round(lambda source: source.replace("calc.add(100, 1)", "calc.add(1, 100)"), True)
 
