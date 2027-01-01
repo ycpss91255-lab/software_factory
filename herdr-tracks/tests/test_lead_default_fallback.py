@@ -41,3 +41,20 @@ class DefaultFallbackTest(ScriptedCase):
         self.assertCountEqual(self.calls, [(role, "agy") for role in (
             "builder", "review-spec", "review-standards", "tester", "review-final")])
         self.assertEqual(self.calls[-1], ("review-final", "agy"))
+
+    def test_recovery_separates_final_from_running_builder(self):
+        self.quota(0, 89, 0)
+        self.screen.prompts["builder"] = ["git status"]
+        drive = self.answer
+
+        def recover(argv):
+            result = drive(argv)
+            self.quota(93, 89, 0)
+            return result
+
+        self.answer = recover
+        self.completed(self.tmp)
+        self.assertEqual([kind for role, kind in self.calls if role == "builder"], ["claude", "claude"])
+        self.assertIn(("review-spec", "codex"), self.calls)
+        self.assertIn(("review-standards", "codex"), self.calls)
+        self.assertEqual(self.calls[-1], ("review-final", "codex"))
