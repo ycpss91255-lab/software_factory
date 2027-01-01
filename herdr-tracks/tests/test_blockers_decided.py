@@ -1,0 +1,68 @@
+import json
+import unittest
+
+from test_gates import G, pr
+from test_policy_record import NEW, check, decision
+
+
+ISSUE = "https://github.com/example/project/issues/7"
+HANDOFF = ISSUE + "#issuecomment-101"
+REPORT = ISSUE + "#issuecomment-102"
+REASON = f"缺少測試環境（{ISSUE}）"
+
+
+def comment(url, minute, body, author="lead"):
+    return dict(url=url, createdAt=f"2027-01-01T00:{minute:02}:00Z", body=body, author=author)
+
+
+def handoff(url=HANDOFF, minute=1, blockers=(REASON,), decisions=(), report=False):
+    block = dict(phase="fix", role="builder", issue=7, pr=8, head_sha=G, status="blocked",
+                 next="", task_hash="", blockers=blockers, decisions=decisions)
+    if report:
+        block.update(phase="report", role="supervisor", pr=None, head_sha="", task_hash="esc-0123456789ab")
+    return comment(url, minute, f"結論：等待決定（{ISSUE}）\n\n```json\n{json.dumps(block)}\n```")
+
+
+def ruling(basis=HANDOFF, minute=3, author="lead", role="coordinator", kind="approve"):
+    return comment(ISSUE + "#issuecomment-103", minute,
+                   f"結論：改用本機環境\n\n{role} 決定（2027-01-01）\n\n決定：改用本機環境\n"
+                   f"類型：{kind}\n依據：{basis}\n驗收條件：不變\n\n[decision:{role}-0123456789]", author)
+
+
+class BlockersDecidedTest(unittest.TestCase):
+    def snapshot(self, *records, comments=None):
+        return dict(pr(comments=comments or [handoff()]), createdAt=NEW, number=8, head_sha=G,
+                    issue_decisions=list(records))
+
+    def test_later_decision_cites_handoff(self):
+        check(self.snapshot(ruling()), 0)
+
+    def test_owner_return_cites_report_covering_both_blockers(self):
+        items = [REASON, f"缺少測試資料（{ISSUE}）"]
+        report = handoff(REPORT, 2, items, report=True)
+        record = ruling(REPORT, author="owner", role="owner", kind="return")
+        check(self.snapshot(report, record, comments=[handoff(blockers=items)]), 0)
+
+    def test_unresolved_blockers(self):
+        unrelated = handoff(REPORT, 2, [f"缺少其他資料（{ISSUE}）"], report=True)
+        newer = handoff(ISSUE + "#issuecomment-104", 4, [f"缺少新權限（{ISSUE}）"])
+        for case, snapshot in (
+            ("missing", self.snapshot()),
+            ("early", self.snapshot(ruling(minute=0))),
+            ("guest", self.snapshot(ruling(author="guest"))),
+            ("lead", self.snapshot(ruling(role="lead"))),
+            ("skip", self.snapshot(ruling(kind="skip"))),
+            ("other issue", self.snapshot(ruling(HANDOFF.replace("/7#", "/9#")))),
+            ("other comment", self.snapshot(ruling(HANDOFF + "0"))),
+            ("other report", self.snapshot(unrelated, ruling(REPORT))),
+            ("new blocker", self.snapshot(ruling(), comments=[handoff(), newer])),
+        ):
+            with self.subTest(case=case):
+                self.assertIn("builder blockers[0]", check(snapshot, 1))
+
+    def test_decisions_still_require_matching_text(self):
+        block = handoff(decisions=[f"批准安裝相依（{ISSUE}）"])
+        self.assertIn("builder decisions[0]", check(self.snapshot(ruling(), comments=[block]), 1))
+
+    def test_legacy_match_without_link(self):
+        check(self.snapshot(decision("b1", "缺少測試環境")), 0)
