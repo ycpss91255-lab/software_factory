@@ -42,7 +42,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | 推送 feature branch | `python3 -I <ws>/.herdr-tracks/app/use/push_branch.py --config <設定檔> --worktree <worktree>`：只收這兩個參數，分支取自 HEAD、帳號取自設定檔的 builder、行程內 credential（#295） | 只有 builder（其他角色 deny：會以 builder 帳號推送）；builder 直接 `git push` deny 並指向這支腳本 |
 | gh 唯讀 | `gh pr／issue view／list／diff／checks`、`gh api`（GET） | 全部 |
 | gh 寫入 | `gh pr create`、`gh pr／issue comment／review`；`gh pr／issue edit` 只限標籤、指派、審查者、專案、里程碑旗標，另允許 `gh pr edit --base`／`-B`（基底不算內容，#231） | lead、builder、tester、reviewer、researcher、admin（coordinator 除外） |
-| 開 issue | `gh issue create`（別名 `gh issue new` 相同，#254、#1210）。coordinator 必須帶 `--label` 與 `--body-file`，由 `hooks/policy_guard.py` 以 `body_lint` 檢查內文，不合格就 deny 並列出缺少的選項或段落 | coordinator、admin；builder 等其他角色 deny，改在自己的 issue 留言上報（triage 角色與政策角色的對應待確認，確認前不放行） |
+| 開 issue | `gh issue create`（別名 `gh issue new` 相同，#254、#1210）。coordinator 必須帶 `--label` 與 `--body-file`，由 `hooks/policy_guard.py` 以 `body_lint` 檢查內文，不合格就 deny 並列出缺少的選項或段落。內文檔先寫好，開單指令單獨執行，不可串接其他指令、命令替換或重新導向（`2>&1` 除外）。以 `env`、`bash -c` 等包裝執行時，`--body-file` 用絕對路徑 | coordinator、admin；builder 等其他角色 deny，改在自己的 issue 留言上報（triage 角色與政策角色的對應待確認，確認前不放行） |
 | 關閉 | `gh pr close`、`gh issue close`（#254） | 只有 admin；其他角色 deny（含 `gh api` 以 `state=closed`、graphql `closeIssue`／`closePullRequest`） |
 | 合併 | `gh pr merge <n> --merge`（#254） | **只有 admin**；agent 角色（含 lead）一律 deny，由 `lead_run` 內部呼叫（程式呼叫 gh，不經 agent 的 Bash）合併 |
 | 測試與 lint | `python3 -m unittest／pytest`、`shellcheck`、`ruff`、`node`。相關測試用 `python3 -I -m unittest discover -s <測試目錄> -p <檔名> [-q]`，可接 `2>&1 \| tail -n <行數>`（`2>&1`、`&>` 等重新導向不算串接，#295） | 全部 |
