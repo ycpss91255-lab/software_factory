@@ -1,5 +1,6 @@
 import argparse
 import hashlib
+import io
 import json
 import fcntl
 import os
@@ -8,7 +9,7 @@ import shlex
 import sys
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -1324,12 +1325,26 @@ def _dispatcher_alert(a, row, message, text):
     return f"{message} 請轉交 {_main_session(a, row)}：{text or '請見連結'}"
 
 
-def watch_all(a, run, now, git, forge, readers):
+def _expand_ready(a, run, launcher, ts, gh, resources, last_error):
+    out = io.StringIO()
+    with queue_lock(a.state), redirect_stdout(out):
+        run_expand(a, run, launcher, ts, gh, resources)
+    text = out.getvalue().strip()
+    result = json.loads(text.splitlines()[-1])
+    error = result.get("error")
+    summary = result.get("expand", {})
+    if summary.get("dispatched") or summary.get("failed") or (error and error != last_error):
+        print(text, flush=True)
+    return error
+
+
+def watch_all(a, run, now, git, forge, readers, launcher=None, gh=None, resources=None):
     import expand
     import full_suite
     import round_restart
     import stuck
     sessions = {}
+    expand_at, expand_error = 0, None
     try:
         limits = stuck.limits(dict(stuck.parse_limit(x) for x in a.stuck_after))
         limits["approval"] = 120
@@ -1426,6 +1441,9 @@ def watch_all(a, run, now, git, forge, readers):
             print(alerts[n], flush=True)
         if notices and all(row["state"] == "完成" for row in current.rows.values()):
             print("目前沒有進行中的派工", flush=True)
+        if _is_dispatcher() and (notices or ts >= expand_at):
+            expand_error = _expand_ready(a, run, launcher, ts, gh, resources, expand_error)
+            expand_at = ts + 60
         if a.once:
             return 0
         time.sleep(30)
@@ -1600,7 +1618,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
                 return 1
             lock.truncate(0)
             print(os.getpid(), file=lock, flush=True)
-            return watch_all(a, run or _herdr_run, now, git, forge, readers)
+            return watch_all(a, run or _herdr_run, now, git, forge, readers, launcher, gh, resources)
     if a.cmd == "watch":
         if expand.paused(expand.load_queue(a.state)["issues"].get(a.issue, {})):
             return 0
