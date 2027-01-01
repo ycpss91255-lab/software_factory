@@ -492,6 +492,13 @@ class CheckerBypassTest(unittest.TestCase):
                 else:
                     self.assertFails(expected)
 
+    def test_new_serial_requires_issue_format(self):
+        for rid in ("R141", "R1050"):
+            with self.subTest(rid=rid):
+                self.write(MAP_REL, FIXTURE_MAP.replace("| R2 |", f"| {rid} |"))
+                errors = check(self.root)
+                self.assertRegex("\n".join(errors), r"R(?:<[^>]+>|[1-9][0-9]*)-(?:<[^>]+>|[1-9][0-9]*)")
+
     def test_reworded_rule_fails(self):
         self.edit("../skills/tdd-workflow/references/rules.md", "不得直接推送 main", "請勿直接推送 main")
         self.assertFails("找不到錨點原文")
