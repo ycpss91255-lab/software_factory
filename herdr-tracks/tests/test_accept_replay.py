@@ -212,6 +212,26 @@ class ReplayPassTest(unittest.TestCase):
         self.assertIn("綠 退出碼 0", out)
         self.assertIn(premise[:7], out)
 
+    def test_premise_removing_a_red_test_after_green_keeps_the_original_verdict(self):
+        for rename in (False, True):
+            for passing in (False, True):
+                with self.subTest(rename=rename, passing=passing):
+                    r = ReplayRepo(self)
+                    r.write("tests/test_calc.py", TWO_CALC.format(double=DOUBLE), r.wt)
+                    red = r.commit(red_message(DISCOVER), r.wt)
+                    result = "a * 2" if passing else "a"
+                    green = r.green(red, body=f"def add(a, b):\n    return a + b\n\ndef double(a):\n    return {result}\n")
+                    kept = DOUBLE.replace("test_double", "test_twice").replace("4)", "calc.double(2))") if rename else ""
+                    r.write("tests/test_calc.py", TWO_CALC.format(double=kept), r.wt)
+                    r.commit("test(calc): premise — 調整倍增案例（#1）\n\n原因：倍增需求改變。", r.wt)
+
+                    status, out = r.replay()
+
+                    self.assertEqual(status, 0 if passing else 1, out)
+                    verdict = "通過" if passing else "不通過"
+                    self.assertRegex(out, rf"紅 {red[:12]}\S* 綠 {green[:12]}\S*：{verdict}")
+                    self.assertNotIn("已由 premise 撤回", out)
+
     def test_premise_after_base_sync_skips_replay_only_without_extra_code(self):
         for extra in (False, True):
             with self.subTest(extra=extra):
