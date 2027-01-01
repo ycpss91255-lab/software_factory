@@ -441,35 +441,131 @@ def asserting_names(tree):
         found = names
 
 
+def is_assertion(node, helpers):
+    name = "assert" if isinstance(node, ast.Assert) else called_name(node)
+    return name.startswith("assert") or name == "fail" or name in helpers
+
+
+def is_exit(node):
+    return (isinstance(node, (ast.Return, ast.Raise, ast.Break, ast.Continue))
+            or called_name(node) == "skipTest")
+
+
+def literal_rows(node):
+    return (isinstance(node, (ast.For, ast.AsyncFor)) and isinstance(node.iter, (ast.Tuple, ast.List))
+            and not any(isinstance(item, ast.Starred) for item in node.iter.elts))
+
+
+def words(*nodes):
+    found = {getattr(item, "attr", getattr(item, "id", None)) for node in nodes for item in ast.walk(node)}
+    return found - {None, "self", "cls"}
+
+
+def functions(node, owner=()):
+    for child in ast.iter_child_nodes(node):
+        name = owner
+        if isinstance(child, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            name = (*owner, child.name)
+            if not isinstance(child, ast.ClassDef):
+                yield name, child
+        yield from functions(child, name)
+
+
+def fragments(node):
+    for item in ast.walk(node):
+        if isinstance(item, (ast.For, ast.AsyncFor)):
+            yield item.target, item.iter
+        elif isinstance(item, (ast.With, ast.AsyncWith)):
+            yield tuple(item.items)
+        elif isinstance(item, ast.NamedExpr) or (
+                isinstance(item, ast.stmt) and not hasattr(item, "body") and not isinstance(item, ast.Match)):
+            yield (item,)
+
+
+def controls(function, helpers):
+    for node in ast.walk(function):
+        if not any(is_assertion(item, helpers) or is_exit(item) for item in ast.walk(node)):
+            continue
+        if isinstance(node, (ast.For, ast.AsyncFor)) and not literal_rows(node):
+            yield (node.iter,)
+        elif isinstance(node, (ast.While, ast.If, ast.IfExp)):
+            yield (node.test,)
+        elif isinstance(node, ast.Match):
+            yield (node.subject, *(part for case in node.cases for part in (case.pattern, case.guard) if part))
+        elif isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            yield tuple(node.generators)
+
+
+def control_flow(tree):
+    helpers = asserting_names(tree)
+    defined = dict(functions(tree))
+    imported = {item.asname or item.name.split(".")[0] for item in ast.walk(tree) if isinstance(item, ast.alias)}
+    setups = [node for name, node in defined.items() if name[-1].lower().endswith(("setup", "setupclass", "setupmodule"))]
+    inside = {id(item) for node in defined.values() for item in ast.walk(node)}
+    shared = [part for part in fragments(tree) if id(part[0]) not in inside]
+    shared.extend(part for node in setups for part in fragments(node))
+    flows = {owner: {} for owner in defined}
+    known = {owner: set() for owner in defined}
+    pending = []
+
+    def record(owner, parts):
+        key = tuple(map(id, parts))
+        if key not in flows[owner]:
+            flows[owner][key] = "".join(map(ast.dump, parts))
+            pending.append((owner, words(*parts)))
+
+    def affects(parts, names):
+        for part in parts:
+            for item in ast.walk(part):
+                if isinstance(getattr(item, "ctx", None), (ast.Store, ast.Del)) and names & words(item):
+                    return True
+                if isinstance(item, ast.alias) and (item.asname or item.name.split(".")[0]) in names:
+                    return True
+                if (isinstance(item, ast.Call) and isinstance(item.func, ast.Attribute)
+                        and names & words(item.func.value) - imported):
+                    return True
+            if (isinstance(part, ast.Expr) and not is_assertion(part.value, helpers)
+                    and names & words(part) - imported):
+                return True
+        return False
+
+    for owner, node in defined.items():
+        for parts in controls(node, helpers):
+            record(owner, parts)
+    while pending:
+        owner, names = pending.pop()
+        names -= known[owner]
+        known[owner] |= names
+        node = defined[owner]
+        for parts in (*fragments(node), *shared):
+            if affects(parts, names):
+                record(owner, parts)
+        for other, definition in defined.items():
+            if other != owner and other[-1] in names:
+                record(owner, (definition,))
+        if names & {item.arg for item in ast.walk(node.args) if isinstance(item, ast.arg)}:
+            for caller, body in defined.items():
+                for call in ast.walk(body):
+                    if called_name(call) == owner[-1]:
+                        record(caller, (call,))
+    return {owner: Counter(found.values()) for owner, found in flows.items()}
+
+
 def assertion_counts(tree):
     branches = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.Match, ast.IfExp, ast.Lambda)
     asserts, exits = {}, {}
     helpers = asserting_names(tree)
-    rows = {}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Assign) and isinstance(node.value, (ast.Tuple, ast.List, ast.Set)):
-            rows.update((target.id, len(node.value.elts)) for target in node.targets if isinstance(target, ast.Name))
-
-    def repeats(source):
-        for node in ast.walk(source):
-            if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
-                return len(node.elts)
-            name = getattr(node, "attr", getattr(node, "id", None))
-            if name in rows:
-                return rows[name]
-        return 1
 
     def visit(node, owner, blocks, times):
         for child in ast.iter_child_nodes(node):
             if isinstance(child, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
                 visit(child, (*owner, child.name), (), 1)
                 continue
-            name = "assert" if isinstance(child, ast.Assert) else called_name(child)
-            if name.startswith("assert") or name == "fail" or name in helpers:
-                asserts.setdefault(owner, Counter())[name, blocks] += times
-            if isinstance(child, (ast.Return, ast.Raise)) or name == "skipTest":
+            if is_assertion(child, helpers):
+                asserts.setdefault(owner, Counter())[called_name(child) or "assert", blocks] += times
+            if is_exit(child):
                 exits[owner] = exits.get(owner, 0) + 1
-            loop = repeats(child.iter) if isinstance(child, (ast.For, ast.AsyncFor)) else 1
+            loop = len(child.iter.elts) if literal_rows(child) else 1
             visit(child, owner, (*blocks, type(child).__name__) if isinstance(child, branches) else blocks,
                   times * loop)
 
@@ -478,12 +574,16 @@ def assertion_counts(tree):
 
 
 def weakened(before, after):
-    old, old_exits = assertion_counts(ast.parse(before))
-    new, new_exits = assertion_counts(ast.parse(after))
+    before, after = ast.parse(before), ast.parse(after)
+    old, old_exits = assertion_counts(before)
+    new, new_exits = assertion_counts(after)
     if any(not counts <= new.get(owner, Counter()) for owner, counts in old.items()):
         return "斷言減少或移入條件區塊"
     if any(new_exits.get(owner, 0) > old_exits.get(owner, 0) for owner in old):
-        return "斷言之前可能提前結束"
+        return "新增提前結束或略過迴圈的敘述，無法確認斷言次數"
+    flow = control_flow(after)
+    if any(parts and parts != flow.get(owner) for owner, parts in control_flow(before).items()):
+        return "迴圈或條件的控制內容改變，無法確認斷言次數"
     return ""
 
 
