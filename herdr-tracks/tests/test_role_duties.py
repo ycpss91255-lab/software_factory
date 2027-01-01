@@ -12,6 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 WT = "/w/worktree/1/x"
 USE = "python3 -I /w/.herdr-tracks/app/use"
 DISPATCH = f"{USE}/coordinator.py dispatch --issue 1"
+DISPATCHER = "HERDR_TRACKS_ROLE=dispatcher"
+WATCH = f"{USE}/coordinator.py watch --all --stuck --once --state /w/.box/coord/state.json --ws /w"
 TOPIC = f"{USE}/coordinator.py topic --config sf.toml --ws /w --issue 1 --single yes --reason demo"
 OWNER = r"coordinator(?!\.py)|主控"
 GH = "GH_TOKEN=$(gh auth token --user example-agent) gh"
@@ -108,6 +110,18 @@ class RoleDuties(unittest.TestCase):
                 self.assertRegex(result.stderr, OWNER)
         self.policy("coordinator", TOPIC, True)
         self.assertEqual(self.hook("coordinator", TOPIC).returncode, 0)
+
+    def test_dispatcher_prefix_cannot_hide_in_shell(self):
+        for action in (WATCH, TOPIC):
+            for command in (f"bash -c '{DISPATCHER} {action}'", f"{DISPATCHER} bash -c '{action}'",
+                            f"HERDR_TRACKS_ROLE='dispatcher' {action}", f"git status && {DISPATCHER} {action}"):
+                for role in ("lead", "builder"):
+                    with self.subTest(role=role, command=command, interface="policy"):
+                        self.policy(role, command, False)
+                    with self.subTest(role=role, command=command, interface="hook"):
+                        result = self.hook(role, command)
+                        self.assertEqual(result.returncode, 2, result.stderr)
+                        self.assertRegex(result.stderr, OWNER)
 
     def test_only_coordinator_dispatches(self):
         for role in ("lead", "supervisor", "admin"):
