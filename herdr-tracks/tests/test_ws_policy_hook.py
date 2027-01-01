@@ -249,6 +249,11 @@ class WorkspacePolicyTest(WsCase):
             with self.subTest(mode=mode):
                 self.assert_protected(f"chmod {mode} .herdr-tracks/identity/x.json")
 
+    def test_chmod_outside_protected_paths_is_allowed(self):
+        for mode in ("-w", "--reference=a.json", "--reference=.herdr-tracks/identity/x.json"):
+            with self.subTest(mode=mode):
+                self.assertIsNone(self.denial("Bash", command=f"chmod {mode} .box/x.json"))
+
     def test_link_created_in_same_command_is_followed(self):
         (self.root / ".herdr-tracks/identity").mkdir(exist_ok=True)
         (self.root / ".box").mkdir(exist_ok=True)
