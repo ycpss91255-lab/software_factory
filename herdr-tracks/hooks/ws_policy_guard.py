@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 APP = Path(__file__).resolve().parents[1]
@@ -28,6 +29,21 @@ CONFIG_OPTIONS = [name[2:] for name in CONFIG_READS | CONFIG_WRITES if name.star
     "regexp", "fixed-value", "append",
 ]
 GIT_SHORT_OUTPUT = {"archive", "bugreport", "diagnose", "format-patch", "index-pack", "mailsplit"}
+RESTORE_COMMON = [
+    "quiet", "no-quiet", "progress", "no-progress", "merge", "no-merge", "conflict=", "ours", "theirs",
+    "patch", "unified=", "inter-hunk-context=", "overlay", "no-overlay", "ignore-skip-worktree-bits",
+    "recurse-submodules", "no-recurse-submodules", "pathspec-from-file=", "pathspec-file-nul", "help",
+]
+RESTORE_OPTIONS = {
+    "checkout": ("b:B:lqmdtf23pU:h", [
+        "guess", "no-guess", "detach", "track", "no-track", "force", "no-force", "orphan=",
+        "overwrite-ignore", "no-overwrite-ignore", "ignore-other-worktrees", "no-ignore-other-worktrees",
+    ]),
+    "restore": ("s:SWqm23pU:h", ["source=", "staged", "worktree", "ignore-unmerged"]),
+}
+NEW_HEAD = {"-b", "-B", "--orphan", "-d", "--detach", "-t", "--track"}
+OPTIONAL_VALUE = re.compile(r"^(--(?:track|recurse-submodules))=.*", re.DOTALL)
+PATHSPEC_GLOB = re.compile(r"[*?\[\\]")
 UNCLEAR = re.compile(r"`|\$['{\[(]")
 MAX_STATES = 32
 UNKNOWN_PROGRAM = "程式不在允許清單，無法確認是否寫入 .herdr-tracks 等位置，換參數重試仍會被擋，請改用其他程式或固定入口："
@@ -154,6 +170,55 @@ def config_allowed(words, cwd, writable):
         writable(value, cwd) for name, value in options if name in ("-f", "--file"))
 
 
+def maybe_pathspec(word, cwd):
+    if word.startswith(":") or PATHSPEC_GLOB.search(word):
+        return True
+    paths = uncovered._resolve(word, str(cwd or ""))
+    if not cwd or not paths or any(os.path.lexists(path) for path in paths):
+        return True
+    return subprocess.run(["git", "-C", str(cwd), "ls-files", "--error-unmatch", "--", word],
+                          capture_output=True).returncode == 0
+
+
+def restored_paths(verb, words, cwd):
+    split = words.index("--") if "--" in words else len(words)
+    tail = words[split + 1:]
+    short, long = RESTORE_OPTIONS[verb]
+    options, names = getopt.gnu_getopt(
+        [OPTIONAL_VALUE.sub(r"\1", word) for word in words[:split]], short, RESTORE_COMMON + long)
+    flags = {name for name, _ in options}
+    if flags & {"-S", "--staged"} and not flags & {"-W", "--worktree"}:
+        return []
+    if "--pathspec-from-file" in flags:
+        return [":/"]
+    if verb == "restore":
+        paths = names + tail
+    elif split < len(words) or flags & NEW_HEAD:
+        paths = tail
+    else:
+        paths = [name for name in names[:1] if maybe_pathspec(name, cwd)] + names[1:]
+    return paths or ([":/"] if flags & {"-p", "--patch"} else [])
+
+
+def pathspec_tree(spec, cwd):
+    literal, *pattern = PATHSPEC_GLOB.split(spec, maxsplit=1)
+    if cwd and (spec.startswith(":") or pattern and ".." in pattern[0]):
+        base = cwd.resolve()
+        return str(next((path for path in (base, *base.parents) if (path / ".git").exists()), base))
+    if pattern:
+        folder, slash, _ = literal.rpartition("/")
+        return folder + slash or "."
+    return spec
+
+
+def restore_allowed(verb, words, cwd, writable):
+    try:
+        specs = restored_paths(verb, words, cwd)
+    except getopt.GetoptError:
+        return False
+    return all([writable(pathspec_tree(spec, cwd), cwd, tree=True) for spec in specs])
+
+
 def output_allowed(prog, args, cwd, writable):
     if prog == "git":
         while args and args[0] in ("-C", "--no-pager", "-P"):
@@ -178,6 +243,8 @@ def output_allowed(prog, args, cwd, writable):
                 arg.startswith("-O") or arg.partition("=")[0] == "--open-files-in-pager" for arg in args[1:]):
             return False
         if args[:1] == ["config"] and not config_allowed(args[1:], cwd, writable):
+            return False
+        if args[:1] in (["checkout"], ["restore"]) and not restore_allowed(args[0], args[1:], cwd, writable):
             return False
         if args[:2] == ["bundle", "create"]:
             output = next((arg for arg in args[2:] if not arg.startswith("-") or arg == "-"), None)
