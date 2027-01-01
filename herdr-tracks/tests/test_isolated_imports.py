@@ -17,6 +17,10 @@ def isolated_help(script):
 
 
 class IsolatedImportsTest(unittest.TestCase):
+    def test_comment_lint_help_exits_successfully(self):
+        result = isolated_help("gates/comment_lint.py")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_entry_points_import_in_isolation(self):
         scripts = {
             path.relative_to(ROOT).as_posix()
