@@ -52,6 +52,17 @@ class ExpectedValues(unittest.TestCase):
                     self.assertIn(text, failed)
                 self.assertRegex(failed.lower(), "預期|期望|expected")
 
+    def test_passing_change_to_expected_mock_call_is_denied_and_located(self):
+        before = SOURCE.replace("import calc\n", "import calc\nfrom unittest.mock import Mock, call\n") + (
+            "        probe = Mock()\n"
+            "        probe(calc.add(1, 2))\n"
+            "        self.assertNotIn(call(4), probe.mock_calls)\n")
+        allowed, failed, head = adjust(self, before, before.replace("call(4)", "call(9)"))
+        self.assertIs(allowed, False)
+        for text in (head[:7], FILE, "test_add"):
+            self.assertIn(text, failed)
+        self.assertRegex(failed.lower(), "預期|期望|expected")
+
 
 if __name__ == "__main__":
     unittest.main()
