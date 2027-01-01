@@ -36,6 +36,19 @@ def decision(key, summary):
         f"理由：符合驗收條件\n依據：https://example.org/issues/7\n\n[decision:{key}]")}
 
 
+def add_policy_change(snapshot, change):
+    snapshot["files"].append(change)
+    snapshot["commits"][-1]["files"].append(change)
+    path = change["path"]
+    old = change.get("previous_filename", path)
+    diff = f"diff --git a/{old} b/{path}\n"
+    if old != path:
+        diff += f"similarity index 100%\nrename from {old}\nrename to {path}\n"
+    else:
+        diff += f"--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-# old\n+# new\n"
+    snapshot.update(diff=diff, sources={path: "# new\n"})
+
+
 class PolicyRecordTest(unittest.TestCase):
     def test_policy_renamed_in_two_commits_requires_record(self):
         snapshot = dict(pr(), createdAt=NEW)
@@ -64,8 +77,7 @@ class PolicyRecordTest(unittest.TestCase):
     def test_open_policy_pr_predates_decision_gate_only(self):
         snapshot = dict(pr(), state="OPEN")
         change = dict(path="herdr-tracks/policy.default.toml", additions=1, deletions=1)
-        snapshot["files"].append(change)
-        snapshot["commits"][-1]["files"].append(change)
+        add_policy_change(snapshot, change)
         upgrade = "2020-01-04T00:00:00Z"
         check(dict(snapshot, createdAt="2020-01-05T00:00:00Z"), 1, decision_since=upgrade)
         check(dict(snapshot, createdAt=NEW), 0, decision_since=upgrade)
@@ -74,8 +86,7 @@ class PolicyRecordTest(unittest.TestCase):
         snapshot = dict(pr(), createdAt=NEW)
         check(snapshot, 0)
         change = dict(path="herdr-tracks/policy.default.toml", additions=1, deletions=1)
-        snapshot["files"].append(change)
-        snapshot["commits"][-1]["files"].append(change)
+        add_policy_change(snapshot, change)
         check(dict(snapshot, createdAt=OLD), 0)
         check(dict(snapshot, comments=[decision("d1", "同意修改政策檔 policy.default.toml")]), 0)
         for comments in ([], [{"author": "owner", "body": "已同意修改政策檔"}]):
@@ -98,7 +109,6 @@ class PolicyRecordTest(unittest.TestCase):
                 snapshot = dict(pr(), createdAt=created)
                 if created is None:
                     del snapshot["createdAt"]
-                snapshot["files"].append(change)
-                snapshot["commits"][-1]["files"].append(change)
+                add_policy_change(snapshot, change)
                 check(dict(snapshot, comments=[approved]), 0)
                 check(dict(snapshot, comments=[comment] if comment else []), 1)
