@@ -292,6 +292,22 @@ class NarrowTabTest(unittest.TestCase):
         self.assertIn("i7-claude-review-standards", self.drive.started)
         self.assertEqual(len(self.size_reports("視窗太小")), 1)
 
+    def test_capacity_shortage_at_54_rows_does_not_wait_for_window(self):
+        self.local.clients = [(240, 54)]
+        self.dispatch()
+        for role in ("researcher", "tester", "reviewer-final"):
+            slot = lead_run.team_layout.ensure_slot("i7", role, self.box, research=True, run=self.local)
+            self.local.add_agent(f"i7-claude-{role}", slot["pane_id"])
+
+        try:
+            with mock.patch("time.sleep", return_value=None):
+                result = self.runner.verify(7)
+        except lead_run.Waiting as exc:
+            self.fail(f"容量不足時不應等待視窗：{exc}")
+        self.assertEqual(len(self.drive.tasks["i7-codex-builder"]), 2)
+        self.assertEqual(self.size_reports("視窗太小"), [])
+        self.assertIn("每欄最多 3 個", str(result))
+
     def test_restarted_lead_does_not_repeat_size_report(self):
         def interrupt():
             raise Interrupted
