@@ -45,7 +45,15 @@ init 的 `ws-harness` 項目把下列 Bash 設定（節錄）寫在 `<ws>/.claud
 非 SF 的目標 repo 不需要包含 SF 原始碼目錄 `<clone>/herdr-tracks/`。hook 與工具由 init 安裝到 `<ws>/.herdr-tracks/app/`（#397、#624）。
 
 ## 停用
-- 從 `<ws>/.claude/settings.json` 移除那一筆（init 重跑會再寫回；移除後預檢會 ✗）；或
+- 標準 hook 由 init 管理（#1157）。只從設定檔移除某一筆時，預檢會列為缺少，下次安裝或升級會補回。
+- `PreToolUse` 的標準項目會擋指令，不可停用。列名也無效，仍會補回。
+- 其他標準項目（目前只有 `coordinator_stop.py`）由使用者逐項列名停用。先建立委託，再編輯 `<ws>/.herdr-tracks/upgrade-delegation.json`，在 `accepted` 底下該設定檔的 `disabled` 加入「事件 matcher 指令」，沒有 matcher 時寫 `*`。下次安裝或升級會移除該項，之後每次預檢都會列出停用的項目與影響。
+
+  ```json
+  {"accepted": {".claude/settings.json": {"disabled": ["Stop * python3 -I <ws>/.herdr-tracks/app/hooks/coordinator_stop.py"]}}}
+  ```
+
+  上例只列出相關欄位，請保留檔案的其他內容。比對到腳本路徑為止，後面的參數改版不影響停用。撤回委託會一併刪除停用記錄。
 - 未設定 `HERDR_TRACKS_AGENT` 的 pane 只停用 gh 帳號檢查，建立 space 仍須使用者同意。
 
 ## 限制
