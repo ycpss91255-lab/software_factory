@@ -254,6 +254,14 @@ class OverrideScreenTest(Base):
                 self.assertRegex(lines[0], r"審查|把關|審核")
                 self.assertEqual("測試" in lines[0], writes_tests, lines[0])
 
+    def test_no_reply_path_shows_internal_terms(self):
+        for lang in ("zh_TW", "en"):
+            for reply in ("y\n", f"{REASON}\nn\n"):
+                with self.subTest(lang=lang, reply=reply):
+                    self.configure(lang=lang)
+                    _, screen = self.interact(reply, [OVERRIDE])
+                    self.assertNotRegex(screen, r"(?i)final_review|≠|指紋|fingerprint|sha256|\[roles\]")
+
 
 class OverrideItemTest(Base):
     def answer_chain(self):
