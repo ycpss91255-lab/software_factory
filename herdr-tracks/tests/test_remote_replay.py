@@ -355,6 +355,28 @@ os.execv({shutil.which("git")!r}, sys.argv)
         self.assertEqual(code, 0, report)
         self.assertEqual(re.findall(r"紅 (\w+) 綠", report), reds, report)
 
+    def test_session_runs_exceed_connections(self):
+        reds = [self.pair(n) for n in range(1, 9)]
+        (self.root / "capacity").write_text("4")
+        gather = r"""
+    deadline = time.monotonic() + 15
+    while len(list((root / "started").iterdir())) < 8 and time.monotonic() < deadline:
+        time.sleep(0.05)
+    time.sleep(0.5)
+"""
+        marker = '    if (root / "disconnect").exists():'
+        (self.root / "ssh").write_text(SSH.replace(marker, gather + marker))
+        (self.root / "delay").touch()
+        code, report = self.replay(8)
+        self.assertFalse((self.root / "overload").exists(), report)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(re.findall(r"紅 (\w+) 綠", report), reds, report)
+        running = peak = 0
+        for line in self.trace.read_text().splitlines():
+            running += 1 if line.startswith("start ") else -1
+            peak = max(peak, running)
+        self.assertGreater(peak, 4)
+
     def test_remote_matches_local_verdict_and_failure_names(self):
         self.pair(1)
         self.pair(2, "test_other")
