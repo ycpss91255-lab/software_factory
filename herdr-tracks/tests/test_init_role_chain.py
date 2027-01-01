@@ -230,6 +230,24 @@ class OverrideScreenTest(Base):
                     self.assertEqual(bool(re.search(rf"{name} .*已寫入", after)), reply == "yes\n", after)
                 self.assertRegex(before, r"sandbox-image.*高風險|高風險.*sandbox-image")
 
+    def test_situation_limits_the_gap_to_the_affected_job(self):
+        for lang in ("zh_TW", "en"):
+            for tests_only in (False, True):
+                with self.subTest(lang=lang, tests_only=tests_only):
+                    final = "codex" if tests_only else "claude"
+                    writers = '["claude"]' if tests_only else '["codex", "claude"]'
+                    with open(self.cfg_path, "w", encoding="utf-8") as f:
+                        f.write(f'[init]\nlang = "{lang}"\n[roles]\ncoding = "claude"\n'
+                                f'code_review = "codex"\nfinal_review = "{final}"\ntest_writers = {writers}\n')
+                    init.reset_registry()
+                    for q in self.item(CHAIN).questions:
+                        self.setting(q.key, guided.default_for(q, self.ws))
+                    _, screen = self.interact("", [OVERRIDE])
+                    situation = next((line for line in screen.splitlines() if "claude" in line.lower()), "")
+                    self.assertRegex(situation, r"(?i)寫程式|開發|撰寫程式|code")
+                    self.assertRegex(situation, r"(?i)測試|tests" if tests_only else r"(?i)最後審查|最後把關|final review")
+                    self.assertNotRegex(situation, r"(?i)沒有另一家的工具把關|no tool from another company checking the work")
+
     def test_agent_draft_is_visible_before_terminal_consent(self):
         _, screen = self.interact("", [OVERRIDE], self.draft)
         self.assertIn("其他工具本週額度已用完", screen)
