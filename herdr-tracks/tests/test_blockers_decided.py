@@ -176,6 +176,10 @@ class BlockersDecidedTest(unittest.TestCase):
         self.assertIn("builder blockers[1]", output)
         self.assertNotIn("builder blockers[0]", output)
 
+    def test_report_negating_blocker_cannot_clear_it(self):
+        report = handoff(REPORT, 2, [f"缺少憑證，並非{REASON}"], report=True)
+        self.assertIn("builder blockers[0]", check(self.snapshot(report, ruling(REPORT)), 1))
+
     def test_untrusted_report_cannot_clear_blocker(self):
         report = dict(handoff(REPORT, 2, report=True), author="guest")
         self.assertIn("builder blockers[0]", check(self.snapshot(report, ruling(REPORT)), 1))
