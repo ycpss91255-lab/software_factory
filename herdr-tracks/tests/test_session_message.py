@@ -400,6 +400,7 @@ class WorkerTest(unittest.TestCase):
     def runner(self, screens, reason="unknown"):
         r = lead_run.Runner.__new__(lead_run.Runner)
         r.ctx = {"pr": None, "round": 0}
+        r.roles, r.R, r.selected = {}, {}, {}
         r.resource_cfg = {}
         r.box, r.n, r.ws, r.cwd, r.wt_path = _paths.tmpdir(), 7, "/w", "/w", "/w/wt"
         r.driver, r.workspace, r.settings = "d", "w1", {}

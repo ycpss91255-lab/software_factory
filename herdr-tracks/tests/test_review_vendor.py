@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -139,7 +140,7 @@ class LeadRunVendorTest(unittest.TestCase):
     def test_different_vendor_dry_run_proceeds(self):
         rc, out = self.run_lead("claude")
         self.assertEqual(rc, 0, out)
-        self.assertNotIn("廠牌", out)
+        self.assertEqual(json.loads(out)["same_vendor"]["warnings"], ["code_review 與 coding 同廠牌（codex）"])
 
 
 class DocsTest(unittest.TestCase):

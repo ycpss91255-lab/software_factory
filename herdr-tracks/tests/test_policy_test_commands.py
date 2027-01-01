@@ -35,38 +35,38 @@ HIDE_WARNINGS = [
     "pytest --disable-warnings herdr-tracks/tests",
     "pytest -qW ignore herdr-tracks/tests",
     "pytest -o filterwarnings=ignore herdr-tracks/tests",
-    "python3 -I -m unittest discover -s herdr-tracks/tests -q; python3 -W ignore -m unittest discover -s x",
+    "python3 -I -m unittest discover -s herdr-tracks/tests -p test_a.py -q; python3 -W ignore -m unittest discover -s x",
     "git status && python3 -W ignore -m unittest discover -s herdr-tracks/tests",
     "true | python3 -W ignore -m unittest discover -s herdr-tracks/tests",
     "bash -c 'python3 -W ignore -m unittest discover -s herdr-tracks/tests'",
 ]
 NOT_ALLOWED = [
-    "python3 -I -X dev -m unittest discover -s herdr-tracks/tests",
-    "python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 | frobnicate",
-    "python3 -I -m unittest discover -s herdr-tracks/tests |& frobnicate",
-    "python3 -I -m unittest discover -s herdr-tracks/tests 2>&1 & frobnicate",
+    "python3 -I -X dev -m unittest discover -s herdr-tracks/tests -p test_a.py",
+    "python3 -I -m unittest discover -s herdr-tracks/tests -p test_a.py -q 2>&1 | frobnicate",
+    "python3 -I -m unittest discover -s herdr-tracks/tests -p test_a.py |& frobnicate",
+    "python3 -I -m unittest discover -s herdr-tracks/tests -p test_a.py 2>&1 & frobnicate",
     "echo \\>& frobnicate",
 ]
 PIPEFAIL = [
-    "set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 | rg '^(Ran |FAILED|OK|FAIL:|ERROR:)'",
-    "set -o pipefail && python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 | grep -E '^(Ran|FAILED|OK)'",
-    "set -o pipefail\npython3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 | rg -A 10 '^(FAIL:|ERROR:|Ran [0-9]+ tests)'",
-    "set -o pipefail; PYTHONDONTWRITEBYTECODE=1 python3 -I -m unittest discover -s worktree-tools/tests 2>&1 | tail -n 20",
-    "set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 | rg x | tail -n 5",
-    "python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 | grep -E '^(Ran|FAILED)'",
+    "set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -p test_a.py -q 2>&1 | rg '^(Ran |FAILED|OK|FAIL:|ERROR:)'",
+    "set -o pipefail && python3 -I -m unittest discover -s herdr-tracks/tests -p test_a.py -q 2>&1 | grep -E '^(Ran|FAILED|OK)'",
+    "set -o pipefail\npython3 -I -m unittest discover -s herdr-tracks/tests -p test_a.py -q 2>&1 | rg -A 10 '^(FAIL:|ERROR:|Ran [0-9]+ tests)'",
+    "set -o pipefail; PYTHONDONTWRITEBYTECODE=1 python3 -I -m unittest discover -s worktree-tools/tests -p test_a.py 2>&1 | tail -n 20",
+    "set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -p test_a.py -q 2>&1 | rg x | tail -n 5",
+    "python3 -I -m unittest discover -s herdr-tracks/tests -p test_a.py -q 2>&1 | grep -E '^(Ran|FAILED)'",
 ]
 PIPEFAIL_BYPASS = [
     "set -o pipefail; rm -rf x",
     "set -o pipefail; echo hi",
-    "set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 | rg x > file",
+    "set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -p test_a.py -q 2>&1 | rg x > file",
     "set -o pipefail; python3 -I -W ignore -m unittest discover -s herdr-tracks/tests -q 2>&1 | rg x",
     "set -o pipefail; PYTHONWARNINGS=ignore python3 -I -m unittest discover -s herdr-tracks/tests | rg x",
-    "set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -q; rm -rf x",
-    "set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -q && rm -rf x",
-    "set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 | rg x | sh",
-    "set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 | xargs rm",
-    "set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 & rm -rf x",
-    "set -o pipefail python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 | rg x",
+    "set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -p test_a.py -q; rm -rf x",
+    "set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -p test_a.py -q && rm -rf x",
+    "set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -p test_a.py -q 2>&1 | rg x | sh",
+    "set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -p test_a.py -q 2>&1 | xargs rm",
+    "set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -p test_a.py -q 2>&1 & rm -rf x",
+    "set -o pipefail python3 -I -m unittest discover -s herdr-tracks/tests -p test_a.py -q 2>&1 | rg x",
     "set -o pipefail; set -o pipefail; rm -rf x",
     "set -o pipefail; bash -c 'rm -rf x' | rg x",
 ]
@@ -85,11 +85,12 @@ class FullSuiteTest(unittest.TestCase):
     def d(self, cmd, role):
         return policy.decide_command(self.pol, role, cmd, CTX, WT)
 
-    def test_full_suite_allowed_for_builder_and_tester(self):
-        for role in ROLES:
-            for cmd in FULL:
-                with self.subTest(role=role, cmd=cmd):
-                    self.assertEqual(self.d(cmd, role), ("allow", ""))
+    def test_full_suite_allowed_for_tester(self):
+        for cmd in FULL:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.d(cmd, "tester"), ("allow", ""))
+                single = cmd.replace("/tests", "/tests -p test_a.py")
+                self.assertEqual(self.d(single, "builder"), ("allow", ""))
 
     def test_warning_hiding_variants_denied_with_reason(self):
         for role in ROLES + ("lead", "reviewer"):
@@ -107,9 +108,9 @@ class FullSuiteTest(unittest.TestCase):
                     self.assertNotEqual(self.d(cmd, role)[0], "allow")
 
     def test_redirect_does_not_hide_a_denied_segment(self):
-        for cmd in ("python3 -I -m unittest discover -s x 2>&1 & git push origin agent",
-                    "python3 -I -m unittest discover -s x 2>&1 && git push --force origin feat/1-x",
-                    "python3 -I -m unittest discover -s x |& git push origin main"):
+        for cmd in ("python3 -I -m unittest discover -s x -p test_a.py 2>&1 & git push origin agent",
+                    "python3 -I -m unittest discover -s x -p test_a.py 2>&1 && git push --force origin feat/1-x",
+                    "python3 -I -m unittest discover -s x -p test_a.py |& git push origin main"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.d(cmd, "builder")[0], "deny")
 
