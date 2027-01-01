@@ -143,6 +143,18 @@ class CleanupUnrecorded(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertEqual(self.env.names(), ["sf-i7-lead"])
 
+    def test_cleanup_keeps_unrecorded_lead_and_other_workspace(self):
+        table, _ = team_layout.load_table(self.env.box, 7)
+        table["slots"].clear()
+        team_layout.save_table(self.env.box, 7, table)
+        local, closes = self.env.h, []
+        self.env.h = with_other_workspace(local, closes)
+        rc, out = self.env.main("--closed-unmerged", "--phase", "agents")
+        self.assertEqual(closes, [self.env.builder], out)
+        self.assertEqual([a["name"] for a in local.agents], ["sf-i7-lead"])
+        self.assertEqual(json.loads(out)["residual"], [])
+        self.assertEqual(rc, 0, out)
+
     def check_residual(self, identity):
         comment = Path(self.env.ws, "cleanup.md")
         _, out = self.env.main("--closed-unmerged", "--comment-out", str(comment))
