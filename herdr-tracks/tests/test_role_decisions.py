@@ -60,6 +60,47 @@ class RoleDecisions(unittest.TestCase):
                 self.assertRegex(guidance, r"說明[^。\n]*(?:摘要|內文)|(?:摘要|內文)[^。\n]*說明")
                 self.assertRegex(guidance, r"決[定策][^。\n]*blockers|blockers[^。\n]*決[定策]")
 
+    def test_each_chain_role_corrects_before_next_role(self):
+        import hashlib
+        import json
+        from pathlib import Path
+
+        import test_lead_run as fixture
+        import test_red_by_tester_chain as chain
+
+        box = Path(_paths.tmpdir())
+        drive, order, delivered = chain.chain_drive(), [], []
+
+        class Inbox(fixture.FakeIO):
+            def worker_record(self, issue, pr, body, head, **kwargs):
+                delivered.append(handoff.parse(body))
+
+        def worker(argv):
+            reply = drive(argv)
+            name = chain.val(argv, "--name")
+            task = drive.tasks[name][-1]
+            schema = json.loads(Path(chain.val(argv, "--schema-file")).read_text())
+            digest = hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
+            record = handoff.parse(task)
+            record["decisions"] = [] if name in order else ["測試說明"]
+            order.append(name)
+            body = handoff.render("結論：測試說明 https://example.org/issues/7", record)
+            (box / f"{name}.{digest}.comment.md").write_text(body)
+            (box / f"{name}.{digest}.result.json").write_text(json.dumps(json.loads(reply[1])["result"]))
+            return reply
+
+        runner, _, _ = fixture.make(str(box), box=str(box), io=Inbox(), drive=worker, resolved=chain.CHAIN)
+        result = runner.verify(7)
+        self.assertEqual("pass", result["review"])
+        self.assertEqual({"builder", "tester", "reviewer"}, {block["role"] for block in delivered})
+        self.assertEqual([[]] * len(delivered), [block["decisions"] for block in delivered])
+        self.assertEqual(len(set(order)), len(delivered))
+        for name in set(order):
+            with self.subTest(name=name):
+                self.assertEqual(2, order.count(name))
+        self.assertEqual(["i7-codex-test-writer"] * 2 + ["i7-claude-test-writer-r2"] * 2 + ["i7-codex-builder"] * 2,
+                         order[:6])
+
     def test_same_tester_corrects_before_delivery(self):
         import hashlib
         import json
