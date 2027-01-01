@@ -1013,6 +1013,25 @@ def withdraw_stop(n, row):
         time.sleep(0.1)
 
 
+def pause_status(n, row, run):
+    box = row.get("box")
+    if not box or row.get("closed"):
+        return {}
+    try:
+        agents, _ = _live_team(n, run, None, box, herdr_space.box_code(box))
+        working = [team_layout.role_of_agent(agent.get("name")) or agent.get("name") for agent in agents
+                   if agent.get("agent_status") == "working"]
+    except (team_layout.TeamLayoutError, OSError, RuntimeError, ValueError, KeyError):
+        working = None
+    if working:
+        return {"status": "waiting", "detail": f"等待 {'、'.join(working)} 完成後停下"}
+    if lead_running(box, n):
+        return {"status": "waiting", "detail": "等待目前步驟完成後停下"}
+    if working is None:
+        return {"status": "unknown", "detail": "流程沒有在執行，無法確認角色是否仍在工作"}
+    return {"status": "stopped", "detail": "已停下"}
+
+
 def run_pause(a, run=None, launcher=None):
     import expand
     queue = expand.load_queue(a.state)
@@ -1068,9 +1087,11 @@ def run_pause(a, run=None, launcher=None):
         if not a.queue and not target:
             del issues[a.issue]
     expand.save_queue(a.state, queue)
+    status = {}
     if row and a.cmd == "pause":
         release_idle(a.issue, row, run or _herdr_run, True)
-    _emit({**scope, "pause": target.get("pause")})
+        status = pause_status(a.issue, row, run or _herdr_run)
+    _emit({**scope, "pause": target.get("pause"), **status})
     return 0
 
 
