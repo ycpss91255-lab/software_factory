@@ -1,0 +1,65 @@
+import multiprocessing
+import unittest
+
+import _paths
+import test_final_gate_queue as queue
+
+
+def worker(ws, n, channel, merged, behind, verdict):
+    forge = queue.Forge(n, n + 5, behind)
+    forge.predecessor = merged if n == 7 else None
+    forge.completed = merged if n == 8 else None
+
+    def observe(event):
+        if event in ("final", "merging", "builder"):
+            channel.send(event)
+            channel.recv()
+
+    forge.on_merge = observe
+    options = {} if behind else dict(patch_id_fn=lambda: "same")
+    code, result = queue.execute(ws, forge, observe, verdict, **options)
+    channel.send((code, result, [e for e in forge.events if e != "compare"]))
+
+
+class ParallelMergeTest(unittest.TestCase):
+    queued = queue.QueueTest.queued
+
+    def setUp(self):
+        self.ws = _paths.tmpdir()
+        self.context = multiprocessing.get_context("spawn")
+        self.merged = self.context.Event()
+
+    def start(self, n, behind=0, verdict=queue.FINAL_PASS):
+        channel, child = self.context.Pipe()
+        proc = self.context.Process(target=worker, args=(self.ws, n, child, self.merged, behind, verdict))
+        proc.start()
+        child.close()
+        self.addCleanup(channel.close)
+        self.addCleanup(proc.join, 5)
+        self.addCleanup(proc.kill)
+        return channel
+
+    def reach(self, channel, expected, message=None):
+        self.assertTrue(channel.poll(10), message or f"等不到 {expected}")
+        self.assertEqual(channel.recv(), expected, message)
+
+    def finish(self, channel):
+        channel.send("continue")
+        self.assertTrue(channel.poll(10), "合併後沒有結束")
+        code, result, events = channel.recv()
+        self.assertEqual(code, 0, result)
+        return events
+
+    def test_overlapping_reviews_merge_one_at_a_time(self):
+        first = self.start(8)
+        self.reach(first, "final")
+        second = self.start(7)
+        self.reach(second, "final", "第一個 PR 審查中，第二個 PR 沒有啟動最後審查")
+        first.send("continue")
+        self.reach(first, "merging")
+        second.send("continue")
+        self.queued(7)
+        self.assertFalse(second.poll(1), "第一個 PR 尚未合併，第二個 PR 就進入合併")
+        self.assertEqual(self.finish(first), ["suite-a", "final-a", "merge"])
+        self.reach(second, "merging")
+        self.assertEqual(self.finish(second), ["suite-a", "final-a", "sync", "suite-b", "merge"])
