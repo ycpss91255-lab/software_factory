@@ -144,6 +144,14 @@ class WorkspacePolicyTest(WsCase):
             with self.subTest(command=command):
                 self.assert_protected(command)
 
+    def test_git_brace_expansion_after_glob_reaches_protected_file(self):
+        target = "./{worktree/*,.herdr-tracks/harness.json}"
+        for command in (f"git checkout -- {target}", f"git restore {target}"):
+            with self.subTest(command=command):
+                reason = self.denial("Bash", command=command)
+                self.assertIsNotNone(reason)
+                self.assertIn("保護路徑", reason)
+
     def test_sed_only_prints_numbered_lines(self):
         for command in (
             "sed -i '1d' src/README.md",
