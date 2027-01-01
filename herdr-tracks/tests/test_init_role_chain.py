@@ -429,7 +429,11 @@ class OverrideItemTest(Base):
         self.answer_chain()
         res, out = self.interact(f"{REASON}\ny\n", [OVERRIDE])
         self.assertTrue(res["written"], out)
-        self.assertIn(REASON, out)
+        before, prompt, _ = out.partition("Apply all?")
+        self.assertTrue(prompt, out)
+        _, header, summary = before.rpartition("Will write:")
+        self.assertTrue(header, before)
+        self.assertIn(REASON, summary)
         return self.record()["waive"]
 
     def test_single_confirmation_records_the_one_rule_as_waived(self):
