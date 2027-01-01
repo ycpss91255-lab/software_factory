@@ -196,6 +196,7 @@ class BaseAdvanceTest(unittest.TestCase):
                                  [("full-suite", "pending"), ("full-suite", expected)], proc.stderr)
                 if expected == "error":
                     self.assertNotEqual(proc.returncode, 0)
+                    self.assertEqual(rows[-1]["description"], "test --all (exit 1) tests=0")
                 else:
                     expected_code = {"success": 0, "failure": 1}[expected]
                     self.assertEqual(proc.returncode, expected_code, proc.stderr)
