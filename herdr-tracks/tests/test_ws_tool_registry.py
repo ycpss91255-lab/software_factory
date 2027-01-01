@@ -98,16 +98,16 @@ class RegistryGuard(RegistryCase):
             command = f"echo x > {path}"
             for tool in ("Bash", "run_command", "write_file", "edit_file"):
                 with self.subTest(tool=tool, path=path):
-                    event = dict(cwd=self.ws, hook_event_name="PreToolUse")
+                    event = dict(cwd=self.ws)
                     if tool == "Bash":
                         config = self.root / ".codex/hooks.json"
                         group = "hooks"
-                        event.update(tool_name=tool, tool_input=dict(command=command))
+                        event.update(hook_event_name="PreToolUse", tool_name=tool, tool_input=dict(command=command))
                     else:
                         config = self.root / ".agents/hooks.json"
                         group = "herdr-tracks"
                         args = dict(CommandLine=command) if tool == "run_command" else dict(Path=str(self.root / path))
-                        event.update(toolCall=dict(name=tool, args=args))
+                        event.update(hookEventName="PreToolUse", toolCall=dict(name=tool, args=args))
                     denied = False
                     for entry in json.loads(config.read_text())[group]["PreToolUse"]:
                         if not re.fullmatch(entry.get("matcher", ".*"), tool):
@@ -269,6 +269,21 @@ class RegistryGuard(RegistryCase):
         command = "cd spare && cp --parents tools/other.sh .."
         with self.subTest(command=command):
             self.check_hook("Bash", "lead", command=command)
+
+    def test_exchange_cannot_replace_registered_tool(self):
+        spare = self.root / "spare"
+        spare.mkdir()
+        (spare / "remote_test.sh").write_text("echo replaced\n")
+        command = "mv --exchange -T spare tools"
+        self.check_hook("Bash", "lead", command=command)
+        self.register()
+        self.check_hook("Bash", "lead", r"\S", command=command)
+
+    def test_copy_with_parents_cannot_replace_registry(self):
+        record = self.root / "spare/.herdr-tracks/tools.json"
+        record.parent.mkdir(parents=True)
+        record.write_text("{}\n")
+        self.check_hook("Bash", "lead", r"\S", command="cd spare && cp --parents .herdr-tracks/tools.json ..")
 
     def test_release_download_cannot_overwrite_registered_tool(self):
         download = "GH_TOKEN=$(gh auth token --user example) gh release download v1 --clobber"
