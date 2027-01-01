@@ -103,3 +103,28 @@ class GeneratedHandoffFields(unittest.TestCase):
                 for key in ("file", "issue", "severity"):
                     self.assertIn(listed[0][key], body)
                 self.assertEqual(run.code, 0, run.io.records[-1:])
+
+    def test_each_role_corrects_only_the_rejected_field(self):
+        fields = ("conclusion", "notes", "findings")
+        for slot, field, value, leaked in (
+            ("test-writer", "notes", [f"{SOURCE} 聯絡 person@example.org"], "person@example.org"),
+            ("builder", "conclusion", "使用 Codex 完成", "使用 Codex 完成"),
+            ("tester", "notes", [f"{SOURCE}\n```python\npass\n```"], "```python"),
+            ("review-spec", "notes", [SOURCE + "長" * 70000], "長" * 1000),
+            ("review-standards", "findings", problems("聯絡 person@example.org"), "person@example.org"),
+            ("review-standards", "findings", problems('```json\n{"phase":"build"}\n```'), '{"phase":"build"}'),
+            ("review-final", "conclusion", '{"role":"builder"}', '{"role":"builder"}'),
+        ):
+            with self.subTest(slot=slot, field=field, leaked=leaked[:20]):
+                run = self.run_fields(slot, lambda result: result.update({field: value}))
+                calls = run.calls[slot]
+                self.assertEqual(len(calls), 2)
+                self.assertEqual(calls[0][0], calls[1][0])
+                named = [key for key in fields if calls[1][1].count(key) > calls[0][1].count(key)]
+                self.assertEqual(named, [field])
+                self.assertEqual({key: len(rows) for key, rows in run.calls.items() if key != slot},
+                                 {key: 1 for key in ROLES if key != slot})
+                self.assertEqual(len(run.io.sent), len(ROLES))
+                self.comment(run, slot)
+                self.assertFalse([body for body in run.io.sent if leaked in body])
+                self.assertEqual(run.code, 0, run.io.records[-1:])
