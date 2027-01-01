@@ -3655,7 +3655,8 @@ class Runner:
             self._check_review_head(self.ctx["head"])
 
     def _progress_path(self):
-        return self.ctx["packet"].with_suffix(".progress")
+        packet = self.ctx["packet"]
+        return packet.with_name(f"lead-{packet.stem}.progress")
 
     def _load_progress(self):
         done = {}
