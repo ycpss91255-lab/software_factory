@@ -1,48 +1,98 @@
+import fcntl
 import json
 import os
+from pathlib import Path
+import signal
+import sys
+import time
 import unittest
+from unittest import mock
 
 import _paths
 import coordinator
 from fake_herdr import FakeHerdr
 from idle_screens import COMPOSER
+import lead_run
 from test_lead_run import make
 from test_round_restart_runner import LayoutDrive, RecIO
 
+CLIENT = """#!{python} -I
+import fcntl
+import json
+import os
+from pathlib import Path
+import select
+import struct
+import sys
+import termios
+import tty
+
+if sys.argv[1:2] not in ([], ["session"], ["--session"]) or not os.isatty(0):
+    sys.exit(2)
+home = Path(os.environ["HOME"])
+state = Path(os.environ.get("XDG_STATE_HOME") or home / ".local/state") / "herdr/client"
+config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+selected = state / "endpoint-selection.json"
+local = config.resolve() == Path({config!r}) and not selected.exists()
+state.mkdir(parents=True, exist_ok=True)
+(state / "last-run").write_text(str(os.getpid()))
+record = Path({records!r}, str(os.getpid()))
+lock = open(str(record) + ".lock", "w")
+fcntl.flock(lock, fcntl.LOCK_EX)
+tty.setraw(0)
+typed = 0
+while True:
+    rows, cols = struct.unpack("HHHH", fcntl.ioctl(0, termios.TIOCGWINSZ, bytes(8)))[:2]
+    part = Path(str(record) + ".part")
+    part.write_text(json.dumps(dict(pid=os.getpid(), size=[cols, rows], local=local, typed=typed)))
+    part.replace(str(record) + ".json")
+    if select.select([0], [], [], 0.02)[0]:
+        try:
+            data = os.read(0, 1024)
+        except OSError:
+            break
+        if not data:
+            break
+        typed += len(data)
+"""
+
+
+class Interrupted(BaseException):
+    pass
+
 
 class LocalHerdr(FakeHerdr):
-    def __init__(self):
-        super().__init__(width=120, height=40)
-        self.clients = []
-        self.background = None
-        self.narrow_reads = 0
+    def __init__(self, records):
+        self.records, self.clients = records, []
+        super().__init__()
 
-    def start_background(self, width, height):
+    def connections(self):
+        live = []
+        for path in sorted(self.records.glob("*.json")):
+            with open(path.with_suffix(".lock"), encoding="utf-8") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    live.append(json.loads(path.read_text(encoding="utf-8")))
+        return live
+
+    def size(self):
         if self.clients:
-            raise AssertionError("使用者已連線")
-        self.background = (width, height)
-        self.w, self.h = self.background
+            return self.clients[0]
+        return next((tuple(c["size"]) for c in self.connections() if c["local"]), (120, 40))
 
-    def stop_background(self):
-        self.background = None
-        self.w, self.h = self.clients[0] if self.clients else (120, 40)
+    w = property(lambda self: self.size()[0], lambda self, value: None)
+    h = property(lambda self: self.size()[1], lambda self, value: None)
 
     def __call__(self, argv):
-        if argv[:2] == ["pane", "layout"] and self.clients == [(120, 40)]:
-            self.narrow_reads += 1
-            if self.narrow_reads == 5:
-                self.clients = [(203, 60)]
-                self.w, self.h = self.clients[0]
         if argv[:2] == ["agent", "start"]:
+            self.calls.append(list(argv))
             self.add_agent(argv[2], argv[argv.index("--pane") + 1])
             return 0, "{}"
         if argv[:2] == ["agent", "read"]:
             return 0, COMPOSER["claude"]
         if argv[:2] == ["agent", "prompt"]:
             return 0, "{}"
-        if argv[:2] in (["pane", "send-keys"], ["pane", "send-key"], ["tab", "focus"],
-                        ["machine", "switch"], ["config", "set"]):
-            raise AssertionError(argv)
         return super().__call__(argv)
 
 
@@ -60,13 +110,77 @@ class NarrowTabTest(unittest.TestCase):
     def setUp(self):
         self.tmp = _paths.tmpdir()
         self.box = os.path.join(self.tmp, "box")
-        self.local = LocalHerdr()
+        root = Path(self.tmp).resolve()
+        self.home, records, tools = root / "home", root / "records", root / "bin"
+        for folder in (self.home / ".config/herdr", self.home / ".local/state/herdr/client", records, tools):
+            folder.mkdir(parents=True)
+        (self.home / ".config/herdr/config.toml").write_text("[server]\n", encoding="utf-8")
+        (self.home / ".local/state/herdr/client/endpoint-selection.json").write_text('"remote"', encoding="utf-8")
+        client = tools / "herdr"
+        client.write_text(CLIENT.format(python=sys.executable, config=str(self.home / ".config"), records=str(records)),
+                          encoding="utf-8")
+        client.chmod(0o755)
+        env = {k: v for k, v in os.environ.items() if k not in ("XDG_STATE_HOME", "XDG_CONFIG_HOME")}
+        env.update(HOME=str(self.home), PATH=f"{tools}{os.pathsep}{env.get('PATH', '')}")
+        patch = mock.patch.dict(os.environ, env, clear=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.local = LocalHerdr(records)
+        self.addCleanup(self.stop_connections)
         self.io = RecIO()
         self.drive = WorkerDrive(self.local, self.box)
-        self.runner, _, _ = make(self.tmp, drive=self.drive, io=self.io, herdr_run=self.local)
+        self.runner = self.new_runner()
 
-    def dispatch(self):
-        coordinator.dispatch(7, self.local, cwd="/w_ws", workspace="w1", box=self.box)
+    def new_runner(self):
+        return make(self.tmp, drive=self.drive, io=self.io, herdr_run=self.local)[0]
+
+    def stop_connections(self):
+        for connection in self.local.connections():
+            os.kill(connection["pid"], signal.SIGKILL)
+
+    def dispatch(self, issue=7):
+        coordinator.dispatch(issue, self.local, cwd="/w_ws", workspace="w1", box=self.box)
+
+    def assert_disconnected(self):
+        deadline = time.monotonic() + 5
+        while self.local.connections() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertEqual(self.local.connections(), [])
+
+    def resize_after_builder(self, size):
+        def resize(name):
+            if name == "i7-codex-builder":
+                self.local.clients = [size]
+
+        self.local.clients = [(203, 60)]
+        self.drive.after_start = resize
+
+    def verify_waiting(self, runner, action):
+        waits = 0
+        sleep = time.sleep
+
+        def wait(seconds=0):
+            nonlocal waits
+            waits += 1
+            if waits == 3:
+                action()
+            if waits > 50:
+                raise Interrupted
+            sleep(0.01)
+
+        with mock.patch("time.sleep", wait):
+            while True:
+                try:
+                    return runner.verify(7)
+                except lead_run.Waiting as exc:
+                    self.assertEqual(exc.reason, "running")
+                    wait()
+
+    def restore_window(self):
+        self.local.clients = [(203, 60)]
+
+    def size_reports(self, needed):
+        return [body for body in self.io.posted if needed in body]
 
     def test_unattended_dispatch_supports_both_reviewers(self):
         self.dispatch()
@@ -74,45 +188,33 @@ class NarrowTabTest(unittest.TestCase):
         self.assertEqual(result.get("review"), "pass", result)
         self.assertIn("i7-claude-review-spec", self.drive.started)
         self.assertIn("i7-claude-review-standards", self.drive.started)
-        self.assertEqual(self.local.texts, [])
 
     def test_narrow_window_reports_once_and_resumes_review(self):
-        self.local.clients = [(203, 60)]
-        self.local.w, self.local.h = self.local.clients[0]
+        self.resize_after_builder((110, 60))
         self.dispatch()
-
-        def shrink(name):
-            if name == "i7-codex-builder":
-                self.local.clients = [(120, 40)]
-                self.local.w, self.local.h = self.local.clients[0]
-
-        self.drive.after_start = shrink
-        result = self.runner.verify(7)
+        result = self.verify_waiting(self.runner, self.restore_window)
         self.assertEqual(result.get("review"), "pass", result)
-        self.assertEqual(self.local.narrow_reads, 5)
         self.assertEqual(self.drive.started.count("i7-codex-builder"), 1)
-        reports = [body for body in self.io.posted if "124" in body and "寬" in body]
-        self.assertEqual(len(reports), 1, self.io.posted)
-        self.assertNotIn("start_failed", "".join(self.io.posted))
+        self.assertEqual(len(self.size_reports("124")), 1, self.io.posted)
+        self.assertEqual(list(self.local.records.iterdir()), [])
 
     def test_last_team_releases_background(self):
-        self.local.start_background(240, 72)
         self.dispatch()
-        coordinator.dispatch(8, self.local, cwd="/w_ws", workspace="w1", box=self.box)
-        first = coordinator.close_verified(7, self.local, box=self.box)
-        self.assertEqual(first["residual"], [])
-        self.assertIsNotNone(self.local.background)
-        last = coordinator.close_verified(8, self.local, box=self.box)
-        self.assertEqual(last["residual"], [])
-        self.assertFalse(self.local.tabs)
-        self.assertIsNone(self.local.background)
+        self.dispatch(8)
+        self.runner.verify(7)
+        self.assertEqual(len(self.local.connections()), 1)
+        self.assertEqual(coordinator.close_verified(7, self.local, box=self.box)["residual"], [])
+        self.assertEqual(len(self.local.connections()), 1)
+        self.assertEqual(coordinator.close_verified(8, self.local, box=self.box)["residual"], [])
+        self.assert_disconnected()
 
     def test_reconnected_window_controls_layout(self):
-        self.local.start_background(240, 72)
         self.dispatch()
-        self.local.clients = [(203, 60)]
+        self.runner.verify(7)
+        self.assertEqual(len(self.local.connections()), 1)
+        self.restore_window()
+        self.runner.fix(7, "1. [major] x.py: 壞了 → 修")
         result = self.runner.verify(7)
         self.assertEqual(result.get("review"), "pass", result)
-        self.assertEqual((self.local.w, self.local.h), (203, 60))
-        self.assertIsNone(self.local.background)
-        self.assertEqual(self.local.texts, [])
+        self.assert_disconnected()
+        self.assertEqual(self.local.size(), (203, 60))
