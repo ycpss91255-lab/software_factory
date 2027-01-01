@@ -25,7 +25,8 @@ LEGACY_LABELS = ("needs-owner",)
 STATUS_LABELS = (TRIAGE_LABEL, *ESCALATION_LABELS, *LEGACY_LABELS)
 ACTIVATION_LABEL = "等待啟用"
 ACTIVATION_CHECK = re.compile(r"部署後由\s*coordinator\s*實測")
-_ACTIVATION = re.compile(rf"PR #\d+ 已合併，{ACTIVATION_LABEL}(?:，受 (#\d+(?:、#\d+)*) 阻擋)?。")
+_ACTIVATION = re.compile(
+    rf"^(?:結論[:：][ \t]*)?PR #\d+ 已合併，{ACTIVATION_LABEL}(?:，受 (#\d+(?:、#\d+)*) 阻擋)?。", re.M)
 _ACTIVATION_RESULT = re.compile(
     r"^(?:結論[:：][ \t]*)?(?:部署後由[ \t]*coordinator[ \t]*)?實測結果[:：][ \t]*"
     r"執行[ \t]*`(?!<[^`\n]*>[ \t]*`)[^`\s][^`\n]*`[，,][ \t]*"
