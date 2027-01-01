@@ -854,7 +854,7 @@ def select_role(ws, issue, key, current, *, box=None, waiting=False, completed_w
     changes = {k: v for k, v in chosen.items() if current[k] != v or k in unknown}
     if changes:
         with locked_journal(ws):
-            reason = "依週額度、優先順序與分工規則選派"
+            reason = "依每週剩餘百分比、保留值、優先順序與分工規則選派"
             if "final_review" in chosen and chosen["final_review"] == chosen.get("coding", current.get("coding")):
                 reason += "，沒有不同家可用，寫程式與最後審查由同一家擔任"
             if unknown:

@@ -1046,7 +1046,7 @@ class LeadIO:
         lines = "\n".join(f"- {row['role']}：{names(row['old'])} → {names(row['new'])}" for row in rows)
         quota = "、".join(f"{kind} {'未知' if left is None else f'{left}%'}" for kind, left in rows[0]["quota"].items())
         self._notice(issue, f"本 issue 的角色已自動換人，不需要操作。\n\n{lines}\n\n原因：{rows[0]['reason']}\n\n"
-                            f"當時剩餘額度：{quota}\n\n" + marker + "\n")
+                            f"當時每週剩餘：{quota}\n\n" + marker + "\n")
         return True
 
     def _find_pr(self, issue):
