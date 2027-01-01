@@ -76,3 +76,36 @@ class ParallelMergeTest(unittest.TestCase):
         second.send("continue")
         self.reach(second, "merging", "退回的 PR 仍占用順位")
         self.assertEqual(self.finish(second), ["suite-a", "final-a", "merge"])
+
+
+class FailingForge(queue.Forge):
+    def reply(self, cmd, env=None):
+        rc, out = super().reply(cmd, env)
+        if "suite-b" in self.events and self.head == "b" * 40 and any("/statuses" in a for a in cmd):
+            out = out.replace('"success"', '"failure"').replace("exit 0", "exit 1")
+        return rc, out
+
+
+class ReusedReviewTest(unittest.TestCase):
+    def setUp(self):
+        self.ws = _paths.tmpdir()
+
+    def events(self, forge):
+        return [e for e in forge.events if e != "compare"]
+
+    def test_same_diff_merges_with_original_review_after_new_suite(self):
+        forge = queue.Forge(7, 12, 1)
+        code, result = queue.execute(self.ws, forge, patch_id_fn=lambda: "same")
+        self.assertEqual(self.events(forge), ["suite-a", "final-a", "sync", "suite-b", "merge"], result)
+        self.assertEqual(code, 0, result)
+
+    def test_failed_suite_on_synced_head_blocks_merge(self):
+        forge = FailingForge(7, 12, 1)
+
+        def stop(event):
+            if event == "builder":
+                raise KeyboardInterrupt
+
+        with self.assertRaises(KeyboardInterrupt):
+            queue.execute(self.ws, forge, stop, patch_id_fn=lambda: "same")
+        self.assertEqual(self.events(forge), ["suite-a", "final-a", "sync", "suite-b", "builder"])
