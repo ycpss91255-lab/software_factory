@@ -198,11 +198,11 @@ class IdleTeam(Base):
 
     def check_missing_launch_field(self, field):
         self.start_team()
+        self.pause()
+        self.released()
         table = coordinator.StatusTable.load(self.state)
         saved = table.rows[7].pop(field)
         table.save(self.state)
-        self.pause()
-        self.released()
         args = ["resume", "--issue", "7", "--state", self.state]
         result = coordinator.main(args, run=self.fh, launcher=self.launch)
         self.assertFalse(self.launched)
