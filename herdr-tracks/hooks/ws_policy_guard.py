@@ -16,6 +16,17 @@ import tool_paths
 import uncovered
 import ws_harness
 
+CONFIG_VERBS = {"list", "get", "set", "unset", "rename-section", "remove-section", "edit"}
+CONFIG_READS = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--get-color", "--get-colorbool",
+                "--list", "-l"}
+CONFIG_WRITES = {"--add", "--replace-all", "--unset", "--unset-all", "--rename-section", "--remove-section",
+                 "--edit", "-e"}
+CONFIG_OPTIONS = [name[2:] for name in CONFIG_READS | CONFIG_WRITES if name.startswith("--")] + [
+    "file=", "blob=", "type=", "default=", "comment=", "value=", "url=", "global", "system", "local",
+    "worktree", "includes", "no-includes", "null", "name-only", "show-origin", "show-scope", "show-names",
+    "no-show-names", "bool", "int", "bool-or-int", "bool-or-str", "path", "expiry-date", "no-type", "all",
+    "regexp", "fixed-value", "append",
+]
 UNCLEAR = re.compile(r"`|\$['{\[(]")
 SORT_OPTIONS = {
     "sort": ("bdfgiMhnRrVcCmo:k:sS:t:T:uz", [
@@ -111,6 +122,23 @@ def path_changes(prog, args, redirects):
     return [(path, tree) for path in paths]
 
 
+def config_allowed(words, cwd, writable):
+    verb = words[0] if words and words[0] in CONFIG_VERBS else ""
+    try:
+        options, names = getopt.getopt(words[1:] if verb else words, "f:lze", CONFIG_OPTIONS)
+    except getopt.GetoptError:
+        return False
+    flags = {name for name, _ in options}
+    if verb:
+        read = verb in ("get", "list")
+    else:
+        read = not flags & CONFIG_WRITES and (bool(flags & CONFIG_READS) or len(names) < 2)
+    if read:
+        return True
+    return not any(name.lower().startswith("alias.") for name in names) and all(
+        writable(value, cwd) for name, value in options if name in ("-f", "--file"))
+
+
 def output_allowed(prog, args, cwd, writable):
     if prog == "git":
         while args and args[0] in ("-C", "--no-pager", "-P"):
@@ -134,9 +162,8 @@ def output_allowed(prog, args, cwd, writable):
         if args[:1] == ["grep"] and any(
                 arg.startswith("-O") or arg.partition("=")[0] == "--open-files-in-pager" for arg in args[1:]):
             return False
-        if args[:1] == ["config"] and any(arg.lower().startswith("alias.") for arg in args[1:]):
-            if not any(arg in ("--get", "--get-all", "--get-regexp", "get") for arg in args[1:]):
-                return False
+        if args[:1] == ["config"] and not config_allowed(args[1:], cwd, writable):
+            return False
         if args[:2] == ["bundle", "create"]:
             output = next((arg for arg in args[2:] if not arg.startswith("-") or arg == "-"), None)
             if not writable(output, cwd):
@@ -248,7 +275,7 @@ def shell_allowed(command, cwd, writable):
             if not worker_tests(args, cwd) and not installed(args, cwd):
                 return False
         elif prog in ("git", "gh", "herdr", "tree"):
-            if not output_allowed(prog, args, cwd, writable):
+            if not output_allowed(prog, without_redirects(args, redirects), cwd, writable):
                 return False
         elif prog in SORT_OPTIONS:
             if not sort_allowed(prog, without_redirects(args, redirects), cwd, writable):
