@@ -191,6 +191,33 @@ class MergePrecheck(unittest.TestCase):
         self.assertEqual(code, 0, io.records[-1:])
         self.assertFalse([body for body in io.issue_comments(7) if "類別：程式檢查" in body])
 
+    def test_rejected_supplements_stop_after_bounded_attempts(self):
+        for error, title in (("Codex https://example.org/issues/7", "結論：spec-r1 補交"), (None, "結論：spec-r1 重送")):
+            with self.subTest(error=error):
+                io, drive, redone = MergeInbox(), chain_drive(), []
+
+                def dispatch(argv):
+                    reply = drive(argv)
+                    name = val(argv, "--name")
+                    task = drive.tasks[name][-1]
+                    if "review-spec" in name and "不重做審查" in task:
+                        redone.append(name)
+                        self.assertLess(len(redone), 20)
+                        block = handoff.parse(task)
+                        body = handoff.render(f"{title} https://example.org/issues/7",
+                                              dict(block, blockers=[error]) if error else block)
+                        reply_file(argv, task, reply, body)
+                    elif "review-spec" in name:
+                        io.publish_bad()
+                    return reply
+
+                code = LeadPrecheck.run_flow(self, io, dispatch)
+                self.assertTrue(redone, io.records[-1:])
+                self.assertEqual(len(set(redone)), 1)
+                self.assertEqual(code, 2, io.records[-1:])
+                if error:
+                    self.assertEqual(io.sent, [])
+
     def test_approve_at_limit_repairs_handoff_before_review_cap(self):
         import decisions
         from test_cap_decision import BUILDER
