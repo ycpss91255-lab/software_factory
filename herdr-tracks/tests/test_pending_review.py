@@ -209,9 +209,10 @@ class SyncReviewTest(unittest.TestCase):
         forge.stop_before_merge = False
         code, result = queue.execute(self.ws, forge, patch_id_fn=lambda: "same")
         self.assertEqual(code, 0, result)
-        self.assertEqual([e for e in queue.since(forge.events, "sync") if not e.startswith("final-")],
-                         ["sync", "suite-b", "merge"])
-        self.assertLessEqual(set(self.new_head_roles()), {"review-final"})
+        self.assertEqual([e for e in forge.events if e != "compare"],
+                         ["suite-a", "final-a", "sync", "suite-b", "merge"])
+        self.assertEqual([head for head, name in self.sent if "review-final" in name], ["a"])
+        self.assertEqual(self.new_head_roles(), [])
         self.assertEqual(sum("沿用第 1 輪" in body for body in forge.messages if body), 1)
         state = json.loads(Path(self.ws, ".box/lead-7.state.json").read_text())
         self.assertEqual(state["rounds"]["2"].get("reused_from"), 1)
