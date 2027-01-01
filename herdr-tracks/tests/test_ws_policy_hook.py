@@ -191,6 +191,11 @@ class WorkspacePolicyTest(WsCase):
     def test_git_bundle_output_counts_as_write_target(self):
         self.assert_protected("git bundle create .herdr-tracks/identity/i762-builder.json HEAD")
 
+    def test_git_patch_with_unseen_targets_is_denied(self):
+        for command in ("git apply .box/x.patch", "git apply --directory=.herdr-tracks .box/x.patch"):
+            with self.subTest(command=command):
+                self.assert_protected(command)
+
     def test_github_download_options_count_as_write_targets(self):
         folder = ".herdr-tracks/identity"
         for command in (
