@@ -73,6 +73,22 @@ class DefaultFallbackTest(ScriptedCase):
         self.assertIn(("builder", "codex"), self.calls)
         self.assertIn(("review-final", "claude"), self.calls)
 
+    def test_disabling_after_a_switch_returns_to_static_assignments(self):
+        self.quota(0, 0, 91)
+        self.screen.script.append(KeyboardInterrupt)
+        with self.assertRaises(KeyboardInterrupt):
+            self.cli(self.tmp)
+        self.assertEqual(self.calls, [("builder", "agy")])
+        self.calls.clear()
+        settings = self.root / "settings"
+        settings.mkdir(exist_ok=True)
+        (settings / "role_switch.json").write_text(json.dumps(
+            dict(key="role_switch", value=dict(enabled=False))))
+        self.completed(self.tmp)
+        self.assertCountEqual(self.calls, [("builder", "codex"), ("review-spec", "codex"),
+                                           ("review-standards", "codex"), ("tester", "claude"),
+                                           ("review-final", "claude")])
+
     def test_only_one_vendor_supplies_one_writer_then_builder(self):
         self.quota(0, 0, 91)
         self.screen.script.append(KeyboardInterrupt)
