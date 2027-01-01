@@ -121,11 +121,12 @@ init 會在 `<ws>/.claude/settings.json` 和 `<ws>/.codex/hooks.json` 的 `PreTo
 
 # coordinator_stop 仍有可展開的 issue 時不允許停下（#317、#771）
 
-`hooks/coordinator_stop.py` 先比對事件的 `session_name`，缺少時從 `transcript_path` 讀取同一 session 的 custom-title 或 agent-name。名稱須符合工作區代號加上 `-coordinator`，沒有代號時使用 `[coordinator] name`。其他 session 在查詢 GitHub 前放行。派工判斷沿用 `coordinator.py expand --dry-run`。
+`hooks/coordinator_stop.py` 先比對事件的 `session_name`，缺少時從 `transcript_path` 讀取同一 session 的 custom-title 或 agent-name。名稱須符合工作區代號加上 `-coordinator`，沒有代號時使用 `[coordinator] name`。其他 session 在查詢 GitHub 前放行。派工判斷沿用 `coordinator.py expand --dry-run`，只在 hook 程序的 `HERDR_TRACKS_ROLE` 為 `dispatcher` 時執行（#1152）。主 session 沒有這個變數，不會因為佇列可派而被擋下，仍保留討論記錄提醒。
 
 | 情況 | 結果 |
 |---|---|
-| 佇列中有現在能開工的 issue | 擋下：輸出 `{"decision": "block", "reason": "…先執行 coordinator.py expand --state <檔>…"}` |
+| 主 session，佇列中有能開工的 issue | 放行，由派工 sub agent 的監看派出 |
+| 派工角色，佇列中有現在能開工的 issue | 擋下：輸出 `{"decision": "block", "reason": "…先執行 coordinator.py expand --state <檔>…"}` |
 | 沒有能開工的 issue（全部相依未解、檔案重疊、名額已滿或佇列為空） | 放行 |
 | `stop_hook_active` 為 true | 放行（上一次已擋下並提示 `expand`；避免把 session 困在迴圈），原因寫到 stderr |
 | 無法辨識 session 或缺少佇列 | 放行 |
