@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import unittest
@@ -10,22 +11,172 @@ from test_accept_replay import DISCOVER, ReplayRepo, red_message
 
 
 SSH = r"""#!/usr/bin/env python3
+import fcntl
 import os
 from pathlib import Path
+import re
+import select
 import shlex
+import signal
+import socket
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
+import time
 
 root = Path(__file__).parent
 if "-G" in sys.argv:
     print("hostname runner")
     sys.exit()
+opts, flags, words = {}, set(), iter(sys.argv[1:-1])
+for word in words:
+    if re.fullmatch("-[MNTfnq]+", word):
+        flags.update(word[1:])
+    elif word[:2] == "-o":
+        key, value = re.split("[= ]", word[2:] or next(words), maxsplit=1)
+        opts.setdefault(key.lower(), value.strip())
+    elif word[:2] in ("-S", "-O", "-i", "-F", "-p", "-l"):
+        opts[word[1]] = word[2:] or next(words)
+path = re.sub("%.", "x", opts.get("S") or opts.get("controlpath") or "none")
+path = None if path == "none" else path
+mode = "yes" if "M" in flags else opts.get("controlmaster", "no")
+link = child = None
+lost = threading.Event()
+
+
+def dial():
+    peer = socket.socket(socket.AF_UNIX)
+    try:
+        peer.connect(path)
+        return peer
+    except OSError:
+        peer.close()
+
+
+def occupy():
+    if not (root / "capacity").exists():
+        return None
+    with (root / "connections").open("a") as log:
+        print(os.getpid(), file=log)
+    for i in range(int((root / "capacity").read_text())):
+        slot = (root / f"slot{i}").open("a")
+        try:
+            fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            time.sleep(0.1)
+            return slot
+        except BlockingIOError:
+            slot.close()
+    (root / "overload").touch()
+    print("kex_exchange_identification: read: Connection reset by peer", file=sys.stderr)
+    sys.exit(255)
+
+
+def listen():
+    with (root / "control").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if peer := dial():
+            peer.close()
+            return None
+        Path(path).unlink(missing_ok=True)
+        listener = socket.socket(socket.AF_UNIX)
+        listener.bind(path)
+        listener.listen(128)
+        return listener
+
+
+def serve(listener, idle):
+    peers, quiet = [], time.monotonic()
+    while root.exists():
+        for item in select.select([listener, *peers], [], [], 0.05)[0]:
+            if item is listener:
+                peers.append(listener.accept()[0])
+                continue
+            word = item.recv(1)
+            if word == b"q":
+                Path(path).unlink(missing_ok=True)
+                return
+            if not word:
+                peers.remove(item)
+                item.close()
+        if peers:
+            quiet = time.monotonic()
+        elif idle is not None and time.monotonic() - quiet > idle:
+            Path(path).unlink(missing_ok=True)
+            return
+
+
+def idle_limit():
+    persist = opts.get("controlpersist", "no").lower()
+    if "N" in flags or persist in ("yes", "0"):
+        return None
+    if persist == "no":
+        return 0.3
+    return int(persist.rstrip("smh")) * {"m": 60, "h": 3600}.get(persist[-1], 1)
+
+
+def watch():
+    try:
+        if link.recv(1):
+            return
+    except OSError:
+        pass
+    lost.set()
+    if child:
+        os.killpg(child.pid, signal.SIGKILL)
+
+
+def drop():
+    if link:
+        link.sendall(b"q")
+    sys.exit(255)
+
+
+def execute(argv, cwd):
+    global child
+    child = subprocess.Popen(argv, cwd=cwd, start_new_session=True)
+    if lost.is_set():
+        os.killpg(child.pid, signal.SIGKILL)
+    code = child.wait()
+    return 255 if lost.is_set() else code
+
+
+if "O" in opts:
+    peer = dial() if path else None
+    if peer and opts["O"] in ("exit", "stop"):
+        peer.sendall(b"q")
+    sys.exit(0 if peer else 255)
 (root / "contact").touch()
 if (root / "offline").exists():
     print("Connection refused", file=sys.stderr)
     sys.exit(255)
+if path and mode != "yes":
+    link = dial()
+if not link:
+    slot = occupy()
+    listener = listen() if path and mode != "no" else None
+    if listener:
+        if "N" in flags and "f" not in flags:
+            serve(listener, None)
+            sys.exit()
+        if os.fork() == 0:
+            os.setsid()
+            null = os.open(os.devnull, os.O_RDWR)
+            for fd in range(3):
+                os.dup2(null, fd)
+            serve(listener, idle_limit())
+            os._exit(0)
+        listener.close()
+        if slot:
+            slot.close()
+        if "N" in flags:
+            sys.exit()
+        link = dial()
+if "N" in flags:
+    sys.exit(255)
+if link:
+    threading.Thread(target=watch, daemon=True).start()
 cmd = sys.argv[-1]
 if cmd == "sh -s":
     sys.stdin.read()
@@ -50,7 +201,7 @@ elif "unshare " in cmd and "tar " in cmd and "sh -c " in cmd:
         with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as archive:
             archive.extractall(cwd, filter="data")
         os.environ["HERDR_REMOTE_PARALLEL"] = args[9]
-        sys.exit(subprocess.call(args[12:], cwd=cwd))
+        sys.exit(execute(args[12:], cwd))
 """
 
 
@@ -97,11 +248,11 @@ class Case(unittest.TestCase):
         self.r.green(red, body=str(n), rel="value")
         return red[:12]
 
-    def launch(self, limit=None):
+    def launch(self, limit=None, extra=""):
         config = '[init]\nlang = "en"\n'
         if limit:
             config += (f'[remote_test]\nssh_target = "runner"\ntmp_dir = "{self.root / "remote"}"\n'
-                       f'max_parallel = {limit}\ntmpfs_mb = 512\nmemory_mb = 512\n')
+                       f'max_parallel = {limit}\ntmpfs_mb = 512\nmemory_mb = 512\n{extra}\n')
         self.config.write_text(config)
         script = Path(__file__).resolve().parents[1] / "tools" / "accept.py"
         result = subprocess.run(
@@ -113,12 +264,214 @@ class Case(unittest.TestCase):
         self.assertFalse(list(Path(self.r.box, "replay").glob("*")))
         return result.returncode, result.stdout + result.stderr
 
-    def replay(self, limit=None):
-        code, report = self.launch(limit)
+    def replay(self, limit=None, extra=""):
+        code, report = self.launch(limit, extra)
         self.assertFalse(list((self.root / "remote").iterdir()))
         self.assertEqual(*({p.name for p in (self.root / folder).iterdir()}
                            for folder in ("started", "verified")))
         return code, report
+
+    def test_session_checks_once(self):
+        self.pair(1)
+        self.pair(2)
+        record = r"""
+kind = ("probe" if cmd == "sh -s" else
+        "tools" if 'command -v "$t"' in cmd else
+        "cleanup" if cmd.startswith("python3 -I -c ") and "RESIDUE_DIR=" not in cmd else None)
+if kind:
+    with (root / "checks").open("a") as log:
+        print(kind, file=log)
+"""
+        (self.root / "ssh").write_text(SSH.replace('if cmd == "sh -s":', record + 'if cmd == "sh -s":'))
+        code, report = self.replay(2)
+        self.assertEqual(code, 0, report)
+        self.assertCountEqual((self.root / "checks").read_text().splitlines(), ["tools", "probe", "cleanup"])
+
+    def test_session_four_connections(self):
+        reds = [self.pair(n) for n in range(1, 41)]
+        (self.root / "capacity").write_text("4")
+        (self.root / "ssh").write_text(SSH.replace("cpu_cores=8", "cpu_cores=64").replace("000000", "0000000"))
+        code, report = self.replay(64)
+        self.assertFalse((self.root / "overload").exists(), report)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(re.findall(r"紅 (\w+) 綠", report), reds, report)
+        self.assertLess(len((self.root / "connections").read_text().splitlines()), len(reds))
+
+    def test_session_retry_interrupted_pair(self):
+        reds = [self.pair(1), self.pair(2)]
+        cut = r"""
+    if len(list((root / "started").iterdir())) == 3 and not (root / "dropped").exists():
+        (root / "dropped").touch()
+        sys.exit(255)
+"""
+        marker = '    if (root / "disconnect").exists():'
+        (self.root / "ssh").write_text(SSH.replace(marker, cut + marker))
+        code, report = self.replay(1)
+        self.assertTrue((self.root / "dropped").exists())
+        self.assertEqual(code, 0, report)
+        self.assertEqual(re.findall(r"紅 (\w+) 綠", report), reds, report)
+        starts = [line.split()[1:3] for line in self.trace.read_text().splitlines() if line.startswith("start ")]
+        self.assertEqual(starts, [["1", "0"], ["1", "1"], ["2", "1"], ["2", "2"]])
+        self.assertEqual(len(list((self.root / "verified").iterdir())), 5)
+
+    def watch_git(self, *names):
+        git = self.root / "git"
+        git.write_text(f"""#!/usr/bin/env python3
+import os
+from pathlib import Path
+import sys
+import time
+
+name = next((arg for arg in sys.argv if arg in {names!r}), None)
+if name:
+    with Path(__file__).with_name("snapshots").open("a") as events:
+        print(1, name, file=events, flush=True)
+        time.sleep(0.4)
+        print(-1, name, file=events)
+os.execv({shutil.which("git")!r}, sys.argv)
+""")
+        git.chmod(0o755)
+
+    def snapshot_peak(self):
+        running = peak = 0
+        for event in (self.root / "snapshots").read_text().splitlines():
+            running += int(event.split()[0])
+            peak = max(peak, running)
+        return peak
+
+    def test_session_snapshot_limit(self):
+        for n in range(1, 9):
+            self.pair(n)
+        self.watch_git("checkout")
+        code, report = self.replay(8)
+        self.assertEqual(code, 0, report)
+        self.assertLessEqual(self.snapshot_peak(), 4)
+
+    def test_session_connection_setting(self):
+        reds = [self.pair(n) for n in range(1, 7)]
+        (self.root / "capacity").write_text("2")
+        code, report = self.replay(6, "max_connections = 2")
+        self.assertFalse((self.root / "overload").exists(), report)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(re.findall(r"紅 (\w+) 綠", report), reds, report)
+
+    def test_session_key_path_privacy(self):
+        self.pair(1)
+        for stage, marker, indent in (("connect", '(root / "contact").touch()', ""),
+                                      ("run", '    if (root / "disconnect").exists():', "    ")):
+            with self.subTest(stage=stage):
+                fault = (f"{indent}print(f'Load key \"{{opts[\"i\"]}}\": Permission denied', file=sys.stderr)\n"
+                         f"{indent}sys.exit(255)\n")
+                (self.root / "ssh").write_text(SSH.replace(marker, fault + marker))
+                code, report = self.replay(1, 'ssh_key = "./keys/id"')
+                self.assertGreater(code, 2, report)
+                self.assertIn("Permission denied", report)
+                self.assertNotIn("keys/id", report)
+                self.assertNotIn(os.getcwd(), report)
+                self.assertIn('Load key "本機金鑰"', report)
+
+    def test_session_runs_exceed_connections(self):
+        reds = [self.pair(n) for n in range(1, 9)]
+        (self.root / "capacity").write_text("4")
+        gather = r"""
+    deadline = time.monotonic() + 15
+    while len(list((root / "started").iterdir())) < 8 and time.monotonic() < deadline:
+        time.sleep(0.05)
+    time.sleep(0.5)
+"""
+        marker = '    if (root / "disconnect").exists():'
+        (self.root / "ssh").write_text(SSH.replace(marker, gather + marker))
+        (self.root / "delay").touch()
+        code, report = self.replay(8)
+        self.assertFalse((self.root / "overload").exists(), report)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(re.findall(r"紅 (\w+) 綠", report), reds, report)
+        running = peak = 0
+        for line in self.trace.read_text().splitlines():
+            running += 1 if line.startswith("start ") else -1
+            peak = max(peak, running)
+        self.assertGreater(peak, 4)
+
+    def test_session_lowers_parallel_after_cut(self):
+        for n in range(1, 7):
+            self.pair(n, "test_other" if n == 4 else None)
+        crowd = r"""
+    for i in range(3):
+        place = (root / f"place{i}").open("a")
+        try:
+            fcntl.flock(place, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            place.close()
+    else:
+        with (root / "crowded").open("a") as log:
+            print(run.name, file=log)
+        sys.exit(255)
+    deadline = time.monotonic() + 10
+    while not (root / "crowded").exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    time.sleep(0.5)
+"""
+        marker = '    if (root / "disconnect").exists():'
+        (self.root / "ssh").write_text(SSH.replace(marker, crowd + marker))
+        code, report = self.replay(4)
+        self.assertEqual(code, 1, report)
+        self.assertEqual(re.findall(r"紅 \w+ 綠 \w+：(不?通過)", report),
+                         ["通過", "通過", "通過", "不通過", "通過", "通過"], report)
+        self.assertEqual(len((self.root / "crowded").read_text().splitlines()), 1)
+
+    def test_session_recovers_shared_connection(self):
+        reds = [self.pair(n) for n in range(1, 9)]
+        (self.root / "capacity").write_text("4")
+        cut = r"""
+    if len(list((root / "started").iterdir())) == 8 and not (root / "dropped").exists():
+        (root / "dropped").touch()
+        drop()
+    deadline = time.monotonic() + 15
+    while not (root / "dropped").exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+"""
+        marker = '    if (root / "disconnect").exists():'
+        (self.root / "ssh").write_text(SSH.replace(marker, cut + marker))
+        code, report = self.replay(8)
+        self.assertFalse((self.root / "overload").exists(), report)
+        self.assertTrue((self.root / "dropped").exists(), report)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(re.findall(r"紅 (\w+) 綠", report), reds, report)
+
+    def test_session_rechecks_cleanup_after_cut(self):
+        reds = [self.pair(1), self.pair(2)]
+        cut = r"""
+if "RESIDUE_DIR=" in cmd and len(list((root / "started").iterdir())) == 3 and not (root / "dropped").exists():
+    (root / "dropped").touch()
+    sys.exit(255)
+"""
+        marker = 'if cmd == "sh -s":'
+        (self.root / "ssh").write_text(SSH.replace(marker, cut + marker))
+        code, report = self.replay(1)
+        self.assertTrue((self.root / "dropped").exists(), report)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(re.findall(r"紅 (\w+) 綠", report), reds, report)
+        starts = [line.split()[1:3] for line in self.trace.read_text().splitlines() if line.startswith("start ")]
+        self.assertEqual(starts[:2], [["1", "0"], ["1", "1"]])
+        self.assertNotIn("1", [n for n, _ in starts[2:]])
+
+    def test_session_pack_limit(self):
+        for n in range(1, 9):
+            self.pair(n)
+        self.watch_git("checkout", "ls-files")
+        code, report = self.replay(8)
+        self.assertEqual(code, 0, report)
+        self.assertIn("ls-files", (self.root / "snapshots").read_text())
+        self.assertLessEqual(self.snapshot_peak(), 4)
+
+    def test_session_prepare_setting(self):
+        for n in range(1, 7):
+            self.pair(n)
+        self.watch_git("checkout", "ls-files")
+        code, report = self.replay(6, "max_prepare = 2")
+        self.assertEqual(code, 0, report)
+        self.assertLessEqual(self.snapshot_peak(), 2)
 
     def test_remote_matches_local_verdict_and_failure_names(self):
         self.pair(1)
