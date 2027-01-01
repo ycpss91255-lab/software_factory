@@ -29,7 +29,7 @@ class ClaudePolicyGuardTest(WsCase):
         env = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_TRACKS_")}
         if agent:
             env["HERDR_TRACKS_AGENT"] = "1"
-        if role:
+        if role is not None:
             env["HERDR_TRACKS_ROLE"] = role
         if issue:
             env["HERDR_TRACKS_ISSUE"] = issue
@@ -54,6 +54,27 @@ class ClaudePolicyGuardTest(WsCase):
         close = "GH_TOKEN=$(gh auth token --user example) gh issue close 1"
         result = self.check_command(None, close, issue="1", name="i1-builder")
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_blank_role_is_treated_as_missing(self):
+        send = (f"python3 -I {self.app}/use/session_message.py --config sf.toml --issue 1 "
+                "--type question --to i2-claude-lead --text demo")
+        forbidden = (
+            ("git push --force origin fix/1-x", "強制|force"),
+            ("herdr pane send-keys p1 Enter", "approvals.py"),
+            ("git -C src reset --hard", "reset|src|工作樹"),
+            ("GH_TOKEN=$(gh auth token --user example) gh issue close 1", "lead_run.py"),
+        )
+        for issue, agent in ((None, False), (None, True), ("1", False), ("1", True)):
+            for command, reason in forbidden:
+                with self.subTest(issue=issue, agent=agent, command=command):
+                    result = self.check_command("", command, agent, issue=issue)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertRegex(result.stderr, reason)
+            with self.subTest(issue=issue, agent=agent, command="session_message.py"):
+                result = self.check_command("", send, agent, issue=issue)
+                self.assertEqual(result.returncode, 0 if issue else 2, result.stderr)
+                if not issue:
+                    self.assertRegex(result.stderr, "coordinator.*verify")
 
     def test_forbidden_commands_by_launch_role(self):
         close = "GH_TOKEN=$(gh auth token --user example) gh issue close 1"
