@@ -110,12 +110,14 @@ def _api_method(options):
     return next((v.upper() for f, v in reversed(options) if f in ("-X", "--method")), None)
 
 
-def _unresolved_removal(args, truncated):
+def _unresolved_removal(args, truncated, collapsible):
     words, options = _gh_arguments(args)
     if words[:1] != ["api"]:
         return False
     missing = "$" if truncated else ""
     method = _api_method(options) or missing
+    if len(words) < 2 and UNRESOLVED.search(method):
+        return not collapsible
     path = words[1] if len(words) > 1 else missing
     if UNRESOLVED.search(path):
         return method in ("DELETE", "PUT") or bool(UNRESOLVED.search(method))
@@ -139,8 +141,8 @@ def _has_unresolved_removal(text):
             if token == "gh" or token.endswith("/gh"):
                 end = next((j for j in range(i + 1, len(tokens))
                             if tokens[j] in SEPARATORS or _opens_substitution(tokens, j)), len(tokens))
-                truncated = collapsed == text and end < len(tokens) and _opens_substitution(tokens, end)
-                if _unresolved_removal(tokens[i + 1:end], truncated):
+                opens = end < len(tokens) and _opens_substitution(tokens, end)
+                if _unresolved_removal(tokens[i + 1:end], opens and collapsed == text, opens and collapsed != text):
                     return True
         previous, text = text, collapsed
     return False
