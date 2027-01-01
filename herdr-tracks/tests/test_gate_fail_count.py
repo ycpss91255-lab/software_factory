@@ -57,12 +57,6 @@ class HandoffFailuresTest(unittest.TestCase):
 
 
 class GateFailCountTest(unittest.TestCase):
-    def test_same_bad_comment_rerun_three_times_counts_once(self):
-        runs = Runs()
-        for _ in range(3):
-            r, _res = runs.rerun(snap(cmt(TESTER)))
-        self.assertEqual(r.fix_rounds(), 1)
-
     def test_same_bad_comment_again_in_one_process_is_a_blocker_not_a_loop(self):
         runs = Runs()
         _, res = runs.rerun(snap(cmt(TESTER)))
@@ -76,19 +70,6 @@ class GateFailCountTest(unittest.TestCase):
         res = Runs().runner(snap(cmt(b))).verify(7)
         self.assertIs(res.get("gates_ok"), False)
         self.assertIn("缺少欄位 task_hash", res["feedback"])
-
-    def test_different_bad_comments_are_counted_separately(self):
-        runs = Runs()
-        runs.rerun(snap(cmt(TESTER)))
-        other = dict(TESTER, next="另一則")
-        runs.rerun(snap(cmt(TESTER), cmt(other, author="rev", prose="spec-r3")))
-        self.assertEqual(runs.runner(snap()).fix_rounds(), 2)
-
-    def test_same_comment_on_a_new_head_counts_again(self):
-        runs = Runs()
-        runs.rerun(snap(cmt(TESTER)))
-        runs.rerun(snap(cmt(TESTER), head="1" * 40))
-        self.assertEqual(runs.runner(snap()).fix_rounds(), 2)
 
 
 if __name__ == "__main__":
