@@ -168,7 +168,7 @@ def output_allowed(prog, args, cwd, writable):
             output = next((arg for arg in args[2:] if not arg.startswith("-") or arg == "-"), None)
             if not writable(output, cwd):
                 return False
-        if args[:1] in (["clone"], ["mv"], ["worktree"], ["init"]):
+        if args[:1] in (["clone"], ["mv"], ["worktree"], ["init"]) and args[:2] != ["worktree", "list"]:
             if not all(writable(arg, cwd) for arg in args[1:] if not arg.startswith("-")):
                 return False
     short = ("-o", "-D", "-O") if prog == "gh" and "download" in args else ("-o",)
