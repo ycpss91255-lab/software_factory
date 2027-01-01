@@ -228,15 +228,20 @@ class ReviewOnlyTest(unittest.TestCase):
                 self.assertTrue(summary["blockers"])
 
     def test_review_only_cannot_supply_normal_merge_evidence(self):
+        pr = dict(number=17, state="OPEN", body="Closes #7",
+                  headRefName="feat/7-demo", headRefOid=self.head)
+        gh = self.ws / "gh"
+        gh.write_text(gh.read_text().replace("echo '[]'", f"echo '{json.dumps([pr])}'"))
         summary = self.summary(self.review(self.head), 0)
         self.assertEqual(summary["status"], "pass")
-        normal = self.box / "lead-7.state.json"
-        results = [summary, *(json.loads(Path(p).read_text()) for p in summary["review_files"])]
-        if normal.exists():
-            results.append(json.loads(normal.read_text()))
-        evidence = [record for result in results for record in result.get("rounds", {}).values()
-                    if record.get("head") == self.head and isinstance(record.get("verdict"), dict)]
-        self.assertEqual(evidence, [])
+        reviewed = len(self.dispatched())
+        result = self.run_cli("--no-behavior")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertRegex(json.loads(result.stdout)["error"], r"feat/7-demo 已被使用.*PR #17")
+        calls = self.gh_log.read_text()
+        self.assertRegex(calls, r"(?m)^pr list .*--head feat/7-demo\b")
+        self.assertNotRegex(calls, r"(?m)^pr merge\b|^api .*/pulls/17/merge\b")
+        self.assertEqual(self.dispatched()[reviewed:], [])
 
     def test_rejected_range_starts_no_agent(self):
         for start, target in ((self.base, self.head[:8]), (self.base, "b" * 40),
