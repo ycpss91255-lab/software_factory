@@ -3582,7 +3582,8 @@ class Runner:
                 tasks = {s["name"]: self.review_task(s["axis"], self.ctx["pr"]) for s in steps}
                 results = self._collect_round(steps, tasks, rnd)
                 o = review_outcome(results, [c.get("sha", "") for c in snap.get("commits", [])],
-                                   need_rerun=pr_gates.is_behavior_change(snap, self.gate_config()) and not self.no_red())
+                                   need_rerun=pr_gates.is_behavior_change(snap, self.gate_config()) and not self.no_red(),
+                                   pr=self.ctx["pr"], head=head, decisions=decisions.waivers(found))
                 if final:
                     clean = bool(o["ok"] and not o["suggestions"] and not o["pre_existing"] and not o["minor"]
                                  and not any(r.get("findings") for r in results if r))
