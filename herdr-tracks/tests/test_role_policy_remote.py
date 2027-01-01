@@ -18,7 +18,7 @@ class RolePolicyTest(unittest.TestCase):
             (tree / "tests").mkdir(parents=True)
             (ws / ".box").mkdir()
             config = ws / "config.toml"
-            entry = f"python3 -I {ws}/.herdr-tracks/app/use/role_test.py"
+            entry = f"python3 -I {ws}/.herdr-tracks/app/use/role_remote.py"
             chosen = f"{entry} --file tests/test_sample.py"
 
             def guard(command):
@@ -59,7 +59,7 @@ class RolePolicyTest(unittest.TestCase):
             tree.mkdir(parents=True)
             (ws / ".box").mkdir()
             config = ws / "config.toml"
-            entry = ws / ".herdr-tracks/app/use/role_test.py"
+            entry = ws / ".herdr-tracks/app/use/role_remote.py"
             replacement = f"python3 -I {entry} --file tests/test_sample.py -k chosen"
 
             def guard(command, role):

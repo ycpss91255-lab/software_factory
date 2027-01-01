@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 
-ENTRY = Path(__file__).resolve().parents[1] / "use" / "role_test.py"
+ENTRY = Path(__file__).resolve().parents[1] / "use" / "role_remote.py"
 SSH = r"""#!/usr/bin/env python3
 import os
 from pathlib import Path
@@ -82,7 +82,7 @@ class RemoteRoleTest(unittest.TestCase):
 
     def invoke(self, mode):
         (self.base / "mode").write_text(mode)
-        self.assertTrue(ENTRY.is_file(), "缺少角色遠端測試入口 role_test.py")
+        self.assertTrue(ENTRY.is_file(), "缺少角色遠端測試入口 role_remote.py")
         result = subprocess.run(
             [sys.executable, "-I", str(ENTRY), "--file", "tests/test_sample.py", "-k", "chosen"],
             cwd=self.tree, capture_output=True, text=True, timeout=15,
