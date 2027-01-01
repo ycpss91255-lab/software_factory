@@ -100,6 +100,10 @@ class DelegatedApprovalTest(unittest.TestCase):
         self.reject(self.approval.replace("委託核准：coordinator", personal),
                     self.grant, "委託核准")
 
+    def test_personal_approval_inside_code_fence_remains_valid(self):
+        code, message = self.lint(f"```text\n使用者核准：{APPROVAL_LINK}\n```", None)
+        self.assertEqual(code, 0, message)
+
     def test_personal_approval_stands_beside_a_quoted_delegation_example(self):
         example = f"```text\n{self.approval}\n```"
         code, message = self.lint(example, None)
