@@ -162,6 +162,40 @@ class StandardHooks(unittest.TestCase):
         self.assertNotIn("write_file", report)
         self.assertRegex(report, r"init\.py .*--(?:delegated-upgrade|apply)")
 
+    def test_missing_file_reports_each_enabled_hook_and_repair_command(self):
+        for relative, section, disable_stop in (
+                (self.claude, "hooks", False),
+                (".codex/hooks.json", "hooks", False),
+                (".agents/hooks.json", "herdr-tracks", False),
+                (self.claude, "hooks", True)):
+            with self.subTest(relative=relative, disable_stop=disable_stop):
+                path = self.case.root / relative
+                original = path.read_bytes()
+                events = json.loads(original)[section]
+                if disable_stop:
+                    self.missing_stop()
+                    self.disable("coordinator_stop.py")
+                    events.pop("Stop")
+                path.unlink()
+                try:
+                    result = self.inspect()
+                finally:
+                    path.write_bytes(original)
+                messages = result["warnings"] + result["problems"]
+                gaps = "\n".join(msg for msg in messages if "disabled" not in msg.lower()
+                                 and "停用" not in msg)
+                if disable_stop:
+                    self.assertNotIn("coordinator_stop.py", gaps)
+                    self.assertTrue(any("coordinator_stop.py" in msg and
+                                        ("disabled" in msg.lower() or "停用" in msg)
+                                        for msg in result["warnings"]), messages)
+                for event, groups in events.items():
+                    for group in groups:
+                        for hook in group["hooks"]:
+                            item = f"{event} {group.get('matcher', '*')} {hook['command']}"
+                            self.assertIn(item, gaps)
+                self.assertRegex(gaps, r"init\.py .*--(?:delegated-upgrade|apply)")
+
     def disable(self, script):
         grant = json.loads(self.record.read_text())
         entry = grant["accepted"][self.claude]
