@@ -74,8 +74,8 @@ class WorkspacePolicyTest(WsCase):
     def test_find_with_grouped_filters_cannot_change_workspace_state(self):
         target = ".herdr-tracks/identity/i762-builder.json"
         for command in (
-            r"find .herdr-tracks \( -name '*.json' -o -name '*.md' \) -delete",
-            r"find .herdr-tracks \( -name '*.json' -delete \)",
+            r"find .herdr-tracks -type f \( -name '*.json' -o -name '*.md' \) -delete",
+            r"find .herdr-tracks -type f \( -name '*.json' -delete \)",
             r"find .herdr-tracks \( -name '*.json' \) -exec rm {} \;",
             rf"find . \( -name '*.json' \) -fprint {target}",
             rf"find . \( -name '*.json' \) > {target}",
