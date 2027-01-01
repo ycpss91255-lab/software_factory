@@ -910,6 +910,20 @@ def resume_command(n, row, slug=None, branch_type=None):
     return lead_run_command(row["config"], n, slug, ws, ws, branch_type=branch_type)
 
 
+def resume_problem(n, row, state):
+    if not row.get("box") or row.get("closed"):
+        return None
+    missing = [field for field in ("config", "lead_command") if not row.get(field)]
+    if not missing:
+        return None
+    problem = f"#{n} 派工紀錄缺少 {'、'.join(missing)}，暫停後無法接回，未暫停也未關閉隊伍"
+    if "config" in missing:
+        return f"{problem}。請先在狀態表補回 config（設定檔路徑）"
+    command = shlex.join(["python3", "-I", str(Path(__file__).resolve()), "resume", "--state", str(state),
+                          "--issue", str(n)])
+    return f"{problem}。請先執行 {command} --slug <slug> --branch-type <分支類型> 補上指令，再重新暫停"
+
+
 def resume_lead(n, row, launcher):
     import lead
     import roles
@@ -987,6 +1001,10 @@ def run_pause(a, run=None, launcher=None):
         target["pause"] = pause
         if not expand.paused(target, queue=a.queue):
             _emit({"error": "暫停須有原因，整個佇列暫停另須依據"})
+            return 1
+        problem = resume_problem(a.issue, row, a.state)
+        if problem:
+            _emit({"error": problem})
             return 1
     else:
         rebuild = bool(row) and not row.get("lead_command") and bool(a.slug or a.branch_type)
