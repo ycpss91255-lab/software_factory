@@ -167,6 +167,19 @@ class PremiseRed(unittest.TestCase):
         self.mixed_round(lambda source: source.replace(later, "False and " + later), False,
                          red_source=red)
 
+    def test_changed_short_circuit_operand_after_failure_stops_builder(self):
+        later = "self.assertEqual(calc.add(98, 1), 99)"
+        for case, original, before, after in (
+            ("or", later, later, "True or " + later),
+            ("constant", "True and " + later, "True and", "False and"),
+            ("name", "ready = True\n        ready and " + later, "ready = True", "ready = False"),
+        ):
+            with self.subTest(case=case):
+                red = ("\n    def test_limit(self):\n"
+                       "        self.assertEqual(calc.add(100, 1), 100)\n"
+                       f"        {original}\n")
+                self.mixed_round(lambda source: source.replace(before, after), False, red_source=red)
+
     def test_same_failure_after_red_edit_resumes_builder(self):
         self.mixed_round(lambda source: source.replace("calc.add(100, 1)", "calc.add(1, 100)"), True)
 
