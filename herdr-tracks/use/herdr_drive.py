@@ -1396,6 +1396,10 @@ def run():
             unsent()
             emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd, a.kind), "screen": redact(scr)}, 3)
 
+    def unrecognized_idle():
+        explanation = herdr("agent", "explain", a.name, "--json", check=False) if a.kind == "agy" else {}
+        return explanation.get("fallback_reason") == "default_known_agent_idle_fallback"
+
     def submit(extra="", unsent=lambda: None):
         if MACHINE:
             rb = a.remote_box.replace("/", "\\")
@@ -1430,6 +1434,8 @@ def run():
                         return True
                     unsent()
                     break
+                if not pending and unrecognized_idle():
+                    return
                 if pending and sends < retries and (not sends or polls >= RETRY_POLLS):
                     send_enter()
                     sends += 1
@@ -1538,8 +1544,7 @@ def run():
             if scr is None:
                 scr = screen(a.name)
             check_screen(scr)
-            explanation = herdr("agent", "explain", a.name, "--json", check=False) if a.kind == "agy" else {}
-            if explanation.get("fallback_reason") == "default_known_agent_idle_fallback":
+            if unrecognized_idle():
                 progress = worktree_progress(a.worktree or a.cwd)
                 now = time.time()
                 if "fallback_since" not in state:
