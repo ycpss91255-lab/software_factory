@@ -47,6 +47,136 @@ class WorkspacePolicyTest(WsCase):
                            if reply.get("permissionDecision") == "deny" else None)
         return results
 
+    def test_git_path_restoration_respects_protected_trees(self):
+        target = ".herdr-tracks/harness.json"
+        for command in (
+            "git checkout agent",
+            f"git log -- {target}",
+            "git checkout HEAD -- worktree/1/demo/README.md",
+            "git checkout -- worktree/1/demo/README.md",
+            "git restore --source HEAD -- worktree/1/demo/README.md",
+            "git -C worktree/1/demo checkout -- .",
+            "git -C worktree/1/demo restore .",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(self.denial("Bash", command=command))
+        for command in (
+            f"git checkout HEAD -- {target}",
+            f"git checkout -- {target}",
+            f"git restore --source HEAD -- {target}",
+            f"git restore {target}",
+            f"git checkout -- worktree/1/demo/README.md {target}",
+            f"git restore worktree/1/demo/README.md {target}",
+            "git checkout -- .",
+            "git restore .",
+            "git -C .herdr-tracks checkout HEAD -- harness.json",
+            "git -C .herdr-tracks restore harness.json",
+        ):
+            with self.subTest(command=command):
+                reason = self.denial("Bash", command=command)
+                self.assertIsNotNone(reason)
+                self.assertIn("保護路徑", reason)
+
+    def test_git_checkout_paths_without_separator_respect_protected_trees(self):
+        target = ".herdr-tracks/harness.json"
+        self.assertTrue((self.root / target).is_file())
+        for command in (
+            f"git checkout {target}",
+            f"git checkout HEAD {target}",
+            "git checkout .",
+            "git checkout HEAD .",
+        ):
+            with self.subTest(command=command):
+                reason = self.denial("Bash", command=command)
+                self.assertIsNotNone(reason)
+                self.assertIn("保護路徑", reason)
+        for command in (
+            "git checkout worktree/1/demo/README.md",
+            "git checkout HEAD worktree/1/demo/README.md",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(self.denial("Bash", command=command))
+
+    def test_git_restore_in_target_repo_is_denied_but_branch_switch_is_allowed(self):
+        repo = self.root / "src"
+        repo.mkdir(exist_ok=True)
+        (repo / "README.md").write_text("demo\n", encoding="utf-8")
+        for args in (
+            ("init", "-q", "-b", "agent"),
+            ("add", "README.md"),
+            ("-c", "user.name=demo", "-c", "user.email=demo@example.invalid", "commit", "-q", "-m", "demo"),
+            ("branch", "topic"),
+        ):
+            subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+        for command in (
+            "git checkout HEAD -- src/README.md",
+            "git -C src checkout -- README.md",
+            "git -C src checkout README.md",
+            "git -C src checkout HEAD -- .",
+            "git -C src restore README.md",
+            "git -C worktree/1/demo restore ../../../src/README.md",
+        ):
+            with self.subTest(command=command):
+                reason = self.denial("Bash", command=command)
+                self.assertIsNotNone(reason)
+                self.assertIn("保護路徑", reason)
+        for command in (
+            "git -C src checkout topic",
+            "git -C src checkout -b fix/demo",
+            "git -C src checkout -b fix/demo topic",
+            "git -C src checkout --detach HEAD",
+            "git -C src checkout -",
+            "git -C src checkout '@{-1}'",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(self.denial("Bash", command=command))
+        (repo / "README.md").unlink()
+        self.assert_protected("git -C src checkout README.md")
+
+    def test_git_pathspecs_reaching_protected_files_are_denied(self):
+        for command in (
+            "git restore ':/'",
+            "git checkout -- ':/'",
+            "git restore ':(top).herdr-tracks'",
+            "git restore '*.json'",
+            "git checkout -- '*.json'",
+            "git restore --pathspec-from-file=.box/list",
+            "git checkout --pathspec-from-file .box/list",
+        ):
+            with self.subTest(command=command):
+                self.assert_protected(command)
+
+    def test_git_brace_expansion_after_glob_reaches_protected_file(self):
+        target = "./{worktree/*,.herdr-tracks/harness.json}"
+        for command in (f"git checkout -- {target}", f"git restore {target}"):
+            with self.subTest(command=command):
+                self.assert_protected(command)
+
+    def test_git_leading_brace_item_before_glob_is_protected(self):
+        target = "./{.herdr-tracks/harness.json,worktree/*}"
+        for command in (f"git checkout -- {target}", f"git restore {target}"):
+            with self.subTest(command=command):
+                self.assert_protected(command)
+
+    def test_git_literal_pathspec_outside_protected_trees_is_allowed(self):
+        target = "':(literal)worktree/1/demo/README.md'"
+        for command in (f"git checkout -- {target}", f"git restore {target}"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.denial("Bash", command=command))
+
+    def test_git_protected_literal_follows_command_directory(self):
+        target = ".herdr-tracks/harness.json"
+        for prefix, path in (
+            ("git", target),
+            ("git", "."),
+            ("git -C worktree", f"../{target}"),
+            ("git -C .herdr-tracks", "harness.json"),
+        ):
+            for verb in ("checkout --", "restore"):
+                command = f"{prefix} {verb} ':(literal){path}'"
+                with self.subTest(command=command):
+                    self.assert_protected(command)
+
     def test_sed_only_prints_numbered_lines(self):
         for command in (
             "sed -i '1d' src/README.md",
