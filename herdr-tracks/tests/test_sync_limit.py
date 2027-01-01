@@ -3,11 +3,13 @@ import unittest
 from pathlib import Path
 
 import _paths
+import decisions
 from test_final_gate_queue import GitForge, execute, git, lead
 
 
 class ConflictForge(GitForge):
     clean_syncs = 99
+    decision = ""
 
     def __init__(self, ws):
         super().__init__(ws)
@@ -19,6 +21,11 @@ class ConflictForge(GitForge):
         if cmd[1:3] == ["issue", "comment"]:
             self.message = stdin
         return super().__call__(cmd, env, stdin)
+
+    def reply(self, cmd, env=None):
+        if self.decision and cmd[1:3] == ["issue", "view"] and "comments" in cmd:
+            return 0, json.dumps([dict(author="lead-acct", body=self.decision)])
+        return super().reply(cmd, env)
 
     def advance(self):
         self.targets.append(git(self.remote, "rev-parse", "agent"))
@@ -136,3 +143,12 @@ class SyncLimitTest(unittest.TestCase):
         git(self.forge.remote, "commit", "--allow-empty", "-m", "advance")
         git(self.forge.wt, "fetch", "origin")
         self.assert_synced_once_and_merged(git(self.forge.remote, "rev-parse", "agent"))
+
+    def test_decision_on_resumable_review_dispatches_next_conflict(self):
+        for kind in ("return", "approve"):
+            with self.subTest(kind=kind):
+                self.setUp()
+                target = self.stop_on_stuck_target()
+                self.forge.decision = decisions.coordinator_comment(
+                    kind, "#1174", "請再合併一次目標分支", "2027-01-01")
+                self.assert_synced_once_and_merged(target)
