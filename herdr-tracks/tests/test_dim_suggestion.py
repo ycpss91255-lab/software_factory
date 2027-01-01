@@ -65,6 +65,15 @@ class DimSuggestionTest(unittest.TestCase):
                 self.assertTrue(inputs)
                 self.assertEqual(inputs, [CLEAR] * len(inputs))
 
+    def test_stuck_colored_or_second_line_draft_blocks_reply(self):
+        for body in ("\x1b[38;2;2;2;2m草稿\x1b[0m", "\x1b[38;5;2m草稿\x1b[0m", DIM + "\r\n  草稿"):
+            with self.subTest(body=body):
+                (code, message), inputs = self.forward(body, stuck=True)
+                self.assertNotEqual(code, 0)
+                self.assertIn("input_not_cleared", message)
+                self.assertTrue(inputs)
+                self.assertEqual(inputs, [CLEAR] * len(inputs))
+
 
 class ExistingClaudeTest(unittest.TestCase):
     def herdr(self, argv, **kwargs):
