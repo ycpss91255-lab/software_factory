@@ -55,6 +55,30 @@
 - **版本契約**：新增必備項目 `target-repo`、`ws-harness`，模板項目升 v2，skill 版本升為 0.7.0；舊標記要重跑 init 一次。
 - **不含**：coordinator／lead 從 `<ws>` 啟動與 worker 帶 harness 參數（#620 sub-issue 3）、use 預檢的 harness 判定（sub-issue 4）、移除 software_factory repo 內的 harness（sub-issue 5）。
 
+## 登錄工作區的工具（#1225）
+
+工作區寫入保護（`hooks/ws_policy_guard.py`）預設只放行 init 安裝的程式與固定的測試指令。工作區自己的工具由使用者登錄後，coordinator 與 lead 才能以 Bash 或 Monitor 執行。
+
+請使用者在終端機執行下列指令。登錄與移除會先列出路徑、執行程式、角色與雜湊，輸入 `y` 才寫入。agent 環境或非終端機一律拒絕。
+
+```bash
+python3 -I <clone>/herdr-tracks/init/init.py --ws <ws> --register-tool tools/remote_test.sh --interpreter bash --role lead --role coordinator
+python3 -I <clone>/herdr-tracks/init/init.py --ws <ws> --list-tools
+python3 -I <clone>/herdr-tracks/init/init.py --ws <ws> --remove-tool tools/remote_test.sh
+```
+
+1. 路徑以 `<ws>` 為準，只接受相對路徑，不可含 `..`、空白、shell 字元或符號連結。工具檔有其他硬連結時不能登錄，也不能執行。
+2. `--interpreter` 只接受 `bash` 或 `"python3 -I"`。`--role` 只接受 `coordinator` 或 `lead`，可重複指定。
+3. agent 從 `<ws>` 以固定寫法執行，例如 `bash tools/remote_test.sh status`。串接的其他指令與重新導向仍依原規則檢查。
+4. 未登錄、角色不符、檔案內容改變或路徑經符號連結改變時會拒絕，訊息寫明原因。修改工具後，請使用者確認內容並重新登錄。
+5. agent 不能修改、搬移或刪除已登錄的工具檔。Claude 一律掛載 `ws_policy_guard.py`。Codex（`Bash`、`apply_patch`）與 agy（`run_command`、`write_file`、`edit_file`）只在有登錄工具時掛載，掛載後的指令規則與 Claude 相同。
+6. 登錄第一個工具時，init 在同一次操作加入上述 hook，並在 Codex 完成信任，只信任這次加入的 hook。移除最後一個工具時還原設定。
+7. 升級沿用目前的登錄狀態，沒有登錄工具時 Codex 與 agy 的 hook 設定不變。已安裝的保護程式與 `<clone>` 的版本不同時不能加入 hook，請先升級 `ws-harness`。
+
+登錄記錄存放在 `<ws>/.herdr-tracks/tools.json`，升級後保留。沒有登錄任何工具時，init 不會詢問。
+
+**限制：** 保護程式只檢查執行工具的指令，不檢查工具執行後自行寫入的位置，也不檢查工具再呼叫的其他檔案。登錄前請確認工具內容。
+
 ## 資料夾信任（#160）
 
 claude、codex、agy 第一次在某個資料夾啟動都會問「是否信任」，在 herdr pane 內會讓 agent 卡住。init 階段要處理。
