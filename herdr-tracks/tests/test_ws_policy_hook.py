@@ -103,6 +103,11 @@ class WorkspacePolicyTest(WsCase):
             with self.subTest(separator=separator):
                 self.assert_protected(f'cd "$DIR"{separator}touch x')
 
+    def test_read_after_cd_to_unknown_directory_is_allowed(self):
+        for command in ('cd "$DIR" && ls', 'cd "$DIR"; cat a.json'):
+            with self.subTest(command=command):
+                self.assertIsNone(self.denial("Bash", command=command))
+
     def test_system_cat_by_absolute_path_can_read_workspace_state(self):
         self.assertIsNone(self.denial("Bash", command="/usr/bin/cat .herdr-tracks/app/use/lead_run.py"))
 
