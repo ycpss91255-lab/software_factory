@@ -15,6 +15,7 @@ from test_red_by_tester_chain import CHAIN, chain_drive
 
 OLD_HEAD = "bca98417d5e26f3a0b91c7684e2fd5a9603b18ce"
 NEW_HEAD = "dcaf321097b6e4f15a8c02d3e9674b1f20d85ac7"
+RELATED_PASSED = r"test_related940\.py.{0,20}(結束碼 0|exit 0|通過|成功)"
 
 
 class LeadStartStatusTest(unittest.TestCase):
@@ -78,6 +79,10 @@ class LeadStartStatusTest(unittest.TestCase):
                 return 0, "37"
             if argv[0] == "git" and "status" in argv and any("tester" in k for k in drive.tasks):
                 return (1, error) if error else (0, changes)
+            if argv[0] == "git" and "--name-only" in argv:
+                return 0, "herdr-tracks/tests/test_related940.py"
+            if argv[-1] == "test_related940.py":
+                return 0, "Ran 6 tests\n\nOK"
             return shell(argv, *args, **kwargs)
 
         runner.sh = query
@@ -122,6 +127,7 @@ class LeadStartStatusTest(unittest.TestCase):
         self.assertGreaterEqual(prompt.count(self.head[:8]), 2)
         self.assertRegex(prompt, r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d")
         self.assertIn("相關測試通過", prompt)
+        self.assertRegex(prompt, RELATED_PASSED)
         self.assertIn("漏查分支名稱", prompt)
         self.assertIn("8421", prompt)
 
@@ -179,4 +185,6 @@ class LeadStartStatusTest(unittest.TestCase):
         self.assertNotIn("8421", prompt)
         self.assertNotRegex(prompt, r"(完整測試|full-suite).*(success|exit 0)")
         self.assertRegex(prompt, r"(完整測試|full-suite).*(無|未|沒有|不符|失敗|過期)")
+        self.assertNotRegex(prompt, RELATED_PASSED)
+        self.assertRegex(prompt, r"相關測試.*(無|未|沒有|不符|過期|舊)")
         self.assertIn(self.head[:8], prompt)
