@@ -459,6 +459,23 @@ class EnvPrefixTest(unittest.TestCase):
                     result = check(command, role)
                     self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_standalone_assignment_keeps_uncovered_decision(self):
+        for command in ("B=/ws/.box; cat $B/f", 'N=1; echo "$N"', 'out=$(git status); echo "$out"'):
+            for role in ("lead", "coordinator"):
+                for check, expected in ((self.cli, 3), (self.hook, 0)):
+                    with self.subTest(interface=check.__name__, role=role, command=command):
+                        result = check(command, role)
+                        self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
+    def test_standalone_assignment_does_not_mask_next_prefix(self):
+        command = "N=1; UNLISTED_1111=1 cat AGENTS.md"
+        for role in ("lead", "coordinator"):
+            for check in (self.cli, self.hook):
+                with self.subTest(interface=check.__name__, role=role):
+                    result = check(command, role)
+                    self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                    self.assertIn("前置環境變數 UNLISTED_1111", result.stderr)
+
     def test_arithmetic_comparison_keeps_uncovered_decision(self):
         for command in ("echo $((n<1))", "echo $((n==1))"):
             with self.subTest(interface="check-command", command=command):
