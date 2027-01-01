@@ -1,0 +1,55 @@
+import unittest
+
+import _paths
+import lead
+import lead_io
+from test_final_gate_queue import Forge, execute
+from test_lead_io import mk
+from test_merge_conflict_queue import status
+
+
+class QueueForge(Forge):
+    def __init__(self, queue=True, conflict=False, mss="CLEAN"):
+        super().__init__(7, 12, 1, conflict)
+        self.queue = queue
+        self.mss = mss
+
+    def reply(self, cmd, env=None):
+        if cmd[1:3] == ["api", "graphql"] and any("mergeQueue(branch:" in a for a in cmd):
+            if self.queue is None:
+                return 1, "HTTP 503"
+            if self.conflict and self.behind:
+                return status(mergeable="CONFLICTING", mss="DIRTY", sha=self.head)
+            return status(state="MERGED" if self.merged else "OPEN", queue=self.queue,
+                          mss=self.mss if self.behind else "CLEAN", sha=self.head)
+        return super().reply(cmd, env)
+
+
+class QueueSyncTest(unittest.TestCase):
+    def flow(self, forge, enabled=True):
+        def run(n, io, **kwargs):
+            io.queue_runs_tests = enabled
+            return lead.run_issue(n, io, **kwargs)
+
+        code, result = execute(_paths.tmpdir(), forge, run_issue=run)
+        self.assertEqual(code, 0, result)
+        return [event for event in forge.events if event != "compare"]
+
+    def test_conflict_needs_builder_before_suite(self):
+        self.assertEqual(self.flow(QueueForge(conflict=True)),
+                         ["builder", "suite-b", "final-b", "merge"])
+
+    def test_sync_before_suite_without_confirmed_queue_tests(self):
+        for queue, enabled in ((False, True), (None, True), (True, False)):
+            with self.subTest(queue=queue, enabled=enabled):
+                self.assertEqual(self.flow(QueueForge(queue), enabled),
+                                 ["sync", "suite-b", "final-b", "merge"])
+
+    def test_unconfirmed_queue_requires_current_base(self):
+        for queue in (False, None):
+            with self.subTest(queue=queue):
+                forge = QueueForge(queue)
+                io, _ = mk(forge)
+                io.queue_runs_tests = True
+                with self.assertRaises(lead_io.StaleBaseError):
+                    io.require_current_base(forge.pr, "agent", forge.head, retry_transient=True)
