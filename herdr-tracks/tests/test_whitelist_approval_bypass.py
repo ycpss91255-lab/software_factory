@@ -69,6 +69,11 @@ class WhitelistBypassTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.check(snapshot((path, kept + guard, new)), blocked)
 
+    def test_category_moved_to_python_file_requires_approval(self):
+        table = ('RULES = {"lead_whitelist": {"stash_builder": '
+                 '{"script": "lead_decision.py", "checks": ["scope"]}}}\n')
+        self.check(snapshot((POLICY, BASE, SECOND), ("herdr-tracks/shared/rules.py", "", table)), True)
+
     def test_new_whitelist_test_does_not_hide_removed_one(self):
         script = ("herdr-tracks/use/lead_decision.py", "limit = 0\n", "limit = 1\n")
         old = "def test_policy():\n    assert allowed('stash_builder') is False\n"
