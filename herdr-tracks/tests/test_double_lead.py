@@ -36,6 +36,32 @@ class RunningLead(Env):
         self.assertNotIn("blocked", out)
         self.assertEqual(coordinator.StatusTable.load(self.state).rows[7]["state"], "進行中")
 
+    def test_dispatch_keeps_lead_that_locks_during_idle_check(self):
+        ws = Path(self.tmp, "p_ws")
+        box = ws / ".box"
+        box.mkdir(exist_ok=True)
+        table = coordinator.StatusTable()
+        table.dispatched(7, 1)
+        table.save(self.state)
+        pane = Pane(box, created=False, busy=True)
+        with (box / "lead-7.lock").open("w") as lock:
+            def herdr(*args, **kwargs):
+                if args[:2] == ("pane", "process-info"):
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                return pane(*args, **kwargs)
+
+            def launcher(*args, **kwargs):
+                return lead.launch(*args, herdr=herdr, sleep=pane.sleep, **kwargs)
+            with mock.patch("time.sleep", side_effect=pane.sleep):
+                rc, out = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo",
+                               "--ws", str(ws), "--cwd", self.tmp, "--state", self.state],
+                              launcher=launcher, run=mock.Mock(return_value=(0, "{}")), now=5)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("已在執行", out)
+        self.assertEqual(pane.typed, [])
+        self.assertEqual(pane.closed, {})
+        self.assertEqual(coordinator.StatusTable.load(self.state).rows[7]["state"], "進行中")
+
 
 class Pane(SlowShellHerdr):
     def __init__(self, box, created=True, busy=False, ready_on=None):
@@ -97,6 +123,20 @@ class Launch(unittest.TestCase):
         self.assertEqual(pane.panes, ["p0"])
         self.assertIn("sleep", str(error.exception))
         self.assertNotIn("負載過高", str(error.exception))
+
+    def test_new_pane_briefly_busy_runs_lead_in_same_pane(self):
+        class StartingShell(Pane):
+            def __call__(self, *args, **kwargs):
+                got = super().__call__(*args, **kwargs)
+                if args[:2] == ("pane", "process-info"):
+                    self.busy = False
+                return got
+
+        pane = StartingShell(self.box, busy=True, ready_on=1)
+        self.launch(pane)
+        self.assertEqual(pane.panes, ["p0"])
+        self.assertEqual(pane.closed, {})
+        self.assertEqual([cmd for _, cmd in pane.typed][1:], ["lead_run.py"])
 
     def test_reused_pane_preserved_without_input_on_process_error(self):
         class UnknownForeground(Pane):
