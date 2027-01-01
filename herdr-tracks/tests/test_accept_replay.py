@@ -124,6 +124,34 @@ class ReplayRepo:
 
 
 class BatsReplayTest(unittest.TestCase):
+    def test_bats_replay_distinguishes_notes_from_parenthesized_names(self):
+        path = "test/bats/unit/a_spec.bats"
+        for summary, failed, expected in (
+            ("name A（沒有對應的步驟）", "name A", 0),
+            ("name A（沒有對應的步驟）", "name AB", 1),
+            ("name A（本機）", "name A（本機）", 0),
+            ("name A（本機）", "name A", 1),
+        ):
+            with self.subTest(summary=summary, failed=failed):
+                r = ReplayRepo(self)
+                names = ("name A", "name AB", "name A（本機）")
+                r.write(path, "".join(f'@test "{name}" {{ false; }}\n' for name in names), r.wt)
+                number = names.index(failed) + 1
+                red = r.commit(red_message(f"just test bats-path {path}", f"not ok {number} {summary}"), r.wt)
+                r.green(red, rel="fixed", body="done\n")
+                r.write("just", (
+                    "#!/bin/sh\n"
+                    f'[ "$*" = "test bats-path {path}" ] || exit 2\n'
+                    f"if [ -f fixed ]; then echo 'ok {number} {failed}'; exit 0; fi\n"
+                    f"echo 'not ok {number} {failed}'\nexit 1\n"
+                ), r.root)
+                Path(r.root, "just").chmod(0o755)
+                with mock.patch.dict(os.environ, {"PATH": r.root + os.pathsep + os.environ["PATH"]}):
+                    status, log = r.replay()
+                self.assertIn("紅 退出碼 1", log)
+                self.assertIn("綠 退出碼 0", log)
+                self.assertEqual(status, expected, log)
+
     def test_bats_replay_matches_literal_failed_case_without_number_or_timing(self):
         path = "test/bats/unit/run_sh_spec.bats"
         command = f"just test bats-path {path}"
