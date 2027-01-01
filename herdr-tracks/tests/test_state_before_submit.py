@@ -59,6 +59,7 @@ class PilotFixtureTest(unittest.TestCase):
 class StateBeforeSubmitTest(unittest.TestCase):
     def test_stalled_after_send_records_sent_hash(self):
         d = SentDrive(STALLED)
+        d.status = lambda name: "idle"
         d.prior(PILOT_STATE_HASH)
         code, data = d.run()
         self.assertEqual(code, 4, data)
