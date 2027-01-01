@@ -260,7 +260,7 @@ class AcceptanceTesterShellWriteTest(unittest.TestCase):
 
     def test_other_write_roles_keep_their_shell_writes(self):
         for role, cmd in (("test_writer", "git add tests/test_calc.py"), ("builder", "git checkout -- calc.py"),
-                          ("builder", "touch calc.py"), ("lead", "git commit -m wip"), ("lead", f"tee {self.box}/notes.md")):
+                          ("builder", "touch calc.py"), ("admin", "git commit -m wip"), ("lead", f"tee {self.box}/notes.md")):
             with self.subTest(role=role, cmd=cmd):
                 res, keys = self.run_cmd(cmd, role)
                 self.assertEqual((res["action"], keys), ("approved", ["y"]), res)
