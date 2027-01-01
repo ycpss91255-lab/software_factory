@@ -42,6 +42,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 sys.path.insert(0, os.path.join(HERE, "..", "gates"))
 import approvals  # noqa: E402
+import auto_pretest  # noqa: E402
 from agent_temp import issue_dir
 import usage  # noqa: E402
 from file_runner import configured_command, file_command  # noqa: E402
@@ -230,6 +231,10 @@ class DriveFailed(RuntimeError):
 
 
 class HandoffRejected(RuntimeError):
+    pass
+
+
+class HandoffExhausted(HandoffRejected):
     pass
 
 
@@ -755,6 +760,11 @@ class Runner:
 
     autonomous = False
     test_host = None
+    final_guard = threading.Lock()
+    final_deadline = final_manual = None
+    final_expired = final_merging = False
+    final_started = final_retry = 0
+    final_limit = auto_pretest.TIMEOUT
 
     @functools.cached_property
     def code(self):
@@ -1120,21 +1130,22 @@ class Runner:
         original = f"{name}.{task_digest(task, schema)}"
         while True:
             fixes = round_restart.read_state(self.box, self.n).get("handoff_fixes", {})
-            count, used = fixes.get(original, (0, 0))
+            count, used, *cause = fixes.get(original, (0, 0))
             request = task
             if count:
-                request += (f"\n\n【第 {count} 次修正交接】\n你剛完成的交接留言未送出：{handoff.NO_DECISIONS}。\n"
+                request += (f"\n\n【第 {count} 次修正交接】\n你剛完成的交接留言未送出：{cause[0] if cause else handoff.NO_DECISIONS}。\n"
                             "不重做已完成的工作，不重複提交或推送。"
                             f"參考同一暫存目錄的 {original}.comment.md 與 {original}.result.json，"
                             "把改正後的完整留言寫到本次指定的留言檔，結果檔沿用原本的內容寫到本次指定的路徑。")
             try:
                 return self._drive_step(name, kind, gh_user, role, request, schema, poll_s, instance, corrected=bool(count))
             except HandoffRejected as exc:
-                exhausted = used == MAX_HANDOFF_FIXES
-                fixes[original] = (count + 1, 1 if exhausted else used + 1)
+                exhausted = used == MAX_HANDOFF_FIXES or isinstance(exc, HandoffExhausted)
+                fixes[original] = (count + 1, 1 if exhausted else used + 1, str(exc))
                 round_restart.update_state(self.box, self.n, handoff_fixes=fixes)
                 if exhausted:
-                    raise DriveFailed(f"{name} 的交接留言修正 {used} 次仍不合格：{exc}") from exc
+                    reason = handoff._AGENT_NAME.sub("agent", str(exc))
+                    raise DriveFailed(f"{name} 的交接留言多次修正仍不合格：{reason}") from exc
 
     def _prompt_agent(self, name):
         agents = self._approval_herdr("agent", "list").get("result", {}).get("agents", [])
@@ -1522,7 +1533,7 @@ class Runner:
                 if review and not head:
                     head = (handoff.parse(body) or {}).get("head_sha")
                 head = head if review else None
-                errors = handoff.decision_errors(handoff.parse(body))
+                errors = pr_gates.draft_handoff_errors(body, role != "research")
                 if errors and (corrected or not data.get("cached")
                                or not self.io.worker_published(self.n, pr, head, gh_user, path.name)):
                     raise HandoffRejected("；".join(errors))
@@ -1552,6 +1563,8 @@ class Runner:
                 self._deliver_major_escalations()
             raise DriverRunning("running", data.get("agent_status") or "")
         error = data.get("error") or f"herdr_drive 結束碼 {rc}"
+        if rc == 4 and error.startswith(herdr_drive.HANDOFF_REJECTED):
+            raise HandoffExhausted(error.removeprefix(herdr_drive.HANDOFF_REJECTED))
         if rc != 4 or error.startswith("結果檔仍不合格"):
             raise DriveFailed(error)
         exhausted = set(prior.get("exhausted", []))
@@ -1916,7 +1929,8 @@ class Runner:
                 f"交接留言結尾的 JSON 區塊只能有下列 {len(handoff.KEYS)} 個欄位（{'、'.join(handoff.KEYS)}），不得新增或刪除欄位；"
                 f"多一個欄位（如 id、axis）或少一個（如 task_hash），PR 閘門 handoff_schema 一律判定不合格。{who}"
                 f"task_hash 固定填本任務的值 {th}，不要改；{sha}"
-                f"status 只能是 {'、'.join(handoff.STATUSES)}；decisions、blockers 是字串陣列，next 是字串。\n"
+                f"status 只能是 {'、'.join(handoff.STATUSES)}；decisions、blockers 是字串陣列，next 是字串。"
+                "區塊內不寫工具、產品或模型名稱，只寫角色；需要指出產品限制時寫在留言正文。送出前會以 PR 閘門的同一組規則檢查。\n"
                 + handoff.skeleton(phase, role, self.n, pr, head, th))
 
     def commit_approval(self, role, kind):
@@ -2941,7 +2955,8 @@ class Runner:
         if state.get("local_counts_decision") == key:
             return
         self.ctx.pop("local_dispatched", None)
-        round_restart.update_state(self.box, self.n, local_counts={}, local_events={}, local_counts_decision=key)
+        round_restart.update_state(self.box, self.n, local_counts={}, local_events={}, handoff_failures=[],
+                                   local_counts_decision=key)
 
     def _local_decision(self, category, feedback, source, event):
         limit = self.LOCAL_LIMITS.get(source, 0)
@@ -2990,6 +3005,8 @@ class Runner:
             return self._local_decision("分支落後", f"patch-id {pid} 相同。{feedback.splitlines()[0]}", "sync",
                                         f"sync:{self.ctx.get('head') or ''}:{pid}")
         if self.ctx.get("gate_redo"):
+            if self.ctx.get("gate_key") in self._handoff_redos():
+                return True
             return self._local_decision("交接格式", feedback, "handoff", self.ctx.get("gate_key"))
         rnd = self.ctx.get("verdict_round")
         if not rnd:
@@ -3170,6 +3187,7 @@ class Runner:
 
     def _poll_while_locked(self, operation, *args):
         while True:
+            self._check_final()
             try:
                 return operation(*args)
             except (GitHubWaiting, lead_io.TemporaryGhError) as exc:
@@ -3325,7 +3343,9 @@ class Runner:
             try:
                 result = self._poll_while_locked(self._verify, issue)
                 if result.get("review") == "pass" and "final_lock" not in self.ctx:
-                    self._enter_final((result.get("binding") or {}).get("head_sha"))
+                    failure = self._enter_final((result.get("binding") or {}).get("head_sha"))
+                    if failure:
+                        return dict(result, review="return", feedback=failure)
                 return result
             except lead_io.StaleBaseError as stale:
                 self._poll_while_locked(self.io.update_branch, stale, self.ctx["head"])
@@ -3591,18 +3611,13 @@ class Runner:
                     round_restart.update_state(self.box, self.n, failed_checks=dict(head=head, gates=failed))
                 if all(g["name"] == "handoff_schema" for g in failed):
                     key = self._handoff_fail_key(snap, binding)
-                    seen = self.ctx.setdefault("handoff_seen", set())
-                    if key in seen:
+                    if key in self.ctx.get("handoff_seen", ()):
                         if self._local_stop("handoff", "交接補件仍不合格：" + bad[0]):
                             return self._verify(issue)
                         return self._stop(f"已退回補交接留言，但同一個 head 上同一則交接留言仍不合格（{bad[0]}）", "coordinator_decision")
-                    targets, unknown = self._handoff_targets(snap)
-                    if unknown:
-                        return self._stop("交接區塊不合格，但判定不出寫出留言的角色（內文沒有 spec-r<n>／standards-r<n>／tester-r<n> 識別）："
-                                          + "；".join(unknown), "coordinator_decision")
-                    seen.add(key)
-                    self.ctx["gate_key"] = key
-                    self.ctx["gate_redo"] = [dict(t, head=self._snap_head(snap, binding)) for t in targets]
+                    problem = self._queue_handoff_redo(snap, binding)
+                    if problem:
+                        return self._stop(problem, "coordinator_decision")
                 return {"gates_ok": False, "review": "return", "feedback": "\n".join(f"{i}. {x}" for i, x in enumerate(bad, 1))}
             self.ctx["round"] += 1
             self.ctx["verdict_round"] = None
@@ -3726,6 +3741,7 @@ class Runner:
             poll_s = ROUND_SLICE_S if len(pending) > 1 else left
             if left < max(1, poll_s * len(pending)):
                 if "final_lock" in self.ctx:
+                    self._check_final()
                     left = ROUND_POLL_S
                     continue
                 raise Waiting("running", "、".join(s["name"] for s in running) + " 仍在工作")
@@ -4093,13 +4109,75 @@ class Runner:
 
     def release_final(self):
         lock = self.ctx.pop("final_lock", None)
+        with self.final_guard:
+            expired = self.final_expired
+            self.final_expired = self.final_merging = False
+            self.final_deadline = None
         if lock:
             lock.close()
-            round_restart.update_state(self.box, self.n, remove=("active_final",))
+            round_restart.update_state(self.box, self.n,
+                                       remove=("active_final", "final_arrival") if expired else ("active_final",))
+        if expired:
+            self._notify_final(f"PR #{self.ctx['pr']} 占住最後把關順位逾時（上限 {self.final_limit:g} 秒），"
+                               "已移出並讓後面的 PR 繼續。程式會自動排到隊尾，不需重跑。")
 
-    @staticmethod
-    def _serve_final(lock, pr):
+    def _notify_final(self, text, details=()):
+        lines = [f"結論：{text}", "", f"依據：{self.issue_link()}", *(f"- {line}" for line in details)]
+        try:
+            lead_io.send_generated(self.io, self.n, herdr_drive.redact("\n".join(lines)))
+        except Exception as exc:  # noqa: BLE001
+            print(f"警告：移出排隊的通知未送出：{type(exc).__name__}", file=sys.stderr)
+
+    def _without_merge_queue(self):
+        if not self.config:
+            return False
+        if self.final_manual is None and time.monotonic() >= self.final_retry:
+            self.final_retry = time.monotonic() + 30
+            try:
+                status = self.io._merge_status(self.ctx["pr"], self.base)
+            except lead_io.GhError:
+                status = None
+            if status:
+                self.final_manual = not status["queue"]
+        return self.final_manual is True
+
+    def _check_final(self):
+        if "final_lock" not in self.ctx:
+            return
+        if self.final_deadline is None and self._without_merge_queue():
+            self.final_deadline = self.final_started + self.final_limit
+        if self.final_expired:
+            self.release_final()
+            raise Waiting("running", "占住最後把關順位逾時，重新排隊")
+
+    def extend_final(self, seconds):
+        with self.final_guard:
+            self.final_started += seconds
+            if self.final_deadline is not None:
+                self.final_deadline += seconds
+
+    def _claim_merge(self):
+        with self.final_guard:
+            if not self.final_expired:
+                self.final_merging = True
+        self._check_final()
+
+    def _expire_final(self, lock):
+        with self.final_guard:
+            if (self.ctx.get("final_lock") is not lock or self.final_deadline is None or self.final_merging
+                    or time.monotonic() < self.final_deadline):
+                return False
+            self.final_expired = True
+            lock.close()
+            return True
+
+    def record_merged(self, pr):
+        round_restart.update_state(self.box, self.n, final_merged=pr)
+
+    def _serve_final(self, lock, pr):
         while lock.fileno() >= 0:
+            if self._expire_final(lock):
+                return
             try:
                 conn, _ = lock.accept()
             except TimeoutError:
@@ -4113,27 +4191,72 @@ class Runner:
                     continue
 
     def _acquire_final(self, head=None):
-        if "final_lock" in self.ctx:
-            return
+        self._check_final()
         key = hashlib.sha256(f"{self.repo.lower()}:{self.base}".encode()).hexdigest()
-        lock = socket.socket(socket.AF_UNIX)
-        try:
-            final_queue.acquire(lock, key, self.box, self.n, self.ctx["pr"], head)
-            lock.settimeout(0.2)
-            threading.Thread(target=self._serve_final, args=(lock, self.ctx["pr"]), daemon=True).start()
-        except BaseException:
-            lock.close()
-            raise
-        self.ctx["final_lock"] = lock
+        while "final_lock" not in self.ctx:
+            self.final_manual, self.final_retry = None, 0
+            self.final_limit = auto_pretest.timeout(self.config) if self.config else auto_pretest.TIMEOUT
+            pretest = auto_pretest.Pretest(self.box, key, self.config, self.sh, self.wt_path, self.base)
+            lock = socket.socket(socket.AF_UNIX)
+            try:
+                final_queue.acquire(lock, key, self.box, self.n, self.ctx["pr"], head,
+                                    lambda number: self._without_merge_queue() and pretest(number))
+                lock.settimeout(0.2)
+                self.final_started = time.monotonic()
+                self.ctx["final_lock"] = lock
+                threading.Thread(target=self._serve_final, args=(lock, self.ctx["pr"]), daemon=True).start()
+            except auto_pretest.Evicted as exc:
+                lock.close()
+                pretest.close()
+                failure = self._leave_queue(key, exc.row)
+                if failure:
+                    return failure
+            except BaseException:
+                lock.close()
+                raise
+            finally:
+                pretest.close()
+        self._check_final()
+        return None
+
+    def _leave_queue(self, key, row):
+        round_restart.update_state(self.box, self.n, remove=("final_ticket", "final_arrival"),
+                                   waiting_for_pr=None, waiting_pid=None)
+        ahead = row["ahead"]
+        names = "、".join(f"#{item['pr']}" for item in ahead)
+        details = [f"PR head：{row['head']}", f"目標分支：{row['base']}"]
+        if names:
+            details.append(f"疊在前面的 PR：{names}")
+        details += [f"失敗測試：{name}" for name in row["failed_tests"][:20]]
+        conflict = row["status"] == "conflict"
+        after = ("退回 builder 修正，通過審查後重新排隊。" if row["alone"] else
+                 "只疊在目標分支上時沒有問題，等前面的 PR 離開後重新處理。")
+        self._notify_final(f"PR #{row['pr']} 預合併結果為 {row['status']}，已移出排隊。{after}", details)
+        if not row["alone"]:
+            while auto_pretest.remaining(key, ahead):
+                time.sleep(0.5)
+            if not conflict or not auto_pretest.merged(self.box, ahead):
+                return None
+        if conflict:
+            raise lead_io.MergeConflictError(row["pr"], self.base,
+                                             f"PR #{row['pr']} 預合併時與 {self.base} 或前面的 PR {names} 衝突")
+        return "預合併的完整測試失敗，已移出排隊，請修正後重新驗收。\n" + "\n".join(details)
 
     def _enter_final(self, head):
         if head and hasattr(self.io, "require_current_base"):
-            self._acquire_final(head)
+            failure = self._acquire_final(head)
+            if failure:
+                return failure
             self.io.require_current_base(self.ctx["pr"], self.base, head, retry_transient=True)
+        return None
 
     def _final_review(self, step, rnd, results, o, head):
         row = {}
-        self._enter_final(head)
+        failure = self._enter_final(head)
+        if failure:
+            round_restart.record_stage(self.box, self.n, rnd, "final", "fixes")
+            round_restart.record_stage(self.box, self.n, rnd, "return_reasons", ["defect"])
+            return self._check_outcome(failure, o)
         problem = self._align_review_head(head)
         if problem:
             raise DriveFailed(problem)
@@ -4233,6 +4356,12 @@ class Runner:
         return "最後把關退回（修正後從第一段審查重跑）：\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(items, 1))
 
     def merge_guard(self, issue, binding=None):
+        problem = self._merge_problem(binding)
+        if not problem:
+            self._claim_merge()
+        return problem
+
+    def _merge_problem(self, binding):
         state = round_restart.read_state(self.box, self.n)
         if state.get("premise_pending"):
             return "測試前提尚未完成驗證"
@@ -4272,6 +4401,7 @@ class Runner:
                 return reason
         snap = dict(snap, issue_decisions=self._comment_records())
         g = pr_gates.gate_handoff(snap, cfg)
+        self.ctx["merge_handoff"] = snap if g["status"] == "fail" else None
         if g["status"] != "fail":
             g = pr_gates.gate_decision_records(snap, cfg)
         if g["status"] == "fail":
@@ -4381,6 +4511,35 @@ class Runner:
         fails = pr_gates.handoff_failures(snap, dict(pr_gates.DEFAULTS, trusted_authors=self.handoff_authors()))
         ids = sorted(f"{(f['author'] or '').strip().lower()}\n{f['raw']}" for f in fails)
         return f"{head}:" + hashlib.sha256("\n\n".join(ids).encode("utf-8")).hexdigest()[:16]
+
+    def _queue_handoff_redo(self, snap, binding=None):
+        key = self._handoff_fail_key(snap, binding)
+        head = self._snap_head(snap, binding)
+        targets, unknown = self._handoff_targets(snap)
+        if unknown:
+            return ("交接區塊不合格，但判定不出寫出留言的角色（內文沒有 spec-r<n>／standards-r<n>／tester-r<n> 識別）："
+                    + "；".join(unknown))
+        sent = [k for k in self._handoff_redos() if k.startswith(f"{head}:")]
+        if key not in sent and len(sent) >= MAX_HANDOFF_FIXES:
+            return f"同一個 head 已補交接 {len(sent)} 次，仍有不合格的交接留言"
+        self.ctx.setdefault("handoff_seen", set()).add(key)
+        self.ctx["gate_key"] = key
+        self.ctx["gate_redo"] = [dict(t, head=head) for t in targets]
+        return None
+
+    def _handoff_redos(self):
+        saved = round_restart.read_state(self.box, self.n).get("handoff_failures")
+        return saved if isinstance(saved, list) else []
+
+    def redo_merge_handoff(self, issue, why, binding=None):
+        snap = self.ctx.pop("merge_handoff", None)
+        if not snap or self._handoff_fail_key(snap, binding) in self.ctx.get("handoff_seen", ()):
+            return False
+        if not self._handoff_targets(snap)[0] or self._queue_handoff_redo(snap, binding):
+            return False
+        self.release_final()
+        self.fix(issue, why)
+        return True
 
     def _handoff_targets(self, snap):
         last, _ = round_restart.last_round(round_restart.read_state(self.box, self.n))
@@ -4942,19 +5101,17 @@ class Runner:
         if "final_arrival" in state or "final_ticket" in state:
             state = round_restart.update_state(self.box, self.n, remove=("final_arrival", "final_ticket"))
         rec = round_restart.round_record(state, vr) if vr else {}
-        if gk:
-            counted = state.get("handoff_failures") if isinstance(state.get("handoff_failures"), list) else []
-            if gk not in counted:
-                round_restart.update_state(self.box, self.n, handoff_failures=counted + [gk])
-                self._save_rounds(self.fix_rounds() + 1)
-        elif not isinstance(rec.get("fix"), dict):
-            self._save_rounds(self.fix_rounds() + 1)
         redo = self.ctx.pop("gate_redo", None)
+        if not redo and not isinstance(rec.get("fix"), dict):
+            self._save_rounds(self.fix_rounds() + 1)
         if redo:
+            sent = self._handoff_redos()
+            if gk and gk not in sent:
+                round_restart.update_state(self.box, self.n, handoff_failures=[*sent, gk])
             try:
                 for t in redo:
                     if t["axis"] is None:
-                        self._builder(feedback)
+                        self._builder(feedback + "\n只補一則合格的交接留言，不重做已完成的工作，不改程式。")
                     else:
                         self._redo_handoff(t)
             except ReviewUnsent as e:
@@ -5069,8 +5226,9 @@ class Runner:
         io.audit_section = lambda issue: approvals.audit_section(self.audit_file)
         io.usage_section = lambda issue: usage.table(usage.report(self.ws, issue))
         io.decision_authors = sorted(self.trusted_authors())
-        io.merge_guard = self.merge_guard
+        io.merge_guard, io.redo_merge_handoff = self.merge_guard, self.redo_merge_handoff
         io.release_final = self.release_final
+        io.record_merged = self.record_merged
         return io
 
 
@@ -5278,6 +5436,7 @@ def main(argv=None, run=None, home=None, *, wait_for_quota=False):
         resolved = resolve_retries(cfg, a.ws, round_restart.read_state(box, a.issue))
         if not isinstance(cfg.get("merge", {}), dict):
             raise ValueError("[merge] 必須是表格")
+        auto_pretest.timeout(a.config)
     except (OSError, ValueError, tomllib.TOMLDecodeError) as e:
         print(json.dumps({"error": f"設定檔有誤：{e}"}, ensure_ascii=False))
         return 1
@@ -5438,6 +5597,7 @@ def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reas
             return False
         delay = min(60, remaining)
         print(f"{herdr_drive.redact(detail)}，{delay} 秒後重試", file=sys.stderr, flush=True)
+        runner.extend_final(delay)
         time.sleep(delay)
         io.github_waits.setdefault(io.failed_operation, 0)
         for operation in io.github_waits:

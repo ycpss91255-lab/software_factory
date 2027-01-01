@@ -98,14 +98,17 @@ hook 開始時只判定一次角色，派工、提交、合併順序與改派工
 
 | 指令 | 結果 |
 |---|---|
-| `gh issue／pr edit`，旗標只有 `--add-label`、`--remove-label`、`--add-assignee`、`--remove-assignee`、`--add-reviewer`、`--remove-reviewer`、`--add-project`、`--remove-project`、`--milestone`、`--remove-milestone`、`-R` | 放行 |
+| `gh issue／pr edit`，旗標只有 `--add-label`、`--add-assignee`、`--remove-assignee`、`--add-reviewer`、`--remove-reviewer`、`--add-project`、`--remove-project`、`--milestone`、`--remove-milestone`、`-R` | 放行。移除標籤另依下列規則 |
+| 移除標籤 | 只放行單一 `gh issue edit 5 --remove-label bug` 或 `gh pr edit 5 --remove-label docs` 形式。編號須為數字，標籤限英數、連字號、冒號、斜線，以逗號分隔。可在後面加固定值 `--add-label`，前面只可加固定值或 `gh auth token` 取得的 `GH_TOKEN`。上報標籤（含舊標籤）請用 `coordinator.py decide` |
+| 複雜指令移除標籤、`gh api` 對 `labels` 路徑使用 DELETE 或 PUT | 擋下。指令文字提及 `gh` 和移除標籤的關鍵字也可能被擋，請把說明寫進檔案 |
+| `gh api` 的方法含 `$`、大括號或反引號，且路徑是 `labels`、也含這些字元或沒有路徑；方法為 DELETE 或 PUT，且路徑含這些字元 | 擋下。無法確定是否移除標籤，方法與路徑請寫固定文字。`{owner}`、`{repo}` 也算大括號。指令替換含巢狀括號等寫法而讀不到方法或路徑時，讀不到的部分視為無法確定 |
 | `gh pr edit` 的 `--base <分支>`、`--base=<分支>`、`-B <分支>`（只改目標分支，**基底不算內容**，#231），可與上面的放行旗標並用 | 放行 |
 | `gh pr edit --base` 與 `--title`、`--body`、`--body-file`、`-t`、`-b`、`-F` 或未知旗標混用；`gh issue edit --base`（issue 沒有基底）；`gh api -X PATCH …/pulls/N`（即使只帶 `base`） | 擋下（改基底只走 `gh pr edit --base`） |
 | `gh issue／pr edit` 帶 `--title`、`--body`、`--body-file` 或任何不在上面清單的旗標 | 擋下 |
 | `gh issue／pr comment --edit-last`、`--delete-last` | 擋下 |
 | `gh api` 以 PATCH／PUT／DELETE 打 issues、pulls、comments、reviews；或對 `…/issues/N`、`…/comments/ID` 帶 `-f`／`-F`／`--input` | 擋下 |
-| `gh api graphql` 的 update／delete Issue、IssueComment、PullRequest、PullRequestReview 等 mutation | 擋下 |
-| 新增留言、建立 issue／PR、標籤與指派、唯讀查詢、非 Bash 工具 | 放行 |
+| `gh api graphql` 的 update／delete Issue、IssueComment、PullRequest、PullRequestReview 等 mutation，以及 `removeLabelsFromLabelable`、`clearLabelsFromLabelable` | 擋下。以 ID 移除無法辨識標籤名稱，普通標籤請用 `gh issue edit --remove-label` |
+| 新增留言、建立 issue／PR、一般標籤與指派、唯讀查詢、非 Bash 工具 | 放行 |
 | 輸入不是合法 JSON、Bash 指令不是字串、含 `gh` 但無法解析 | 擋下（**fail-closed**，與 `gh_explicit_account.py` 的 fail-open 相反） |
 
 ## 安裝與生效範圍
