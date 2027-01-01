@@ -1,5 +1,6 @@
 import json
 import re
+import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
@@ -198,6 +199,31 @@ class DefaultFallbackTest(ScriptedCase):
                     and numbers <= set(re.findall(r"\b\d+\b", body, re.ASCII))
                     and any(word in body.lower() for word in ("額度", "quota", "保留"))
                     for body in self.screen.comments), self.screen.comments)
+
+    def test_last_switch_is_reported_after_its_comment_fails_once(self):
+        self.quota(0, 3, 91)
+        answer, run = self.answer, self.screen.run
+        failed = []
+
+        def reports_return(body):
+            return {"95", "88", "91"} <= set(re.findall(r"\b\d+\b", body, re.ASCII)) and "claude" in body.lower()
+
+        def recover(argv):
+            self.answer = answer
+            self.quota(95, 88, 91)
+            return answer(argv)
+
+        def fail_once(argv, **kw):
+            if argv[:3] == ["gh", "issue", "comment"] and reports_return(kw["input"]) and not failed:
+                failed.append(kw["input"])
+                return subprocess.CompletedProcess(argv, 1, "", "HTTP 502: Bad Gateway")
+            return run(argv, **kw)
+
+        self.answer, self.screen.run = recover, fail_once
+        self.completed(self.tmp)
+        self.assertEqual(self.calls[-1], ("review-final", "claude"))
+        self.assertEqual(len(failed), 1)
+        self.assertTrue(any(reports_return(body) for body in self.screen.comments), self.screen.comments)
 
     def test_adjusted_policy_still_allows_the_only_vendor(self):
         self.quota(0, 0, 91)
