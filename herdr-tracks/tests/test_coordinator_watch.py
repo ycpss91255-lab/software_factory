@@ -60,6 +60,14 @@ class WatchTest(unittest.TestCase):
         notices.extend(self.lead_samples("working", 120, 130, 140))
         self.assertEqual(notices, [])
 
+    def test_lead_gone_after_single_blocked_sample_only_alerts_abnormal_once(self):
+        self.assertEqual(self.lead_samples("working", 100), [])
+        self.assertEqual(self.lead_samples("blocked", 110), [])
+        del self.herdr.screens["i7-claude-lead"]
+        notices = "\n".join(self.poll(now) for now in (120, 130))
+        self.assertNotIn("#7 被擋", notices)
+        self.assertEqual(notices.count("#7 疑似異常"), 1, notices)
+
     def test_alternating_samples_never_confirm_blocked_or_recovery(self):
         def alternate(start):
             notices = []
