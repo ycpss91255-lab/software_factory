@@ -190,6 +190,34 @@ if not socket or "-M" in options or "ControlMaster=yes" in options:
         self.assertEqual(starts, [["1", "0"], ["1", "1"], ["2", "1"], ["2", "2"]])
         self.assertEqual(len(list((self.root / "verified").iterdir())), 5)
 
+    def test_session_snapshot_limit(self):
+        import shutil
+
+        for n in range(1, 9):
+            self.pair(n)
+        git = self.root / "git"
+        git.write_text(f"""#!/usr/bin/env python3
+import os
+from pathlib import Path
+import sys
+import time
+
+if "checkout" in sys.argv and "--detach" in sys.argv:
+    with Path(__file__).with_name("snapshots").open("a") as events:
+        print(1, file=events, flush=True)
+        time.sleep(0.4)
+        print(-1, file=events)
+os.execv({shutil.which("git")!r}, sys.argv)
+""")
+        git.chmod(0o755)
+        code, report = self.replay(8)
+        self.assertEqual(code, 0, report)
+        running = peak = 0
+        for delta in (self.root / "snapshots").read_text().splitlines():
+            running += int(delta)
+            peak = max(peak, running)
+        self.assertLessEqual(peak, 4)
+
     def test_remote_matches_local_verdict_and_failure_names(self):
         self.pair(1)
         self.pair(2, "test_other")
