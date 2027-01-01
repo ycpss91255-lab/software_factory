@@ -200,6 +200,8 @@ _BLOCK_RE = re.compile(r"```json\s*\n.*?\n\s*```", re.S)
 
 
 class Waiting(Exception):
+    quota = None
+
     def __init__(self, reason, detail="", approve_cmd=None, approve_cmds=None):
         super().__init__(f"{reason}: {detail}")
         self.reason, self.detail, self.approve_cmd = reason, detail, approve_cmd
@@ -257,6 +259,10 @@ QUOTA_ROLES = {"tester": "acceptance", "review": "code_review", "test_writer": "
 
 
 class QuotaStopped(WorkerNeedsHuman):
+    pass
+
+
+class QuotaHeld(WorkerNeedsHuman):
     pass
 
 
@@ -763,8 +769,53 @@ class Runner:
         self.closed_unmerged, self.agents_closed = False, False
         self._research = None
         self.selected = roles.last_switch(ws, issue).get("current", {})
-        self.quota_block = None
+        self.quota_waits = {}
+        self.quota_only = False
+        self.wait_for_quota = False
+        self.still_running = False
         self._apply_selection(self.selected)
+
+    def role_waits(self):
+        return round_restart.read_state(self.box, self.n).get("role_waits", {})
+
+    def _quota_wait(self, key, detail, stats, fixed=None):
+        self.quota_waits[key] = dict(stats=stats, fixed=fixed)
+        wait = Waiting("blocked", detail)
+        wait.quota = key
+        return wait
+
+    def _end_wait(self, key):
+        self.quota_waits.pop(key, None)
+        waits = self.role_waits()
+        if waits.pop(key, None) is None:
+            return
+        if waits:
+            round_restart.update_state(self.box, self.n, role_waits=waits)
+            return
+        self.clear_escalation("needs-coordinator")
+        round_restart.update_state(self.box, self.n, remove=("role_waits",))
+
+    def save_waits(self):
+        waits = self.role_waits()
+        for key, wait in self.quota_waits.items():
+            held = waits.get(key, {}).get("quota_limited", ())
+            waits[key] = dict(
+                blocked_logins=[name for name, status in wait["stats"].items() if status.get("logged_in") is False],
+                quota_limited=[name for name, status in wait["stats"].items() if status.get("limited") or name in held])
+        round_restart.update_state(self.box, self.n, role_waits=waits)
+
+    def quota_ready(self):
+        allowed = (roles.policy(self.ws) or {}).get("allow_unknown", [])
+        sample = roles.weekly(self.ws, self.box)
+        waits = self.role_waits()
+        for key, wait in self.quota_waits.items():
+            if wait["fixed"]:
+                status = sample[wait["fixed"]]
+                if not status.get("limited") and status.get("logged_in") is not False:
+                    return True
+            elif roles.quota_recovered(wait["stats"], sample, allowed, waits.get(key, {}).get("quota_limited", ())):
+                return True
+        return False
 
     def _apply_selection(self, selected):
         for key, value in selected.items():
@@ -774,17 +825,14 @@ class Runner:
                 self.roles[key] = value
 
     def _select(self, key, *, completed_writers=(), exhausted=()):
-        state = round_restart.read_state(self.box, self.n)
-        waiting = state.get("quota_block") == key
+        wait = self.role_waits().get(key)
         try:
             chosen = roles.select_role(self.ws, self.n, key, {**self.roles, **self.R.get("chain", {})},
-                                       box=self.box, waiting=waiting, completed_writers=completed_writers,
-                                       exhausted=exhausted, blocked_logins=state.get("blocked_logins", ()),
-                                       quota_limited=state.get("quota_limited", ()))
+                                       box=self.box, waiting=wait is not None, completed_writers=completed_writers,
+                                       exhausted=exhausted, blocked_logins=(wait or {}).get("blocked_logins", ()),
+                                       quota_limited=(wait or {}).get("quota_limited", ()))
         except roles.NoCandidate as exc:
-            self.quota_block = key
-            self.quota_sample = exc.stats
-            raise Waiting("blocked", str(exc)) from exc
+            raise self._quota_wait(key, str(exc), exc.stats) from exc
         except (ValueError, OSError) as exc:
             raise Waiting("blocked", f"自動選派停止，請確認額度與使用者設定。{exc}") from exc
         if not chosen:
@@ -1016,6 +1064,11 @@ class Runner:
                 if kind in exhausted:
                     raise
                 continue
+            except QuotaHeld as exc:
+                stats = roles.weekly(self.ws, self.box) if roles.policy(self.ws) else {}
+                if not stats.get(kind, {}).get("limited"):
+                    raise
+                raise self._quota_wait(key, str(exc), stats, kind) from exc
             except Waiting as wait:
                 if wait.reason == "running" and self.selected:
                     pinned[task_key] = kind
@@ -1072,7 +1125,7 @@ class Runner:
             if record is not None:
                 reset = record["reset_at"]
                 if reset is not None and reset > deadline:
-                    raise WorkerNeedsHuman(f"{kind} 額度用完，恢復時間 {reset}，請確認後再接續")
+                    raise QuotaHeld(f"{kind} 額度用完，恢復時間 {reset}，請確認後再接續")
                 delay = reset - time.time() if reset is not None else 0
                 if delay > 0:
                     print(f"{kind} 額度用完，等待至 {reset}", file=sys.stderr, flush=True)
@@ -1110,7 +1163,7 @@ class Runner:
             if key in (roles.policy(self.ws) or {}).get("priority", {}):
                 raise QuotaStopped(f"{kind} 額度用完，恢復時間 {reset}")
             if reset is None:
-                raise WorkerNeedsHuman(f"{kind} 額度用完，恢復時間 未知，請確認後再接續")
+                raise QuotaHeld(f"{kind} 額度用完，恢復時間 未知，請確認後再接續")
             if reset <= time.time():
                 raise WorkerNeedsHuman(f"{kind} 額度仍未恢復，畫面恢復時間 {reset}")
 
@@ -1309,12 +1362,12 @@ class Runner:
         if rc == 0 and slot in failures:
             del failures[slot]
             round_restart.update_state(self.box, self.n, start_failures=failures)
-        if rc in (0, 5) and round_restart.read_state(self.box, self.n).get("stalled_worker") == name:
-            if "needs-coordinator" in self.clear_escalation("needs-coordinator"):
-                round_restart.update_state(self.box, self.n, remove=("stalled_worker",))
-        if rc in (0, 5) and round_restart.read_state(self.box, self.n).get("quota_block") == QUOTA_ROLES.get(role, role):
-            self.clear_escalation("needs-coordinator")
-            round_restart.update_state(self.box, self.n, remove=("quota_block", "blocked_logins", "quota_limited"))
+        if rc in (0, 5):
+            self._end_wait(QUOTA_ROLES.get(role, role))
+            state = round_restart.read_state(self.box, self.n)
+            if state.get("stalled_worker") == name and not state.get("role_waits"):
+                if "needs-coordinator" in self.clear_escalation("needs-coordinator"):
+                    round_restart.update_state(self.box, self.n, remove=("stalled_worker",))
         if rc == 0:
             result = data["result"]
             session_id = data.get("session_id")
@@ -3414,28 +3467,33 @@ class Runner:
             except Waiting as w:
                 if w.reason != "running":
                     blocked[s["name"]] = w
-                    if poll_s:
+                    if poll_s and not (w.quota and w.quota in self.role_waits()):
                         break
         return blocked
 
     def _collect_round(self, steps, tasks, rnd):
         done, pending, left = {}, list(steps), ROUND_POLL_S
         blocked = self._poll_steps(pending, tasks, done, 0, rnd)
-        while not blocked:
+        while True:
             pending = [s for s in pending if s["name"] not in done]
             if not pending:
                 return [done[s["name"]] for s in steps]
+            reported = self.role_waits()
+            running = [s for s in pending if s["name"] not in blocked]
+            if not running or any(w.quota not in reported for w in blocked.values()):
+                break
             poll_s = ROUND_SLICE_S if len(pending) > 1 else left
             if left < max(1, poll_s * len(pending)):
                 if "final_lock" in self.ctx:
                     left = ROUND_POLL_S
                     continue
-                raise Waiting("running", "、".join(s["name"] for s in pending) + " 仍在工作")
+                raise Waiting("running", "、".join(s["name"] for s in running) + " 仍在工作")
             left -= poll_s * len(pending)
             blocked = self._poll_steps(pending, tasks, done, poll_s, rnd)
-            if blocked:
+            if any(w.quota not in self.role_waits() for w in blocked.values()):
                 others = [s for s in pending if s["name"] not in done and s["name"] not in blocked]
                 blocked.update(self._poll_steps(others, tasks, done, 0, rnd))
+        self.still_running = bool(running)
         blocked = [blocked[s["name"]] for s in pending if s["name"] in blocked]
         detail = "\n\n".join(w.detail for w in blocked)
         if any(isinstance(w.detail, lead.WorkerReport) for w in blocked):
@@ -3445,7 +3503,10 @@ class Runner:
         if any(w.reason == "policy" for w in blocked):
             raise PolicyEscalation(detail)
         cmds = [c for w in blocked for c in w.approve_cmds]
-        raise Waiting("blocked", detail, cmds[0] if cmds else None, approve_cmds=cmds)
+        wait = Waiting("blocked", detail, cmds[0] if cmds else None, approve_cmds=cmds)
+        if all(w.quota for w in blocked):
+            wait.quota = blocked[0].quota
+        raise wait
 
     def _check_review_head(self, head):
         binding, bad = self._binding()
@@ -4922,16 +4983,16 @@ def main(argv=None, run=None, home=None, *, wait_for_quota=False):
                 time.sleep(0.05)
         runner.wait_for_quota = wait_for_quota
         while True:
-            runner.quota_block = None
+            runner.quota_only = False
             rc = run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reason, repo)
-            if not wait_for_quota or not runner.quota_block:
+            if not wait_for_quota or not runner.quota_only:
                 return rc
             try:
-                allowed = (roles.policy(a.ws) or {}).get("allow_unknown", [])
-                while not roles.quota_recovered(runner.quota_sample, roles.weekly(a.ws, box), allowed,
-                                                runner.quota_limited):
+                while not runner.quota_ready():
                     runner.set_quota_until(time.time() + 60)
                     time.sleep(30)
+                    if runner.still_running:
+                        break
             finally:
                 runner.set_quota_until(None)
             io.invalidate_issue(a.issue)
@@ -4986,6 +5047,7 @@ def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reas
     try:
         while True:
             io.failed_operation = None
+            runner.quota_waits, runner.still_running = {}, False
             try:
                 if starting:
                     io.require_delivery = True
@@ -5035,6 +5097,8 @@ def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reas
                 return 3
     except PolicyEscalation as exc:
         res = lead._escalate(a.issue, io, {"kind": "unrecoverable", "question": exc.args[0]})
+        if runner.quota_waits and not res.get("incomplete"):
+            runner.save_waits()
     except MajorDeliveryFailed as exc:
         detail = format_major_launch_failure(exc.reason, exc.records)
         res = lead._escalate(a.issue, io, {"kind": "coordinator_decision", "question": detail})
@@ -5046,25 +5110,20 @@ def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reas
         emit_result(with_escalations({**res, "error": str(exc)}, runner.audit_file))
         return name_conflicts.EXIT
     except Waiting as w:
-        if runner.quota_block and round_restart.read_state(box, a.issue).get("quota_block"):
+        runner.quota_only = bool(w.quota)
+        if w.quota and runner.quota_waits.keys() <= runner.role_waits().keys():
             res = {"status": "blocked", "reason": "quota"}
         else:
             res = lead._escalate(a.issue, io, {"kind": "coordinator_decision", "question": w.detail})
-        if runner.quota_block:
-            held = round_restart.read_state(box, a.issue).get("quota_limited", ())
-            runner.quota_limited = [name for name, status in runner.quota_sample.items()
-                                    if status.get("limited") or name in held]
-        if runner.quota_block and not res.get("incomplete"):
-            blocked = [name for name, status in runner.quota_sample.items() if status.get("logged_in") is False]
-            round_restart.update_state(box, a.issue, quota_block=runner.quota_block, blocked_logins=blocked,
-                                       quota_limited=runner.quota_limited)
+        if runner.quota_waits and not res.get("incomplete"):
+            runner.save_waits()
     if runner.expired_prompts and not res.get("incomplete"):
         pending = round_restart.read_state(box, a.issue).get("prompt_waits", {})
         for name in runner.expired_prompts:
             if name in pending:
                 pending[name]["waited"] = 0
         round_restart.update_state(box, a.issue, prompt_waits=pending)
-    if not (runner.quota_block and runner.wait_for_quota):
+    if not (runner.quota_only and runner.wait_for_quota):
         emit_result(with_escalations(res, runner.audit_file))
     return exit_code(res["status"])
 

@@ -15,7 +15,7 @@
 | `self._local_stop:handoff` | lead | 同一版本補件後交接仍不合格，需確認補件再驗收 |
 | `_local_stop:self._judgment` | lead | 單題判斷先看分類與原驗收條件 |
 | `_step:self._judgment` | lead | 停滯依固定代碼與分類分流 |
-| `_select:Waiting` | coordinator | 沒有合格人選，lead 記錄受阻角色與額度，等待恢復後重試 |
+| `_quota_wait:Waiting` | coordinator | 沒有合格人選或固定廠牌額度用完，lead 依角色記錄等待，恢復後重試 |
 | `_select:Waiting` | coordinator | 自動選派遇到資料或讀寫錯誤，需確認額度與使用者設定 |
 | `_drive_step:Waiting` | coordinator | 連續核准達上限 |
 | `_drive_step:Waiting` | coordinator | 等待手動核准 |
