@@ -80,6 +80,14 @@ class GhContentPolicyTest(unittest.TestCase):
                     self.assertEqual(rc, 2, err)
                     self.assertIn("不得以行內", err)
 
+    def test_repo_before_action_keeps_comment_and_label_edit_allowed(self):
+        for kind in ("issue", "pr"):
+            for action in ("comment 5 --body-file b.md", "edit 5 --add-label bug"):
+                for option in ("", "-R o/r ", "--repo o/r ", "--repo=o/r "):
+                    with self.subTest(kind=kind, action=action, option=option):
+                        rc, err = check(f"GH_TOKEN=$(gh auth token --user a) gh {kind} {option}{action}", "builder")
+                        self.assertEqual(rc, 0, err)
+
     def test_repo_before_action_keeps_read_commands_allowed(self):
         for role in ("builder", "coordinator", "admin"):
             for kind in ("issue", "pr"):
