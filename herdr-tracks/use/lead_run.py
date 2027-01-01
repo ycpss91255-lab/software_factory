@@ -626,8 +626,8 @@ def fetch_snapshot(io, repo, pr, worktree=None):
             if f["path"] not in previous:
                 raise IncompleteSnapshot("files", head, len(previous), len(renamed), "缺少改名前的路徑")
             f["previous_filename"] = previous[f["path"]]
-    info["comments"] = _pull_rows(io, repo, pr, head, "comments", "createdAt body author { login }")
-    info["reviews"] = _pull_rows(io, repo, pr, head, "reviews", "submittedAt body author { login }")
+    info["comments"] = _pull_rows(io, repo, pr, head, "comments", "url createdAt body author { login }")
+    info["reviews"] = _pull_rows(io, repo, pr, head, "reviews", "url submittedAt body author { login }")
     commits = []
     for entry in entries:
         c = entry["commit"]
@@ -677,6 +677,8 @@ def _comments_and_reviews(info):
         row = {"body": c.get("body", ""), "author": (c.get("author") or {}).get("login")}
         if stamp:
             row["createdAt"] = stamp
+        if c.get("url"):
+            row["url"] = c["url"]
         comments.append(row)
     return comments
 
