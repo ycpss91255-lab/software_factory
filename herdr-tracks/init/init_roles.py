@@ -79,21 +79,29 @@ def _no_apply(ctx):
 
 
 TEXT = {
-    "test_writers": ("roles_item.prompt_test_writers", "roles_item.help_test_writers"),
-    "acceptance": ("roles_item.prompt_acceptance", "roles_item.help_acceptance"),
-    "code_review": ("roles_item.prompt_code_review", "roles_item.help_code_review"),
-    "final_review": ("roles_item.prompt_final_review", "roles_item.help_final_review"),
+    "test_writers": ("roles_item.prompt_test_writers", "roles_item.help_test_writers", "roles_item.job_test_writers"),
+    "acceptance": ("roles_item.prompt_acceptance", "roles_item.help_acceptance", "roles_item.job_acceptance"),
+    "code_review": ("roles_item.prompt_code_review", "roles_item.help_code_review", "roles_item.job_code_review"),
+    "final_review": ("roles_item.prompt_final_review", "roles_item.help_final_review", "roles_item.job_final_review"),
 }
+
+
+def _explain_role(job):
+    return lambda ws: tr("roles_item.explain", job=tr(job))
+
+
+def _show_role(job):
+    return lambda value: tr("roles_item.answer", job=tr(job), value=value)
 
 
 def _questions():
     out = []
     for key in role_chain.CHAIN_KEYS:
         validate = _validate_writers if key == "test_writers" else _validate_one
-        prompt, help_key = TEXT[key]
+        prompt, help_key, job = TEXT[key]
         out.append(guided.Question("role-" + key.replace("_", "-"), role_chain.SETTING_KEYS[key],
                                    tr(prompt), tr(help_key, agents=_agents()), validate, default=_default(key),
-                                   choices=tuple(role_chain.AGENTS)))
+                                   choices=tuple(role_chain.AGENTS), explain=_explain_role(job), show=_show_role(job)))
     return tuple(out)
 
 
@@ -106,8 +114,11 @@ def _chain_check(questions):
         if table is None:
             return init.Status("done", tr("roles_item.no_config"))
         st = guided.status(ctx, questions)
+        if st.state == "missing":
+            st.plain = tr("roles_item.undecided")
         if st.state != "done":
             return st
+        st.plain = tr("roles_item.decided")
         clash = role_chain.record_conflicts(ctx.ws, table)
         if clash:
             return init.Status("conflict", tr("roles_item.clash", keys=", ".join(clash)))
