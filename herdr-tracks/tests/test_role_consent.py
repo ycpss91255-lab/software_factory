@@ -17,3 +17,10 @@ class RoleConsentTest(Base):
                 self.assertFalse(record.exists())
             else:
                 self.assertEqual(json.loads(record.read_text())["value"], policy)
+
+    def test_user_can_disable_switching_in_init(self):
+        self.config('[roles]\ncoding="codex"\n')
+        record = Path(self.ws, ".herdr-tracks/settings/role_switch.json")
+        _, output = self.interact('{"enabled": false}\ny\n', ["role-switch"])
+        self.assertTrue(record.exists(), output)
+        self.assertEqual(json.loads(record.read_text())["value"], {"enabled": False})
