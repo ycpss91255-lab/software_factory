@@ -131,6 +131,9 @@ python3 -I .herdr-tracks/app/use/lead_run.py --config <設定檔> --issue <n> --
     2. `restoring` 時逐檔比對已套用的部分，人工補齊實作並保留測試修改。確認新增、刪除與暫存內容正確，且 `git ls-files -u` 沒有輸出。續跑會直接交回 builder，不再套用 patch。
     3. 完成上述對應步驟後，請 owner 或 coordinator 以新的 `--decision` 記錄人工處理結果，再重跑原指令。程式依可信決定確認復原，無法代替人工核對內容。若 tester 已回報無法完成，排除原因後也須帶新的決定，直接重跑會沿用舊結果。
 - **白名單（#685）** 只採用政策檔 `lead_whitelist` 列出的完整類別。兩類都用 `use/lead_decision.py`，要求可還原、限本 issue 範圍、不碰閘門、對外最多推送與留言。新增或放寬工作區授權須經人類核准。
+  - PR 修改白名單時，由 `gates/pr_gates.py` 的 `whitelist_approval` 判斷是否放寬（#839），派審查前與合併前各檢查一次。需要核准的情境見 [修改白名單本身](escalation.md#修改白名單本身839)。沒有有效核准就不執行 `gh pr merge`，以 `ready-for-human` 上報。
+  - 使用者在 issue 留言同意後，lead 在同一則留言逐行照抄上報列出的每個項目（不含「影響」），另起一行寫 `使用者核准：https://github.com/<owner>/<repo>/issues/<編號>#issuecomment-<留言編號>`，再重跑原指令。例如一行 `stash_builder 移除 no_push`，行末可附 `（<提交 SHA>）`。
+  - 核准只採信 lead 與 admin 帳號的留言，只對列出的項目有效。之後再放寬，或標有內容雜湊的項目又有修改，都要重新核准。lead 須確認連結的留言由使用者本人所寫，程式不檢查這一點。
   - `strengthen_tests` 只接受 PR 已有的 Python 測試檔與乾淨的 HEAD。前提驗證以狀態檔記錄的寫測試開始前 HEAD 為比對基準，不要求分支已推送；其餘情況比對本機 origin 追蹤分支。測試數不能減少，不能刪斷言或加 skip，已提交紅燈的失敗名稱須保留，並通過 `accept.py --replay`。沒有可比對的基準或紅綠配對時上報。成功後只續派一次 builder。
   - `stash_builder` 用 `--before` 與 `--after` 比對原檔和套回 patch 的快照。從 stdin 讀取範圍、可還原性、對外操作、issue 與 worktree 編號和推送狀態。檔案清單與內容須逐位元組一致，限同一 issue 且不得推送未提交內容。腳本只驗證，暫存操作由 #682 處理。
   - 程式檢查修改種類、既有敘述與兩版實跑結果。既有測試方法內可在任何位置新增敘述，只有賦值、import 與 pass 可修改或刪除。其餘敘述須保留原內容、順序與所在區塊，包含 with、for、if 各分支及 try 各區塊。兩版各自以獨立子程序執行 unittest，逐項核對探索與成功識別碼，無法驗證就上報。

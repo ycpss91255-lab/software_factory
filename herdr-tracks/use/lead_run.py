@@ -68,6 +68,7 @@ import policy  # noqa: E402
 import target  # noqa: E402
 import tool_paths  # noqa: E402
 import pr_gates  # noqa: E402
+import whitelist_approval  # noqa: E402
 import full_suite  # noqa: E402
 import roles  # noqa: E402
 import remote_suite  # noqa: E402
@@ -722,8 +723,9 @@ def fetch_snapshot(io, repo, pr, worktree=None):
                 commits[-1]["base_files"] = base
     diff = io.gh("pr", "diff", str(pr), "-R", repo)
     sources = {}
-    for path in no_comment_lint.added_lines(diff):
-        if head and no_comment_lint.needs_source(path):
+    needed = [path for path in no_comment_lint.added_lines(diff) if no_comment_lint.needs_source(path)]
+    for path in dict.fromkeys([*needed, *whitelist_approval.source_paths(files, diff)]):
+        if head:
             try:
                 sources[path] = io.gh("api", "-H", "Accept: application/vnd.github.raw",
                                       f"repos/{repo}/contents/{urllib.parse.quote(path)}?ref={head}")
@@ -3767,9 +3769,12 @@ class Runner:
                     return {"gates_ok": False, "review": "return", "feedback": fb}
             if pr_gates.exit_code(gates) != 0:
                 failed = [g for g in gates if g["level"] == "gate" and g["status"] == "fail"]
-                bad = [f"閘門未通過：{g['name']} {g['detail']}".strip() for g in failed]
                 if head:
                     round_restart.update_state(self.box, self.n, failed_checks=dict(head=head, gates=failed))
+                if all(g["name"] == "whitelist_approval" for g in failed):
+                    return self._stop(failed[0]["detail"], "unrecoverable")
+                failed = [g for g in failed if g["name"] != "whitelist_approval"]
+                bad = [f"閘門未通過：{g['name']} {g['detail']}".strip() for g in failed]
                 if all(g["name"] == "handoff_schema" for g in failed):
                     key = self._handoff_fail_key(snap, binding)
                     if key in self.ctx.get("handoff_seen", ()):
@@ -4571,6 +4576,9 @@ class Runner:
             g = pr_gates.gate_decision_records(snap, cfg)
         if g["status"] == "fail":
             return f"合併前重檢交接留言未通過：{g['name']} {g['detail']}"
+        g = pr_gates.gate_whitelist(snap, cfg)
+        if g["status"] == "fail":
+            return lead.HumanApproval(g["detail"])
         head = head or snap.get("head_sha")
         final = self._final_handoff(snap) if self.two_stage() and head else None
         if self.two_stage() and "head_sha" in snap and final is None:

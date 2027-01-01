@@ -66,6 +66,7 @@
 | `_verify:self._stop` | coordinator | 快照不可讀 |
 | `_verify:self._stop` | coordinator | 合併確認未推送 |
 | `_verify:self._stop` | coordinator | 重推仍缺確認 |
+| `_verify:self._stop` | coordinator | 放寬白名單或無法判斷，須請使用者核准（#839） |
 | `_verify:self._stop` | lead | 交接補件不合格先重驗，重複才上報 |
 | `_verify:self._stop` | coordinator | 無法辨識補件角色 |
 | `_verify:self._stop` | coordinator | 審查角色獨立性不足 |
@@ -139,6 +140,20 @@
 對 `strengthen_tests`，程式核對修改種類、敘述保留情形與修改前後的逐項實跑結果。既有測試方法內可任意插入敘述，只有賦值、import 與 pass 可以改動或刪除。其餘敘述若內容、順序或所在區塊改變就上報。兩版 unittest 的探索與成功識別碼無法對應時也上報。
 
 最後把關時 reviewer 須對照 lead 的決定紀錄查看測試差異，核對賦值語意（包含別名改指向、右側呼叫被替換）、既有 import 的來源，以及測試是否改寫 unittest 或偽造結果。這些語意與結果可信度問題由 reviewer 判讀，不以程式能否偵測作為退回理由，也不另開 issue。
+
+### 修改白名單本身（#839）
+
+PR 放寬 `[lead_whitelist.*]` 時，由 `gates/pr_gates.py` 的 `whitelist_approval` 停止合併，以 `unrecoverable` 上報並標 `ready-for-human`。上報逐項列出改了哪個類別、會放寬什麼。
+
+| 情境 | 是否需要使用者核准 |
+|---|---|
+| 新增類別、移除任一檢查項、更換檢查腳本 | 要 |
+| 刪除或修改白名單的既有測試，含前提調整 | 要 |
+| 讀不到、解析失敗或無法判斷，含改名與搬到其他檔案 | 要 |
+| 刪除類別、增加檢查項、只改註解、排版或順序 | 不用 |
+| 修正檢查腳本，且白名單的既有測試沒有刪改 | 不用 |
+
+不需要核准的修改照一般流程，不通知使用者。核准的寫法與續跑步驟見 [lead 的操作規則](lead.md)。
 
 ## 完成回報
 lead 完成、受阻或需要決定時，在自己的輸出（stdout 結果 JSON 的 `report` 欄位）留一行；這一行不送給 coordinator（上報另有 session message，見下方「上報三步」）：
