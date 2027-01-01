@@ -129,7 +129,8 @@ class RegistryGuard(RegistryCase):
                                     denied = True
                     self.assertEqual(denied, path == self.script)
 
-    def test_installed_guards_keep_other_commands_without_registration(self):
+    def test_installed_guards_keep_other_commands_after_registration(self):
+        self.register()
         command = "make build"
         env = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_TRACKS_")}
         env.update(HERDR_TRACKS_AGENT="1", HERDR_TRACKS_WS=self.ws,
