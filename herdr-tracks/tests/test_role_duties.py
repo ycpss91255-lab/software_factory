@@ -146,6 +146,13 @@ class RoleDuties(unittest.TestCase):
                 result = self.edit(role, "Write", path)
                 self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_coordinator_cannot_choose_merge_order(self):
+        command = f"{USE}/merge_pretest.py --config /w/sf.toml --queue 3,2"
+        hook, cli = self.decisions("coordinator", command, "/w")
+        self.assertEqual((cli.returncode, cli.stdout.strip()), (2, "deny"), cli.stderr)
+        self.assertEqual(hook.returncode, 2, hook.stderr)
+        self.assertRegex(hook.stderr, "lead")
+
     def test_coordinator_delegates_issue_work(self):
         for command, owner in (
             (f"{GH} pr diff 3", "lead|reviewer|審查"),
