@@ -87,6 +87,18 @@ class ClaudeScopeTest(unittest.TestCase):
                 with self.subTest(tool=tool, path=path.relative_to(path.parents[1])):
                     self.check(cmd, tool, path, rc)
 
+    def test_builder_cannot_edit_red_test_by_relative_path_or_symlink(self):
+        name = "i7-claude-builder"
+        self.start("coding", name)
+        cmd = self.guard("--edit-guard", "builder", name)
+        red = self.wt / "tests" / "test_calc.py"
+        red.parent.mkdir(exist_ok=True)
+        red.write_text("def test_calc(): assert calc() == 1\n")
+        (self.wt / "linked.py").symlink_to(red)
+        for path, rc in (("calc.py", 0), ("tests/test_calc.py", 2), (self.wt / "linked.py", 2)):
+            with self.subTest(path=os.path.basename(path)):
+                self.check(cmd, "Edit", path, rc)
+
     def test_unknown_role_never_starts(self):
         try:
             self.start("new_role", "i7-claude-new-role")
