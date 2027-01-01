@@ -59,6 +59,20 @@ class HerdrCloseTest(unittest.TestCase):
                     self.assertEqual(self.d(cmd, role)[0], "allow")
 
 
+class GhContentPolicyTest(unittest.TestCase):
+    def test_repo_before_action_preserves_content_restrictions(self):
+        for kind in ("issue", "pr"):
+            for action, reason in (("comment 5 --edit-last --body-file b.md", "留言"),
+                                   ("comment 5 --delete-last --yes", "留言"),
+                                   ("edit 5 --title changed", "標題")):
+                for option in ("-R o/r", "--repo o/r", "--repo=o/r"):
+                    with self.subTest(kind=kind, action=action, option=option):
+                        cmd = f"GH_TOKEN=$(gh auth token --user a) gh {kind} {option} {action}"
+                        rc, err = check(cmd, "builder")
+                        self.assertEqual(rc, 2, err)
+                        self.assertIn(reason, err)
+
+
 class GhCloseHookTest(unittest.TestCase):
     def test_repo_before_close_preserves_role_restriction(self):
         for role in (*SCOPED, "test_writer", "coordinator", "admin"):
