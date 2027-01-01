@@ -265,6 +265,18 @@ class BatchDispatchTest(Env):
         self.assertEqual(len(self.herdr.tabs), 1)
         self.assert_resumed_lead_report()
 
+    def test_dispatcher_launches_lead_despite_older_run_files(self):
+        import round_restart
+
+        box = os.path.join(self.ws, ".box")
+        round_restart.update_state(box, 7, issue_contract=["目標", "標準", "介面"], created_branch="feat/7-a")
+        lock = os.path.join(box, "lead-7.lock")
+        open(lock, "a", encoding="utf-8").close()
+        for path in (round_restart.state_path(box, 7), lock):
+            os.utime(path, (50, 50))
+        self.interrupt_real_launch()
+        self.assert_resumed_lead_report()
+
     def test_dispatcher_resumes_lead_command_before_lock(self):
         self.interrupt_real_launch(lambda: None)
         self.assert_resumed_lead_report()
