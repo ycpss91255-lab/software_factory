@@ -13,6 +13,23 @@ from test_cleanup_team_close import FakeEnv
 from test_ws_code_names import configure_code
 
 
+def with_other_workspace(herdr, closes):
+    other = {"workspace_id": "w2", "tab_id": "w2:t7", "pane_id": "w2:p7", "label": "i7", "name": "sf-i7-tester-r15"}
+
+    def run(argv):
+        if argv[1] == "close":
+            closes.append(argv[2])
+        rc, out = herdr(argv)
+        if rc or argv[1] != "list":
+            return rc, out
+        key = argv[0] + "s"
+        rows = [dict(row, workspace_id="w1") for row in json.loads(out)["result"][key]]
+        if "--workspace" not in argv:
+            rows.append(other)
+        return 0, json.dumps({"result": {key: rows}})
+    return run
+
+
 class WatchUnrecorded(unittest.TestCase):
     poll = test_coordinator_watch.WatchTest.poll
 
@@ -54,6 +71,16 @@ class WatchUnrecorded(unittest.TestCase):
         notice = self.poll(100)
         self.assertEqual([a["name"] for a in self.herdr.agents], ["sf-i8-tester"])
         self.assertRegex(notice, rf"殘留.*({self.pane}|sf-i8-tester)")
+
+    @patch.dict("os.environ", HERDR_WORKSPACE_ID="w1")
+    def test_done_ignores_same_name_in_other_workspace(self):
+        self.herdr.add_agent("sf-i7-tester-r15", self.pane)
+        local, closes = self.herdr, []
+        self.herdr = with_other_workspace(local, closes)
+        notice = self.poll(100)
+        self.assertEqual(local.agents, [], notice)
+        self.assertNotIn("w2:", " ".join(closes) + notice)
+        self.assertIn("殘留：無", notice)
 
     @patch.dict("os.environ", HERDR_WORKSPACE_ID="w1")
     def test_watch_sweeps_previously_closed_team_once(self):
