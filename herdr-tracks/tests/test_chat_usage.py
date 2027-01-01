@@ -77,6 +77,42 @@ class ChatUsageTest(unittest.TestCase):
                 self.assertGreater(expected, 0)
                 self.assertEqual(self.chat_share(kind, multiple), expected)
 
+    def test_multiple_calls_list_chat_and_other_output(self):
+        for kind in ("claude", "codex"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory:
+                ws = Path(directory).resolve()
+                prompt = f"{ws}/.box/sf-i1255-builder.task.md"
+                base = dict(sessionId="s", cwd=str(ws))
+                if kind == "claude":
+                    rows = [dict(base, type="user", message=dict(role="user", content=prompt))]
+                else:
+                    rows = [dict(type="session_meta", payload=dict(id="s", cwd=str(ws))),
+                            dict(type="response_item", payload=dict(type="message", role="user", content=[
+                                dict(type="input_text", text=prompt)]))]
+                for turn, text in enumerate(("第一段回覆", "第二段回覆"), 1):
+                    if kind == "claude":
+                        rows.append(dict(base, type="assistant", message=dict(
+                            role="assistant", id=f"m{turn}", content=[dict(type="text", text=text)],
+                            usage=dict(input_tokens=10, output_tokens=100,
+                                       output_tokens_details=dict(thinking_tokens=80)))))
+                    else:
+                        rows.append(dict(type="response_item", payload=dict(
+                            type="message", role="assistant", content=[dict(type="output_text", text=text)])))
+                        rows.append(dict(type="event_msg", payload=dict(type="token_count", info=dict(
+                            total_token_usage=dict(input_tokens=10 * turn, output_tokens=100 * turn,
+                                                   reasoning_output_tokens=80 * turn)))))
+                root = ws / ("projects" if kind == "claude" else "sessions")
+                root.mkdir()
+                (root / "s.jsonl").write_text("".join(
+                    json.dumps(dict(row, timestamp="2026-12-22T01:00:00Z")) + "\n" for row in rows), encoding="utf-8")
+                empty = str(ws / "absent")
+                with patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(ws) if kind == "claude" else empty,
+                                CODEX_HOME=str(ws) if kind == "codex" else empty):
+                    role = usage.report(ws, 1255)["roles"]["builder"]
+                self.assertEqual((role["calls"], role["output"]), (2, 200))
+                self.assertEqual((role["chat_output"], role["other_output"]), (40, 160))
+                self.assertAlmostEqual(role["chat_share"], 20)
+
     def test_chat_share_by_role_excludes_tools_and_thinking(self):
         with tempfile.TemporaryDirectory() as directory:
             ws = Path(directory).resolve()
