@@ -24,6 +24,7 @@ import re
 import shlex
 import fcntl
 import shutil
+import signal
 import socket
 import subprocess
 import tarfile
@@ -67,6 +68,7 @@ import tool_paths  # noqa: E402
 import pr_gates  # noqa: E402
 import full_suite  # noqa: E402
 import roles  # noqa: E402
+import remote_suite  # noqa: E402
 import resources  # noqa: E402
 import round_restart  # noqa: E402
 import final_queue  # noqa: E402
@@ -244,6 +246,7 @@ UNRECOGNISED_GRACE_S = 90
 MAX_CONSECUTIVE_APPROVALS = 3
 MAX_HANDOFF_FIXES = 3
 ROUND_POLL_S = 480
+RELATED_EXITS = (0, 1, 2, 5)
 ROUND_SLICE_S = 10
 WINDOW_RETRY_S = 10
 
@@ -3699,7 +3702,7 @@ class Runner:
         for attempt in range(2):
             try:
                 rc, out = self.sh(cmd, timeout=1800, cwd=self.wt_path)
-                if rc in (0, 1, 2, 5):
+                if rc in RELATED_EXITS:
                     return rc, out
                 reason = f"exit {rc}"
             except (OSError, subprocess.TimeoutExpired) as exc:
@@ -3709,21 +3712,127 @@ class Runner:
             time.sleep(1)
             self._check_review_head(self.ctx["head"])
 
+    def _progress_path(self):
+        packet = self.ctx["packet"]
+        return packet.with_name(f"lead-{packet.stem}.progress")
+
+    def _load_progress(self):
+        done = {}
+        try:
+            lines = self._progress_path().read_bytes().splitlines()
+        except FileNotFoundError:
+            return done
+        for line in lines:
+            try:
+                kind, cmd, rc, out = json.loads(line)
+            except (TypeError, ValueError):
+                continue
+            done[kind, *cmd] = rc, out
+        return done
+
+    def _save_progress(self, done, kind, cmd, rc, out):
+        done[kind, *cmd] = rc, out
+        with open(self._progress_path(), "a", encoding="utf-8") as stream:
+            stream.write("\n" + json.dumps([kind, cmd, rc, out]) + "\n")
+
+    @staticmethod
+    def _unfinished(commands, done):
+        pending = []
+        for cmd in commands:
+            rc, _ = done.get(("related", *cmd), (None, ""))
+            if rc is None:
+                pending.append(cmd)
+            elif rc not in (0, 5):
+                break
+        return pending
+
+    def _remote_failed(self, retry, detail):
+        rnd, head = self.ctx["round"], self.ctx["head"]
+        if retry:
+            now = self.clock()
+            wait = round_restart.read_state(self.box, self.n).get("remote_wait") or {}
+            if wait.get("round") != rnd or wait.get("head") != head:
+                wait = dict(round=rnd, head=head, start=now)
+                round_restart.update_state(self.box, self.n, remote_wait=wait)
+            if now - wait["start"] < ROUND_POLL_S:
+                raise Waiting("running", f"等待遠端測試機恢復：{detail}")
+            detail = f"等待遠端測試機逾時：{detail}"
+        else:
+            detail = f"遠端測試環境異常：{detail}"
+        round_restart.update_state(self.box, self.n, remove=("remote_wait",))
+        raise DriveFailed(detail)
+
+    def _remote_related(self, commands, done):
+        if not self._unfinished(commands, done):
+            return
+        root = str(self.wt_path)
+        try:
+            rcfg = remote_suite.load_config(self.config)
+        except (OSError, ValueError) as exc:
+            self._remote_failed(False, str(exc))
+        if rcfg is None:
+            return
+        for attempt in range(2):
+            pending = self._unfinished(commands, done)
+            if not pending:
+                break
+            if attempt:
+                time.sleep(1)
+                self._check_review_head(self.ctx["head"])
+            rejected = set()
+
+            def receive(index, rc, out):
+                if rc in RELATED_EXITS:
+                    self._save_progress(done, "related", pending[index], rc, out)
+                else:
+                    rejected.add(f"exit {rc}")
+
+            batch = [[os.path.relpath(arg, root) if arg == root or arg.startswith(root + os.sep) else arg
+                      for arg in cmd] for cmd in pending]
+            try:
+                result = remote_suite.run_batch(root, batch, rcfg, receive)
+            except remote_suite.RemoteTestError as exc:
+                if exc.signum:
+                    signal.raise_signal(exc.signum)
+                self._remote_failed(isinstance(exc, remote_suite.RemoteUnavailableError), str(exc)[-1500:])
+        if round_restart.read_state(self.box, self.n).get("remote_wait"):
+            round_restart.update_state(self.box, self.n, remove=("remote_wait",))
+        if self._unfinished(commands, done):
+            reason = "、".join(sorted(rejected)) or f"遠端結果不完整，exit {result['returncode']}"
+            raise DriveFailed(f"相關測試執行器重試後仍無法執行：{reason}")
+
+    @staticmethod
+    def _finished_checks(commands, done):
+        if not any((kind, *cmd) in done for kind, cmd in commands):
+            return []
+        records = []
+        for kind, cmd in commands:
+            if kind == "unavailable":
+                name, reason = cmd
+                records.append(dict(kind=kind, path=name, output=f"未執行：{reason}"))
+            elif (kind, *cmd) in done:
+                rc, out = done[kind, *cmd]
+                record = dict(kind=kind, command=cmd, exit_code=rc, output=out)
+                if rc == 5:
+                    record["status"] = "沒有執行案例"
+                records.append(record)
+        return records
+
     def _review_checks(self, data, commands, cached):
+        done = {} if cached else self._load_progress()
         empty_files = []
         ran_related = False
         checks = data["checks"]
         for index, (kind, cmd) in enumerate(commands):
-            reuse = cached or index < len(checks)
             if kind == "unavailable":
                 name, reason = cmd
                 record = dict(kind=kind, path=name, output=f"未執行：{reason}")
-                if not reuse:
+                if not cached:
                     checks.append(record)
                 elif index >= len(checks) or checks[index] != record:
                     raise DriveFailed("既有資料與未執行的測試檔不符")
                 continue
-            if reuse:
+            if cached:
                 if index >= len(checks):
                     raise DriveFailed("既有審查資料缺少檢查結果")
                 check = checks[index]
@@ -3732,14 +3841,12 @@ class Runner:
                         or type(rc) is not int or not isinstance(out, str)):
                     raise DriveFailed("既有審查資料的指令或結果不符")
             else:
-                if kind == "related":
-                    try:
-                        rc, out = self._run_related(cmd)
-                    except DriveFailed:
-                        self._save_packet(data, f"related_prefix_{index}")
-                        raise
+                if (kind, *cmd) in done:
+                    rc, out = done[kind, *cmd]
                 else:
-                    rc, out = self.sh(cmd, timeout=1800)
+                    rc, out = self._run_related(cmd) if kind == "related" else self.sh(cmd, timeout=1800)
+                    if kind in ("replay", "related"):
+                        self._save_progress(done, kind, cmd, rc, out)
                 checks.append(dict(kind=kind, command=cmd, exit_code=rc, output=out))
             if kind == "related":
                 if rc == 5:
@@ -3748,9 +3855,12 @@ class Runner:
                     continue
                 ran_related = True
             if rc:
+                checks.extend(self._finished_checks(commands[index + 1:], done))
                 return f"{kind} 失敗 (exit {rc})\n{out[-3000:]}"
             if kind == "paths":
                 commands.extend(self._related_commands(out))
+                if not cached:
+                    self._remote_related([c for k, c in commands if k == "related"], done)
         if len(checks) != len(commands):
             raise DriveFailed("既有審查資料的檢查數量不符")
         if empty_files and not ran_related:
@@ -3769,10 +3879,6 @@ class Runner:
         stages = round_restart.round_record(state, rnd).get("stages", {})
         digest = stages.get("suite_digest") or stages.get("review_digest")
         completed = bool(digest)
-        if not completed:
-            prefixes = [int(key.split("_")[-1]) for key in stages if re.fullmatch(r"related_prefix_\d+", key)]
-            if prefixes:
-                digest = stages[f"related_prefix_{max(prefixes)}"]
         previous = round_restart.round_record(state, rnd - 1)
         prior = previous.get("head")
         if digest:
@@ -3806,6 +3912,7 @@ class Runner:
                 data["failure"] = failure
                 round_restart.record_stage(self.box, self.n, rnd, "check_failure", failure)
             self._save_packet(data, "review_digest")
+            self._progress_path().unlink(missing_ok=True)
         return failure
 
     def _verify_suite(self, head, account, rnd):
@@ -3829,20 +3936,7 @@ class Runner:
             self._check_review_head(head)
             row = self._suite_result(head, account)
             if row.get("state") == "error" and rc in (full_suite.REMOTE_RETRY, full_suite.REMOTE_ERROR):
-                detail = out.strip()[-1500:]
-                if rc == full_suite.REMOTE_RETRY:
-                    now = self.clock()
-                    wait = round_restart.read_state(self.box, self.n).get("remote_wait") or {}
-                    if wait.get("round") != rnd or wait.get("head") != head:
-                        wait = dict(round=rnd, head=head, start=now)
-                        round_restart.update_state(self.box, self.n, remote_wait=wait)
-                    if now - wait["start"] < ROUND_POLL_S:
-                        raise Waiting("running", f"等待遠端測試機恢復：{detail}")
-                    detail = f"等待遠端測試機逾時：{detail}"
-                else:
-                    detail = f"遠端測試環境異常：{detail}"
-                round_restart.update_state(self.box, self.n, remove=("remote_wait",))
-                raise DriveFailed(detail)
+                self._remote_failed(rc == full_suite.REMOTE_RETRY, out.strip()[-1500:])
         if (row.get("state") == "pending" and rc in (0, 124)) or (ci and not row):
             raise Waiting("running", "等待完整測試狀態")
         if "suite" not in data:
