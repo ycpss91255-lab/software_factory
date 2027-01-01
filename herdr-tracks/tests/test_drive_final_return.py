@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 import _paths
+from fake_herdr import idle_pane
 import herdr_drive
 import lead_run
 import test_lead_needs_decision as decisions
@@ -60,6 +61,8 @@ class FinalReturnTest(unittest.TestCase):
                 active = True
             if args[:2] == ("agent", "read"):
                 return subprocess.CompletedProcess(command, 0, COMPOSER["claude"], "")
+            if args[:2] == ("pane", "process-info"):
+                return subprocess.CompletedProcess(command, 0, json.dumps(idle_pane()), "")
             if args[0] == "pane":
                 return subprocess.CompletedProcess(command, 0, '{"result": {}}', "")
             if args[:2] == ("agent", "wait") and not active:

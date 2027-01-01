@@ -706,7 +706,7 @@ def _default_drive(argv):
 
 
 STDERR_TAIL_LINES = 8
-_SECRET_KV = re.compile(r"(?i)\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY))(\s*[=:]\s*)\S+")
+_SECRET_KV = herdr_drive.SECRET_KV
 
 
 def stderr_tail(err, n=STDERR_TAIL_LINES):
