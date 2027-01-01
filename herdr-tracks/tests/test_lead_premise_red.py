@@ -189,6 +189,16 @@ class PremiseRed(unittest.TestCase):
         self.mixed_round(lambda source: source.replace("calc.add(100, 1)", "calc.add(99, 1)"), False,
                          red_source=red)
 
+    def test_other_assertion_failing_after_adding_passing_assertion_stops_builder(self):
+        first = "        self.assertEqual(calc.add(100, 1), 100)\n"
+        second = "        self.assertEqual(calc.add(1, 100), 100)\n"
+        fixed = "        self.assertEqual(calc.add(99, 1), 100)\n"
+        added = "        self.assertEqual(calc.add(98, 1), 99)\n"
+        for case, updated in (("before", added + fixed + second), ("after", fixed + second + added)):
+            with self.subTest(case=case):
+                self.mixed_round(lambda source: source.replace(first + second, updated), False,
+                                 red_source="\n    def test_limit(self):\n" + first + second)
+
     def test_premise_in_new_file_resumes_builder(self):
         guard = ("\n    def test_zero(self):\n"
                  "        self.assertEqual(calc.add(0, 3), 3)\n")
