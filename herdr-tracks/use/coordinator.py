@@ -1299,6 +1299,31 @@ def _watch_suppressed(entry, box, issue):
             or (lead_running(box, issue) and bool(round_restart.read_state(box, issue).get("lead_active"))))
 
 
+def _escalation_text(text):
+    text = re.sub(r"<!--.*?-->", "", text or "", flags=re.S).strip()
+    question = re.search(r"^問題：", text, re.M)
+    if question and text.startswith("結論："):
+        text = text[question.start():]
+    return " ".join(re.sub(r"\n依據：\S+$", "", text).split())
+
+
+def _main_session(a, row):
+    import roles
+    import tomllib
+    try:
+        with open(a.config or row["config"], "rb") as f:
+            return roles.coordinator_session(tomllib.load(f), a.ws) or "主對話"
+    except (OSError, ValueError, KeyError):
+        return "主對話"
+
+
+def _dispatcher_alert(a, row, message, text):
+    text = _escalation_text(text)
+    if row["state"] == NEEDS_COORDINATOR:
+        return f"{message} {text}".rstrip()
+    return f"{message} 請轉交 {_main_session(a, row)}：{text or '請見連結'}"
+
+
 def watch_all(a, run, now, git, forge, readers):
     import expand
     import full_suite
@@ -1333,10 +1358,11 @@ def watch_all(a, run, now, git, forge, readers):
             if unresolved_team(n, run, a.machine, box):
                 _emit({"error": f"#{n} 無法辨識工作區，請指定 --ws 或 --box"})
                 return 1
+            seen = {}
             def report(*args, **kwargs):
-                if forge is None:
-                    return reports.get(n)
-                return forge(*args, **kwargs) or {}
+                found = reports.get(n) if forge is None else forge(*args, **kwargs) or {}
+                seen.update(found or {})
+                return found
             refresh(n, run, a.machine, table, ts, forge=report, box=box)
             waiting = None
             if original[n]["state"] in ESCALATED_STATES and row["state"] in LIVE_STATES:
@@ -1373,6 +1399,8 @@ def watch_all(a, run, now, git, forge, readers):
             elif last.get("message") == message and ts - last["at"] < 300:
                 continue
             alerts[n] = message if waiting is None else f"{message}（已執行 {waiting} 秒）"
+            if _is_dispatcher() and row["state"] in ESCALATED_STATES:
+                alerts[n] = _dispatcher_alert(a, row, message, seen.get("text"))
             row["watch_alert"] = {"message": message, "at": ts}
         for n, row in table.rows.items():
             if row["state"] != "完成" or _cleanly_closed(row) or expand.paused(issues.get(n, {})):
