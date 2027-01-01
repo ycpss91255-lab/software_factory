@@ -89,6 +89,30 @@ python3 -I .herdr-tracks/app/use/lead_run.py --config <設定檔> --issue <n> --
 
 每項操作取得有效回應後，程式清除該項的累計等待時間。GitHub 回報沒有必要 CI 也算查詢成功。必要 CI 確定失敗時立即上報，即使檢查名稱含有 `network` 也不重試。合併回應遺失時先核對 PR，確認已合併後清除合併計時，再接續收尾。帳號與權限錯誤維持原有處理。
 
+## 只審查已完成的 commit（#844）
+
+程式與測試都已寫好，只缺兩份獨立審查時使用。不需要 PR，也不啟動 builder 與 tester。
+
+```
+python3 -I .herdr-tracks/app/use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --review-only <完整 SHA 或分支> --review-from <起點完整 SHA> [--dry-run]
+```
+
+- 分支在開始時解析成完整 SHA，先找本機分支，再找 `origin/<分支>` 的本機紀錄，不會先 fetch。短 SHA、不存在的 SHA、起點與對象相同、起點不是對象的祖先，都以結束碼 1 拒絕，不啟動 agent。
+- 只派 `reviewer-spec` 與 `reviewer-standards`。agent 種類、帳號、名稱、唯讀限制與核准政策由設定檔的角色解析，與一般流程相同。
+- 結果寫在 `<box>/review-only/<n>/<識別>/`，每次執行各有一個目錄。`reviewer-spec.json` 與 `reviewer-standards.json` 含 `role`、`head_sha`、`base_sha`、`status`、`blockers`，`summary.json` 是合併結果。標準輸出附 `summary_file` 路徑。
+- 兩份結果都是 `pass`、SHA 相符且沒有阻擋項目，合併結果才是 `pass`。任一位失敗、沒有結果或需要人處理時為 `fail`，原因列在 `blockers`。
+- 審查期間分支移動時，結果仍只對原 SHA 有效，`branch_moved` 為 `true`。
+- 結束時只關閉這次開的 pane，關不掉的列在 `unclosed_panes`。開始前已有同一 issue 的 reviewer pane 時拒絕執行，不關閉也不沿用。
+
+限制：
+
+- 不修改程式、不推送、不開 PR、不合併，也不在 issue 或 PR 留言。不能與 `--abandon`、`--decision`、`--ignore-pr`、`--skip-issue-lint` 併用。
+- 結果不寫入一般流程的審查輪次，不能當成已通過驗收。之後走一般流程仍要重新審查與把關。
+- 不執行完整測試。沒有本機分支指向審查對象時無法重跑紅綠，reviewer 會在 `summary` 註明。
+- 與一般流程共用同一個 issue 的執行鎖，不能同時執行。
+
+結束碼 0 為通過，1 為不通過或參數錯誤，4 為同一 issue 已在執行。預檢與沙箱的結束碼 6、7 與上表相同。
+
 ## 寫測試的 tester 與 builder 從綠燈開始（#426）
 `[forge.accounts] test_writer` 必填（#428）：`lead_run` 一律走新鏈路（#413 第一步）；沒有這個帳號時結束碼 1 拒絕執行（含 `--dry-run`），不退回 builder 自寫紅燈的舊流程。
 
