@@ -50,3 +50,10 @@ class FixedFieldTasksTest(unittest.TestCase):
         self.assertRegex(guidance, "指出|提出|回報")
         self.assertRegex(guidance, "固定欄位|固定值")
         self.assertIn("嚴格", guidance)
+
+    def test_second_writer_replaces_pattern_after_second_return(self):
+        task = self.second_writer_task(3)
+        guidance = "\n".join(line for line in task.splitlines() if "漏字" in line)
+        self.assertRegex(guidance, "第(?:二| 2 )次.*退回")
+        self.assertRegex(guidance, "更換做法|改用其他做法|改換做法")
+        self.assertRegex(guidance, "(不再|不得|禁止|不能).*(增加|補|追加|新增).*(字詞|關鍵字|詞彙)")
