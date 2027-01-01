@@ -97,6 +97,23 @@ class Env(unittest.TestCase):
 
 
 class BatchDispatchTest(Env):
+    @mock.patch.dict(os.environ, HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ROLE="dispatcher")
+    def test_dispatcher_watch_resumes_ready_queue_once(self):
+        self.CAP = 0
+        self.gh = FakeGh({7: issue(7)})
+        rc, out, err = self.batch("7:demo")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.launched, [])
+        self.CAP = 2
+        for _ in range(2):
+            with redirect_stdout(io.StringIO()) as out:
+                rc = coordinator.main(["watch", "--all", "--stuck", "--once", "--state", self.state,
+                                       "--ws", self.ws, "--config", self.cfg],
+                                      run=self.herdr, launcher=self.launcher, gh=self.gh, resources=self.resources,
+                                      forge=lambda n: {}, now=101)
+            self.assertEqual(rc, 0, out.getvalue())
+            self.assertEqual(self.launched, [7])
+
     def test_independent_issues_all_start_at_once(self):
         self.gh = FakeGh({1: issue(1), 2: issue(2), 3: issue(3)})
         rc, out, err = self.batch("1:a,2:b,3:c")
