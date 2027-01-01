@@ -1425,12 +1425,16 @@ def _git_read_guard(pol, args, ctx, cwd, words):
     for position, (word, _) in enumerate(words, len(operands) - len(words)):
         fixed_refs = re.sub(r"[@^]\{(?![^}]*\.\.)[\w./:+-]*\}", "", word)
         magic = glob.has_magic(word)
-        if re.search(r"[$\x60{}]", fixed_refs) or magic and position not in positions:
+        if re.search(r"[$\x60{}]", fixed_refs):
             return "deny", "Git 讀取參數含無法確認的展開"
         if not magic:
             continue
         if not shell_cwd and not os.path.isabs(word):
             return "deny", "無法判定讀取目標的工作目錄"
+        if position not in positions:
+            if _glob_candidates(word, shell_cwd, roots) != []:
+                return "deny", "Git 搜尋樣式或選項會展開成檔名，請替樣式加上引號"
+            continue
         for base in {shell_cwd, cwd}:
             matches = _glob_candidates(word, base, roots)
             if matches is None:
