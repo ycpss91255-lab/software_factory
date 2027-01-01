@@ -83,7 +83,7 @@ class WorkspacePolicyTest(WsCase):
         self.assertIsNone(self.denial("Bash", command=f"sed -n 1,5p {target}"))
 
     def test_status_queries_allow_only_unprotected_output(self):
-        for command in ("uptime", "pgrep -af worker"):
+        for command in ("uptime", "pgrep -af worker", "ps -eo pcpu,etimes,args --sort=-pcpu"):
             with self.subTest(command=command):
                 redirected = f"{command} > .herdr-tracks/settings/out"
                 self.assertIsNotNone(self.denial("Bash", command=redirected))
