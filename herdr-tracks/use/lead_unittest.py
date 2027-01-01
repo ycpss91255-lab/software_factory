@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import traceback
 import unittest
 
 
@@ -26,10 +27,17 @@ def identifiers(suite):
 
 
 class Reasons(unittest.TestResult):
-    def __init__(self):
+    def __init__(self, path):
         super().__init__()
+        self.path = os.path.realpath(path)
         self.reasons = {}
         self.module = []
+        self.places = {}
+
+    def locate(self, test, err):
+        self.places.setdefault(test.id(), []).append(
+            [line for frame, line in traceback.walk_tb(err[2])
+             if os.path.realpath(frame.f_code.co_filename) == self.path])
 
     def note(self, test, *reasons):
         if isinstance(test, unittest.TestCase) and type(test).__name__ != "_FailedTest":
@@ -41,12 +49,14 @@ class Reasons(unittest.TestResult):
         self.note(test)
 
     def addFailure(self, test, err):
+        self.locate(test, err)
         self.note(test, f"{err[0].__name__}: {err[1]}")
 
     addError = addFailure
 
     def addSubTest(self, test, subtest, err):
         if err is not None:
+            self.locate(test, err)
             self.note(test, f"{subtest.id()} {err[0].__name__}: {err[1]}")
 
     def addSkip(self, test, reason):
@@ -82,12 +92,13 @@ def count_assertions():
 
 
 def report_reasons(path):
-    result = Reasons()
+    result = Reasons(path)
     with os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8") as report:
         os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
         counts = count_assertions()
         unittest.TestLoader().discover(str(path.parent), pattern=path.name).run(result)
-        json.dump(dict(tests=result.reasons, module=result.module, asserts=counts), report)
+        json.dump(dict(tests=result.reasons, module=result.module, asserts=counts,
+                       places=result.places, source=path.read_text(encoding="utf-8")), report)
     return 0
 
 

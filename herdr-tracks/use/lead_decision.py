@@ -593,6 +593,35 @@ def same_reasons(first, current, again):
         now == before or before != after for before, now, after in zip(*runs))
 
 
+def around(source, line):
+    tree = ast.parse(source)
+    inside = [node for _, node in functions(tree) if node.lineno <= line <= node.end_lineno]
+    function = max(inside, key=lambda node: node.lineno, default=tree)
+    placed = [(getattr(parts[0], "context_expr", parts[0]), parts) for parts in fragments(function)]
+    placed.sort(key=lambda item: (item[0].lineno, item[0].col_offset))
+    found = ["".join(map(ast.dump, parts)) for _, parts in placed]
+    reached = sum(node.lineno <= line for node, _ in placed)
+    return found[:reached], found[reached:]
+
+
+def only_inserts(before, after):
+    rest = iter(after)
+    return all(item in rest for item in before)
+
+
+def same_place(before, after, test):
+    old, new = before["places"].get(test, []), after["places"].get(test, [])
+    if not old or list(map(len, old)) != list(map(len, new)) or not all(old):
+        return False
+    for first, second in zip(sum(old, []), sum(new, [])):
+        (kept, later), (current, following) = around(before["source"], first), around(after["source"], second)
+        if not kept or kept[-1:] != current[-1:]:
+            return False
+        if not only_inserts(kept, current) or not only_inserts(later, following):
+            return False
+    return True
+
+
 def changed_outcome(root, head, introduced, edited, box):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
     import accept
@@ -641,7 +670,9 @@ def changed_outcome(root, head, introduced, edited, box):
                     return f"新測試的失敗原因改變（{key[2]}）"
             if key[0] in edited and current < count:
                 return f"實際執行的斷言減少（{key[2]}）"
-            if key[0] in edited and expected and current != count:
+            test = f"{Path(key[0]).stem}.{key[1]}.{key[2]}"
+            if key[0] in edited and expected and current != count and not same_place(
+                    cache[sha, key[0], 1], cache[head, key[0], 1], test):
                 return f"新測試改由另一個斷言失敗（{key[2]}）"
     return ""
 
