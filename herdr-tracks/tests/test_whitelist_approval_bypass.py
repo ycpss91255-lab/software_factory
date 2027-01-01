@@ -17,6 +17,12 @@ class WhitelistBypassTest(unittest.TestCase):
                 data["comments"] = [dict(author="lead", body=APPROVAL.replace(LINK, record))]
                 self.check(data, blocked)
 
+    def test_policy_edit_without_snapshot_evidence_requires_approval(self):
+        data = snapshot((POLICY, BASE, RELAXED))
+        for key in ("head_sha", "diff", "sources"):
+            del data[key]
+        self.check(data, True)
+
     def test_incomplete_diff_requires_approval(self):
         with self.subTest(name="沒有 diff"):
             data = snapshot((POLICY, BASE, RELAXED))
