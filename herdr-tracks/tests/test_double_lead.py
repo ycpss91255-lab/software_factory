@@ -85,3 +85,9 @@ class Launch(unittest.TestCase):
         self.assertEqual(pane.panes, ["p0"])
         self.assertIn("sleep", str(error.exception))
         self.assertNotIn("負載過高", str(error.exception))
+
+    def test_timeout_preserves_reused_pane(self):
+        pane = Pane(self.box, created=False)
+        with self.assertRaises(hd.ShellNotReady):
+            self.launch(pane)
+        self.assertEqual(pane.closed, {})
