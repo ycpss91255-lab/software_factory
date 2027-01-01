@@ -154,6 +154,14 @@ class BlockersDecidedTest(unittest.TestCase):
         snapshot = self.snapshot(report, ruling(REPORT, minute=5), comments=[handoff(), repeated])
         self.assertIn("builder blockers[0]", check(snapshot, 1))
 
+    def test_report_without_time_cannot_clear_blocker(self):
+        report = handoff(REPORT, 2, report=True)
+        del report["createdAt"]
+        output = check(self.snapshot(report, ruling(REPORT)), 1)
+        detail = next(line for line in output.splitlines() if "decision_records" in line)
+        self.assertIn("builder blockers[0]", detail)
+        self.assertRegex(detail, r"createdAt|時間")
+
     def test_unresolved_blockers(self):
         unrelated = handoff(REPORT, 2, [f"缺少其他資料（{ISSUE}）"], report=True)
         newer = handoff(ISSUE + "#issuecomment-104", 4, [f"缺少新權限（{ISSUE}）"])
