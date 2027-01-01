@@ -369,7 +369,16 @@ def policy(ws):
         return None
     if not isinstance(record, dict) or record.get("key") != "role_switch" or not isinstance(record.get("value"), dict):
         raise ValueError("請使用者重新確認切換規則")
-    return role_chain.switch_policy(record["value"])
+    rules = role_chain.switch_policy(record["value"])
+    return rules if rules.get("enabled", True) and "priority" in rules else None
+
+
+def switching(ws):
+    try:
+        record = json.loads(Path(ws, ".herdr-tracks/settings/role_switch.json").read_text(encoding="utf-8"))
+        return record["value"].get("enabled", True) is not False
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return True
 
 
 def journal(ws):

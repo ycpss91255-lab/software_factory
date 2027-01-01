@@ -768,7 +768,7 @@ class Runner:
         self.audit_file = os.path.join(box, f"approvals-{issue}.jsonl")
         self.closed_unmerged, self.agents_closed = False, False
         self._research = None
-        self.selected = roles.last_switch(ws, issue).get("current", {})
+        self.selected = roles.last_switch(ws, issue).get("current", {}) if roles.switching(ws) else {}
         self.quota_waits = {}
         self.quota_only = False
         self.wait_for_quota = False

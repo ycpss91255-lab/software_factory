@@ -326,8 +326,8 @@ pr_hint = ". Add it to the repo by PR (a single AGENTS.md, with CLAUDE.md as a s
 no_apply = "init does not write into the repo: add AGENTS.md (and CLAUDE.md as a symbolic link to it) by PR, then rerun init"
 
 [roles_item]
-switch_prompt = "Allow automatic role changes within this JSON policy?"
-switch_help = 'Example with weekly reserve percentages: {{"priority":{{"coding":["codex","agy"]}},"reserve":{{"codex":10,"agy":15}}}}'
+switch_prompt = "Automatic role changes are on by default. Replace them with this JSON setting?"
+switch_help = 'Enter {{"enabled":false}} to turn them off or {{"enabled":true}} for the built-in rules. Custom order with weekly reserve percentages: {{"priority":{{"coding":["codex","agy"]}},"reserve":{{"codex":10,"agy":15}}}}'
 question = "Which agents fill the TDD role chain? (test writers in order, acceptance tester, code reviewer, final review; press Enter to keep the suggestion taken from the config file)"
 prompt_test_writers = "Test writers (comma-separated, in order; they commit the red tests)"
 prompt_acceptance = "Acceptance tester (reruns red and green and attacks the code with unexpected input)"
