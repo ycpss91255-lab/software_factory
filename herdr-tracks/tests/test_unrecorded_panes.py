@@ -126,6 +126,24 @@ class WatchUnrecorded(unittest.TestCase):
         self.assertNotIn("#7", notices[1])
 
     @patch.dict("os.environ", HERDR_WORKSPACE_ID="w1")
+    def test_watch_without_layout_preserves_agentless_pane(self):
+        state = running()
+        state.on_forge(7, {"kind": "done"}, 1)
+        state.on_closed(7, 2, ["tab t1"], [])
+        state.save(self.state)
+        self.ws = _paths.tmpdir()
+        configure_code(self.ws, "sf")
+        local = self.herdr
+        unknown = local.agents.pop()["pane_id"]
+        local.add_agent("sf-i7-tester-r15", self.pane)
+        self.herdr = with_other_workspace(local, [])
+        notice = self.poll(100)
+        self.assertEqual(local.agents, [], notice)
+        self.assertIn(self.tab, local.tabs, notice)
+        self.assertCountEqual(local.rects(self.tab)[0], [unknown])
+        self.assertRegex(notice, rf"殘留.*{unknown}")
+
+    @patch.dict("os.environ", HERDR_WORKSPACE_ID="w1")
     def test_watch_reports_unclosed_residual_once(self):
         state = running()
         state.on_forge(7, {"kind": "done"}, 1)
