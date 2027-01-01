@@ -264,6 +264,23 @@ class PacketUpgradeTest(unittest.TestCase):
                        if role in name and set(sent) - before.get(name, set())]
             self.assertTrue(renewed, f"{role} 沒有重新審查變動後的內容")
 
+    def test_upgrade_spec_packet_contains_changed_issue(self):
+        s = self.review.s
+        s.io.body += "\n新增一項需求。\n"
+        issues = []
+
+        def capture(argv):
+            if "review-spec" in argv[argv.index("--name") + 1]:
+                task = Path(argv[argv.index("--task-file") + 1]).read_text()
+                packet, = [p for p in Path(s.box).glob(f"*-{shared.G}.json") if str(p) in task]
+                issues.append(json.loads(packet.read_text())["issue"])
+            return s.drive(argv)
+
+        self.cli(drive=capture)
+        self.assertTrue(issues)
+        for issue in issues:
+            self.assertIn("新增一項需求。", issue)
+
     def test_upgrade_with_changed_issue_reviews_again(self):
         self.review.s.io.body += "\n新增一項需求。\n"
         self.assert_reviewed_again()
