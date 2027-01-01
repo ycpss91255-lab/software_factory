@@ -16,6 +16,7 @@ import tool_paths
 import uncovered
 import ws_harness
 
+UNCLEAR = re.compile(r"`|\$['{\[(]")
 SORT_OPTIONS = {
     "sort": ("bdfgiMhnRrVcCmo:k:sS:t:T:uz", [
         "ignore-leading-blanks", "dictionary-order", "ignore-case", "general-numeric-sort",
@@ -155,8 +156,20 @@ def output_allowed(prog, args, cwd, writable):
     return True
 
 
+def without_heredoc(command):
+    masked = policy._mask_heredoc(command)
+    if masked == command:
+        return command
+    header = policy._HEREDOC.match(command)
+    line = policy._TOKEN_SUBST.sub("<tok>", header[0])
+    if header[2] or UNCLEAR.search(line) or line.endswith("\\\n") or not policy._scan(line)[1]:
+        return command
+    start = header.end(1)
+    return command[:start] + "</dev/null" + masked[start:].removeprefix(" HEREDOC")
+
+
 def without_comments(command):
-    if re.search(r"<<|`|\$['{\[(]", command):
+    if "<<" in command or UNCLEAR.search(command):
         return command.replace("\\\n", "")
     kept, quote, word_start, i = [], "", True, 0
     while i < len(command):
@@ -184,7 +197,8 @@ def without_comments(command):
 
 
 def shell_allowed(command, cwd, writable):
-    command = policy.strip_pipefail(without_comments(policy._TOKEN_SUBST.sub("<tok>", command)))
+    command = policy._TOKEN_SUBST.sub("<tok>", without_heredoc(command))
+    command = policy.strip_pipefail(without_comments(command))
     segments, separators, balanced = policy._scan_seps(command)
     if not balanced or not command.strip():
         return False
