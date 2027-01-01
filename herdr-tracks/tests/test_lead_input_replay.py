@@ -10,6 +10,16 @@ from test_lead_input_expected import FILE, PREMISE, SOURCE
 
 
 class PremiseDecision(unittest.TestCase):
+    def test_dirty_worktree_identifies_changed_files(self):
+        self.pair()
+        self.strengthen()
+        self.repo.write("calc.py", "def add(a, b): return b + a\n", self.repo.wt)
+        self.repo.write("pending.txt", "pending\n", self.repo.wt)
+        allowed, failed = self.decide()
+        self.assertIs(allowed, False)
+        for path in ("calc.py", "pending.txt"):
+            self.assertIn(path, failed)
+
     def strengthen(self):
         self.repo.write(FILE, SOURCE + "        self.assertEqual(calc.add(0, 1), 1)\n", self.repo.wt)
         self.repo.commit(PREMISE, self.repo.wt)
