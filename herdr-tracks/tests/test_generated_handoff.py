@@ -93,6 +93,17 @@ class GeneratedHandoff(unittest.TestCase):
                 self.assertFalse(any(value in body for body in io.sent))
                 self.assertTrue(any("核對完成（review-spec）" in body for body in io.sent))
 
+    def test_reject_model_next_to_chinese(self):
+        for value in ("使用Codex核對", "使用Codex", "Codex核對"):
+            with self.subTest(value=value):
+                io, attempts, code = self.run_fields(lambda result: result.update(conclusion=value))
+                self.assertEqual(len(attempts), 2)
+                self.assertIn("conclusion", attempts[-1])
+                self.assertEqual(code, 0)
+                self.assertEqual(len(io.sent), len(ROLES))
+                self.assertFalse(any(value in body for body in io.sent))
+                self.assertTrue(any("核對完成（review-spec）" in body for body in io.sent))
+
     def test_only_corrected_fields_publish_with_one_failure_budget(self):
         for label, field, value in (
             ("模型", "conclusion", "使用 Codex 核對"),
