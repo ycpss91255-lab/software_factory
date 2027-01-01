@@ -62,3 +62,10 @@ class ClaudeScopeTest(unittest.TestCase):
         ):
             with self.subTest(path=path.name):
                 self.check(cmd, "Write", path, rc)
+
+    def test_researcher_commands_are_read_only(self):
+        name = "i7-claude-research"
+        self.start("research", name)
+        cmd = self.guard("--shell-guard", "researcher", name)
+        self.check(cmd, "Bash", "git status", 0)
+        self.check(cmd, "Bash", "touch calc.py", 2)
