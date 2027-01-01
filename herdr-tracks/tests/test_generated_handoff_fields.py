@@ -130,6 +130,22 @@ class GeneratedHandoffFields(unittest.TestCase):
                 self.assertFalse([body for body in run.io.sent if leaked in body])
                 self.assertEqual(run.code, 0, run.io.records[-1:])
 
+    def test_token_in_a_field_is_returned_before_publishing(self):
+        token = "gh" + "p_" + "B" * 36
+        for slot, field, value in (
+            ("builder", "conclusion", f"推送使用 {token}"),
+            ("tester", "notes", [f"{SOURCE} 使用 {token}"]),
+            ("review-spec", "findings", problems(f"輸出含 {token}")),
+        ):
+            with self.subTest(slot=slot, field=field):
+                run = self.run_fields(slot, lambda result: result.update({field: value}))
+                self.assertFalse([slot for body in run.io.sent if token in body])
+                self.assertEqual(len(run.calls[slot]), 2)
+                first, second = (task for _, task in run.calls[slot])
+                self.assertGreater(second.count(field), first.count(field))
+                self.comment(run, slot)
+                self.assertEqual(run.code, 0, run.io.records[-1:])
+
     def test_uncorrected_field_stops_without_publishing(self):
         run = self.run_fields("review-spec", lambda result: result.update(conclusion="使用 Codex 核對"), always=True)
         self.assertGreater(len(run.calls["review-spec"]), 1)
