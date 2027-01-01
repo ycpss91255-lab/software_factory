@@ -1,8 +1,10 @@
+import json
 import multiprocessing
 import unittest
 
 import _paths
 import lead
+import lead_io
 from test_final_gate_queue import Forge, execute
 from test_merge_binding import BIND, io_for, view
 from test_merge_conflict_queue import status, with_graphql
@@ -107,3 +109,30 @@ class QueueReleaseTest(unittest.TestCase):
                 io.release_final = release
                 self.assertEqual(io.merge(7, BIND)["pr"], 12)
                 self.assertEqual(releases, [(True, False)] if queue and enabled else [])
+
+    def test_lock_is_kept_until_a_later_poll_confirms_the_entry(self):
+        unreadable = (1, "HTTP 502")
+        rejected = (1, json.dumps({"errors": [{"message": "Pull request is not mergeable"}]}))
+        for name, after_merge, enqueue, expected in [
+            ("confirmed later", [unreadable, status(entry="QUEUED")], rejected, [True]),
+            ("never confirmed", [unreadable], rejected, []),
+            ("enqueue rejected", [status()], rejected, []),
+        ]:
+            with self.subTest(name):
+                io, run, _ = with_graphql(io_for([view(), view(), view(state="MERGED")]),
+                                          [status(), *after_merge], enqueue=enqueue)
+                io.queue_runs_tests = True
+                releases = []
+
+                def release():
+                    commands = [cmd[1:3] for cmd in run.cmds()]
+                    polls = commands[commands.index(["pr", "merge"]):].count(["api", "graphql"])
+                    releases.append(polls >= 2)
+
+                io.release_final = release
+                if name == "enqueue rejected":
+                    with self.assertRaisesRegex(lead_io.MergeError, "Pull request is not mergeable"):
+                        io.merge(7, BIND)
+                else:
+                    self.assertEqual(io.merge(7, BIND)["pr"], 12)
+                self.assertEqual(releases, expected)
