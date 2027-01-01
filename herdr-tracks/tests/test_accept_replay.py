@@ -198,6 +198,41 @@ class BatsReplayTest(unittest.TestCase):
                 self.assertIn("綠 退出碼 0", log)
                 self.assertEqual(status, expected, log)
 
+    def test_green_replays_latest_premise_while_red_keeps_original_failure(self):
+        path = "test/bats/unit/run_sh_spec.bats"
+        for revisions, expected in (
+            (("true",), 0),
+            (("true", "false"), 1),
+            (("",), 1),
+            (('@test "renamed" { true; }',), 1),
+        ):
+            with self.subTest(revisions=revisions):
+                r = ReplayRepo(self)
+                original = '@test "opens" { false; }\n'
+                r.write(path, original, r.wt)
+                red = r.commit(red_message(f"just test bats-path {path}", "not ok 1 opens"), r.wt)
+                r.green(red, rel="fixed", body="done\n")
+                for revision in revisions:
+                    content = original.replace("false", revision) if revision in ("true", "false") else revision
+                    r.write(path, content, r.wt)
+                    premise = r.commit("test(calc): premise — 調整開啟案例（#1）\n\n原因：修正環境假設。", r.wt)
+                r.write("test/bats/unit/other_spec.bats", '@test "other" { true; }\n', r.wt)
+                r.commit("test(calc): premise — 補充其他案例（#1）\n\n原因：補足其他環境。", r.wt)
+                r.write("just", (
+                    "#!/bin/sh\n"
+                    f"if grep -q 'false;' {path}; then echo 'not ok 1 opens'; exit 1; fi\n"
+                    "echo 'ok 1 opens'\nexit 0\n"
+                ), r.root)
+                Path(r.root, "just").chmod(0o755)
+                with mock.patch.dict(os.environ, {"PATH": r.root + os.pathsep + os.environ["PATH"]}):
+                    status, log = r.replay()
+                self.assertEqual(status, expected, log)
+                if revisions[-1] in ("true", "false"):
+                    self.assertIn(red[:7], log)
+                    self.assertIn("紅 退出碼 1", log)
+                    self.assertIn(f"綠 退出碼 {expected}", log)
+                    self.assertIn(premise[:7], log)
+
     def test_bats_replay_matches_literal_failed_case_without_number_or_timing(self):
         path = "test/bats/unit/run_sh_spec.bats"
         command = f"just test bats-path {path}"
@@ -233,6 +268,44 @@ class BatsReplayTest(unittest.TestCase):
 
 
 class ReplayPassTest(unittest.TestCase):
+    def test_unittest_green_replays_the_corrected_premise(self):
+        r = ReplayRepo(self)
+        red = r.red(want=4)
+        r.green(red)
+        r.write("tests/test_calc.py", TEST_CALC.format(a=1, b=2, want=3), r.wt)
+        premise = r.commit("test(calc): premise — 修正相加案例（#1）\n\n原因：預期值寫錯。", r.wt)
+        r.write("tests/test_other.py", "import unittest\n", r.wt)
+        r.commit("test(calc): premise — 補充其他案例（#1）\n\n原因：補足其他環境。", r.wt)
+
+        status, out = r.replay()
+
+        self.assertEqual(status, 0, out)
+        self.assertIn(red[:7], out)
+        self.assertIn("紅 退出碼 1", out)
+        self.assertIn("AssertionError: 0 != 4", out)
+        self.assertIn("綠 退出碼 0", out)
+        self.assertIn(premise[:7], out)
+
+    def test_premise_removing_a_red_test_after_green_keeps_the_original_verdict(self):
+        for rename in (False, True):
+            for passing in (False, True):
+                with self.subTest(rename=rename, passing=passing):
+                    r = ReplayRepo(self)
+                    r.write("tests/test_calc.py", TWO_CALC.format(double=DOUBLE), r.wt)
+                    red = r.commit(red_message(DISCOVER), r.wt)
+                    result = "a * 2" if passing else "a"
+                    green = r.green(red, body=f"def add(a, b):\n    return a + b\n\ndef double(a):\n    return {result}\n")
+                    kept = DOUBLE.replace("test_double", "test_twice").replace("4)", "calc.double(2))") if rename else ""
+                    r.write("tests/test_calc.py", TWO_CALC.format(double=kept), r.wt)
+                    r.commit("test(calc): premise — 調整倍增案例（#1）\n\n原因：倍增需求改變。", r.wt)
+
+                    status, out = r.replay()
+
+                    self.assertEqual(status, 0 if passing else 1, out)
+                    verdict = "通過" if passing else "不通過"
+                    self.assertRegex(out, rf"紅 {red[:12]}\S* 綠 {green[:12]}\S*：{verdict}")
+                    self.assertNotIn("已由 premise 撤回", out)
+
     def test_premise_after_base_sync_skips_replay_only_without_extra_code(self):
         for extra in (False, True):
             with self.subTest(extra=extra):

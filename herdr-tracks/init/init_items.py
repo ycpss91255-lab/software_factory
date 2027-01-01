@@ -56,17 +56,18 @@ def _changes(ctx):
 
 
 def _hook_changes(ctx):
-    planned = False
+    planned = None
     installing = False
     if ctx.options.get("plan_harness"):
         conflicts, todo = ws_harness.inspect(ctx.ws, accepted=ctx.options.get("accepted"))
         installing = not conflicts
-        planned = installing and any(rel == ws_harness.CODEX_HOOKS and kind in ("file", "update")
-                                     for rel, kind, _ in todo)
-    if not planned and not os.path.isfile(os.path.join(ctx.ws, ws_harness.CODEX_HOOKS)):
+        if installing:
+            planned = next((json.loads(want)["hooks"] for rel, kind, want in todo
+                            if rel == ws_harness.CODEX_HOOKS and kind in ("file", "update")), None)
+    if planned is None and not os.path.isfile(os.path.join(ctx.ws, ws_harness.CODEX_HOOKS)):
         return {}
     source = ws_harness.product_hook_hashes(ctx.ws, installing)
-    actual = source if planned else dict(ws_harness.codex_hook_hashes(ctx.ws))
+    actual = dict(ws_harness.codex_hook_hashes(ctx.ws, planned))
     state = ws_harness.codex_hook_state(ctx.home)
     remaining = list(source.values())
     changes = {}

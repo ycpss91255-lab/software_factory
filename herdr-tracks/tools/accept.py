@@ -39,6 +39,8 @@ COMMIT_PRIVACY = (
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 DISCOVER_VALUE = {"-s": "start", "--start-directory": "start", "-p": "pattern", "--pattern": "pattern",
                   "-t": "top", "--top-level-directory": "top", "-k": "k", "--durations": "durations"}
+CASE_LINE = re.compile(
+    r"""^(?:[ \t]*@test[ \t]+("(?:\\.|[^"\\\n])*"|'[^'\n]*'|\S+)|func[ \t]+(Test\w*)[ \t]*\()""", re.M)
 RED_LINE = re.compile(r"^Red:\s*([0-9a-f]{7,40})\s*$", re.M)
 REPLAY_DIR = "replay"
 REPLAY_TIMEOUT = 1800
@@ -426,6 +428,55 @@ def retraction(repo, red, green, tests, premises):
     return None
 
 
+def named_tests(repo, sha, paths):
+    found = {}
+    files = git_in(repo, "ls-tree", "-r", "--name-only", "-z", sha, "--", *sorted(paths))
+    for path in files.split("\0"):
+        if path not in paths:
+            continue
+        source = git_in(repo, "show", f"{sha}:{path}")
+        if path.endswith(".py"):
+            try:
+                tree = ast.parse(source)
+            except SyntaxError:
+                raise ValueError(f"{sha} 無法解析 {path}") from None
+            owners = [("", tree.body)]
+            owners += [(f"{node.name}.", node.body) for node in tree.body if isinstance(node, ast.ClassDef)]
+            for owner, body in owners:
+                for item in body:
+                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test"):
+                        found[path, owner + item.name] = ast.dump(item)
+            continue
+        cases = list(CASE_LINE.finditer(source))
+        ends = [case.start() for case in cases[1:]] + [len(source)]
+        for case, end in zip(cases, ends):
+            found[path, case.group(1) or case.group(2)] = source[case.start():end].strip()
+    return found
+
+
+def adopted_premise(repo, red, green, target, premises):
+    if not premises:
+        return None
+    cfg = configured_paths()
+    changed = git_in(repo, "diff", "--no-renames", "--name-only", "-z", f"{red}^", red)
+    paths = {path for path in changed.split("\0") if path and is_test_path(path, cfg)}
+    if not paths:
+        return None
+    author = git_in(repo, "log", "-1", "--format=%ae", red)
+    history = git_in(repo, "rev-list", "--first-parent", "--ancestry-path", f"{green}..{target}")
+    for sha in history.splitlines():
+        if sha not in premises or git_in(repo, "log", "-1", "--format=%ae", sha) != author:
+            continue
+        revised = git_in(repo, "diff", "--no-renames", "--name-only", "-z", f"{sha}^", sha)
+        if paths.isdisjoint(revised.split("\0")):
+            continue
+        before, after = named_tests(repo, f"{red}^", paths), named_tests(repo, red, paths)
+        tests = {name for name, body in after.items() if before.get(name) != body} or set(after)
+        tests &= named_tests(repo, green, paths).keys()
+        return sha if tests and tests <= named_tests(repo, sha, paths).keys() else None
+    return None
+
+
 def _base_sync(repo, sha, parents):
     if len(parents[sha]) != 2 or parents[sha][1] in parents:
         return False
@@ -632,12 +683,13 @@ def replay(args):
                     withdrawn += 1
                     print(f"{head}：已由 premise 撤回（{premise}）")
                     continue
+                adopted = adopted_premise(repo, red, green, target, premises)
             except ValueError as exc:
                 failed += 1
                 print(f"{head}：不通過\n  無法重跑：{exc}")
                 continue
             results = []
-            for sha in (red, green):
+            for sha in (red, adopted or green):
                 key = (sha, tuple(line for line, _ in runs))
                 if key not in cache:
                     if is_go:
@@ -673,6 +725,8 @@ def replay(args):
                 print(f"  實跑：{' ; '.join(line for line, _ in runs)}")
             show_side("紅", red_code, red_out)
             print(f"  紅燈原因：{reason}")
+            if adopted:
+                print(f"  綠燈採用的 premise：{adopted}")
             show_side("綠", green_code, green_out)
     finally:
         shutil.rmtree(snapshot, ignore_errors=True)

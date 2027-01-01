@@ -104,6 +104,7 @@ class SwapDispatchTest(Env):
         agents, tabs = [], []
         for issue in (81, 83):
             table.dispatched(issue, 1, config=self.cfg, box=box)
+            table.rows[issue]["lead_command"] = f"python3 -I lead_run.py --issue {issue} --slug demo"
             tab = f"w1:t{issue}"
             tabs.append(dict(tab_id=tab, label=f"i{issue}"))
             agents.append(dict(name=f"i{issue}-claude-lead", agent_status="idle",

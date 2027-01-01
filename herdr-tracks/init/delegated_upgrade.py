@@ -98,6 +98,7 @@ def source_check(ws, config, grant):
 def preview(ws):
     conflicts, _ = harness.inspect(str(ws))
     previous = harness.accepted_files(ws)
+    manifest = harness.load_manifest(str(ws))
     accepted = {}
     for rel, kind, want in harness.entries(str(ws)):
         if kind != "file":
@@ -105,31 +106,25 @@ def preview(ws):
         if rel not in conflicts:
             if rel in previous:
                 accepted[rel] = previous[rel]
-            continue
+                continue
+            if rel not in harness.HOOK_FILES or not harness.customized(str(ws), rel, manifest):
+                continue
         data = harness.file_bytes(ws, rel)
         if data is None:
             raise init.InitError(tr("upgrade.stop", items=rel))
         have = data.decode("utf-8")
         if have == want:
             continue
+        hooks = []
         if rel in harness.HOOK_FILES:
-            section = harness.AGY_HOOK_NAME if rel == harness.AGY_HOOKS else "hooks"
-            required = json.loads(want)[section]["PreToolUse"]
-            try:
-                settings = json.loads(have)
-                actual = settings[section]["PreToolUse"]
-                valid = (isinstance(actual, list) and all(group in actual for group in required)
-                         and not settings.get("disableAllHooks"))
-            except (ValueError, KeyError, TypeError):
-                valid = False
-            if not valid:
+            hooks = harness.accepted_hooks(str(ws), rel, want, have, manifest.get(rel))
+            if hooks is None:
                 raise init.InitError(tr("upgrade.stop", items=rel + " PreToolUse"))
         checked(ws, rel)
         print(rel)
         print("".join(difflib.unified_diff(want.splitlines(True), have.splitlines(True),
                                            "standard/" + rel, "local/" + rel)))
-        accepted[rel] = dict(sha256=hashlib.sha256(data).hexdigest(),
-                             hooks=sorted(harness.standard_hooks(rel, want)))
+        accepted[rel] = dict(sha256=hashlib.sha256(data).hexdigest(), hooks=hooks)
     return accepted
 
 
@@ -186,10 +181,20 @@ def snapshot(ws, paths):
     return dict(workspace=str(ws), files=files, dirs=sorted(dirs, reverse=True))
 
 
+def restore_accepted(ws, old):
+    grant = harness.load_grant(str(ws))
+    previous = json.loads(old).get("accepted")
+    if grant and grant.get("accepted") != previous:
+        init._atomic_write(ws / GRANT, json.dumps(dict(grant, accepted=previous)))
+
+
 def restore(ws, data):
     if data["workspace"] != str(ws):
         raise init.InitError(tr("upgrade.backup"))
     for rel, old in data["files"].items():
+        if rel == GRANT:
+            restore_accepted(ws, old[0])
+            continue
         if rel not in (MARKER, harness.MANIFEST):
             category(rel)
         path = checked(ws, rel)
@@ -214,6 +219,9 @@ def install(ws, todo):
         elif kind != "record":
             init._atomic_write(path, want, kind == "app-exec")
     init._atomic_write(ws / harness.MANIFEST, harness.manifest_text(str(ws)))
+    record = harness.grant_update(str(ws))
+    if record is not None:
+        init._atomic_write(ws / GRANT, record)
     marker = json.loads((ws / MARKER).read_text())
     marker["skill_version"] = init.skill_version()
     init._atomic_write(ws / MARKER, harness.json_text(marker))
@@ -241,6 +249,8 @@ def upgrade(ws, args, record):
     if skipped:
         print(init_harness.skip_report(skipped))
     paths = [rel for rel, kind, _ in todo if kind != "record"] + [harness.MANIFEST, MARKER]
+    if any(rel in harness.HOOK_FILES for rel in harness.accepted_files(str(ws))):
+        paths.append(GRANT)
     data = snapshot(ws, paths)
     log = checked(ws, LOG)
     key = uuid.uuid4().hex
@@ -249,7 +259,8 @@ def upgrade(ws, args, record):
     print(tr("upgrade.command"), shlex.join(["python3", "-I", str(Path(init.__file__).resolve()),
                                 "--ws", str(ws), "--restore-upgrade", key]))
     event = dict(before=before, after=before, actor="coordinator", mode=tr("upgrade.mode", _lang="zh_TW"),
-                 date=init._now(), commit=revision, backup=key, files=[], skipped=list(skipped))
+                 date=init._now(), commit=revision, backup=key, files=[],
+                 skipped=[rel for rel in skipped if rel not in paths])
     try:
         install(ws, todo)
         current = snapshot(ws, paths)["files"]
@@ -298,8 +309,10 @@ def run(args):
             if init.load_marker(str(ws))["status"] != "ok":
                 raise init.InitError(tr("upgrade.init"))
             try:
+                if args.apply:
+                    accepted = harness.refreshed(str(ws), accepted)
                 for rel, item in accepted.items():
-                    if not harness.matches(ws, rel, item):
+                    if rel not in harness.HOOK_FILES and not harness.matches(ws, rel, item):
                         raise init.InitError(tr("upgrade.stop", items=rel))
                 grant = dict(workspace=str(ws), date=init._now(), allowed=ALLOWED, config=config,
                              accepted=accepted)
