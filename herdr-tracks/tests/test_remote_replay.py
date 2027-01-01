@@ -355,6 +355,21 @@ os.execv({shutil.which("git")!r}, sys.argv)
         self.assertEqual(code, 0, report)
         self.assertEqual(re.findall(r"紅 (\w+) 綠", report), reds, report)
 
+    def test_session_key_path_privacy(self):
+        self.pair(1)
+        for stage, marker, indent in (("connect", '(root / "contact").touch()', ""),
+                                      ("run", '    if (root / "disconnect").exists():', "    ")):
+            with self.subTest(stage=stage):
+                fault = (f"{indent}print(f'Load key \"{{opts[\"i\"]}}\": Permission denied', file=sys.stderr)\n"
+                         f"{indent}sys.exit(255)\n")
+                (self.root / "ssh").write_text(SSH.replace(marker, fault + marker))
+                code, report = self.replay(1, 'ssh_key = "./keys/id"')
+                self.assertGreater(code, 2, report)
+                self.assertIn("Permission denied", report)
+                self.assertNotIn("keys/id", report)
+                self.assertNotIn(os.getcwd(), report)
+                self.assertIn('Load key "本機金鑰"', report)
+
     def test_session_runs_exceed_connections(self):
         reds = [self.pair(n) for n in range(1, 9)]
         (self.root / "capacity").write_text("4")
