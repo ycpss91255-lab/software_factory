@@ -22,7 +22,7 @@ ALLOWED_EDIT_FLAGS = {"-R", "--repo", "--add-label", "--remove-label", "--add-as
                       "--add-reviewer", "--remove-reviewer", "--add-project", "--remove-project",
                       "--milestone", "--remove-milestone"}
 BASE_FLAGS = {"--base", "-B"}
-SEPARATORS = {";", "&&", "||", "|", "&", "\n", "(", ")", "`", "$(", ";;"}
+SEPARATOR = re.compile(r"[()`<>]*[;&|\n][;&|()`<>\n]*|[()`]|\$\(")
 UNRESOLVED = re.compile(r"[${}`]")
 SUBSTITUTION = re.compile(r"""`[^`]*`|\$\(\([^()]*\)\)|\$\((?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^()'"\\])*\)""", re.S)
 SUBSTITUTION_START = re.compile(r"\([;&|()`<>\n]*")
@@ -57,7 +57,7 @@ def _shell_command(args):
     execute = False
     tokens = iter(args)
     for token in tokens:
-        if token in SEPARATORS:
+        if SEPARATOR.fullmatch(token):
             break
         if token == "--":
             return next(tokens, "") if execute else ""
@@ -140,7 +140,7 @@ def _has_unresolved_removal(text):
         for i, token in enumerate(tokens):
             if token == "gh" or token.endswith("/gh"):
                 end = next((j for j in range(i + 1, len(tokens))
-                            if tokens[j] in SEPARATORS or _opens_substitution(tokens, j)), len(tokens))
+                            if SEPARATOR.fullmatch(tokens[j]) or _opens_substitution(tokens, j)), len(tokens))
                 opens = end < len(tokens) and _opens_substitution(tokens, end)
                 if _unresolved_removal(tokens[i + 1:end], opens and collapsed == text, opens and collapsed != text):
                     return True
@@ -227,7 +227,7 @@ def decide(command, _depth=0):
                 return v, why
         elif t == "gh" or t.endswith("/gh"):
             j = i + 1
-            while j < len(toks) and toks[j] not in SEPARATORS:
+            while j < len(toks) and not SEPARATOR.fullmatch(toks[j]):
                 j += 1
             v, why = _check_gh(toks[i + 1:j])
             if v == "deny":
