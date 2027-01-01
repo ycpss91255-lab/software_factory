@@ -13,7 +13,7 @@ import test_approve_in_process as approval
 from fake_herdr import FakeHerdr
 from idle_screens import COMPOSER
 from test_lead_restart import ScriptedCase, ScriptedScreens
-from test_lead_run import GOOD_BUILD, ok
+from test_lead_run import GOOD_BUILD, finding, ok
 from test_red_by_tester_chain import WROTE
 from test_remote_suite import REMOTE
 
@@ -24,6 +24,8 @@ DENIAL = ("此命令會將工作樹內容送往設定的遠端測試機，可能
           "使用者只授權執行任務檔，未明確授權將該 payload 傳至特定遠端目的地。")
 HANDOFF = dict(conclusion="遠端測試被拒絕，等待處理", notes=[f"拒絕原文見 blockers，同意紀錄見 {DECISION}"])
 ROLES = ("test-writer", "builder", "tester", "review-spec", "review-standards", "review-final")
+LATER_ROLES = ("tester", "review-spec", "review-standards", "review-final", "research")
+FLAGS = {"test-writer": (), "research": ("--issue", "1000007")}
 
 
 def remote_config(**changes):
@@ -181,14 +183,18 @@ class ConsentScreens(ScriptedScreens):
         return super().drive(argv)
 
     def denied(self):
-        base = GOOD_BUILD if self.role == "builder" else WROTE
-        result = dict(base, status=self.status, reason_code="remote_test_denied", summary=DENIAL,
-                      blockers=[DENIAL], needs_decision="none", **HANDOFF)
         if self.role == "builder":
-            result["pr"] = ""
+            base = dict(GOOD_BUILD, pr="")
+        elif self.role == "test-writer":
+            base = dict(WROTE, red_commits=[])
+        elif self.role == "research":
+            base = dict(approvals=[])
+        elif self.role == "review-final":
+            base = dict(verdict="fixes", fixes=[dict(issue=DENIAL, needs_decision="none")], return_reasons=["defect"])
         else:
-            result["red_commits"] = []
-        return result
+            base = finding(self.role.removeprefix("review-"))
+        return dict(base, status=self.status, reason_code="remote_test_denied", summary=DENIAL,
+                    blockers=[DENIAL], needs_decision="none", **HANDOFF)
 
     def run(self, argv, **kwargs):
         if argv[:3] == ["gh", "issue", "comment"] and RECORD in kwargs["input"]:
@@ -200,13 +206,16 @@ class ConsentScreens(ScriptedScreens):
         if args[:2] != ["issue", "view"]:
             return raw
         issue = json.loads(raw)
+        if self.role == "research":
+            issue["body"] = issue["body"].replace("｜抓不到：B", "")
         issue["comments"].extend(dict(author=dict(login="lead-acct"), body=body) for body in self.comments)
         return json.dumps(issue)
 
 
 class LeadConsent(ScriptedCase):
     def lead(self, tmp, *flags, **remote):
-        with patch.object(approval, "BASE_CFG", approval.BASE_CFG + "\n" + remote_config(**remote)):
+        researcher = 'researcher="res"\n' if self.screen.role == "research" else ""
+        with patch.object(approval, "BASE_CFG", approval.BASE_CFG + researcher + "\n" + remote_config(**remote)):
             return self.cli(tmp, flags)
 
     def asked(self, tmp, *flags, **remote):
@@ -242,9 +251,8 @@ class LeadConsent(ScriptedCase):
         tmp = _paths.tmpdir()
         save_consent(Path(tmp, "p_ws"), CONSENT)
         self.screen = ConsentScreens(role, status)
-        flags = ("--no-behavior",) if role == "builder" else ()
         for _ in range(2):
-            rc, result = self.lead(tmp, *flags)
+            rc, result = self.lead(tmp, *FLAGS.get(role, ("--no-behavior",)))
             self.assertIn(rc, (2, 3), result)
         return result
 
@@ -276,3 +284,29 @@ class LeadConsent(ScriptedCase):
                     self.assertEqual(len(reports), 1, self.screen.comments)
                     self.assertIn(DENIAL, reports[0])
                     self.assertNotIn("結果欄位不合格", reports[0])
+
+    def test_reviewing_and_research_roles_are_given_the_denial_code(self):
+        for role in LATER_ROLES:
+            with self.subTest(role=role):
+                tmp = _paths.tmpdir()
+                save_consent(Path(tmp, "p_ws"), CONSENT)
+                self.screen = ConsentScreens(role)
+                self.lead(tmp, *FLAGS.get(role, ("--no-behavior",)))
+                self.assertTrue(self.screen.schemas, self.screen.comments)
+                schema = self.screen.schemas[0]
+                self.assertIn("remote_test_denied", schema["properties"].get("reason_code", {}).get("enum", []))
+                self.assertEqual(herdr_drive.validate(self.screen.denied(), schema), [])
+
+    def test_reviewing_and_research_denial_stops_and_is_reported_once(self):
+        for role in LATER_ROLES:
+            with self.subTest(role=role):
+                result = self.denied(role, "stalled")
+                self.assertEqual(self.screen.events, [], result)
+                name, = [name for name in self.screen.tasks if role in name]
+                self.assertEqual(len(set(self.screen.tasks[name])), 1)
+                self.assertFalse(self.screen.reviewed)
+                returned = [other for other, tasks in self.screen.tasks.items() if any(DENIAL in task for task in tasks)]
+                self.assertEqual(returned, [])
+                reports = [body for body in self.screen.comments if DENIAL in body]
+                self.assertEqual(len(reports), 1, self.screen.comments)
+                self.assertIn('"status": "blocked"', reports[0])
