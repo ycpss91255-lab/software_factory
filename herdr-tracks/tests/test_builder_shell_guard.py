@@ -38,7 +38,7 @@ class BuilderShellHookTest(unittest.TestCase):
 
     def test_builder_allowed_commands_pass(self):
         script = os.path.join(os.path.dirname(HOOK), "..", "use", "commit_tdd.py")
-        for cmd in ("ls -la", "git add a.py", "git merge origin/agent", "python3 -I -m unittest discover -s tests",
+        for cmd in ("ls -la", "git add a.py", "git merge origin/agent", "python3 -I -m unittest discover -s tests -p test_a.py",
                     f"python3 -I {script} --worktree {self.wt} --message-file {self.box}/m.txt"):
             rc, err = self.bash(cmd)
             self.assertEqual(rc, 0, f"{cmd}: {err}")
