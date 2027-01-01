@@ -20,6 +20,10 @@ PYTHON_FAILURE = re.compile(
     re.ASCII,
 )
 BATS_FAILURE = re.compile(r"^[ \t]*not ok[ \t]+\d+[ \t]+(\S.*)$", re.M)
+BATS_TIMING = re.compile(r" in \d+ms(?: # timeout after \d+s)?$")
+BATS_NOTE = re.compile(r"[ \t]*(?:（[^（）]*）|\([^()]*\))$")
+BATS_TEST = re.compile(r"[ \t]*@test[ \t]+(.*[^ \t])[ \t]+\{")
+BATS_FUNCTION_TEST = re.compile(r"([^ \t()]+)[ \t]*\(?\)?[ \t]+\{[ \t]+#[ \t]*@test[ \t]*$")
 BATS_PATH = re.compile(r"test/bats/(?:[\w-][\w.-]*/)*[\w-][\w.-]*\.bats")
 REPLAY_ENV = {"PYTHONDONTWRITEBYTECODE"}
 REPLAY_ENV_IGNORED = {"TMPDIR"}
@@ -107,10 +111,31 @@ def replay_commands(message):
     return parsed
 
 
-def bats_failure_names(text):
-    names = (re.sub(r" in \d+ms(?: # timeout after \d+s)?$", "", name.rstrip())
-             for name in BATS_FAILURE.findall(text))
+def without_bats_timing(name, declared=()):
+    return name if name in declared else BATS_TIMING.sub("", name)
+
+
+def bats_failure_names(text, declared=()):
+    names = (without_bats_timing(name.rstrip(), declared) for name in BATS_FAILURE.findall(text))
     return list(dict.fromkeys(names))
+
+
+def bats_test_names(source):
+    names = []
+    for line in source.replace("\r", "").split("\n"):
+        found = BATS_TEST.match(line) or BATS_FUNCTION_TEST.search(line)
+        if found:
+            names.append(re.sub(r"^['\"]|['\"]$", "", found[1]).strip())
+    return list(dict.fromkeys(names))
+
+
+def bats_paths(message):
+    return list(dict.fromkeys(argv[3] for _, (_, _, argv) in replay_commands(message) if argv[0] == "just"))
+
+
+def without_bats_note(name, declared):
+    bare = without_bats_timing(BATS_NOTE.sub("", name), declared)
+    return bare if name not in declared and bare in declared else name
 
 
 def has_legacy_python_name(message):
