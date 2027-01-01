@@ -216,6 +216,45 @@ class DelegatedUpgrade(WsCase):
         self.assertTrue((self.root / ".herdr-tracks/upgrade-delegation.json").is_file())
 
 
+    def test_upgrade_uses_granted_config(self):
+        self.config = self.config.rename(self.root / "base.toml")
+        self.cli("--grant-upgrade", agent=False, terminal=True)
+        self.cli("--delegated-upgrade")
+        self.assertEqual((self.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
+
+    def test_upgrade_without_config_uses_granted_branch(self):
+        self.config = self.config.rename(self.root / "base.toml")
+        self.cli("--grant-upgrade", agent=False, terminal=True)
+        (self.root / "sf.toml").write_text('[workspace]\ndefault_branch = "main"\n')
+        command = [sys.executable, "-I", self.app / "init/init.py", "--ws", self.ws,
+                   "--home", self.home, "--delegated-upgrade"]
+        self.cli("--delegated-upgrade", command=command)
+        self.assertEqual((self.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
+
+    def test_upgrade_rejects_config_substitution_without_writes(self):
+        self.config = self.config.rename(self.root / "base.toml")
+        self.cli("--grant-upgrade", agent=False, terminal=True)
+        self.git("checkout", "-b", "main")
+        self.release("1.2.0")
+        self.config = self.root / "sf.toml"
+        self.config.write_text('[workspace]\ndefault_branch = "main"\n')
+        before = self.state()
+        output = self.cli("--delegated-upgrade", success=False)
+        self.assertEqual(self.state(), before)
+        self.assertIn("base.toml", output)
+
+    def test_grant_rejects_external_config(self):
+        self.config = self.config.rename(self.root.parent / "base.toml")
+        self.cli("--grant-upgrade", agent=False, terminal=True, success=False)
+        self.assertFalse((self.root / ".herdr-tracks/upgrade-delegation.json").exists())
+
+    def test_grant_rejects_symlink_to_workspace_config(self):
+        link = self.root / "base.toml"
+        link.symlink_to(self.config)
+        self.config = link
+        self.cli("--grant-upgrade", agent=False, terminal=True, success=False)
+        self.assertFalse((self.root / ".herdr-tracks/upgrade-delegation.json").exists())
+
     def test_missing_delegation_refuses_without_writes(self):
         before = self.state()
         output = self.cli("--delegated-upgrade", success=False)
@@ -249,6 +288,90 @@ class DelegatedUpgrade(WsCase):
             "allowed": list(allowed),
         }))
         return record
+
+    def without_config(self, action):
+        return [sys.executable, "-I", self.app / "init/init.py", "--ws", self.ws, "--home", self.home, action]
+
+    def test_grant_without_config_upgrades_with_sf_toml(self):
+        self.cli(command=self.without_config("--grant-upgrade"), agent=False, terminal=True)
+        self.cli("--delegated-upgrade")
+        self.assertEqual((self.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
+
+    def test_record_without_config_field_upgrades_without_config_option(self):
+        self.grant()
+        self.cli("--delegated-upgrade", command=self.without_config("--delegated-upgrade"))
+        self.assertEqual((self.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
+
+    def config_via_parent_link(self):
+        link = self.root.parent / "parent-link"
+        link.symlink_to(self.root.parent, target_is_directory=True)
+        return link / self.root.name / "sf.toml"
+
+    def assert_grant_upgrades_with_canonical_config(self, config):
+        self.config = config
+        self.cli("--grant-upgrade", agent=False, terminal=True)
+        self.config = self.root / "sf.toml"
+        self.cli("--delegated-upgrade")
+        self.assertEqual((self.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
+
+    def test_grant_accepts_config_with_dotdot(self):
+        self.assert_grant_upgrades_with_canonical_config(self.root / ".herdr-tracks" / ".." / "sf.toml")
+
+    def test_grant_accepts_config_via_parent_link(self):
+        self.assert_grant_upgrades_with_canonical_config(self.config_via_parent_link())
+
+    def test_legacy_upgrade_accepts_config_with_dotdot(self):
+        self.grant()
+        self.config = self.root / ".herdr-tracks" / ".." / "sf.toml"
+        self.cli("--delegated-upgrade")
+        self.assertEqual((self.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
+
+    def test_legacy_upgrade_accepts_config_via_parent_link(self):
+        self.grant()
+        self.config = self.config_via_parent_link()
+        self.cli("--delegated-upgrade")
+        self.assertEqual((self.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
+
+    def test_legacy_upgrade_accepts_symlink_to_sf_toml(self):
+        self.grant()
+        link = self.root / "alias.toml"
+        link.symlink_to(self.config)
+        self.config = link
+        self.cli("--delegated-upgrade")
+        self.assertEqual((self.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
+
+    def test_legacy_upgrade_treats_empty_config_as_omitted(self):
+        self.grant()
+        self.config = ""
+        self.cli("--delegated-upgrade")
+        self.assertEqual((self.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
+
+    def test_record_without_config_field_rejects_other_config(self):
+        self.grant()
+        self.config = self.root / "base.toml"
+        self.config.write_text('[workspace]\ndefault_branch = "agent"\n')
+        before = self.state()
+        output = self.cli("--delegated-upgrade", success=False)
+        self.assertIn("sf.toml", output)
+        self.assertEqual(self.state(), before)
+
+    def test_record_without_config_field_rejects_same_name_elsewhere(self):
+        self.grant()
+        self.config = self.root / "nested/sf.toml"
+        self.config.parent.mkdir()
+        self.config.write_text('[workspace]\ndefault_branch = "agent"\n')
+        before = self.state()
+        self.cli("--delegated-upgrade", success=False)
+        self.assertEqual(self.state(), before)
+
+    def test_grant_rejects_symlink_via_equivalent_paths(self):
+        (self.root / "base.toml").symlink_to(self.config)
+        parent_link = self.config_via_parent_link().with_name("base.toml")
+        for config in (self.root / ".herdr-tracks" / ".." / "base.toml", parent_link):
+            with self.subTest(config=config):
+                self.config = config
+                self.cli("--grant-upgrade", agent=False, terminal=True, success=False)
+                self.assertFalse((self.root / ".herdr-tracks/upgrade-delegation.json").exists())
 
     def test_agent_cannot_upgrade_with_valid_delegation(self):
         self.grant()

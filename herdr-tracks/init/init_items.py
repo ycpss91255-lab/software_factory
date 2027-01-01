@@ -60,7 +60,7 @@ def _hook_changes(ctx):
     planned = False
     installing = False
     if ctx.options.get("plan_harness"):
-        conflicts, todo = ws_harness.inspect(ctx.ws)
+        conflicts, todo = ws_harness.inspect(ctx.ws, accepted=ctx.options.get("accepted"))
         installing = not conflicts
         planned = installing and any(rel == ws_harness.CODEX_HOOKS and kind in ("file", "update")
                                      for rel, kind, _ in todo)

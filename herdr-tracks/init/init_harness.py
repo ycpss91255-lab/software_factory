@@ -17,12 +17,24 @@ def _codex_hint(ctx):
     return " " + tr("harness.codex_hook_trust", command=ws_harness.codex_trust_command(ctx.ws))
 
 
+def skip_report(skipped):
+    if not skipped:
+        return ""
+    lines = [tr("harness.skipped")]
+    for rel, changes in skipped.items():
+        lines.extend([rel, *changes])
+    return "\n" + "\n".join(lines)
+
+
 def check(ctx):
+    skipped = {}
     try:
         entries = ws_harness.entries(ctx.ws)
-        conflicts, todo, diff = ws_harness.inspect(ctx.ws, with_diff=True, ents=entries)
+        conflicts, todo, diff = ws_harness.inspect(ctx.ws, with_diff=True, ents=entries,
+                                                  accepted=ctx.options.get("accepted"), skipped=skipped)
     except OSError as e:
         return init.Status("conflict", tr("harness.unknown", error=e))
+    report = skip_report(skipped)
     if conflicts:
         return init.Status("conflict", tr("harness.conflict", paths=", ".join(conflicts)), diff=diff)
     hashes, installed = ws_harness.release_hashes(ctx.ws, entries)
@@ -37,10 +49,10 @@ def check(ctx):
             detail += " " + tr("harness.update", paths=", ".join(updates))
         if removes:
             detail += " " + tr("harness.remove", paths=", ".join(removes))
-        return init.Status("missing", detail, paths=(*writes, *removes, ws_harness.MANIFEST), **fingerprints)
+        return init.Status("missing", detail + report, paths=(*writes, *removes, ws_harness.MANIFEST), **fingerprints)
     if todo:
-        return init.Status("missing", tr("harness.record", ws=ctx.ws), paths=(ws_harness.MANIFEST,), **fingerprints)
-    return init.Status("done", tr("harness.done", ws=ctx.ws) + _codex_hint(ctx), **fingerprints)
+        return init.Status("missing", tr("harness.record", ws=ctx.ws) + report, paths=(ws_harness.MANIFEST,), **fingerprints)
+    return init.Status("done", tr("harness.done", ws=ctx.ws) + _codex_hint(ctx) + report, **fingerprints)
 
 
 def _link(ctx, path, dest):
@@ -64,7 +76,7 @@ def _remove(ctx, path):
 
 
 def apply(ctx):
-    conflicts, todo = ws_harness.inspect(ctx.ws)
+    conflicts, todo = ws_harness.inspect(ctx.ws, accepted=ctx.options.get("accepted"))
     if conflicts:
         raise init.InitError(tr("harness.conflict", paths=", ".join(conflicts)))
     for rel, kind, want in todo:
