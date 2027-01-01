@@ -25,7 +25,7 @@ class CliTest(WsCase):
         groups = json.loads(hooks.read_text())["hooks"]["PreToolUse"]
         commands = [(g, i, hook) for g, group in enumerate(groups)
                     for i, hook in enumerate(group["hooks"])]
-        self.assertTrue(any("policy_guard.py" in hook["command"] for _, _, hook in commands))
+        self.assertTrue(any("/policy_guard.py" in hook["command"] for _, _, hook in commands))
         state = Path(self.home, ".codex", "config.toml")
         folders = state.read_text().split("[hooks.state.")[0]
 
