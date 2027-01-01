@@ -17,7 +17,7 @@ RED = """test(runtime): red — 啟動失敗（#7）
 
 指令：
   just test bats-path test/bats/unit/template_spec.bats
-  bats test/bats/system/runtime_test_smoke_spec.bats --tap --print-output-on-failure
+  unknown-runner test/bats/system/runtime_test_smoke_spec.bats --tap --print-output-on-failure
 
 失敗輸出摘要：
   not ok runtime smoke
