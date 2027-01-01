@@ -8,6 +8,7 @@ import ghscan  # noqa: E402
 import policy  # noqa: E402
 import push_branch  # noqa: E402
 import remote_suite as remote_test  # noqa: E402
+import removed_keys  # noqa: E402
 import roles  # noqa: E402
 import target  # noqa: E402
 import tool_paths  # noqa: E402
@@ -764,6 +765,8 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
         "，".join(f"{os.path.relpath(p, root)}:{n}" for p, n, _ in viol[:3]) + (f" 等 {len(viol)} 處" if len(viol) > 3 else "") if viol else "",
         "改成 GH_TOKEN=$(gh auth token --user <帳號>) gh …；Python 以 run([\"gh\", …], env={\"GH_TOKEN\": 權杖}) 帶入")
     wsc = cfg.get("workspace") or {}
+    for key, message in removed_keys.removed_workspace_keys(wsc):
+        add(True, f"已移除的設定鍵：[workspace] {key}（警告）", message)
     if wsc.get("ws_dir"):
         check_layout(add, os.path.expanduser(wsc["ws_dir"]), resolve_default_branch(cfg, run))
         check_templates(add, os.path.join(os.path.expanduser(wsc["ws_dir"]), "src"))
