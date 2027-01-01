@@ -22,6 +22,7 @@ CONTEXT = "full-suite"
 TIMEOUT = 1800
 NO_TEST_LIMIT = ("單一測試上限沒有啟用。支援 test-all、python -m unittest 與其短選項組合，"
                  "可加上 env、env -- 或 env 名稱=值 前綴。")
+BASE_CHANGED = "驗證期間 repo 或 base 已變更"
 REMOTE_RETRY = 75
 REMOTE_ERROR = remote_test.RemoteConfigError.exit_code
 CI_ACCOUNT = "github-actions[bot]"
@@ -448,7 +449,7 @@ def main():
         if (new_repo, new_base) != (repo, base):
             advanced = (new_repo, new_branch) == (repo, branch) and base and new_base
             if not (advanced and _queue_retests(config, repo, branch)):
-                raise ValueError("驗證期間 repo 或 base 已變更")
+                raise ValueError(BASE_CHANGED)
     except remote_test.RemoteTestError as exc:
         code = REMOTE_RETRY if isinstance(exc, remote_test.RemoteUnavailableError) else REMOTE_ERROR
         _publish(repo, head, "error", code, 0)

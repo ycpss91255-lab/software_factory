@@ -38,22 +38,20 @@ def worker(ws, n, pipe):
         pipe.recv()
 
     def observe(event):
-        if event == "final":
-            pause(event)
-        elif event in ("builder", "spec"):
+        if event in ("builder", "spec"):
             pipe.send(event)
 
     def run(issue, io, **kwargs):
         io.queue_runs_tests = True
         return lead.run_issue(issue, io, **kwargs)
 
-    forge.pause = pause
+    forge.pause = forge.on_merge = pause
     code, result = execute(ws, forge, observe, run_issue=run)
     pipe.send((code, result))
 
 
 class QueueReleaseTest(unittest.TestCase):
-    def test_second_final_starts_while_queued_and_retry_waits(self):
+    def test_second_merge_starts_while_queued_and_retry_waits(self):
         ws = _paths.tmpdir()
         ctx = multiprocessing.get_context("spawn")
 
@@ -73,20 +71,18 @@ class QueueReleaseTest(unittest.TestCase):
 
         first = start(7)
         expect(first, "spec")
-        expect(first, "final")
-        first.send(True)
         expect(first, "queued")
         second = start(8)
         expect(second, "spec")
-        expect(second, "final")
+        expect(second, "merging")
         first.send(True)
         expect(first, "builder")
         expect(first, "spec")
-        self.assertFalse(first.poll(0.5), "第二個 PR 還在把關，第一個 PR 卻已重新進入")
+        self.assertFalse(first.poll(1), "第二個 PR 還在合併，第一個 PR 卻已重新進入")
         second.send(True)
         self.assertTrue(second.poll(5))
         self.assertEqual(second.recv()[0], 0)
-        expect(first, "final")
+        expect(first, "merging")
         first.send(True)
         self.assertTrue(first.poll(5))
         self.assertEqual(first.recv()[0], 0)

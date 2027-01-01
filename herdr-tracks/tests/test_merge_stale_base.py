@@ -156,7 +156,6 @@ class QueryRetryTest(ApprovalCase):
         rc, result = self.cli(self.tmp)
         self.assertEqual(self.screen.attempts, 0)
         self.assertEqual(self.screen.repeated, [])
-        self.assertEqual(self.screen.final_calls, 0)
         self.assertIn("needs-coordinator", result["report"])
         self.assertEqual(rc, 3, result)
         self.assertEqual(self.screen.waits, [60] * 61)

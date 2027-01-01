@@ -19,7 +19,7 @@ class OtherTeam(ApprovalCase):
         try:
             self.completed(_paths.tmpdir())
         except GateHeld:
-            self.assertEqual(self.screen.final_calls, 0)
+            self.assertEqual(self.screen.attempts, 0)
             return False
         return True
 

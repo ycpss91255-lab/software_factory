@@ -31,6 +31,10 @@ def run_lead(root, number, head, channel):
             return super().__call__(cmd, *args, **kwargs)
 
         def reply(self, cmd, env=None):
+            if self.admitted and any("/compare/" in arg for arg in cmd):
+                self.admitted = False
+                channel.send("admitted")
+                channel.recv()
             path = next((arg for arg in cmd if "/branches/" in arg), "")
             enabled = (root / "merge-queue").exists()
             if "/rules/branches/" in path:
@@ -52,22 +56,19 @@ def run_lead(root, number, head, channel):
 
     forge = Forge(number + 6, number, 0)
     forge.head = head
-    forge.running = (root / f"running-{number}").exists()
-    reported = False
+    forge.admitted = False
+    acquire = gate.final_queue.acquire
+
+    def enter(*args, **kwargs):
+        acquire(*args, **kwargs)
+        forge.admitted = True
 
     def observe(event):
-        nonlocal reported
         if event == "final":
             with (root / f"finals-{number}").open("a") as log:
                 log.write("x")
-        if forge.running and event in ("final", "running"):
-            if event == "running" and not reported:
-                channel.send(event)
-                reported = True
             return
         channel.send(event)
-        if event == "final":
-            channel.recv()
 
     create = gate.lead_run.Runner
 
@@ -79,8 +80,12 @@ def run_lead(root, number, head, channel):
 
         return create(io, drive, run, *args, config=str(root / "config.toml"), **kwargs)
 
-    with patch.object(gate.lead_run, "Runner", runner):
-        code, result = gate.execute(str(root), forge, observe)
+    with patch.object(gate.lead_run, "Runner", runner), patch.object(gate.final_queue, "acquire", enter):
+        try:
+            code, result = gate.execute(str(root), forge, observe)
+        except gate.lead_run.Waiting as wait:
+            channel.send((wait.reason, str(wait), forge.events))
+            return
     channel.send((code, result, forge.events))
 
 
@@ -125,9 +130,9 @@ class AutoQueue(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline, message)
             time.sleep(0.1)
 
-    def queue(self, event="final"):
+    def queue(self):
         first = self.start(3)
-        self.expect(first, event)
+        self.expect(first, "admitted")
         second = self.start(1)
         state = self.root / ".box/lead-7.state.json"
         self.wait_for(lambda: state.exists() and json.loads(state.read_text()).get("waiting_for_pr") == 3,
@@ -189,18 +194,17 @@ class AutoQueue(unittest.TestCase):
         self.procs[1].join(60)
         self.wait_for(lambda: any("item2" in files and "item1" not in files for files in self.contents()),
                       "前面的 PR 中斷離開後，後面的 PR 未重新預測")
-        self.assertFalse(following.poll(), "持有者仍在把關，後面的 PR 已派工")
+        self.assertFalse(following.poll(), "持有者仍在把關，後面的 PR 已取得順位")
         self.finish(owner)
-        self.expect(following, "final")
+        self.expect(following, "admitted")
         self.finish(following)
 
     def test_merge_queue_keeps_order_without_pretest(self):
         self.prepare()
         config = self.repo.config
         config.write_text(config.read_text().replace("[forge]", "[forge]\nfinal_timeout_s = 2"))
-        for name in ("merge-queue", "running-3"):
-            (self.root / name).touch()
-        channels = self.queue("running")
+        (self.root / "merge-queue").touch()
+        channels = self.queue()
         log = self.root / ".box/comments.jsonl"
         before = log.read_text()
         self.assertEqual(wait(channels, timeout=5), [], "啟用 merge queue 時順位改變")
@@ -229,21 +233,21 @@ class AutoQueue(unittest.TestCase):
         owner, failed, following = self.queue()
         self.wait_for(lambda: self.notice(1, "failed"), "未通知 issue 7 預測失敗")
         self.finish(owner)
-        self.expect(following, "final")
+        self.expect(following, "admitted")
         self.finish(following)
         if failed.poll():
-            self.assertNotEqual(failed.recv(), "final")
+            self.assertNotEqual(failed.recv(), "admitted")
 
     def test_conflicting_waiter_yields(self):
         self.prepare(conflict=True)
         owner, earlier, conflict = self.queue()
         self.wait_for(lambda: self.notice(2, "conflict"), "未通知 issue 8 預測衝突")
         self.finish(owner)
-        self.expect(earlier, "final")
+        self.expect(earlier, "admitted")
         self.finish(earlier)
         self.assertTrue(conflict.poll(60), "衝突後仍在等待")
         outcome = conflict.recv()
-        self.assertNotEqual(outcome, "final")
+        self.assertNotEqual(outcome, "admitted")
         if isinstance(outcome, tuple):
             self.assertNotIn("merge", outcome[2])
 
@@ -251,15 +255,19 @@ class AutoQueue(unittest.TestCase):
         self.prepare()
         config = self.repo.config
         config.write_text(config.read_text().replace("[forge]", "[forge]\nfinal_timeout_s = 5"))
-        (self.root / "running-3").touch()
         started = time.monotonic()
-        _, following, last = self.queue("running")
-        self.expect(following, "final")
+        owner, following, last = self.queue()
+        self.expect(following, "admitted")
         self.assertGreaterEqual(time.monotonic() - started, 5, "期限前已讓位")
+        owner.send("continue")
+        self.assertTrue(owner.poll(60), "持有者逾時後未退出")
+        reason, detail, events = owner.recv()
+        self.assertEqual(reason, "running", detail)
+        self.assertNotIn("merge", events)
         log = self.root / "finals-3"
         dispatched = log.read_text()
         self.finish(following)
-        self.expect(last, "final")
+        self.expect(last, "admitted")
         self.assertEqual(log.read_text(), dispatched, "移出後仍與後面的 PR 同時把關")
         self.finish(last)
         self.wait_for(lambda: any(self.notice(3, reason) for reason in ("timeout", "超時", "逾時")),

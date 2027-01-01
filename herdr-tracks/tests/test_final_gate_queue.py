@@ -4,10 +4,12 @@ import shlex
 import subprocess
 from types import SimpleNamespace
 from pathlib import Path
+import time
 import unittest
 
 import _paths
 from _snapshot_gh import snapshot_reply
+import final_queue
 import lead
 import lead_run
 import round_restart
@@ -46,8 +48,8 @@ class Forge(FakeRun):
         if op == ["api", "graphql"]:
             if any("pageInfo" in arg for arg in cmd):
                 info = dict(commits=[dict(oid=self.head)])
-                if self.reviewed == self.head:
-                    block = dict(GOOD, issue=self.issue, pr=self.pr, head_sha=self.head)
+                if self.reviewed:
+                    block = dict(GOOD, issue=self.issue, pr=self.pr, head_sha=self.reviewed)
                     info["comments"] = [cmt(block, dict(login="fin-acct"), "## final-r1 最後把關")]
                 return 0, snapshot_reply(cmd[1:], info)
             if self.conflict and self.behind:
@@ -75,8 +77,8 @@ class Forge(FakeRun):
                        creator=dict(login="fin-acct"), description="test --all (exit 0) tests=42")
             return 0, json.dumps([[row]] if self.head in (self.reviewed, self.suited) else [[]])
         if op == ["pr", "merge"]:
-            if getattr(self, "completed", None):
-                self.observe("merging")
+            if getattr(self, "on_merge", None):
+                self.on_merge("merging")
             self.events.append("merge")
             self.merged = True
             if getattr(self, "completed", None):
@@ -128,7 +130,7 @@ def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="
     io, _ = mk(forge)
     io.repo = forge.repo = f"org/repo-{Path(repo_ws or ws).name}"
     drive = chain_drive([ok(dict(GOOD_BUILD, pr=f"#{forge.pr}"))])
-    drive.on("review-final", ok(verdict))
+    drive.on("review-final", *map(ok, verdict if isinstance(verdict, tuple) else (verdict,)))
 
     def record_suite(args):
         if forge.suited == forge.head:
@@ -200,8 +202,13 @@ def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="
     return lead_run.exit_code(result["status"]), result
 
 
+def since(events, first):
+    events = [event for event in events if event != "compare"]
+    return events[events.index(first):]
+
+
 class SyncTest(unittest.TestCase):
-    def test_compare_502_waits_before_final_without_escalation(self):
+    def test_compare_502_waits_without_escalation(self):
         class Unavailable(Forge):
             def reply(self, cmd, env=None):
                 if any("/compare/" in arg for arg in cmd):
@@ -217,7 +224,7 @@ class SyncTest(unittest.TestCase):
         self.assertEqual((result["status"], result["reason"]), ("waiting", "running"))
         self.assertIn("HTTP 502", result["detail"])
         self.assertIn("compare", forge.events)
-        self.assertEqual(set(forge.events), {"compare"})
+        self.assertFalse({"report", "sync", "builder", "merge"} & set(forge.events), forge.events)
 
     def test_unreachable_synced_head_stops_dispatch(self):
         ws = _paths.tmpdir()
@@ -227,8 +234,7 @@ class SyncTest(unittest.TestCase):
             code, result = execute(ws, forge)
         except lead_run.Waiting as wait:
             code, result = 5, wait.reason
-        self.assertIn("sync", forge.events)
-        self.assertFalse([e for e in forge.events if e.startswith(("suite-", "final-", "merge"))])
+        self.assertEqual(since(forge.events, "sync"), ["sync"])
         self.assertNotEqual(code, 0, result)
 
     def test_worktree_matches_synced_head_at_dispatch(self):
@@ -236,24 +242,25 @@ class SyncTest(unittest.TestCase):
         forge = GitForge(ws)
         code, result = execute(ws, forge)
         self.assertIn("sync", forge.events)
-        self.assertEqual(forge.dispatched, [(forge.head, forge.head)], result)
+        self.assertEqual(forge.dispatched[-1], (forge.head, forge.head), result)
+        for target, local in forge.dispatched:
+            self.assertEqual(target, local)
         self.assertEqual(code, 0, result)
 
-    def test_sync_and_recheck_before_suite_and_final(self):
+    def test_sync_and_recheck_before_merge(self):
         ws = _paths.tmpdir()
         forge = Forge(7, 12, 2)
         code, result = execute(ws, forge)
-        self.assertEqual([e for e in forge.events if e != "compare"],
-                         ["sync", "sync", "suite-c", "final-c", "merge"], result)
+        self.assertEqual(forge.events.count("sync"), 2, forge.events)
+        self.assertEqual(since(forge.events, "suite-c"), ["suite-c", "final-c", "merge"], result)
         self.assertEqual(code, 0, result)
         state = json.loads(Path(ws, ".box/lead-7.state.json").read_text())
         self.assertEqual(state.get("fix_rounds", 0), 0)
 
-    def test_conflict_returns_to_builder_before_final(self):
+    def test_conflict_returns_to_builder_before_merge(self):
         forge = Forge(7, 12, 1, conflict=True)
         code, result = execute(_paths.tmpdir(), forge)
-        self.assertEqual([e for e in forge.events if e != "compare"],
-                         ["builder", "suite-b", "final-b", "merge"], result)
+        self.assertEqual(since(forge.events, "builder"), ["builder", "suite-b", "final-b", "merge"], result)
         self.assertEqual(code, 0, result)
 
 
@@ -262,35 +269,30 @@ def worker(ws, n, channel, mode, merged, repo_ws):
     forge.slow_spec = mode == "slow-spec"
     forge.exhausted = False
     forge.pause_sync = mode == "sync"
-    forge.running = mode == "running"
+    if mode == "restart":
+        forge.reviewed = forge.suited = forge.head
 
     def observe(event):
-        if event in ("running", "budget"):
+        if event == "budget":
             channel.send(event)
         if event == "retry":
             channel.recv()
-        if event in ("spec", "final", "builder", "merging", "sync"):
+        if event in ("spec", "builder", "merging", "sync"):
             channel.send(event)
             if event != "spec":
                 channel.recv()
 
-    forge.observe = observe
+    forge.observe = forge.on_merge = observe
     forge.predecessor = merged if n == 7 else None
     forge.completed = merged if n == 8 else None
     try:
-        code, result = execute(ws, forge, observe, FINAL_FIXES if mode == "return" else FINAL_PASS,
+        code, result = execute(ws, forge, observe, (FINAL_FIXES, FINAL_PASS) if mode == "return" else FINAL_PASS,
                                repo_ws=repo_ws)
     except lead_run.Waiting as wait:
         if forge.exhausted and wait.reason == "running":
             channel.recv()
-            raise
-        if not forge.running or wait.reason != "running":
-            raise
-        channel.recv()
-        return
+        raise
     channel.send((code, result, forge.events))
-    if forge.running:
-        channel.recv()
 
 
 class QueueTest(unittest.TestCase):
@@ -314,10 +316,24 @@ class QueueTest(unittest.TestCase):
         self.assertTrue(channel.poll(15), "派工逾時")
         return channel.recv()
 
-    def pair(self, mode):
-        owner, first = self.start(8, mode)
-        self.assertEqual(self.receive(first), "final")
+    def reach(self, channel, expected):
+        event = self.receive(channel)
+        while event == "spec":
+            event = self.receive(channel)
+        self.assertEqual(event, expected)
+
+    def queued(self, n, ws=None):
+        box = str(Path(ws or self.ws, ".box"))
+        deadline = time.monotonic() + 15
+        while final_queue.position(round_restart.read_state(box, n)) is None:
+            self.assertLess(time.monotonic(), deadline, f"#{n} 沒有排隊")
+            time.sleep(0.02)
+
+    def pair(self):
+        owner, first = self.start(8)
+        self.reach(first, "merging")
         _, second = self.start(7)
+        self.queued(7)
         return owner, first, second
 
     def finish(self, channel):
@@ -326,92 +342,64 @@ class QueueTest(unittest.TestCase):
         self.assertIsInstance(outcome, tuple, outcome)
         code, result, events = outcome
         self.assertEqual(code, 0, result)
-        self.assertEqual(sum(e.startswith("final-") for e in events), 1, events)
+        finals = [e for e in events if e.startswith("final-")]
+        self.assertEqual(len(finals), len(set(finals)), events)
         self.assertEqual(events.count("merge"), 1, events)
         return events
 
     def test_serial_until_merge(self):
-        _, first, second = self.pair("pass")
-        if second.poll(1):
-            self.fail(f"前一個 PR 把關中就收到 {second.recv()}")
-        first.send("continue")
-        self.assertEqual(self.receive(first), "merging")
-        self.assertFalse(second.poll(1), "前一個 PR 尚未合併就派工")
+        _, first, second = self.pair()
+        self.assertFalse(second.poll(1), "前一個 PR 尚未合併，第二個 PR 就進入合併")
         self.finish(first)
-        event = self.receive(second)
-        while event == "spec":
-            event = self.receive(second)
-        self.assertEqual(event, "final")
+        self.reach(second, "merging")
         self.assertIn("sync", self.finish(second))
 
     def test_killed_owner_releases_waiter(self):
-        owner, _, second = self.pair("pass")
+        owner, _, second = self.pair()
         premature = second.poll(1)
         owner.kill()
         owner.join(5)
         self.assertFalse(owner.is_alive())
-        self.assertEqual(self.receive(second), "final")
+        self.reach(second, "merging")
         self.finish(second)
-        self.assertFalse(premature, "持有者被強制結束前已派工")
+        self.assertFalse(premature, "持有者被強制結束前，等待者已進入合併")
 
     def test_same_target_across_workspaces(self):
         owner, first = self.start(8)
-        self.assertEqual(self.receive(first), "final")
-        _, second = self.start(7, ws=_paths.tmpdir())
-        if second.poll(1):
-            self.fail(f"不同工作區同時把關 {second.recv()}")
+        self.reach(first, "merging")
+        ws = _paths.tmpdir()
+        _, second = self.start(7, ws=ws)
+        self.queued(7, ws)
+        self.assertFalse(second.poll(1), "不同工作區同時進入合併")
         owner.kill()
         owner.join(5)
         self.assertFalse(owner.is_alive())
-        self.assertEqual(self.receive(second), "final")
+        self.reach(second, "merging")
         self.finish(second)
 
     def test_synced_spec_poll_budget_keeps_lock_until_merge(self):
         owner, first = self.start(8, "slow-spec")
         self.assertEqual(self.receive(first), "budget")
         _, second = self.start(7)
+        self.queued(7)
         self.assertTrue(owner.is_alive())
-        if second.poll(2):
-            self.fail(f"同步後第一段審查仍在執行，第二個 PR 已派工 {second.recv()}")
+        self.assertFalse(second.poll(2), "同步後第一段審查仍在執行，第二個 PR 已進入合併")
         first.send("continue")
-        self.assertEqual(self.receive(first), "final")
-        first.send("continue")
-        self.assertEqual(self.receive(first), "merging")
+        self.reach(first, "merging")
         self.assertFalse(second.poll(1))
         self.assertIn("sync", self.finish(first))
-        event = self.receive(second)
-        while event == "spec":
-            event = self.receive(second)
-        self.assertEqual(event, "final")
-        self.finish(second)
-
-    def test_running_final_keeps_lock_until_killed(self):
-        owner, first = self.start(8, "running")
-        self.assertEqual(self.receive(first), "final")
-        first.send("continue")
-        self.assertEqual(self.receive(first), "running")
-        _, second = self.start(7)
-        self.assertTrue(owner.is_alive())
-        if second.poll(1):
-            self.fail(f"最後把關回傳 5 後第二個 PR 已派工 {second.recv()}")
-        owner.kill()
-        owner.join(5)
-        self.assertFalse(owner.is_alive())
-        self.assertEqual(self.receive(second), "final")
+        self.reach(second, "merging")
         self.finish(second)
 
     def test_return_releases_before_builder_finishes(self):
-        _, first, second = self.pair("return")
-        premature = second.poll(1)
-        first.send("continue")
-        self.assertEqual(self.receive(first), "builder")
-        self.assertEqual(self.receive(second), "final")
+        _, first = self.start(8, "return")
+        self.reach(first, "builder")
+        _, second = self.start(7)
+        self.reach(second, "merging")
         self.finish(second)
-        self.assertFalse(premature, "把關尚未退回就已派工")
 
     def test_watch_excludes_lead_waiting_for_pr(self):
-        _, _, second = self.pair("pass")
-        second.poll(1)
+        self.pair()
         monitor = watch.WatchTest()
         monitor.ws = self.ws
         monitor.state = str(Path(self.ws, "state.json"))
@@ -428,10 +416,8 @@ class QueueTest(unittest.TestCase):
         _, first = self.start(8, "sync")
         self.assertEqual(self.receive(first), "sync")
         _, second = self.start(7)
-        self.assertFalse(second.poll(1), "同步中不應派第二個 PR 把關")
+        self.queued(7)
+        self.assertFalse(second.poll(1), "同步中不應讓第二個 PR 進入合併")
         first.send("continue")
-        event = self.receive(first)
-        while event == "spec":
-            event = self.receive(first)
-        self.assertEqual(event, "final")
-        self.assertFalse(second.poll(1), "同步到把關之間不應釋放")
+        self.reach(first, "merging")
+        self.assertFalse(second.poll(1), "同步到合併之間不應釋放")

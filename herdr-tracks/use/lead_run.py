@@ -3383,12 +3383,15 @@ class Runner:
                 if not retry:
                     raise
                 wait = exc if isinstance(exc, GitHubWaiting) else GitHubWaiting("running", str(exc))
-                if "final_lock" not in self.ctx or not retry(wait.detail):
+                if not self._in_final() or not retry(wait.detail):
                     raise wait
             except Waiting as wait:
-                if wait.reason != "running" or "final_lock" not in self.ctx:
+                if wait.reason != "running" or not self._in_final():
                     raise
                 time.sleep(1)
+
+    def _in_final(self):
+        return "final_lock" in self.ctx or self.ctx.get("final_running", False)
 
     def _research_sections(self, text, titles, feedback=""):
         kind = self.roles["research"]
@@ -3529,15 +3532,14 @@ class Runner:
             self._baseline()
         while True:
             try:
-                result = self._poll_while_locked(self._verify, issue)
-                if result.get("review") == "pass" and "final_lock" not in self.ctx:
-                    failure = self._enter_final((result.get("binding") or {}).get("head_sha"))
-                    if failure:
-                        return dict(result, review="return", feedback=failure)
+                result = self._poll_while_locked(self._verify_in_turn, issue)
+                if result.get("review") == "pass" and self._diff_changed((result.get("binding") or {}).get("head_sha")):
+                    continue
                 return result
             except lead_io.StaleBaseError as stale:
                 self._poll_while_locked(self.io.update_branch, stale, self.ctx["head"])
                 synced = self._poll_while_locked(self.io.wait_for_updated_head, stale.pr, self.ctx["head"])
+                self.ctx.update(synced=(self.ctx["head"], synced), verdict_round=None)
                 if "final_lock" in self.ctx:
                     arrival = round_restart.read_state(self.box, self.n)["final_arrival"]
                     round_restart.update_state(self.box, self.n, final_arrival=dict(arrival, head=synced),
@@ -3545,6 +3547,20 @@ class Runner:
             except FetchFailed as exc:
                 detail, reason = exc.args
                 return self._stop(detail, reason)
+
+    def _verify_in_turn(self, issue):
+        result = self._verify(issue)
+        self.ctx.pop("final_running", None)
+        if result.get("review") == "pass" or (result.get("review") == "return" and self._only_behind()):
+            failure = self._enter_final((result.get("binding") or {}).get("head_sha"))
+            if failure:
+                return dict(result, review="return", feedback=failure)
+        return result
+
+    def _only_behind(self):
+        rec = round_restart.round_record(round_restart.read_state(self.box, self.n), self.ctx.get("verdict_round"))
+        reasons = rec.get("stages", {}).get("return_reasons")
+        return bool(reasons) and not rec.get("fix") and set(reasons) == {"behind_base"}
 
     def _clear_head_waits(self, new_head):
         old_head = self.ctx.get("seen_head") or self.ctx.get("head")
@@ -3625,6 +3641,7 @@ class Runner:
         return None
 
     def _verify(self, issue):
+        self.ctx.pop("final_running", None)
         try:
             if self.ctx["blocker"]:
                 return self._held()
@@ -4248,6 +4265,8 @@ class Runner:
             row = self._suite_result(head, account)
             if row.get("state") == "error" and rc in (full_suite.REMOTE_RETRY, full_suite.REMOTE_ERROR):
                 self._remote_failed(rc == full_suite.REMOTE_RETRY, out.strip()[-1500:])
+            if row.get("state") == "error" and full_suite.BASE_CHANGED in out and hasattr(self.io, "require_current_base"):
+                self.io.require_current_base(self.ctx["pr"], self.base, head, retry_transient=True)
         if (row.get("state") == "pending" and rc in (0, 124)) or (ci and not row):
             raise Waiting("running", "等待完整測試狀態")
         if "suite" not in data:
@@ -4442,27 +4461,50 @@ class Runner:
             self.io.require_current_base(self.ctx["pr"], self.base, head, retry_transient=True)
         return None
 
+    def _final_suite(self, head, account, rnd):
+        failure = self._verify_suite(head, account, rnd)
+        if failure:
+            reasons = self._verified_reasons(["full_suite"], head, {}, rnd, suite_account=account)
+            round_restart.record_stage(self.box, self.n, rnd, "final", "fixes")
+            round_restart.record_stage(self.box, self.n, rnd, "return_reasons", reasons)
+            round_restart.record_stage(self.box, self.n, rnd, "full_suite", "failure")
+            return failure
+        round_restart.record_stage(self.box, self.n, rnd, "full_suite", "success")
+        self._check_review_head(head)
+        self._read_packet()
+        return ""
+
+    def _retest_synced(self, rnd, prev, first_stage):
+        head, pr = self.ctx["head"], self.ctx["pr"]
+        target = dict(pr=pr, head=head, patch_id=self.ctx["patch_id"], reused_from=prev)
+        if self.ctx.get("decision"):
+            target.update(decision=self.ctx["decision"], dispatch_decision=self.ctx["dispatch_decision"])
+        rec = round_restart.record_target(self.box, self.n, rnd, target)
+        self.ctx["packet"] = Path(self.box) / f"i{self.n}-pr{pr}-r{rnd}-{head}.json"
+        stages = rec.get("stages", {})
+        digest = stages.get("suite_digest") or stages.get("review_digest")
+        if digest:
+            self.ctx["packet_digest"] = digest
+            self._read_packet()
+        else:
+            self._save_packet(dict(head=head, pr=pr, round=rnd, reused_from=prev, checks=[]), "review_digest")
+        failure = self._final_suite(head, self.account_of(round_restart.FINAL), rnd)
+        if failure:
+            round_restart.record_stage(self.box, self.n, rnd, "code_review", "pass")
+            if first_stage is not None:
+                round_restart.record_stage(self.box, self.n, rnd, "first_stage", first_stage)
+        return failure
+
     def _final_review(self, step, rnd, results, o, head):
         row = {}
-        failure = self._enter_final(head)
-        if failure:
-            round_restart.record_stage(self.box, self.n, rnd, "final", "fixes")
-            round_restart.record_stage(self.box, self.n, rnd, "return_reasons", ["defect"])
-            return self._check_outcome(failure, o)
+        self.ctx["final_running"] = bool(head and hasattr(self.io, "require_current_base"))
         problem = self._align_review_head(head)
         if problem:
             raise DriveFailed(problem)
         if self.ctx.get("packet"):
-            failure = self._verify_suite(head, step["gh_user"], rnd)
+            failure = self._final_suite(head, step["gh_user"], rnd)
             if failure:
-                reasons = self._verified_reasons(["full_suite"], head, {}, rnd, suite_account=step["gh_user"])
-                round_restart.record_stage(self.box, self.n, rnd, "final", "fixes")
-                round_restart.record_stage(self.box, self.n, rnd, "return_reasons", reasons)
-                round_restart.record_stage(self.box, self.n, rnd, "full_suite", "failure")
                 return self._check_outcome(failure, o)
-            round_restart.record_stage(self.box, self.n, rnd, "full_suite", "success")
-            self._check_review_head(head)
-            self._read_packet()
         prompt = self.final_task(rnd, results, o)
         r = self._poll_while_locked(self._step, step["name"], step["kind"], step["gh_user"],
                                     step["role"], prompt, FINAL_SCHEMA)
@@ -4547,6 +4589,12 @@ class Runner:
     def _final_feedback(items):
         return "最後把關退回（修正後從第一段審查重跑）：\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(items, 1))
 
+    def _diff_changed(self, head):
+        if not head or not self.two_stage():
+            return False
+        chain = round_restart.review_chain(round_restart.read_state(self.box, self.n), head)
+        return bool(chain) and not round_restart.same_diff(chain[-1][1], head, self.patch_id(head))
+
     def merge_guard(self, issue, binding=None):
         problem = self._merge_problem(binding)
         if not problem:
@@ -4566,6 +4614,8 @@ class Runner:
             why = round_restart.two_stage_problem(round_restart.read_state(self.box, self.n), (binding or {}).get("head_sha"))
             if why:
                 return why
+            if self._diff_changed((binding or {}).get("head_sha")):
+                return "PR 差異與審查紀錄不同，須重新審查，不合併"
         return self._poll_while_locked(self.handoff_problem, (binding or {}).get("pr") or self.ctx.get("pr"),
                                        (binding or {}).get("head_sha") or self.ctx.get("head"))
 
@@ -4602,7 +4652,13 @@ class Runner:
         final = self._final_handoff(snap) if self.two_stage() and head else None
         if self.two_stage() and "head_sha" in snap and final is None:
             return "缺少最後把關者的交接，無法比對 PR head，不合併"
-        if final is not None and str(final.get("head_sha") or "").lower() != str(head).lower():
+        accepted = {str(head).lower()}
+        if final is not None:
+            pid = self.patch_id(head)
+            chain = round_restart.review_chain(round_restart.read_state(self.box, self.n), head)
+            accepted.update(rec["head"].lower() for _, rec in chain
+                            if rec.get("head") and round_restart.same_diff(rec, head, pid))
+        if final is not None and str(final.get("head_sha") or "").lower() not in accepted:
             return (f"最後把關的交接對應 head {str(final.get('head_sha') or '空白')[:12]}，"
                     f"不是綁定的 PR head {str(head)[:12]}，不合併")
         if "statuses" in snap:
@@ -4678,6 +4734,7 @@ class Runner:
                 "fixes 逐條寫要修正的問題與位置，完整測試失敗獨立一條寫成 full-suite 失敗 (exit N)，N 換成實際結束碼，"
                 "必填 return_reasons 陣列，通過填 []，退回至少一項。依 fixes 順序逐項填原因，"
                 "分支落後填 behind_base，完整測試失敗填 full_suite，任何其他問題或不明原因填 defect。"
+                "不得只因分支落後目標分支而退回，落後由 lead 在取得合併順位後同步並重跑完整測試。"
                 "程式問題另列，summary 一句話總結；" + self._post_review(pr)
                 + "交接留言內文引用上面的識別（不寫進 JSON 區塊），不要寫 agent 或模型名稱。\n"
                 + suite + "需要親自確認紅綠時，" + self._replay())
@@ -4923,9 +4980,18 @@ class Runner:
                 if self.two_stage() and self._repeat_final_only(source):
                     return self._repeat_final(rnd, prev, v, binding, snap, first_stage)
                 return None
-            while source.get("reused_from") is not None:
+            synced = self.ctx.get("synced") == (source.get("head"), head)
+            while source.get("reused_from") is not None and "final" not in source.get("stages", {}):
                 source = round_restart.round_record(state, source["reused_from"])
-            if self.two_stage() and source.get("stages", {}).get("code_review") == "pass":
+            stages = source.get("stages", {})
+            if (synced and self.two_stage() and not cur.get("restarted")
+                    and stages.get("code_review") == "pass" and stages.get("final") == "pass"):
+                failure = self._retest_synced(rnd, prev, first_stage)
+                if failure:
+                    o = self._check_outcome(failure, dict(suggestions=v.get("suggestions") or [],
+                                                          pre_existing=v.get("pre_existing") or []))
+                    return self._finish_final(rnd, o, binding)
+            elif self.two_stage() and stages.get("code_review") == "pass":
                 handoff = self._final_handoff(snap or {})
                 account = self.account_of(round_restart.FINAL)
                 if self.R.get("full_suite_ci_check"):
@@ -4974,6 +5040,10 @@ class Runner:
             o = dict(ok=True, feedback="", suggestions=v.get("suggestions") or [],
                      pre_existing=v.get("pre_existing") or [], problems=[])
             o = self._final_review(steps[0], rnd, [dict(reused_from=prev, code_review="pass")], o, head)
+        return self._finish_final(rnd, o, binding)
+
+    def _finish_final(self, rnd, o, binding):
+        head = self.ctx["head"]
         round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], self.ctx["patch_id"], o["ok"], o["feedback"],
                                      suggestions=o["suggestions"], pre_existing=o["pre_existing"], head=head,
                                      decision=self.ctx.get("decision"), problems=o["problems"],

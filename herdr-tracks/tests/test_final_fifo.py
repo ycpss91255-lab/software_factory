@@ -38,12 +38,11 @@ class UnstableMerge(gate.Forge):
         if not self.failing and cmd[1:3] == ["issue", "view"] and "retry" not in self.events:
             self.events.append("retry")
             self.observe("retry")
-        if cmd[1:3] == ["pr", "merge"]:
-            if self.failing:
-                self.failing = False
-                self.observe("502")
-                return 1, "gh: Bad Gateway (HTTP 502)"
-            self.observe("final")
+        if cmd[1:3] == ["pr", "merge"] and self.failing:
+            self.observe("merging")
+            self.failing = False
+            self.observe("502")
+            return 1, "gh: Bad Gateway (HTTP 502)"
         return super().reply(cmd, env)
 
 
@@ -51,6 +50,8 @@ def retry_worker(ws, n, channel):
     forge = UnstableMerge(n, n + 5, 0)
 
     def observe(event):
+        if event == "final":
+            return
         channel.send(event)
         if event not in ("spec", "502"):
             channel.recv()
@@ -62,7 +63,7 @@ def retry_worker(ws, n, channel):
         else:
             time.sleep(delay)
 
-    forge.observe = observe
+    forge.observe = forge.on_merge = observe
     with patch.object(gate.lead_run, "time", wraps=time) as clock:
         clock.sleep.side_effect = sleep
         code, result = gate.execute(ws, forge, observe, locked=True)
@@ -72,13 +73,16 @@ def retry_worker(ws, n, channel):
 def synced_worker(ws, n, channel):
     forge = gate.Forge(n, n + 5, 0)
     forge.advance()
-    forge.suited = forge.head
+    forge.reviewed = forge.suited = forge.head
 
     def observe(event):
+        if event == "final":
+            return
         channel.send(event)
         if event != "spec":
             channel.recv()
 
+    forge.on_merge = observe
     code, result = gate.execute(ws, forge, observe)
     channel.send((code, result, forge.events))
 
@@ -88,20 +92,23 @@ class FinalFIFO(unittest.TestCase):
     start = gate.QueueTest.start
     receive = gate.QueueTest.receive
     finish = gate.QueueTest.finish
+    reach = gate.QueueTest.reach
+    queued = gate.QueueTest.queued
 
-    def hold(self, mode="pass"):
-        _, owner = self.start(90, mode)
-        self.assertEqual(self.receive(owner), "final")
+    def hold(self):
+        _, owner = self.start(90)
+        self.reach(owner, "merging")
         return owner
 
     def enqueue(self, n, ws=None):
         proc, channel = self.start(n, ws=ws)
-        self.assertFalse(channel.poll(0.35), f"#{n} 提前派工")
+        self.queued(n, ws)
+        self.assertFalse(channel.poll(0.35), f"#{n} 提前進入合併")
         return proc, channel
 
     def restart(self, n, synced=False):
         channel, child = self.context.Pipe()
-        target, extra = (synced_worker, ()) if synced else (gate.worker, ("pass", self.merged, self.ws))
+        target, extra = (synced_worker, ()) if synced else (gate.worker, ("restart", self.merged, self.ws))
         proc = self.context.Process(target=target, args=(self.ws, n, child, *extra))
         proc.start()
         child.close()
@@ -113,7 +120,7 @@ class FinalFIFO(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline, f"#{n} 重跑後未回到第一順位")
             time.sleep(0.1)
         while channel.poll(0.35):
-            self.assertEqual(self.receive(channel), "spec", f"#{n} 提前派工")
+            self.assertEqual(self.receive(channel), "spec", f"#{n} 提前進入合併")
         return proc, channel
 
     def stop(self, proc):
@@ -168,9 +175,9 @@ class FinalFIFO(unittest.TestCase):
         actual = []
         while remaining:
             ready = wait(remaining, timeout=15)
-            self.assertTrue(ready, f"等待逾時，已派工 {actual}")
+            self.assertTrue(ready, f"等待逾時，已合併 {actual}")
             channel = ready[0]
-            self.assertEqual(self.receive(channel), "final")
+            self.reach(channel, "merging")
             actual.append(remaining.pop(channel))
             self.finish(channel)
         self.assertEqual(actual, list(queue))
@@ -215,14 +222,16 @@ class FinalFIFO(unittest.TestCase):
             queue[channel] = n
         for channel in queue:
             self.assertEqual(self.receive(channel), "spec")
-        self.assertFalse(wait(queue, timeout=0.6), "名額仍被占用就已派工")
+        for n in issues:
+            self.queued(n)
+        self.assertFalse(wait(queue, timeout=0.6), "名額仍被占用就已進入合併")
         report = self.status(90, *issues)
         self.finish(owner)
         order = []
         while queue:
             ready = wait(queue, timeout=15)
-            self.assertTrue(ready, f"等待逾時，已派工 {order}")
-            self.assertEqual(self.receive(ready[0]), "final")
+            self.assertTrue(ready, f"等待逾時，已合併 {order}")
+            self.reach(ready[0], "merging")
             order.append(queue.pop(ready[0]))
             self.finish(ready[0])
         for rank, n in enumerate(order, 1):
@@ -242,7 +251,7 @@ class FinalFIFO(unittest.TestCase):
         _, successor = self.enqueue(54)
         later = self.enqueue(55)
         self.stop(original)
-        self.assertEqual(self.receive(successor), "final")
+        self.reach(successor, "merging")
         restarted = self.restart(53)
         self.check_order(successor, {53: restarted, 55: later})
 
@@ -253,9 +262,9 @@ class FinalFIFO(unittest.TestCase):
         later = self.enqueue(67)
         active.send("continue")
         self.assertEqual(self.receive(active), "spec")
-        self.assertEqual(self.receive(active), "final")
+        self.assertEqual(self.receive(active), "merging")
         self.stop(original)
-        self.assertEqual(self.receive(successor), "final")
+        self.reach(successor, "merging")
         restarted = self.restart(65, synced=True)
         self.check_order(successor, {65: restarted, 67: later})
 
@@ -268,12 +277,12 @@ class FinalFIFO(unittest.TestCase):
         self.addCleanup(proc.join, 5)
         self.addCleanup(proc.kill)
         self.assertEqual(self.receive(channel), "spec")
-        self.assertEqual(self.receive(channel), "final")
+        self.assertEqual(self.receive(channel), "merging")
         _, successor = self.enqueue(57)
         later = self.enqueue(58)
         channel.send("continue")
         self.assertEqual(self.receive(channel), "502")
-        self.assertEqual(self.receive(successor), "final")
+        self.reach(successor, "merging")
         self.assertEqual(self.receive(channel), ("delay", 60))
         self.assertTrue(channel.poll(90), "#56 未重試")
         self.assertEqual(channel.recv(), "retry")
@@ -282,14 +291,13 @@ class FinalFIFO(unittest.TestCase):
         self.check_order(successor, {56: (proc, channel), 58: later})
 
     def test_fixed_return_joins_tail(self):
-        returned = self.hold("return")
-        _, owner = self.enqueue(51)
-        returned.send("continue")
-        self.assertEqual(self.receive(returned), "builder")
-        self.assertEqual(self.receive(owner), "final")
+        _, returned = self.start(51, "return")
+        self.reach(returned, "builder")
+        owner = self.hold()
         first, earlier = self.enqueue(52)
         returned.send("continue")
         self.assertEqual(self.receive(returned), "spec")
+        self.queued(51)
         self.assertFalse(returned.poll(0.35))
         os.kill(first.pid, signal.SIGSTOP)
         try:
@@ -298,9 +306,9 @@ class FinalFIFO(unittest.TestCase):
         finally:
             os.kill(first.pid, signal.SIGCONT)
         self.assertFalse(premature, "修正後的 PR 超過已排隊的 #52")
-        self.assertEqual(self.receive(earlier), "final")
+        self.reach(earlier, "merging")
         self.finish(earlier)
-        self.assertEqual(self.receive(returned), "final")
+        self.reach(returned, "merging")
 
     def test_status_skips_dead_front_with_reused_pid(self):
         self.hold()

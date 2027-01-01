@@ -20,10 +20,13 @@ def worker(ws, n, channel, target, behind, conflict):
     forge.target = target
 
     def observe(event):
+        if event == "final":
+            return
         channel.send(event)
-        if event in ("final", "builder"):
+        if event in ("merging", "builder"):
             channel.recv()
 
+    forge.on_merge = observe
     code, result = queue.execute(ws, forge, observe, base=target)
     channel.send((code, result, forge.events))
 
@@ -66,15 +69,15 @@ class ReleaseTest(unittest.TestCase):
         first = self.start(8, behind=1, conflict=True)
         self.assertEqual(self.next_stage(first), "builder")
         second = self.start(7)
-        self.assertEqual(self.next_stage(second), "final")
+        self.assertEqual(self.next_stage(second), "merging")
         self.assertEqual(self.finish(second), ["suite-a", "final-a", "merge"])
 
     def test_other_target_syncs_and_merges_while_first_holds_lock(self):
         first = self.start(8)
-        self.assertEqual(self.next_stage(first), "final")
+        self.assertEqual(self.next_stage(first), "merging")
         other = self.start(7, target="milestone/v1.2.0", behind=1)
-        self.assertEqual(self.next_stage(other), "final")
-        self.assertEqual(self.finish(other), ["sync", "suite-b", "final-b", "merge"])
+        self.assertEqual(self.next_stage(other), "merging")
+        self.assertEqual(queue.since(self.finish(other), "sync"), ["sync", "suite-b", "final-b", "merge"])
 
     def test_clean_sync_leaves_return_counts_at_zero(self):
         forge = queue.Forge(7, 12, 1)
@@ -83,7 +86,7 @@ class ReleaseTest(unittest.TestCase):
         state = json.loads(Path(self.ws, ".box/lead-7.state.json").read_text())
         self.assertEqual((state.get("fix_rounds", 0), state.get("sync_rounds", 0)), (0, 0))
 
-    def test_repeated_final_syncs_before_dispatch(self):
+    def test_base_advancing_during_final_syncs_and_retests_before_merge(self):
         forge = queue.Forge(7, 12, 0)
 
         def observe(event):
@@ -91,15 +94,16 @@ class ReleaseTest(unittest.TestCase):
                 forge.behind = 2
 
         code, result = queue.execute(self.ws, forge, observe, patch_id_fn=lambda: "same")
-        self.assertEqual([e for e in forge.events if e.startswith(("suite-", "final-")) or e == "merge"],
-                         ["suite-a", "final-a", "suite-c", "final-c", "merge"], result)
+        self.assertEqual([e for e in forge.events if e.startswith("suite-") or e == "merge"][-2:],
+                         ["suite-c", "merge"], result)
         self.assertIn("sync", forge.events)
         self.assertEqual(code, 0, result)
 
     def test_watch_detects_stall_again_after_waiting_ends(self):
         first = self.start(8)
-        self.assertEqual(self.next_stage(first), "final")
+        self.assertEqual(self.next_stage(first), "merging")
         second = self.start(7)
+        queue.QueueTest.queued(self, 7)
         premature = second.poll(1)
         monitor = queue.watch.WatchTest()
         monitor.ws, monitor.report = self.ws, None
@@ -109,8 +113,8 @@ class ReleaseTest(unittest.TestCase):
         monitor.poll(100)
         waiting = monitor.poll(3700)
         self.finish(first)
-        self.assertEqual(self.next_stage(second), "final")
+        self.assertEqual(self.next_stage(second), "merging")
         monitor.poll(3701)
         self.assertIn("#7 疑似卡住", monitor.poll(7400))
         self.assertNotIn("#7 疑似卡住", waiting)
-        self.assertFalse(premature, "前一個 PR 把關中就已派工")
+        self.assertFalse(premature, "前一個 PR 尚未合併，第二個 PR 就進入合併")
