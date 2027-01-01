@@ -676,13 +676,13 @@ def _flush_notifications(t):
 
 def shared_state(a):
     path = Path(a.state).absolute()
-    ws = Path(a.ws) if getattr(a, "ws", None) else path.parent.parent.parent
-    expected = ws.resolve() / ".box/coord/state.json"
+    ws = (Path(a.ws) if getattr(a, "ws", None) else path.parent.parent.parent).resolve()
+    expected = ws / ".box/coord/state.json"
     if path.resolve() != expected or ws.name == "src" or "worktree" in ws.parts:
         return False
     if not getattr(a, "ws", None):
         rows = StatusTable.load(path).rows.values()
-        return all(Path(row["launch_options"]["ws"]).resolve() == ws.resolve()
+        return all(Path(row["launch_options"]["ws"]).resolve() == ws
                    for row in rows if row.get("launch_options"))
     return True
 
