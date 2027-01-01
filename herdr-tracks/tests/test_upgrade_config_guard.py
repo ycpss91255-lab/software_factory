@@ -54,6 +54,22 @@ class UpgradeConfigGuard(unittest.TestCase):
                 command = f"{self.entry} --config {shlex.quote(str(path))} --delegated-upgrade"
                 self.assertEqual(self.guard(command).returncode, 2)
 
+    def test_upgrade_rejects_workspace_symlink_to_external_config(self):
+        outside = self.ws.parent / "other.toml"
+        outside.touch()
+        link = self.ws / "linked.toml"
+        link.symlink_to(outside)
+        result = self.guard(f"{self.entry} --config {shlex.quote(str(link))} --delegated-upgrade")
+        self.assertEqual(result.returncode, 2, result.stderr)
+
+    def test_upgrade_rejects_relative_config(self):
+        result = self.guard(f"{self.entry} --config sf.toml --delegated-upgrade")
+        self.assertEqual(result.returncode, 2, result.stderr)
+
+    def test_upgrade_rejects_second_command_after_newline(self):
+        result = self.guard(f"{self.configured} --delegated-upgrade\ncat sf.toml")
+        self.assertEqual(result.returncode, 2, result.stderr)
+
     def test_same_command_without_upgrade_flag_is_allowed(self):
         for entry in (self.entry, self.configured):
             for role in ("coordinator", "lead", "builder", "tester", "reviewer"):
