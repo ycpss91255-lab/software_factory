@@ -72,3 +72,19 @@ class GeneratedHandoffFields(unittest.TestCase):
                 self.assertIn(conclusion(slot), body.strip().splitlines()[0])
                 self.assertEqual(body_lint.check_comment(body, "handoff"), [])
         self.assertEqual(run.code, 0, run.io.records[-1:])
+
+    def test_program_supplies_task_hash_round_and_head(self):
+        def forge(result):
+            result.update(role="builder", phase="build", head_sha="f" * 40, task_hash="0" * 16)
+
+        rounds = {"tester": "tester-r1", "review-spec": "spec-r1", "review-standards": "standards-r1",
+                  "review-final": "final-r1"}
+        run = self.run_fields("review-spec", forge)
+        for slot, expected in ROLES.items():
+            with self.subTest(slot=slot):
+                body = self.comment(run, slot)
+                block = handoff.parse(body)
+                self.assertEqual((block["phase"], block["role"], block["pr"]), expected)
+                self.assertEqual(block["head_sha"], run.io.head)
+                self.assertEqual(block["task_hash"], handoff.parse(run.calls[slot][-1][1])["task_hash"])
+                self.assertIn(rounds.get(slot, ""), handoff.before_block(body, handoff.blocks(body)[-1]))
