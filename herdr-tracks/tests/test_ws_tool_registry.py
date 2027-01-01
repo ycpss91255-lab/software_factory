@@ -128,7 +128,7 @@ class RegistryGuard(RegistryCase):
         copy.write_bytes(original)
         path.unlink()
         path.symlink_to(copy)
-        self.check_hook("Bash", "lead", "符號連結|連結|路徑|symlink", command=self.command)
+        self.check_hook("Bash", "lead", "連結|symlink", command=self.command)
 
     def test_registration_does_not_authorize_other_commands_or_writes(self):
         self.register()
