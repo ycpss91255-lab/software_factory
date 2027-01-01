@@ -605,8 +605,10 @@ def _quota_limit(kind, box, now, sample):
         with (box / f"quota-{kind}.json").open(encoding="utf-8") as stream:
             reset = json.load(stream)["reset_at"]
             exhausted = os.fstat(stream.fileno()).st_mtime
-    except (OSError, ValueError, KeyError, TypeError):
+    except FileNotFoundError:
         return None
+    except (OSError, ValueError, KeyError, TypeError):
+        return dict(limited=True)
     if reset is None:
         stamp = sample.get("recorded_at")
         weekly_reset = sample.get("reset_at")
@@ -617,12 +619,10 @@ def _quota_limit(kind, box, now, sample):
                 and role_chain.percent(remaining) and remaining > 0):
             return None
         if now - exhausted >= 3600:
-            return dict(limit_expired=True)
-        return dict(remaining=0)
+            return None
+        return dict(remaining=0, limited=True)
     if type(reset) in (int, float) and reset > now:
-        return dict(remaining=0)
-    if kind == "agy" and type(reset) in (int, float) and 0 < reset <= now:
-        return dict(limit_expired=True)
+        return dict(remaining=0, limited=True)
     return None
 
 
@@ -664,12 +664,9 @@ def _logged_in(kind, box, now):
 def _local_weekly(box):
     import approvals
     now = time.time()
-    stats = {kind: dict(_local_quota(kind, now),
-                        logged_in=_logged_in(kind, box, now),
-                        approval=kind in approvals.APPROVE_KEY) for kind in AGENTS}
-    if not (box / "quota-agy.json").exists():
-        stats["agy"]["limit_expired"] = True
-    return stats
+    return {kind: dict(_local_quota(kind, now),
+                       logged_in=_logged_in(kind, box, now),
+                       approval=kind in approvals.APPROVE_KEY) for kind in AGENTS}
 
 
 def weekly(ws, box=None):
@@ -700,11 +697,11 @@ def weekly(ws, box=None):
     return stats
 
 
-def quota_recovered(previous, sample, allowed=()):
+def quota_recovered(previous, sample, allowed=(), quota_limited=()):
     return any(status != previous[name]
                and (previous[name].get("logged_in") is False
                     or role_chain.percent(status.get("remaining"))
-                    or (name in allowed and status.get("limit_expired") is True))
+                    or (name in allowed and name in quota_limited and not status.get("limited")))
                and status.get("logged_in") is True and status.get("approval") is True
                for name, status in sample.items())
 
@@ -728,7 +725,7 @@ def manual_choices(ws, rules, quota):
 
 
 def select_role(ws, issue, key, current, *, box=None, waiting=False, completed_writers=(), exhausted=(),
-                blocked_logins=()):
+                blocked_logins=(), quota_limited=()):
     rules = policy(ws)
     if not rules or key not in rules["priority"]:
         return {}
@@ -737,7 +734,7 @@ def select_role(ws, issue, key, current, *, box=None, waiting=False, completed_w
         current[key] = selected[key]
     stats = weekly(ws, box)
     for kind in exhausted:
-        stats[kind] = dict(stats[kind], remaining=0)
+        stats[kind] = dict(stats[kind], remaining=0, limited=True)
     quota = {k: s.get("remaining") if role_chain.percent(s.get("remaining")) else None for k, s in stats.items()}
     pins = manual_choices(ws, rules, quota)
     unknown = set()
@@ -774,7 +771,8 @@ def select_role(ws, issue, key, current, *, box=None, waiting=False, completed_w
             if name in retained or status.get("logged_in") is not True or status.get("approval") is not True:
                 continue
             if quota[name] is None:
-                if name in rules.get("allow_unknown", []) and (can_resume(name) or status.get("limit_expired") is True):
+                released = name in quota_limited and not status.get("limited")
+                if name in rules.get("allow_unknown", []) and (can_resume(name) or released):
                     available.append(name)
             elif quota[name] > rules["reserve"][name]:
                 available.append(name)
