@@ -1141,8 +1141,9 @@ class Runner:
             error = data.get("error") or ""
             if rc == 4 and team_layout.WINDOW_SMALL in error:
                 self._wait_for_window(name, error)
-            if rc != 4 and name in round_restart.read_state(self.box, self.n).get("window_waits", []):
-                round_restart.update_state(self.box, self.n, remove=("window_waits",))
+            waits = round_restart.read_state(self.box, self.n).get("window_waits", [])
+            if rc != 4 and name in waits:
+                round_restart.update_state(self.box, self.n, window_waits=[w for w in waits if w != name])
             if rc == 4 and re.search(r"每欄最多 \d+ 個 \d+ 行的 pane；.+ 未建立", error):
                 if not reclaimed:
                     reclaimed = True
