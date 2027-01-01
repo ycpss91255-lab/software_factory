@@ -6,6 +6,7 @@ import lead_io
 from test_final_gate_queue import Forge, execute
 from test_lead_io import mk
 from test_merge_conflict_queue import status
+from test_two_stage_review import FINAL_FIXES, FINAL_PASS
 
 
 class QueueForge(Forge):
@@ -63,3 +64,51 @@ class QueueSyncTest(unittest.TestCase):
                 io.queue_runs_tests = True
                 with self.assertRaises(lead_io.StaleBaseError):
                     io.require_current_base(forge.pr, "agent", forge.head, retry_transient=True)
+
+    def test_conflict_found_after_unknown_read_needs_builder_before_suite(self):
+        self.assertEqual(self.flow(LateConflictForge(conflict=True)),
+                         ["builder", "suite-b", "final-b", "merge"])
+
+
+class LateConflictForge(QueueForge):
+    unread = True
+
+    def reply(self, cmd, env=None):
+        if self.unread and any("mergeQueue(branch:" in a for a in cmd):
+            self.unread = False
+            return status(mergeable="UNKNOWN", mss="UNKNOWN", sha=self.head)
+        return super().reply(cmd, env)
+
+
+class FailedSuiteForge(QueueForge):
+    def reply(self, cmd, env=None):
+        rc, out = super().reply(cmd, env)
+        if any("/statuses" in a for a in cmd):
+            out = out.replace('"success"', '"failure"').replace("(exit 0)", "(exit 1)")
+        return rc, out
+
+
+class QueueStopTest(unittest.TestCase):
+    def stopped(self, forge, enabled=True, verdict=FINAL_PASS):
+        def run(n, io, **kwargs):
+            io.queue_runs_tests = enabled
+            return lead.run_issue(n, io, **kwargs)
+
+        code, result = execute(_paths.tmpdir(), forge, verdict=verdict, run_issue=run)
+        self.assertNotEqual(code, 0, result)
+        self.assertNotIn("merge", forge.events)
+        return [event for event in forge.events if event != "compare"]
+
+    def test_non_boolean_setting_syncs_before_suite(self):
+        for value in ("true", 1):
+            with self.subTest(value=value):
+                self.assertEqual(self.stopped(QueueForge(), value)[:2], ["sync", "suite-b"])
+
+    def test_failed_suite_stops_before_final_and_merge(self):
+        events = self.stopped(FailedSuiteForge())
+        self.assertTrue([event for event in events if event.startswith("suite-")])
+        self.assertFalse([event for event in events if event.startswith("final-")])
+
+    def test_returned_final_is_not_merged(self):
+        events = self.stopped(QueueForge(), verdict=FINAL_FIXES)
+        self.assertTrue([event for event in events if event.startswith("final-")])
