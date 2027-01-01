@@ -438,6 +438,8 @@ def _decide(command, depth, *, space_only=False):
                 return verdict, reason
         if space_only:
             continue
+        if os.environ.get("HERDR_TRACKS_ROLE") != "coordinator" and policy.dispatches(words):
+            return "deny", policy.DISPATCH_DUTY
         if words[0] == "gh" and words[1:2] == ["pr"]:
             args = _pr_args(words[2:])
             if args[:1] == ["merge"] and any(

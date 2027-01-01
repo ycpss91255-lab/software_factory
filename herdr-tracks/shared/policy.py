@@ -416,6 +416,15 @@ def _tool(rel):
 
 
 SPACE_CONSENT = "建立 space 需使用者同意，請使用者自行在 init tab 回答"
+DISPATCH_DUTY = ("只有 coordinator 角色可以派工（dispatch、expand），請交由 coordinator 處理："
+                 "在交接留言或上報寫明要派的 issue 編號與原因（#1150）")
+
+
+def dispatches(words):
+    if not words or not re.fullmatch(r"python[\d.]*|coordinator\.py", os.path.basename(words[0])):
+        return False
+    return any(os.path.basename(script) == "coordinator.py" and action in ("dispatch", "expand")
+               for script, action in zip(words, words[1:]))
 
 
 def shell_command(words):
@@ -1037,6 +1046,8 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
             continue
         if _deny_hit(r, plain, canon, ctx, cwd) or (names and _deny_hit(r, normalized, body, ctx, cwd)):
             return "deny", r["reason"]
+    if role != "coordinator" and dispatches(_canon_tokens(body)):
+        return "deny", DISPATCH_DUTY
     if role in ("reviewer", "tester") and re.match(r"^python3?\s+(?:-I\s+)?\S*accept\.py\s+--replay\s", canon):
         if HERE not in sys.path:
             sys.path.insert(0, HERE)
