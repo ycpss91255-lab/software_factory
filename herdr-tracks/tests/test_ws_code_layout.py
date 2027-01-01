@@ -54,6 +54,32 @@ class LabelLayout(WsCase):
                 self.assertEqual(result["pane_id"], pane)
                 self.assertEqual(agent["name"], expected)
 
+    def test_restore_round_name_from_matching_label(self):
+        def run(args):
+            if args[:2] == ["agent", "rename"]:
+                self.assertEqual(args[2], agent["pane_id"])
+                agent["name"] = args[3]
+                return 0, json.dumps({"result": {}})
+            return self.run_herdr(args)
+
+        self.ensure("lead")
+        for role, name in (("tester", "sf-i680-tester-r2"),
+                           ("reviewer-spec", "sf-i680-review-spec-r2")):
+            with self.subTest(role=role):
+                pane = self.ensure(role)
+                self.labels[pane] = name
+                self.herdr.add_agent("", pane)
+                agent = self.herdr.agents[-1]
+                try:
+                    result = team_layout.ensure_slot("i680", role, self.box, run=run, agent_name=name)
+                except team_layout.TeamLayoutError as exc:
+                    self.fail(f"{name} 標籤與位置相符仍遭拒絕：{exc}")
+                finally:
+                    self.herdr.agents.remove(agent)
+                self.assertEqual(result["pane_id"], pane)
+                self.assertEqual(agent["name"], name)
+                self.assertEqual(self.labels[pane], name)
+
     def test_reject_unidentified_occupant_and_report_label(self):
         roles = ("lead", "builder", "tester", "reviewer-spec")
         slots = {role: self.ensure(role) for role in roles}
