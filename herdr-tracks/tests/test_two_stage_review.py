@@ -195,6 +195,21 @@ class FinalBypassTest(unittest.TestCase):
         self.assertIn("final-r1", res["blocker"])
         self.assertNotEqual(res.get("review"), "pass")
 
+    def test_final_review_by_a_test_writer_is_refused(self):
+        for writer in ("i7-codex-test-writer", "i7-claude-test-writer-r2"):
+            with self.subTest(writer=writer):
+                s = two_stage()
+
+                def reuse_writer_session(name):
+                    if name.startswith("i7-claude-review-final"):
+                        s.fh.agents[-1]["agent_session"] = dict(s.drive.launched[writer]["agent_session"])
+                s.drive.after_start = reuse_writer_session
+                res = s.r.verify(7)
+                self.assertEqual(called(s)[-1], "i7-claude-review-final")
+                self.assertEqual(res.get("reason"), "coordinator_decision", res)
+                self.assertIn("final-r1", res["blocker"])
+                self.assertNotEqual(res.get("review"), "pass")
+
 
 HEAD = "c" * 40
 PASS = {"review": "pass", "feedback": "", "suggestions": [], "pre_existing": []}
