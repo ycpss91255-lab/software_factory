@@ -53,3 +53,9 @@ class ClaudePolicyGuardTest(WsCase):
                     result = self.check_command(role, command, agent)
                     self.assertEqual(result.returncode, 2, result.stderr)
                     self.assertRegex(result.stderr, reason)
+
+    def test_uncovered_commands_are_allowed(self):
+        for role in ("lead", "coordinator", "admin"):
+            with self.subTest(role=role):
+                result = self.check_command(role, "demo-report --summary")
+                self.assertEqual(result.returncode, 0, result.stderr)
