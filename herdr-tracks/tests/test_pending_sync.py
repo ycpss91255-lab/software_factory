@@ -263,7 +263,7 @@ esac""")):
         self.assertEqual(forge.reviewed, local)
         self.assertTrue(forge.merged)
         state = json.loads(Path(self.ws, ".box/lead-7.state.json").read_text())
-        self.assertEqual(state["sync_rounds"], 1)
+        self.assertNotIn("pending_sync", state)
 
     def test_done_without_new_head_stops_before_review(self):
         self.prepare()
@@ -370,7 +370,7 @@ esac""")):
         self.assertEqual(forge.reviewed, local)
         self.assertTrue(forge.merged)
         state = json.loads(Path(self.ws, ".box/lead-7.state.json").read_text())
-        self.assertEqual(state["sync_rounds"], 1)
+        self.assertNotIn("pending_sync", state)
 
     def test_interrupted_return_sync_resumes_without_second_dispatch(self):
         for at_merge in (True, False):
@@ -403,4 +403,4 @@ esac""")):
         self.assertEqual(forge.reviewed, local)
         self.assertTrue(forge.merged)
         state = json.loads(Path(self.ws, ".box/lead-7.state.json").read_text())
-        self.assertEqual(state["sync_rounds"], 1)
+        self.assertNotIn("pending_sync", state)
