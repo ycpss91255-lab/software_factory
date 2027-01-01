@@ -172,6 +172,13 @@ def output_allowed(prog, args, cwd, writable):
         if args[:1] in (["clone"], ["mv"], ["worktree"], ["init"]) and args[:2] != ["worktree", "list"]:
             if not all(writable(arg, cwd) for arg in args[1:] if not arg.startswith("-")):
                 return False
+    if prog == "gh" and args[:2] in (["repo", "clone"], ["gist", "clone"]):
+        try:
+            _, names = getopt.gnu_getopt(args[2:], "hu:", ["help", "upstream-remote-name=", "no-upstream"])
+        except getopt.GetoptError:
+            return False
+        if not all(writable(name, cwd) for name in names[1:2] if not name.startswith("-")):
+            return False
     short = ("-o", "-D", "-O") if prog == "gh" and "download" in args else ("-o",)
     if prog == "git" and not GIT_SHORT_OUTPUT.intersection(args[:1]):
         short = ()
