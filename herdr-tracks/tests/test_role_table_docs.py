@@ -72,3 +72,14 @@ class RoleTableTest(unittest.TestCase):
         for part in re.split(r"[。；]", limits[0]):
             if "內文" in part:
                 self.assertIn("派工", part, "禁止讀取內文時須同句列出派工例外")
+
+    def test_each_role_names_who_takes_out_of_scope_work(self):
+        header, rows = role_table()
+        self.assertIn("範圍外的事交給誰", header)
+        self.assertTrue(rows)
+        recipients = ("使用者", "admin", "主 session", "coordinator", "lead", "tester",
+                      "builder", "reviewer", "最後把關", "researcher")
+        for row in rows:
+            with self.subTest(role=row[0]):
+                target = row[header.index("範圍外的事交給誰")]
+                self.assertTrue(any(name in target for name in recipients), target)
