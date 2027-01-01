@@ -85,8 +85,13 @@ class TemplateUpgradeTest(WsCase):
         target.write_bytes(b"first\r\nbody\r\n")
         return target
 
-    def check_interrupted_version(self, action):
+    def check_interrupted_version(self, action, legacy=False):
         self.assertEqual(self.apply_templates()["state"], "done")
+        if legacy:
+            path = Path(init.marker_path(self.ws))
+            marker = json.loads(path.read_text(encoding="utf-8"))
+            marker["items"][ITEM].pop("fingerprint", None)
+            path.write_text(json.dumps(marker), encoding="utf-8")
         target = self.target / PR
         original = target.read_bytes()
         item = next(i for i in init.items() if i.name == ITEM)
@@ -114,6 +119,15 @@ class TemplateUpgradeTest(WsCase):
 
     def test_version_after_conflict(self):
         self.check_interrupted_version("manual")
+
+    def test_legacy_marker_version_after_failed_update(self):
+        self.check_interrupted_version("failed", legacy=True)
+
+    def test_legacy_marker_version_after_declined_update(self):
+        self.check_interrupted_version("declined", legacy=True)
+
+    def test_legacy_marker_version_after_conflict(self):
+        self.check_interrupted_version("manual", legacy=True)
 
     def test_changed_pr_requires_version_bump(self):
         original = (self.source / PR).read_bytes()
