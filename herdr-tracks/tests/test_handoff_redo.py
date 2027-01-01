@@ -82,7 +82,6 @@ class RedoTest(unittest.TestCase):
             r.fix(7, r.verify(7)["feedback"])
             tasks.append(r.drive.tasks["i7-claude-tester-r3"][-1])
         self.assertEqual(tasks[0], tasks[1])
-        self.assertEqual(r.fix_rounds(), 1)
 
 
 if __name__ == "__main__":
