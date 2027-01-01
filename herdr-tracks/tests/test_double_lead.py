@@ -127,13 +127,15 @@ class Launch(unittest.TestCase):
 
                 pane = UnknownPane(self.box, created=created, ready_on=1)
                 pane.executes = True
+                error = None
                 try:
                     self.launch(pane)
-                except hd.ShellNotReady:
-                    pass
+                except hd.ShellNotReady as exc:
+                    error = exc
                 if not created:
                     self.assertEqual(pane.closed, {})
                 self.assertEqual(pane.typed, [])
+                self.assertIsNotNone(error)
 
     def test_foreground_without_pids_receives_no_input(self):
         for created in (True, False):
