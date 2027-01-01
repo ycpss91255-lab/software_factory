@@ -82,6 +82,9 @@ class Launch(unittest.TestCase):
             self.launch(pane)
         self.assertEqual(pane.typed, [])
         self.assertEqual(pane.closed, {})
+        self.assertEqual(pane.panes, ["p0"])
+        self.assertIn("sleep", str(error.exception))
+        self.assertNotIn("負載過高", str(error.exception))
 
     def test_timeout_saves_redacted_screen_and_process_before_close(self):
         pane = Pane(self.box)
@@ -114,9 +117,6 @@ class Launch(unittest.TestCase):
         paths = [p for p in self.box.rglob("*") if p.is_file() and "screen-trace" in p.read_text()]
         self.assertTrue(any(str(p.relative_to(self.ws)) in str(error.exception) for p in paths),
                         str(error.exception))
-        self.assertEqual(pane.panes, ["p0"])
-        self.assertIn("sleep", str(error.exception))
-        self.assertNotIn("負載過高", str(error.exception))
 
     def test_timeout_preserves_reused_pane(self):
         pane = Pane(self.box, created=False)
