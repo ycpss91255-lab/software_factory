@@ -52,3 +52,9 @@ class UpgradeConfigGuard(unittest.TestCase):
             with self.subTest(path=path):
                 command = f"{self.entry} --config {shlex.quote(str(path))} --delegated-upgrade"
                 self.assertEqual(self.guard(command).returncode, 2)
+
+    def test_denial_shows_a_complete_usable_upgrade_command(self):
+        result = self.guard(f"{self.configured} --json --delegated-upgrade")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        commands = [f"{entry} --delegated-upgrade" for entry in (self.entry, self.configured)]
+        self.assertTrue(any(command in result.stderr for command in commands), result.stderr)
