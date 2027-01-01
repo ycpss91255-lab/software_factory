@@ -54,6 +54,21 @@ class WorkspacePolicyTest(WsCase):
         command = "GH_TOKEN=$(gh auth token --user example) gh repo clone owner/repo .herdr-tracks/x"
         self.assert_protected(command)
 
+    def test_git_output_files_are_judged_by_target(self):
+        target = ".herdr-tracks/x"
+        for command in (
+            f"git archive -o{target} HEAD",
+            f"git -C src archive -o ../{target} HEAD",
+            f"git format-patch -o {target} -1",
+            f"git format-patch --output-directory {target} -1",
+            f"git grep -o foo > {target}",
+        ):
+            with self.subTest(command=command):
+                self.assert_protected(command)
+        for command in ("git archive -o .box/x.tar HEAD", "git format-patch -o .box/p -1"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.denial("Bash", command=command))
+
     def test_git_worktree_list_with_directory_is_allowed(self):
         for command in ("git worktree list", "git -C src log -1", "git -C src worktree list"):
             with self.subTest(command=command):
