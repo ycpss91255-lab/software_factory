@@ -76,7 +76,8 @@ def _remove(ctx, path):
 
 
 def apply(ctx):
-    conflicts, todo = ws_harness.inspect(ctx.ws, accepted=ctx.options.get("accepted"))
+    accepted = ctx.options.get("accepted")
+    conflicts, todo = ws_harness.inspect(ctx.ws, accepted=accepted)
     if conflicts:
         raise init.InitError(tr("harness.conflict", paths=", ".join(conflicts)))
     for rel, kind, want in todo:
@@ -87,7 +88,11 @@ def apply(ctx):
             _remove(ctx, path)
         elif kind != "record":
             ctx.write_text(path, want, overwrite=kind in (*ws_harness.APP_KINDS, "update"), executable=kind == "app-exec")
-    ctx.write_text(os.path.join(ctx.ws, ws_harness.MANIFEST), ws_harness.manifest_text(ctx.ws), overwrite=True)
+    ctx.write_text(os.path.join(ctx.ws, ws_harness.MANIFEST), ws_harness.manifest_text(ctx.ws, accepted),
+                   overwrite=True)
+    record = ws_harness.grant_update(ctx.ws) if accepted is None else None
+    if record is not None:
+        ctx.write_text(os.path.join(ctx.ws, ws_harness.GRANT), record, overwrite=True)
 
 
 def harness_items():
