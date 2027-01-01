@@ -12,7 +12,7 @@ from test_red_by_tester_chain import CHAIN, chain_drive
 
 
 class LeadStartStatusTest(unittest.TestCase):
-    def prompt(self, error=None, extra=""):
+    def prompt(self, error=None, extra="", stale=False):
         io = CapIO()
         io.head = "bca98417" * 5
         statuses = io.gh
@@ -21,7 +21,7 @@ class LeadStartStatusTest(unittest.TestCase):
             if "/statuses" in str(args):
                 rows = json.loads(statuses(*args))
                 for row in rows[0]:
-                    row.update(sha=io.head, description="test --all (exit 0) tests=8421")
+                    row.update(sha="bca98417" * 5, description="test --all (exit 0) tests=8421")
                 return json.dumps(rows)
             return statuses(*args)
 
@@ -35,7 +35,14 @@ class LeadStartStatusTest(unittest.TestCase):
         reason = "請核對 PR、分支落後與未提交檔案、相關及完整測試、各角色審查結果。" + extra
         drive.on("tester", ok(dict(finding("tester"), status="stalled", blockers=[reason],
                                    summary="驗收暫停", needs_decision="none")))
-        runner, _, _ = make(str(self.root), io=io, drive=drive, resolved=CHAIN,
+
+        def dispatch(argv):
+            response = drive(argv)
+            if stale and "tester" in argv[argv.index("--name") + 1]:
+                io.head = "dcaf3210" * 5
+            return response
+
+        runner, _, _ = make(str(self.root), io=io, drive=dispatch, resolved=CHAIN,
                             patch_id_fn=lambda: io.head)
         runner.autonomous = True
         runner.bind(io)
@@ -94,3 +101,10 @@ class LeadStartStatusTest(unittest.TestCase):
         files = [p for p in self.root.rglob("*") if p.is_file()
                  and (str(p) in prompt or str(p.relative_to(self.root)) in prompt)]
         self.assertTrue(any(report in p.read_text() for p in files), prompt[:500])
+
+    def test_old_suite_success_is_not_current(self):
+        prompt = self.prompt(stale=True)
+        self.assertNotIn("8421", prompt)
+        self.assertNotRegex(prompt, r"(完整測試|full-suite).*(通過|success|exit 0)")
+        self.assertRegex(prompt, r"(完整測試|full-suite).*(無|未|沒有|不符|失敗|過期)")
+        self.assertIn(self.head[:8], prompt)
