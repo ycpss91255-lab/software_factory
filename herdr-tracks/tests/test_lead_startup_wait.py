@@ -30,12 +30,12 @@ class StartupWaitTest(ApprovalCase):
     def cli(self, tmp):
         main = lead_run.main
 
-        def with_flags(argv, home=None):
+        def with_flags(argv, home=None, *, wait_for_quota=False):
             if self.same_vendor:
                 config = Path(argv[argv.index("--config") + 1])
                 config.write_text(config.read_text().replace("[workspace]", 'final_review="codex"\n[workspace]', 1))
                 record(argv[argv.index("--ws") + 1], tomllib.loads(config.read_text())["roles"])
-            return main(argv + self.flags, home=home)
+            return main(argv + self.flags, home=home, wait_for_quota=wait_for_quota)
 
         with mock.patch.object(lead_run, "main", with_flags):
             return super().cli(tmp)
