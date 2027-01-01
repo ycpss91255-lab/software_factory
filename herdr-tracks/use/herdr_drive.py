@@ -967,8 +967,13 @@ def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None, issue=None, mar
     guard = f" {EDIT_GUARD_ENV}={shlex.quote(edit_guard or '')}"
     for key, value in (policy_env or {}).items():
         guard += f" HERDR_TRACKS_{key}={shlex.quote(value or '')}"
-    return f"{QUIET_PROMPT}; export GH_TOKEN=$(gh auth token --user {gh_user}) GH_PROMPT_DISABLED=1 HERDR_TRACKS_AGENT=1 {NO_SUGGEST_ENV}=false{iss}{ident}{guard}; cd {cwd}{_mark(marker, False)}"
+    return f"{QUIET_PROMPT}; {LOWER_PRIORITY}; export GH_TOKEN=$(gh auth token --user {gh_user}) GH_PROMPT_DISABLED=1 HERDR_TRACKS_AGENT=1 {LOWERED_ENV}=1 {NO_SUGGEST_ENV}=false{iss}{ident}{guard}; cd {cwd}{_mark(marker, False)}"
 
+
+LOWERED_ENV = "HERDR_TRACKS_LOW_PRIORITY"
+LOWER_PRIORITY = ("python3 -I -c 'import os; shell = os.getppid(); "
+                  f"\"{LOWERED_ENV}\" in os.environ or "
+                  "os.setpriority(os.PRIO_PROCESS, shell, min(19, os.getpriority(os.PRIO_PROCESS, shell) + 10))'")
 
 QUIET_PROMPT = (" [ -n \"$FISH_VERSION\" ] && eval 'begin; "
                 "for handler in (functions --handlers-type generic | "
