@@ -4,6 +4,9 @@ import re
 PHASES = ("research", "build", "test", "review", "fix", "report", "cleanup")
 STATUSES = ("ok", "blocked", "failed")
 ROLES = ("admin", "supervisor", "builder", "tester", "reviewer", "researcher")
+PROPOSERS = ("builder", "tester", "reviewer", "researcher")
+NO_DECISIONS = ("builder、tester、reviewer、researcher 沒有決定權，decisions 一律填 []；"
+                "測試說明改寫在摘要或留言內文，需要別人決定的事改寫在 blockers")
 KEYS = ("phase", "role", "issue", "pr", "head_sha", "status", "decisions", "blockers", "next", "task_hash")
 
 JSON_BLOCK = re.compile(r"```json\s*\n(.*?)\n\s*```", re.S)
@@ -123,11 +126,17 @@ def validate(block):
     return errs
 
 
+def decision_errors(block):
+    if isinstance(block, dict) and block.get("role") in PROPOSERS and block.get("decisions"):
+        return [NO_DECISIONS]
+    return []
+
+
 def check_comment(body):
     block = parse(body)
     if block is None:
         return ["缺少機器可讀的 JSON 區塊"]
-    errs = validate(block)
+    errs = validate(block) + decision_errors(block)
     prose = JSON_BLOCK.sub("", body or "").strip()
     if not prose:
         errs.append("缺少人看的敘述")
