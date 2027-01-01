@@ -26,6 +26,7 @@ STATUS_LABELS = (TRIAGE_LABEL, *ESCALATION_LABELS, *LEGACY_LABELS)
 ACTIVATION_LABEL = "等待啟用"
 ACTIVATION_CHECK = re.compile(r"部署後由\s*coordinator\s*實測")
 _ACTIVATION = re.compile(rf"PR #\d+ 已合併，{ACTIVATION_LABEL}(?:，受 (#\d+(?:、#\d+)*) 阻擋)?。")
+_ACTIVATION_RESULT = re.compile(r"實測結果[:：].*?`+[^`]*[^`\s][^`]*`+.*?輸出[:：\s]*[^\s:：。，、；.,;]", re.S)
 _URL = re.compile(r"^https?://\S+$")
 _LINE = re.compile(r"^(\S+) #(\d+) (\S+)$")
 
@@ -42,6 +43,10 @@ def activation_notice(pr, blockers):
 def activation_blockers(body):
     m = _ACTIVATION.search(body or "")
     return [int(n) for n in re.findall(r"#(\d+)", m[1] or "")] if m else None
+
+
+def has_activation_result(body):
+    return bool(_ACTIVATION_RESULT.search(body or ""))
 
 
 def _major_misrouted(e):

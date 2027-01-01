@@ -1131,7 +1131,8 @@ class LeadIO:
             raise RequestError(f"PR #{pr} 已合併，但無法確認 issue #{issue} 保持開啟等待實測（狀態 {st or '讀不到'}）")
         text = report.activation_notice(pr, self._activation_blockers(issue))
         self._send_merge_notice(issue, pr, f"{text}\n\n驗收標準含部署後實測，本 issue 保持開啟。"
-                                           "請 coordinator 部署後實測，留言記錄結果後再關閉。", marker)
+                                           "請 coordinator 部署後實測，以「實測結果：執行 `<指令>`，輸出 <結果>」"
+                                           "留言後再關閉。", marker)
 
     def _close_issue(self, issue, pr):
         needs_activation = getattr(self, "needs_activation", None)

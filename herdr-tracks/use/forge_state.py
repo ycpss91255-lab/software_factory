@@ -36,7 +36,7 @@ def classify(snapshot, issue, trusted, pr_state=None, pr_head=None, current_bran
     final, url = None, None
     text = ""
     candidates = ()
-    notice = None
+    notice, tested = None, False
     for c in snapshot.get("comments") or []:
         author = ((c.get("author") or {}).get("login")) if isinstance(c, dict) else None
         if author not in trusted:
@@ -44,8 +44,9 @@ def classify(snapshot, issue, trusted, pr_state=None, pr_head=None, current_bran
         body = c.get("body") or ""
         held = report.activation_blockers(body)
         if held is not None:
-            notice = (held, c.get("url"))
+            notice, tested = (held, c.get("url")), False
             continue
+        tested = tested or report.has_activation_result(body)
         message = LEAD_MESSAGE.match(body)
         if message:
             if message[1] in report.ESCALATION_LABELS and report.comment_issue(c.get("url")) == issue:
@@ -64,10 +65,11 @@ def classify(snapshot, issue, trusted, pr_state=None, pr_head=None, current_bran
             final = (b, c.get("url"), _posted_at(c))
     out = {"kind": None, "handoff_url": url, "pr": None, "pr_state": None, "final_at": final[2] if final else None}
     names = [report.canonical_label(str((x or {}).get("name") or "")) for x in snapshot.get("labels") or []]
+    closed = str(snapshot.get("state") or "").upper() == "CLOSED"
     waiting = None
-    if str(snapshot.get("state") or "").upper() == "OPEN" and (notice or report.ACTIVATION_LABEL in names):
-        waiting = {"kind": "waiting", "blockers": notice[0] if notice else []}
-    if final and current_branch and final[0]["pr"] is not None and str(snapshot.get("state") or "").upper() != "CLOSED":
+    if (notice or report.ACTIVATION_LABEL in names) and not (closed and tested):
+        waiting = {"kind": "waiting", "blockers": notice[0] if notice else [], "closed_untested": closed}
+    if final and current_branch and final[0]["pr"] is not None and not closed:
         try:
             head = pr_head(final[0]["pr"]) if pr_head else None
         except Exception:  # noqa: BLE001
@@ -77,7 +79,7 @@ def classify(snapshot, issue, trusted, pr_state=None, pr_head=None, current_bran
     if final:
         block, furl, _ = final
         out.update(handoff_url=furl or url, pr=block["pr"])
-        if str(snapshot.get("state") or "").upper() == "CLOSED" or block["pr"] is None:
+        if (closed and not waiting) or block["pr"] is None:
             out["kind"] = "done"
             return out
         try:
@@ -99,7 +101,7 @@ def classify(snapshot, issue, trusted, pr_state=None, pr_head=None, current_bran
             return out
     if waiting:
         out.update(waiting, handoff_url=notice[1] if notice else url, released=False)
-    elif notice and str(snapshot.get("state") or "").upper() == "CLOSED":
+    elif notice:
         out.update(kind="done", handoff_url=notice[1], released=False)
     return out
 

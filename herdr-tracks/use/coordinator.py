@@ -141,12 +141,20 @@ def parse_escalation(line):
     return label, int(parts[1][1:]), parts[2]
 
 
+CLOSED_UNTESTED = "issue 已關閉但沒有實測結果，請重新開啟或補上實測結果留言"
+
+
+def _closed_untested(row):
+    return bool((row.get("activation") or {}).get("closed_untested"))
+
+
 def _notification(n, row):
-    return f"#{n} {row['state']}" + (f" {row['handoff_url']}" if row.get("handoff_url") else "")
+    return (f"#{n} {row['state']}" + (f" {row['handoff_url']}" if row.get("handoff_url") else "")
+            + (f"（{CLOSED_UNTESTED}）" if _closed_untested(row) else ""))
 
 
 def _new_watch_report(row, message):
-    key = row.get("handoff_url") or message
+    key = message if _closed_untested(row) else row.get("handoff_url") or message
     if row.get("watch_report") == key:
         return False
     row["watch_report"] = key
@@ -195,7 +203,8 @@ class StatusTable:
         if fs.get("pr_state"):
             row["pr_state"] = fs["pr_state"]
         if state == WAITING:
-            row["activation"] = {"blockers": list(fs.get("blockers") or ()), "released": bool(fs.get("released"))}
+            row["activation"] = {"blockers": list(fs.get("blockers") or ()), "released": bool(fs.get("released")),
+                                 "closed_untested": bool(fs.get("closed_untested"))}
         return True
 
     def blocked(self, n, now):
@@ -292,7 +301,8 @@ class StatusTable:
             return f"保留（{state}）：agent 與 tab 不關閉"
         if state == WAITING:
             held = "、".join(f"#{n}" for n in (row.get("activation") or {}).get("blockers", ()))
-            return f"受 {held} 阻擋" if held else "沒有未關閉的阻擋項，待部署後實測"
+            text = f"受 {held} 阻擋" if held else "沒有未關閉的阻擋項，待部署後實測"
+            return text + (f"；{CLOSED_UNTESTED}" if _closed_untested(row) else "")
         if state == "完成":
             closed = row.get("closed")
             if not closed:
