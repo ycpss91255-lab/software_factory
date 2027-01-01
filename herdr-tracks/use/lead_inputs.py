@@ -95,7 +95,7 @@ class Flow:
         self.nodes = list(ast.walk(tree))
         self.tree = tree
         self.parent = {child: node for node in self.nodes for child in ast.iter_child_nodes(node)}
-        self.functions, self.modules = {}, {}
+        self.functions, self.modules, self.mock_calls = {}, {}, set()
         for node in self.nodes:
             if isinstance(node, FUNCTIONS):
                 self.functions.setdefault(node.name, []).append(node)
@@ -105,6 +105,8 @@ class Flow:
             elif isinstance(node, ast.ImportFrom):
                 for item in node.names:
                     self.modules[item.asname or item.name] = (node.module or "").split(".")[0]
+                    if (node.module, item.name) == ("unittest.mock", "call"):
+                        self.mock_calls.add(item.asname or item.name)
         self.classes = {node.name for node in self.nodes if isinstance(node, ast.ClassDef)}
         self.seen = set()
 
@@ -312,6 +314,9 @@ class Flow:
             return True
         if name in self.modules:
             module = self.modules[name]
+            if name in self.mock_calls or module == "unittest" and any(
+                    isinstance(item, ast.Attribute) and item.attr == "call" for item in ast.walk(call.func)):
+                return True
             return module in sys.stdlib_module_names and module not in RUNNERS
         return isinstance(call.func, ast.Name) and hasattr(builtins, name)
 
