@@ -621,7 +621,7 @@ def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_
         if not on_stall:
             return confirm_start(call, read, target, text, lambda: send_key("enter"), kind, sleep or time.sleep,
                                  include_screen)
-        if on_stall(lambda: send_key("enter"), resending):
+        if on_stall(lambda: send_key("enter")):
             return prompt_agent(call, read, target, text, *opts, kind=kind, sleep=sleep,
                                 on_stall=on_stall, include_screen=include_screen,
                                 partial_draft=partial_draft, resending=True)
@@ -1458,8 +1458,11 @@ def run():
             full = "".join(msg.split())
             return h in draft and draft != full and full.endswith(draft)
 
-        def on_stall(send_enter, resending):
-            sends = polls = 0
+        sends = 0
+
+        def on_stall(send_enter):
+            nonlocal sends
+            polls = 0
             while True:
                 activity = agent_status(a.name)
                 scr = screen(a.name)
@@ -1467,31 +1470,29 @@ def run():
                 pending = activity in ("idle", "done", "blocked") and matches_draft(scr, msg)
                 partial = (a.kind in ("agy", "claude") and activity in ("idle", "done", "blocked")
                            and partial_draft(scr))
+                unsent_draft = pending or partial
                 if activity == "blocked" or parse_prompt(strip_input_box(scr), a.kind):
-                    if pending or partial:
+                    if unsent_draft:
                         unsent()
                     emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd, a.kind), "screen": redact(scr)}, 3)
                 fail_if_turn_not_started(scr)
                 if activity == "working":
                     return
-                if partial:
-                    if not resending:
-                        return True
-                    unsent()
-                    break
-                if not pending and unrecognized_idle():
+                if not unsent_draft and unrecognized_idle():
                     return
-                if pending and sends < retries and (not sends or polls >= RETRY_POLLS):
-                    send_enter()
+                if unsent_draft and sends < retries and (not sends or polls >= RETRY_POLLS):
                     sends += 1
+                    if partial:
+                        return True
+                    send_enter()
                     polls = 0
-                elif polls >= RETRY_POLLS * (1 if pending else max(1, retries)):
-                    if pending:
+                elif polls >= RETRY_POLLS * (1 if unsent_draft else max(1, retries)):
+                    if unsent_draft:
                         unsent()
                     break
                 time.sleep(RETRY_INTERVAL_S)
                 polls += 1
-            waited = (f"每次等待 {RETRY_POLLS * RETRY_INTERVAL_S:g} 秒" if pending
+            waited = (f"每次等待 {RETRY_POLLS * RETRY_INTERVAL_S:g} 秒" if unsent_draft
                       else f"最後等待 {polls * RETRY_INTERVAL_S:g} 秒")
             stage = "補寫結果" if extra else "首次交派"
             emit({"status": "failed", "error": f"交派後 agent 沒有開始動作（{stage}）：{a.name} 已補送 {sends} 次，{waited}",
