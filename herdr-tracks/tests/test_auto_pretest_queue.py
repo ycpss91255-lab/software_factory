@@ -50,6 +50,9 @@ def run_lead(root, number, head, channel):
 
     def observe(event):
         nonlocal reported
+        if event == "final":
+            with (root / f"finals-{number}").open("a") as log:
+                log.write("x")
         if forge.running and event in ("final", "running"):
             if event == "running" and not reported:
                 channel.send(event)
@@ -113,9 +116,9 @@ class AutoQueue(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline, message)
             time.sleep(0.1)
 
-    def queue(self):
+    def queue(self, event="final"):
         first = self.start(3)
-        self.expect(first, "final")
+        self.expect(first, event)
         second = self.start(1)
         state = self.root / ".box/lead-7.state.json"
         self.wait_for(lambda: state.exists() and json.loads(state.read_text()).get("waiting_for_pr") == 3,
@@ -188,13 +191,17 @@ class AutoQueue(unittest.TestCase):
     def test_owner_timeout(self):
         self.prepare()
         config = self.repo.config
-        config.write_text(config.read_text().replace("[forge]", "[forge]\nfinal_timeout_s = 3"))
+        config.write_text(config.read_text().replace("[forge]", "[forge]\nfinal_timeout_s = 5"))
         (self.root / "running-3").touch()
-        owner = self.start(3)
-        self.expect(owner, "running")
-        following = self.start(1)
-        self.assertFalse(following.poll(0.3), "期限前已讓位")
+        started = time.monotonic()
+        _, following, last = self.queue("running")
         self.expect(following, "final")
+        self.assertGreaterEqual(time.monotonic() - started, 5, "期限前已讓位")
+        log = self.root / "finals-3"
+        dispatched = log.read_text()
         self.finish(following)
+        self.expect(last, "final")
+        self.assertEqual(log.read_text(), dispatched, "移出後仍與後面的 PR 同時把關")
+        self.finish(last)
         self.wait_for(lambda: any(self.notice(3, reason) for reason in ("timeout", "超時", "逾時")),
                       "未通知 issue 9 持有順位逾時")
