@@ -160,6 +160,8 @@ remote_home = "C:/Users/<user>"
 
 用盡前的舊資料無法提前解除限制。查詢指令與快照也適用上述規則，可在各家資料中提供 `recorded_at` 和 `reset_at`（Unix 秒數）。重試仍用盡時，程式更新用盡紀錄並重新計時，同一次等待只上報一次。
 
+重試的角色開始執行或完成後，程式刪除用盡紀錄並結束該角色的等待，其他審查者可接續派工。之後再次用盡時視為新的等待，會另外上報。使用本機來源時，等待期間若 agy 的用盡紀錄已不存在，視同限制已到期，仍須列入 `allow_unknown` 才會選用。
+
 ### 覆寫來源與還原
 
 可用 `HERDR_TRACKS_WEEKLY_QUOTA_COMMAND` 指定輸出 JSON 的查詢指令。未設定時，優先讀取 `<ws>/.herdr-tracks/weekly-quota.json`，沒有快照才使用本機預設來源。兩種覆寫方式都以廠牌為鍵，每家提供 `remaining`（百分比或 null）、`logged_in` 與 `approval`（布林值）。
