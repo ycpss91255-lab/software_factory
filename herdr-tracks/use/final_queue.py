@@ -39,6 +39,11 @@ def _live(root, key):
     return sorted(numbers)
 
 
+def numbers(key):
+    with _guard() as root:
+        return _live(root, key)
+
+
 def position(state, snapshots=None):
     ticket = state.get("final_ticket") or {}
     key = ticket.get("key")
@@ -66,7 +71,7 @@ def owner(key):
         return int(data) if data.isdigit() else None
 
 
-def acquire(lock, key, box, issue, pr, head):
+def acquire(lock, key, box, issue, pr, head, while_waiting=None):
     address = b"\0herdr-final-" + key.encode()
     identity = dict(key=key, head=head, pr=pr)
     state = round_restart.read_state(box, issue)
@@ -100,6 +105,8 @@ def acquire(lock, key, box, issue, pr, head):
             if current != waiting:
                 waiting = current
                 round_restart.update_state(box, issue, waiting_for_pr=current)
+            if while_waiting:
+                while_waiting(number)
             time.sleep(0.2)
     round_restart.update_state(box, issue, remove=("final_ticket",), active_final=identity, final_arrival=ticket,
                                waiting_for_pr=None, waiting_pid=None)
