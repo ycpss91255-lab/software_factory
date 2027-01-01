@@ -253,6 +253,8 @@ exit 1
 
 
 class RemoteTestError(ValueError):
+    exit_code = 78
+
     def __init__(self, message, *, stdout="", stderr="", signum=None):
         super().__init__(message)
         self.stdout = stdout
@@ -261,19 +263,23 @@ class RemoteTestError(ValueError):
 
 
 class RemoteConfigError(RemoteTestError):
-    exit_code = 78
+    pass
 
 
 class RemoteUnavailableError(RemoteTestError):
-    pass
+    exit_code = 75
 
 
 class RemoteDisconnectError(RemoteTestError):
-    pass
+    exit_code = 75
 
 
 class RemoteCleanupError(RemoteTestError):
     pass
+
+
+class RemoteCleanupDisconnectError(RemoteCleanupError):
+    exit_code = 75
 
 
 def _local_ssh_config(cmd):
@@ -493,7 +499,7 @@ def cleanup_stale_empty(rcfg, max_age=1800, timeout=20):
             timeout=timeout,
         )
     except subprocess.TimeoutExpired:
-        raise RemoteCleanupError(f"遠端啟動前清除舊空資料夾逾時（{timeout} 秒）") from None
+        raise RemoteCleanupDisconnectError(f"遠端啟動前清除舊空資料夾逾時（{timeout} 秒）") from None
     except FileNotFoundError:
         raise RemoteCleanupError("本機找不到 ssh，無法清除舊空資料夾") from None
     if proc.returncode == 255 or proc.returncode < 0:
@@ -553,13 +559,15 @@ def verify_clean(rcfg, run_dir, timeout=20):
             timeout=timeout,
         )
     except subprocess.TimeoutExpired:
-        raise RemoteCleanupError(f"遠端清除確認逾時：{run_dir}") from None
+        raise RemoteCleanupDisconnectError(f"遠端清除確認逾時：{run_dir}") from None
     except FileNotFoundError:
         raise RemoteCleanupError("本機找不到 ssh，無法確認遠端清除") from None
     residue = (proc.stdout or "").strip()
     if proc.returncode != 0 or residue:
         detail = residue or (proc.stderr or "").strip() or f"退出碼 {proc.returncode}"
-        raise RemoteCleanupError(f"遠端清除失敗或仍有殘留（{run_dir}）：{detail}")
+        lost = proc.returncode == 255 or proc.returncode < 0
+        kind = RemoteCleanupDisconnectError if lost else RemoteCleanupError
+        raise kind(f"遠端清除失敗或仍有殘留（{run_dir}）：{detail}")
 
 
 def _terminate_group(proc):
@@ -766,10 +774,12 @@ def _run_remote(worktree, command, rcfg, timeout, run_dir, on_line=None):
         try:
             verify_clean(rcfg, run_dir)
         except RemoteCleanupError as clean_err:
-            if main_error is None:
+            if main_error is None and returncode is not None and (returncode == 255 or returncode < 0):
+                main_error = RemoteCleanupDisconnectError(f"遠端測試機連線中斷；{clean_err}")
+            elif main_error is None:
                 main_error = clean_err
             else:
-                main_error = RemoteCleanupError(
+                main_error = type(clean_err)(
                     f"{main_error}；{clean_err}",
                     stdout=main_error.stdout,
                     stderr=main_error.stderr,
