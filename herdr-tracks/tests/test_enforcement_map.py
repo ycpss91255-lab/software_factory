@@ -429,6 +429,13 @@ class RepoMapTest(unittest.TestCase):
             with self.subTest(needle=needle):
                 self.assertTrue(needle in intro, f"對照表的欄位說明缺少取號規則：{needle}")
 
+    def test_map_states_that_open_branches_may_keep_taken_serials(self):
+        intro, _, _ = read(os.path.join(ROOT, MAP_REL)).partition("\n## 對照表\n")
+        self.assertTrue(
+            re.search(r"進行中的分支[^。；|\n]*沿用[^。；|\n]*流水號", intro),
+            "對照表的欄位說明缺少過渡規則：進行中的分支可以沿用已取的流水號",
+        )
+
     def test_unenforced_rules_are_listed_with_follow_up_issues(self):
         path = os.path.join(ROOT, MAP_REL)
         self.assertTrue(os.path.isfile(path), f"對照表不存在：{MAP_REL}")
