@@ -187,6 +187,17 @@ class RegistryGuard(RegistryCase):
         self.cli("--remove-tool", self.script)
         self.check_changes(None)
 
+    def test_move_into_directory_cannot_replace_registered_tool(self):
+        spare = self.root / "spare"
+        spare.mkdir()
+        (spare / "remote_test.sh").write_text("echo replaced\n")
+        move = "mv spare/remote_test.sh tools/"
+        self.check_hook("Bash", "lead", command=move)
+        self.register()
+        for command in (move, "mv -t tools spare/remote_test.sh", move + " && " + self.command):
+            with self.subTest(command=command):
+                self.check_hook("Bash", "lead", r"\S", command=command)
+
     def test_registration_covers_only_the_original_location(self):
         other = self.root / "other"
         (other / "tools").mkdir(parents=True)
