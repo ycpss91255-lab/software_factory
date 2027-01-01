@@ -62,6 +62,20 @@ class BlockersDecidedTest(unittest.TestCase):
         return dict(pr(comments=comments or [handoff()]), createdAt=NEW, number=8, head_sha=G,
                     issue_decisions=list(records))
 
+    def test_missing_snapshot_field_named_by_gate(self):
+        for source, field, label in (
+            ("comments", "url", r"(?i)url|網址|連結"),
+            ("comments", "createdAt", r"createdAt|時間"),
+            ("issue_decisions", "createdAt", r"createdAt|時間"),
+        ):
+            with self.subTest(source=source, field=field):
+                snapshot = self.snapshot(ruling())
+                del snapshot[source][0][field]
+                output = check(snapshot, 1)
+                detail = next(line for line in output.splitlines() if "decision_records" in line)
+                self.assertIn("builder blockers[0]", detail)
+                self.assertRegex(detail, label)
+
     def test_later_decision_cites_handoff(self):
         check(self.snapshot(ruling()), 0)
 
