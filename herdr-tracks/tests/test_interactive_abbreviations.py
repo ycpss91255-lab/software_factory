@@ -20,7 +20,7 @@ class InteractiveCommitAbbreviationTest(unittest.TestCase):
         pol = policy.load()
         for cmd in ("git commit -m x --patc", "git commit -m x --interact", "git commit -m x --ed"):
             with self.subTest(cmd=cmd):
-                verdict, reason = policy.decide_command(pol, "lead", cmd, CTX)
+                verdict, reason = policy.decide_command(pol, "admin", cmd, CTX)
                 self.assertEqual(verdict, "deny")
                 self.assertRegex(reason, r"git commit\s+-(?:m|F)\b")
 
