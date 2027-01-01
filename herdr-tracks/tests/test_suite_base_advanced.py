@@ -33,6 +33,8 @@ elif args[:2] == ["api", "graphql"]:
         sys.exit(1)
     print(queue)
 elif any(a.endswith(("/branches/agent", "/branches/release")) for a in args):
+    if mode == ("unreadable-after" if changed else "unreadable-before"):
+        sys.exit(1)
     print(("c" if changed else "b") * 40)
 elif "POST" in args and any(a.endswith("/statuses/" + head) for a in args):
     fields = dict(a.split("=", 1) for a in args if "=" in a)
@@ -181,6 +183,7 @@ class BaseAdvanceTest(unittest.TestCase):
             ("absent", "true", "error"), ("unavailable", "true", "error"),
             ("pass", "false", "error"), ("pass", None, "error"), ("pass", '"true"', "error"),
             ("pass", "1", "error"), ("retarget", "true", "error"),
+            ("unreadable-before", "true", "error"), ("unreadable-after", "true", "error"),
         ]:
             with self.subTest(mode=mode, setting=setting):
                 root = Path(_paths.tmpdir()) / "suite"
