@@ -142,6 +142,7 @@ init 的入口是 `python3 -I <clone>/herdr-tracks/init/init.py --ws <ws>`：逐
 
 - `skill_version` 取自 `<clone>/herdr-tracks/VERSION`；`init.compare_versions(a, b)` 以數字比較 X.Y.Z（供 #251 判斷版本落後；不是 X.Y.Z 回傳 None）。
 - 未完成（missing、conflict）的項目 `completed_at` 為 null；已完成的項目沿用原完成時間，所以第二次執行不改檔。
+- 曾安裝成功的項目在更新失敗、跳過、衝突或未升版時，`state` 記為實際狀態，另以選填欄位 `baseline`（`version` 與選填的 `fingerprint`）保留上次成功安裝的版本與指紋。下次升版檢查以 `baseline` 為準，完成後移除（#1053）。
 - 損毀（無法解析、頂層缺欄位或型別錯、schema 不符）時：`load_marker` 回傳 `status: corrupt` 且不含任何項目，**不當作已完成**；項目仍照 `check` 的實際結果判定；同意寫入時先備份為 `init.json.corrupt-<時間>` 再重建。個別壞掉的項目記錄丟棄並列在 `problems`。
 
 ## init 互動模式（#275）
