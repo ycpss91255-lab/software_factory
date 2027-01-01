@@ -185,6 +185,26 @@ class RoleChainRecordTest(Base):
 SAME = '[roles]\ncoding = "codex"\nfinal_review = "codex"\n'
 
 
+class OverrideScreenTest(Base):
+    def setUp(self):
+        super().setUp()
+        with open(self.cfg_path, "w", encoding="utf-8") as f:
+            f.write(SAME.replace("codex", "claude"))
+        os.environ["HERDR_TRACKS_CONFIG"] = self.cfg_path
+        for q in self.item(CHAIN).questions:
+            self.setting(q.key, guided.default_for(q, self.ws))
+
+    def test_explains_the_choice_in_three_plain_lines(self):
+        _, screen = self.interact(f"{REASON}\nn\n", [OVERRIDE])
+        self.assertRegex(
+            screen,
+            r"(?i)(?=[^\n]*claude)(?=[^\n]*(?:寫程式|開發|撰寫程式))[^\n]*(?:審查|把關|審核)[^\n]*\n"
+            r"[^\n]*(?:同意|允許)[^\n]*(?:記錄|儲存|寫入|允許|放行|繼續)[^\n]*\n"
+            r"[^\n]*(?:不同意|拒絕)[^\n]*(?:不會|無法|不能|停止|需|改|取消)",
+        )
+        self.assertNotRegex(screen, r"final_review|≠|指紋|同廠牌|廠牌分離|角色組|\[roles\]|allow_same_vendor")
+
+
 class OverrideItemTest(Base):
     def answer_chain(self):
         for q in self.item(CHAIN).questions:
