@@ -18,7 +18,8 @@ NEW_HEAD = "dcaf321097b6e4f15a8c02d3e9674b1f20d85ac7"
 
 
 class LeadStartStatusTest(unittest.TestCase):
-    def prompt(self, error=None, extra="", stale=False, offline=None, changes=" M draft940.py"):
+    def prompt(self, error=None, extra="", stale=False, offline=None, changes=" M draft940.py",
+               reason_code=None):
         io = CapIO()
         io.head = OLD_HEAD
         statuses = io.gh
@@ -54,8 +55,11 @@ class LeadStartStatusTest(unittest.TestCase):
                      needs_decision="none")
         drive.on("review-spec", ok(finding("spec", [issue])))
         reason = "請核對 PR、分支落後與未提交檔案、相關及完整測試、各角色審查結果。" + extra
-        drive.on("tester", ok(dict(finding("tester"), status="stalled", blockers=[reason],
-                                   summary="驗收暫停", needs_decision="none")))
+        report = dict(finding("tester"), status="stalled", blockers=[reason],
+                      summary="驗收暫停", needs_decision="none")
+        if reason_code:
+            report.update(reason_code=reason_code, blockers=["請核對 PR 與停下原因"])
+        drive.on("tester", ok(report))
 
         def dispatch(argv):
             response = drive(argv)
@@ -93,6 +97,21 @@ class LeadStartStatusTest(unittest.TestCase):
         self.head = io.head
         self.branch = runner.branch
         return prompts[0]
+
+    def test_status_filters_by_stop_reason(self):
+        for code, suite, findings in (
+            ("approval_stuck", False, False),
+            ("denied_stuck", False, False),
+            ("prompt_changed", False, False),
+            ("format", False, True),
+            ("branch_behind", True, False),
+            ("stalled", True, True),
+        ):
+            with self.subTest(code=code):
+                prompt = self.prompt(reason_code=code)
+                self.assertIn("OPEN", prompt)
+                self.assertEqual(("8421" in prompt, "漏查分支名稱" in prompt),
+                                 (suite, findings))
 
     def test_review_stop_includes_current_status(self):
         prompt = self.prompt()
