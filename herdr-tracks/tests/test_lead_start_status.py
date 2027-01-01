@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import _paths
+import lead_io
 import lead_run
 from test_cap_decision import CapIO
 from test_lead_run import GOOD_BUILD, finding, make, ok
@@ -16,13 +17,26 @@ NEW_HEAD = "dcaf321097b6e4f15a8c02d3e9674b1f20d85ac7"
 
 
 class LeadStartStatusTest(unittest.TestCase):
-    def prompt(self, error=None, extra="", stale=False):
+    def prompt(self, error=None, extra="", stale=False, offline=None):
         io = CapIO()
         io.head = OLD_HEAD
         statuses = io.gh
+        pr_state = io.pr_state
+
+        def stopped():
+            return any("tester" in name for name in drive.tasks)
+
+        def read_pr(issue):
+            if offline == "pr" and stopped():
+                raise lead_io.GhError("offline940 無法連線")
+            return pr_state(issue)
+
+        io.pr_state = read_pr
 
         def gh(*args):
             if "/statuses" in str(args):
+                if offline == "suite" and stopped():
+                    raise lead_io.GhError("offline940 無法連線")
                 if OLD_HEAD not in str(args):
                     return "[[]]"
                 rows = json.loads(statuses(*args))
@@ -97,6 +111,15 @@ class LeadStartStatusTest(unittest.TestCase):
         self.assertIn("index940 unreadable", prompt)
         self.assertIn("OPEN", prompt)
         self.assertIn(self.head[:8], prompt)
+
+    def test_github_error_keeps_reason_and_other_results(self):
+        for source, kept in (("pr", "8421"), ("suite", "OPEN")):
+            with self.subTest(source=source):
+                prompt = self.prompt(offline=source)
+                self.assertIn("讀取失敗", prompt)
+                self.assertRegex(prompt, "offline940|GhError")
+                self.assertIn("draft940.py", prompt)
+                self.assertIn(kept, prompt)
 
     def test_long_report_links_to_complete_data(self):
         report = "檔案明細940\n" * 20000 + "最後一項940"
