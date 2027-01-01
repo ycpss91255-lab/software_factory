@@ -3,9 +3,11 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tomllib
 import unittest
 
 import test_init_delegated_upgrade as upgrades
+from init_helpers import codex_hook_records
 
 
 class ToolUpgrade(unittest.TestCase):
@@ -37,6 +39,18 @@ class ToolUpgrade(unittest.TestCase):
         self.assertEqual((fixture.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
         for path in files:
             self.assertEqual(path.read_bytes(), before[path], path)
+
+    def test_first_registration_installs_and_trusts_guards(self):
+        fixture = self.legacy_workspace()
+        (fixture.root / "remote.sh").write_text("echo ok\n")
+        fixture.cli("--register-tool", "remote.sh", "--interpreter", "bash", "--role", "lead",
+                    terminal=True, agent=False)
+        state = tomllib.loads(Path(fixture.home, ".codex/config.toml").read_text())["hooks"]["state"]
+        for key, digest in codex_hook_records(fixture.ws).items():
+            self.assertEqual(state.get(key, {}).get("trusted_hash"), digest, key)
+        for name in (".codex", ".agents"):
+            with self.subTest(name=name):
+                self.assertIn("/ws_policy_guard.py", (fixture.root / name / "hooks.json").read_text())
 
     def test_upgrade_preserves_registered_tool(self):
         fixture = upgrades.DelegatedUpgrade()
