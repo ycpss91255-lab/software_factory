@@ -9,6 +9,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import policy  # noqa: E402
+import removed_keys  # noqa: E402
 import target  # noqa: E402
 
 try:
@@ -153,11 +154,11 @@ def _atomic_write(p, text):
     os.replace(tmp, p)
 
 
-def _backup(bdir, p, stamp, text):
-    _atomic_write(os.path.join(bdir, os.path.basename(p) + ".bak-" + stamp), text)
+def _backup(bdir, p, stamp, text, writer=_atomic_write):
+    writer(os.path.join(bdir, os.path.basename(p) + ".bak-" + stamp), text)
 
 
-def apply_hooks(home, changes, backup_dir):
+def apply_hooks(home, changes, backup_dir, *, backup_writer=_atomic_write):
     if not changes:
         return
     path, original = _read(home, "codex")
@@ -186,11 +187,11 @@ def apply_hooks(home, changes, backup_dir):
     if tomllib.loads(text) != expected:
         raise ValueError(path)
     if original is not None:
-        _backup(backup_dir, path, datetime.datetime.now().strftime("%Y%m%d%H%M%S%f"), original)
+        _backup(backup_dir, path, datetime.datetime.now().strftime("%Y%m%d%H%M%S%f"), original, backup_writer)
     _atomic_write(path, text)
 
 
-def apply(home, changes, stamp=None, *, backup_dir):
+def apply(home, changes, stamp=None, *, backup_dir, backup_writer=_atomic_write):
     stamp = stamp or datetime.datetime.now().strftime("%Y%m%d%H%M%S")
     done = []
     for c in changes:
@@ -211,7 +212,7 @@ def apply(home, changes, stamp=None, *, backup_dir):
                 lst.append(path)
             new = json.dumps(d, ensure_ascii=False, indent=2) + "\n"
         if text is not None:
-            _backup(backup_dir, p, stamp, text)
+            _backup(backup_dir, p, stamp, text, backup_writer)
         _atomic_write(p, new)
         done.append(p)
     return done
@@ -285,9 +286,11 @@ def _auto_settings(cfg_path):
     return bool(t.get("auto_worktrees", False)), [os.path.expanduser(r) for r in roots], list(t.get("kinds") or KINDS)
 
 
-def _cfg_workspace(cfg_path):
+def _cfg_workspace(cfg_path, out=print):
     with open(cfg_path, "rb") as f:
         w = tomllib.load(f).get("workspace") or {}
+    for key, message in removed_keys.removed_workspace_keys(w):
+        out(f"⚠ 警告：設定檔 [workspace] {key} {message}")
     ws = w.get("ws_dir")
     return os.path.expanduser(ws) if ws else None
 
@@ -328,7 +331,7 @@ def main(argv=None, out=print):
             return 2
         try:
             auto, roots, kinds = _auto_settings(a.auto_config)
-            cws = _cfg_workspace(a.auto_config)
+            cws = _cfg_workspace(a.auto_config, out)
         except (OSError, ValueError) as e:
             out(f"✗ 讀不到設定檔 [trust]：{e}")
             return 2

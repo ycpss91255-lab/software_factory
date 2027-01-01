@@ -17,7 +17,7 @@ import lead_io  # noqa: E402
 import lead_run  # noqa: E402
 import team_layout  # noqa: E402
 from init_helpers import complete_marker, snapshot  # noqa: E402
-from test_lead_run import GOOD_ISSUE  # noqa: E402
+from test_lead_run import GOOD_ISSUE, unknown_quota  # noqa: E402
 from test_ws_code_names import configure_code  # noqa: E402
 
 CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
@@ -63,6 +63,7 @@ class Env(Workspace):
 class ConflictReportTest(Workspace):
     def test_exit_8_reports_conflict_on_issue(self):
         complete_marker(self.ws, home=self.home)
+        unknown_quota(self.ws)
         configure_code(self.ws, "sf")
         worktree = os.path.join(self.ws, "worktree", "7", "demo")
         subprocess.run(["git", "init", "-q", worktree], check=True)

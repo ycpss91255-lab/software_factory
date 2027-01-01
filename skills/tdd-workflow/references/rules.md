@@ -40,13 +40,30 @@ coordinator、lead 與各角色每次陳述、判斷或決定時，都要附 iss
 
 同一問題第 2 次退回時，先對照兩輪回饋與最小範例重新檢查 Root cause。上報時列出根因與根據，避免逐案補洞。
 
+## 流程判斷只依固定欄位（#929）
+
+流程判斷不得依 agent 或使用者寫的自由文字，只依固定欄位與程式量得到的事實。需要分類時，由產生內容的角色或程式從固定值中選填。
+
+欄位缺少或值不合格時，採取較嚴格的路徑。意思是選擇會停下、退回或上報的結果，不當成通過，也不從說明文字猜測原意。現有例子如下。
+
+- 未通過的檢查項沒填 `severity` 或填了其他值，視為 `major` 並退回（#803，見 `gates.md`）。
+- 測試有誤的回報缺少 `needs_decision` 分類，第 1 次即上報（#852，見 `lead.md`）。
+
+例外只有外部工具的輸出，而且沒有結構化結果可用時才比對文字。比對須符合以下條件。
+
+1. 只放在呼叫該工具的地方。
+2. 排除傳給工具的參數內容，避免把參數裡的文字當成工具的回應。
+3. 附該工具的實際輸出作為測試資料。
+
+寫測試的 tester 與 Standards reviewer 在第一輪就要指出違反本節的做法。同一個比對樣式因漏字第二次被退回時，更換做法，不再增加字詞。`lead_run` 會把這些要求寫進任務文字。
+
 ## 一個 workflow 一個 issue
 
 - workflow 的輸入是一個 issue 編號，只負責這個 issue。
 - 夠小（單一事件、單一 PR、最小單元 commit）就直接執行。
 - 大型 issue：先拆成 parent／sub-issue，每個 sub-issue 各一個 workflow、各一個 PR。判斷標準與例子見 `issue-scope.md`。
 - 用詞：一個 issue 開啟的所有 herdr agent（lead、builder、tester、reviewer、researcher，在同一個 `i<n>` tab）合稱「issue team」；herdr 指令只限自己的 issue team（見 `boundaries.md`）。
-- 開 issue 與 parent／sub 連結只由 owner 帳號（admin）處理，只有 admin 可以開 issue（政策只對 admin 放行 `gh issue create`）；triage 角色在政策角色裡沒有對應（設定檔的 triage 只是 agent 分配），對應待確認，確認前不放行。builder、lead、tester、reviewer、researcher、coordinator 不開 issue（政策 deny），發現問題在自己的 issue 留言並上報。所有 agent 帳號都不能連結 sub-issue、不能 `gh pr close`／`gh issue close`（關閉由 admin 執行，政策 deny），也不自己下 `gh pr merge`（見「合併規則」）。
+- 開 issue 由 coordinator 或 admin 處理（政策只對這兩個角色放行 `gh issue create`）。coordinator 必須帶 `--label` 與 `--body-file`，建立前由 `policy_guard.py` 以 `body_lint` 檢查內文，不合格就擋下並列出缺少的項目（#1210）。triage 角色在政策角色裡沒有對應（設定檔的 triage 只是 agent 分配），對應待確認，確認前不放行。builder、lead、tester、test_writer、reviewer、researcher 不開 issue（政策 deny），發現問題在自己的 issue 留言並上報。parent／sub 連結只由 owner 帳號（admin）處理。所有 agent 帳號都不能連結 sub-issue、不能 `gh pr close`／`gh issue close`（關閉由 admin 執行，政策 deny），也不自己下 `gh pr merge`（見「合併規則」）。
 
 連結 sub-issue（owner 帳號，REST）：
 
@@ -67,7 +84,7 @@ GH_TOKEN=$GH_TOKEN gh api -X POST repos/<owner>/<repo>/issues/$pid/sub_issues -F
 3. **commit 最小單元**：一個行為、一次文件同步、一個清理步驟各一個 commit。commit 訊息語言依下一條，結尾引用 issue，例如 `feat(herdr-tracks): ...（#90）`；不署名。
 4. **語言**：commit、PR、issue、留言依 `roles.resolve_all` 的 `language` 撰寫，預設中文（zh-TW）。組織外改用英文需設定 `internal_owners` 與 `external = "en"`（見 `config.md`）。撰寫者送出前對照預檢語言逐項核對，在 issue 交接留言記錄結果。
 5. **issue 與 PR 建立**：都必須帶 `--label` 與 `--body-file`（org #70、#703）。`open_pr.py` 依分支類型將 feat、fix、docs 分別對應到 enhancement、bug、documentation。其餘合法分支取對應 issue 的第一個非空標籤，沒有標籤就拒絕建立 PR。
-6. **建立後不編輯（#224）**：issue、PR、留言建立後**一律不編輯**。明文禁止：`gh issue edit`／`gh pr edit` 改內文或標題（`--title`、`--body`、`--body-file`）、`gh issue／pr comment` 的 `--edit-last`／`--delete-last`、`gh api` 以 PATCH／PUT／DELETE 改 issues／pulls／comments 的內容（含 graphql 的 update／delete mutation）、編輯或刪除任何留言。寫錯就關閉另開（關閉由 admin 執行，agent 不能 `gh pr close`／`gh issue close`），補充用新的留言。基底不算內容（#231）：`gh pr edit --base <分支>`（或 `-B`）只改目標分支，允許（疊 PR 時上一個合併後把基底改到預設分支用），但不得與 `--title`、`--body` 等內容旗標混用；`gh api` 改 PR 仍禁止。標籤、狀態、指派、里程碑不在此限（`--add-label`、`--remove-label`、`--add-assignee` 等仍允許，lead 需要）。強制方式：`policy.default.toml` 的 deny 規則與 `hooks/no_edit_guard.py`（見 `hooks.md`）。
+6. **建立後不編輯（#224）**：issue、PR、留言建立後**一律不編輯**。明文禁止：`gh issue edit`／`gh pr edit` 改內文或標題（`--title`、`--body`、`--body-file`）、`gh issue／pr comment` 的 `--edit-last`／`--delete-last`、`gh api` 以 PATCH／PUT／DELETE 改 issues／pulls／comments 的內容（含 graphql 的 update／delete mutation）、編輯或刪除任何留言。寫錯就關閉另開（關閉由 admin 執行，agent 不能 `gh pr close`／`gh issue close`），補充用新的留言。基底不算內容（#231）：`gh pr edit --base <分支>`（或 `-B`）只改目標分支，允許（疊 PR 時上一個合併後把基底改到預設分支用），但不得與 `--title`、`--body` 等內容旗標混用；`gh api` 改 PR 仍禁止。標籤、狀態、指派、里程碑不在此限（`--add-label`、依 `hooks.md` 單一固定格式移除一般標籤的 `--remove-label`、`--add-assignee` 等仍允許，lead 需要）。上報標籤（含舊標籤）不得手動移除。coordinator 使用 `coordinator.py decide` 記錄決定，lead 依決定續跑，由程式移除標籤。強制方式：`policy.default.toml` 的 deny 規則與 `hooks/no_edit_guard.py`（見 `hooks.md`）。
 
 ### 程式內不寫功能說明註解（#415）
 
@@ -88,7 +105,7 @@ org 的 #82 規則 4 要求測試與實作合在同一個 commit，並在 PR 附
 - 理由：監督者（另一個 agent）能直接用紅 commit 驗證「測試在修正前確實失敗」，不必信任自述。
 - 這已是決議規則（#226）：紅綠分開 commit 取代 #82 規則 4，與 repo 根目錄 `AGENTS.md` 一致。
 - 新鏈路（#426、#428、#720）：紅燈與測試調整由寫測試的 tester 以必填的 `[forge.accounts] test_writer` 帳號提交，只能改測試檔。只有它能評估後修改或刪除既有測試。builder、reviewer 等其他角色不得修改、刪除或弱化測試。builder 從綠燈開始，認為測試有誤就回報 `tests_wrong`。流程見 `lead.md`「寫測試的 tester 與 builder 從綠燈開始（#426）」。
-- 兩段審查（#429，設定了 `final_reviewer` 帳號時）：第一段 code reviewer（Spec、Standards）通過後才由最後把關（`final_review`，全新 agent、與 builder 不同廠牌，除非 init 記錄豁免）看整個 PR 給 pass 或 fixes；fixes 退回 builder 後從第一段重跑；合併閘門要求本 head 兩段都有 pass 紀錄。流程見 `lead.md`「兩段審查（#429）」。
+- 兩段審查（#429，設定了 `final_reviewer` 帳號時）：第一段 code reviewer（Spec、Standards）通過後才由最後把關（`final_review`，全新 agent、與 builder 不同廠牌，除非 init 記錄豁免或依額度換人時沒有不同家可用）看整個 PR 給 pass 或 fixes；fixes 退回 builder 後從第一段重跑；合併閘門要求本 head 兩段都有 pass 紀錄。流程見 `lead.md`「兩段審查（#429）」。
 
 ### 紅綠、整理與測試調整 commit（#120、#720）
 
@@ -137,7 +154,7 @@ builder 宣告完成前，必須在本機實際跑過全部相關測試。TDD �
 | 種類 | 主旨 | 本文必填 |
 |---|---|---|
 | 測試調整 | `test(<範圍>): premise — <調整>（#n）` | 以「原因：」說明修改或刪除的理由，不帶 `Red:` 或 `Green:` |
-| 紅 | `test(<範圍>): red — <行為>（#n）` | 執行的指令、失敗輸出摘要（已遮蔽）、**為何因預期的原因失敗**（避免「錯因的紅」）、對應 seam；指令要能由 `accept.py --replay` 重跑，摘要列出失敗的測試名稱（#664）；Bats 名稱須與暫存測試檔裡的名稱完全相同，名稱後不加附註，否則 `commit_tdd.py` 拒絕並列出可用名稱（#1182）；系統測試的指令寫 `just test system`，另以「測試檔：」段列出 `test/bats/system/` 下的檔案，重跑時以 `[test] command` 逐檔執行，每個檔案都要有摘要列出的失敗（#1029） |
+| 紅 | `test(<範圍>): red — <行為>（#n）` | 執行的指令、失敗輸出摘要（已遮蔽）、**為何因預期的原因失敗**（避免「錯因的紅」）、對應 seam；指令要能由 `accept.py --replay` 重跑，摘要列出失敗的測試名稱（#664）；指令從 repo 根目錄執行，每條都要找得到該 commit 修改的測試檔，unittest、pytest、go test 與 Bats 都適用（可用 `cd <目錄> &&` 開頭），否則 `commit_tdd.py` 與 `commit_lint.py --range` 擋下並列出正確寫法（#798）；Bats 名稱須與暫存測試檔裡的名稱完全相同，名稱後不加附註，否則 `commit_tdd.py` 拒絕並列出可用名稱（#1182）；系統測試的指令寫 `just test system`，另以「測試檔：」段列出 `test/bats/system/` 下的檔案，重跑時以 `[test] command` 逐檔執行，每個檔案都要有摘要列出的失敗（#1029） |
 | 綠 | `feat／fix(<範圍>): <行為>（#n）` | 同一指令通過的輸出，以及 `Red: <紅 commit SHA>`；同一實作讓多個紅燈通過時可寫多行 `Red:`（一行一個，#555） |
 | 整理（可選） | `refactor(<範圍>): （REFACTOR）<整理>（#n）` | 整理前後測試皆綠的指令與結果、確認未改行為與未動測試檔，以及 `Green: <綠 commit SHA>` |
 
@@ -160,7 +177,7 @@ reviewer 分成兩個面向，各用**全新的 context**（各自獨立的 agen
 
 - tester 面向沿用既有流程，`checks` 為空陣列。
 - **每一輪都是全新 agent（#247）：** reviewer（Spec、Standards 各一）與 tester 在每一輪 review（含退回修正後的下一輪）都由 lead 先關閉上一輪的、再啟動全新 agent（新 session，不帶上一輪對話），builder 沿用同一個 agent。由 `lead_run` 的 `round_restart` 程式強制，輪次與 agent 識別不得與上一輪相同；細節見 `lead.md`「每輪重啟（#247）」。
-- 未通過的檢查項由 workflow 轉成 major 意見，進入 Fix 由 builder 修正；缺必填檢查項時 workflow 回傳 `reviewIncomplete`，不進入 Fix。
+- 未通過的檢查項由 workflow 依 `severity` 轉成意見（沒填視為 major），`blocker`、`major` 進入 Fix 由 builder 修正，`minor` 與已豁免的項目列為建議（#803，見 `gates.md`）；缺必填檢查項時 workflow 回傳 `reviewIncomplete`，不進入 Fix。
 - refactor 需求只提出，不由 reviewer 自己改。
 
 ## 命名與 herdr 配置
@@ -178,7 +195,7 @@ lead 派出的各角色都不自行發布留言與 review，只寫入派工訊�
 
 | 角色 | 負責什麼 | 可以做什麼 | 不可以做什麼 | 範圍外的事交給誰 |
 | --- | --- | --- | --- | --- |
-| 主 session（coordinator） | 與使用者對話、啟動派工 sub agent、轉達決定、回報結果 | 派工時讀取 issue 內文與留言，確認單一事件、相依關係與預估改動檔案；讀取上報留言，依 contract 批准、拒絕或退回 | 派工以外不讀 issue 內文；不讀 PR diff；不實作、測試或審查；不開 PR、不合併、不開關 issue；不自行變更範圍或 seam | 單一 issue 的實作、測試、審查與合併交給 lead；查根因、長時間指令與批次 gh 操作交給背景程序或 subagent；開關 issue 交給 admin；變更範圍、seam 與不可逆操作交給使用者決定 |
+| 主 session（coordinator） | 與使用者對話、啟動派工 sub agent、轉達決定、回報結果 | 派工時讀取 issue 內文與留言，確認單一事件、相依關係與預估改動檔案；讀取上報留言，依 contract 批准、拒絕或退回；以合格內文開 issue | 派工以外不讀 issue 內文；不讀 PR diff；不實作、測試或審查；不開 PR、不合併、不關閉 issue 或 PR；不自行變更範圍或 seam | 單一 issue 的實作、測試、審查與合併交給 lead；查根因、長時間指令與批次 gh 操作交給背景程序或 subagent；PR 合併後由 `lead_run` 關閉 issue，其餘關閉交給 admin；變更範圍、seam 與不可逆操作交給使用者決定 |
 | 派工 sub agent | 派工、確認單一事件、拆分 issue、處理 lead 的上報 | 派工時讀取 issue 內文與留言；執行派工與監看指令 | 不直接詢問使用者；不處理單一 issue 內的判斷、實作與審查 | 需要使用者決定的事整理成一則問題交給主 session；單一 issue 內的事交給 lead |
 | lead | 單一 issue 從開工到合併與收尾 | 驅動 issue team、核對閘門、批准或拒絕單次指令、退回修正、經 `lead_run` 將各角色的交接與 review 排入佇列送出並合併 | 不自己下 `gh pr merge`；不開 PR、不撰寫 review、不開關 issue；不修改測試；不決定範圍或 seam 變更、跳過與破壞性操作 | 實作交給 builder；測試交給寫測試的 tester；拆分 issue、需要使用者決定或無法排除的阻礙以既有標籤上報，由派工 sub agent 處理 |
 | 寫測試的 tester | 確認失敗原因、提交紅燈 | 修改測試檔、評估後修改或刪除既有測試、以 `commit_tdd.py` 提交紅燈與測試調整 | 不修改測試以外的檔案；不推送、不開 PR、不合併、不開關 issue | 實作交給 builder；seam 或需求有疑問交給 lead |
