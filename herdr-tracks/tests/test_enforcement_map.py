@@ -409,6 +409,12 @@ class RepoMapTest(unittest.TestCase):
         errors = check(ROOT)
         self.assertEqual(errors, [], "\n".join(errors))
 
+    def test_map_states_how_new_rules_are_numbered(self):
+        intro, _, _ = read(os.path.join(ROOT, MAP_REL)).partition("\n## 對照表\n")
+        for needle in ("R<issue 編號>-<序號>", "R140"):
+            with self.subTest(needle=needle):
+                self.assertTrue(needle in intro, f"對照表的欄位說明缺少取號規則：{needle}")
+
     def test_unenforced_rules_are_listed_with_follow_up_issues(self):
         path = os.path.join(ROOT, MAP_REL)
         self.assertTrue(os.path.isfile(path), f"對照表不存在：{MAP_REL}")
