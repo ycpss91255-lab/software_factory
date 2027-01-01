@@ -1027,9 +1027,10 @@ def _git_output(pol, role, toks, ctx, body, outer_error):
 
 
 def _repo_command(seg, ctx, cwd):
-    if not cwd or not ctx.get("worktree"):
+    root = ctx.get("repo_root") or ctx.get("worktree")
+    if not cwd or not root:
         return False
-    root = _real(ctx["worktree"])
+    root = _real(root)
     if not _under(_real(cwd), root):
         return False
     node = re.fullmatch(r"node\s+(?:--test\s+)?([\w./-]+)", seg)
