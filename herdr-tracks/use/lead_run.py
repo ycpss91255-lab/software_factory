@@ -1018,9 +1018,6 @@ class Runner:
                     pinned[task_key] = kind
                     round_restart.update_state(self.box, self.n, role_tasks=pinned)
                 raise
-            if round_restart.read_state(self.box, self.n).get("quota_block") == key:
-                self.clear_escalation("needs-coordinator")
-                round_restart.update_state(self.box, self.n, remove=("quota_block", "blocked_logins"))
             if self.selected and task_key not in pinned:
                 pinned[task_key] = kind
                 round_restart.update_state(self.box, self.n, role_tasks=pinned)
@@ -1314,6 +1311,9 @@ class Runner:
         if rc in (0, 5) and round_restart.read_state(self.box, self.n).get("stalled_worker") == name:
             if "needs-coordinator" in self.clear_escalation("needs-coordinator"):
                 round_restart.update_state(self.box, self.n, remove=("stalled_worker",))
+        if rc in (0, 5) and round_restart.read_state(self.box, self.n).get("quota_block") == QUOTA_ROLES.get(role, role):
+            self.clear_escalation("needs-coordinator")
+            round_restart.update_state(self.box, self.n, remove=("quota_block", "blocked_logins"))
         if rc == 0:
             result = data["result"]
             session_id = data.get("session_id")

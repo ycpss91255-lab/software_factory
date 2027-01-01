@@ -664,9 +664,12 @@ def _logged_in(kind, box, now):
 def _local_weekly(box):
     import approvals
     now = time.time()
-    return {kind: dict(_local_quota(kind, now),
-                       logged_in=_logged_in(kind, box, now),
-                       approval=kind in approvals.APPROVE_KEY) for kind in AGENTS}
+    stats = {kind: dict(_local_quota(kind, now),
+                        logged_in=_logged_in(kind, box, now),
+                        approval=kind in approvals.APPROVE_KEY) for kind in AGENTS}
+    if not (box / "quota-agy.json").exists():
+        stats["agy"]["limit_expired"] = True
+    return stats
 
 
 def weekly(ws, box=None):
