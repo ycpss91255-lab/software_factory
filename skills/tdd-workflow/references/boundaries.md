@@ -78,7 +78,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | 他人 issue 的 herdr 指令、沒有 `HERDR_TRACKS_ISSUE` 的 herdr 指令、`herdr server／workspace／session／config …` 等非 tab／pane／agent 子命令（#254） | 只限自己 issue 的 issue team，coordinator 與 admin 除外 |
 | `rm`／`rmdir` 指向 worktree 根、`.git`，或含 `.git` 檔的目錄（#254） | 移除 worktree 用 `git worktree remove` |
 | 測試加 `-W`（含 `-IW…`）、`PYTHONWARNINGS=`，或 pytest 的 `--disable-warnings`、`-p no:warnings`、`filterwarnings`（#295） | 不得隱藏警告；依角色執行相關測試或指定的完整測試腳本（`approvals.py` 送 `esc`，不上報） |
-| 設定 `[remote_test]` 時，builder、tester、test_writer、reviewer、researcher 直接在本機執行 unittest 或 pytest（#1227） | 測試改在遠端測試機執行，拒絕訊息附上改用的 `role_remote.py` 指令。流程程式自己啟動的測試與 `accept.py --replay` 不受影響 |
+| builder、tester、test_writer、reviewer、researcher 直接在本機執行 unittest 或 pytest（#1227、#1234） | 拒絕訊息附上改用的 `role_remote.py` 指令。設定 `[remote_test]` 時在遠端執行，否則在本機取得名額後執行。流程程式自己啟動的測試與 `accept.py --replay` 不受影響 |
 | builder 的 `accept.py --pr`（不論目錄、`--pr=`、縮寫 `--p`，#295） | 會對真實 PR 操作，PR 的驗收不由 builder 執行 |
 | reviewer、tester 執行 `--replay` 固定形狀以外的 `accept.py`（含 `--pr`），或自己用 `mktemp`、`git worktree add`、`git archive` 建快照重跑紅綠（#572） | 重跑紅綠只經固定入口 `accept.py --replay`；自拼的多行快照指令會讓核准提示收合而無法判讀，PR 的驗收結果由 lead 回報 |
 | 自己拼 credential helper：`git -c credential.*`、`--config-env`、`GIT_CONFIG_*`／`GIT_ASKPASS`／`SSH_ASKPASS` 環境變數前綴、`git config … credential.*`（所有 agent 角色，#295） | 憑證只經 `push_branch.py` 以行程內方式提供；builder 推送改用該腳本 |
