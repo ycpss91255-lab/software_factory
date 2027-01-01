@@ -99,6 +99,10 @@ def _check(ws, outdated, config=None):
     warnings += notes
     if drifted:
         msgs.append(drifted)
+    if "ws-harness" not in missing:
+        lacking, disabled = _standard_hooks(ws, config)
+        msgs += lacking
+        warnings += disabled
     for msg in msgs:
         if outdated == "block":
             problems.append(msg + " (config [init] outdated = \"block\", blocking)")
@@ -126,6 +130,20 @@ def _harness_drift(ws, limit=10):
         return False, []
     shown = ", ".join(d[:limit]) + (f" and {len(d) - limit} more" if len(d) > limit else "")
     return f"The <ws> harness differs from its install source ({shown}), rerun init (item ws-harness)", []
+
+
+def _standard_hooks(ws, config=None):
+    import ws_harness
+    lacking, disabled = min((ws_harness.hook_status(path) for path in dict.fromkeys((ws, os.path.realpath(ws)))),
+                            key=lambda status: len(status[0]))
+    if ws_harness.load_grant(ws):
+        fix = f"the coordinator runs {_init_cmd(ws, config)} --delegated-upgrade"
+    else:
+        fix = f"ask the user to run {_init_cmd(ws, config)} in a terminal"
+    gaps = [f"Standard hooks are missing: {'; '.join(f'{rel}: {item}' for rel, item in lacking)}. "
+            f"To add them, {fix}"] if lacking else []
+    return gaps, [f"Standard hook disabled in {ws_harness.GRANT}: {rel}: {item}. Impact: {impact}"
+                  for rel, item, impact in disabled]
 
 
 def _agents_md_warnings(ws, entry, config=None):
