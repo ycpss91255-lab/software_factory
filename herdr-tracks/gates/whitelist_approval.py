@@ -287,11 +287,30 @@ def _test_items(change, section, source, premises, head):
         yield f"{_show(path)} 修改或刪除既有白名單測試（內容 {mark}）", effect
 
 
+def _removed(old, new):
+    try:
+        return set(_rules(old)) - set(_rules(new))
+    except (ValueError, RecursionError):
+        return set()
+
+
+def _moved_items(change, section, removed, head):
+    path = change["path"]
+    if section is None or section["binary"]:
+        if removed:
+            yield _unknown(path, head[:12])
+        return
+    added = "\n".join(_changed_lines(section, "+"))
+    if (DATA_FILE.search(path) and "lead_whitelist" in added
+            or any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", added) for name in removed)):
+        yield _unknown(path, _digest(added))
+
+
 def relaxations(pr, cfg, premises=()):
     sections = _sections(pr.get("diff"))
     sources = pr.get("sources") or {}
     head = pr.get("head_sha") or next((c["sha"] for c in reversed(pr.get("commits", [])) if c.get("sha")), "未知")
-    out = []
+    out, others, removed = [], [], set()
     for change in pr.get("files", []):
         path = change["path"]
         section = _section(sections, path)
@@ -309,12 +328,13 @@ def relaxations(pr, cfg, premises=()):
                 out.append(_unknown(path, head[:12]))
                 continue
             out += _policy_items(change, old, new, cfg)
+            removed |= _removed(old, new)
         elif any(is_test_path(p, cfg) for p in _names(change)):
             out += _test_items(change, section, source, set(premises), head)
-        elif DATA_FILE.search(path) and section:
-            added = "\n".join(_changed_lines(section, "+"))
-            if "lead_whitelist" in added:
-                out.append(_unknown(path, _digest(added)))
+        elif not path.endswith(".md"):
+            others.append((change, section))
+    for change, section in others:
+        out += _moved_items(change, section, removed, head)
     return list(dict.fromkeys(out))
 
 
