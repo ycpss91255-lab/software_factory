@@ -1,0 +1,106 @@
+import json
+import multiprocessing
+import os
+from pathlib import Path
+import time
+import unittest
+
+import test_final_gate_queue as gate
+import test_merge_pretest as pretest
+
+
+def run_lead(root, number, head, channel):
+    os.environ.update(PATH=str(root) + os.pathsep + os.environ["PATH"],
+                      HOME=str(root), TMPDIR=str(root), GH_TOKEN="fixture")
+    class Forge(gate.GitForge):
+        def __init__(self, issue, pr, behind):
+            gate.Forge.__init__(self, issue, pr, behind)
+            self.wt = root / f"worktree/{issue}/demo"
+            self.dispatched = []
+
+        def __call__(self, cmd, *args, **kwargs):
+            if cmd[1:3] == ["issue", "comment"]:
+                with (root / ".box/comments.jsonl").open("a") as log:
+                    print(json.dumps([int(cmd[3]), kwargs.get("stdin", "")]), file=log)
+            return super().__call__(cmd, *args, **kwargs)
+
+    forge = Forge(number + 6, number, 0)
+    forge.head = head
+
+    def observe(event):
+        channel.send(event)
+        if event == "final":
+            channel.recv()
+
+    def run(issue, io, **kwargs):
+        runner = io.release_final.__self__
+        runner.config = str(root / "config.toml")
+        return gate.lead.run_issue(issue, io, **kwargs)
+
+    code, result = gate.execute(str(root), forge, observe, run_issue=run)
+    channel.send((code, result, forge.events))
+
+
+class AutoQueue(unittest.TestCase):
+    def setUp(self):
+        self.repo = pretest.MergePretest()
+        self.addCleanup(self.repo.doCleanups)
+        self.repo.setUp()
+        self.root = self.repo.root
+        config = self.repo.config
+        config.write_text(config.read_text().replace("demo/project", f"org/repo-{self.root.name}"))
+
+    def start(self, number):
+        ctx = multiprocessing.get_context("spawn")
+        parent, child = ctx.Pipe()
+        proc = ctx.Process(target=run_lead, args=(self.root, number, self.repo.heads[number], child))
+        proc.start()
+        child.close()
+        self.addCleanup(parent.close)
+        self.addCleanup(proc.join, 5)
+        self.addCleanup(proc.kill)
+        self.expect(parent, "spec")
+        return parent
+
+    def expect(self, channel, event):
+        self.assertTrue(channel.poll(10), f"未收到 {event}")
+        actual = channel.recv()
+        self.assertEqual(actual, event, actual)
+
+    def wait_for(self, condition, message):
+        deadline = time.monotonic() + 10
+        while not condition():
+            self.assertLess(time.monotonic(), deadline, message)
+            time.sleep(0.1)
+
+    def queue(self):
+        first = self.start(3)
+        self.expect(first, "final")
+        second = self.start(1)
+        state = self.root / ".box/lead-7.state.json"
+        self.wait_for(lambda: state.exists() and json.loads(state.read_text()).get("waiting_for_pr") == 3,
+                      "PR 1 未排到 PR 3 後方")
+        return first, second, self.start(2)
+
+    def prepare(self, conflict=False):
+        self.repo.prepare(conflict=conflict)
+        for n, head in self.repo.heads.items():
+            issue = n + 6
+            branch = f"feat/{issue}-demo"
+            self.repo.git("worktree", "add", "-b", branch, str(self.root / f"worktree/{issue}/demo"), head)
+            self.repo.git("push", "-q", "origin", branch)
+            path = self.root / str(n)
+            row = json.loads(path.read_text())
+            row.update(headRefName=branch, body=f"Closes #{issue}", closingIssuesReferences=[dict(number=issue)])
+            path.write_text(json.dumps(row))
+
+    def test_automatic_pretest(self):
+        self.prepare()
+        first, second, third = self.queue()
+
+        def tested():
+            return any({"item1", "item2"} <= set(json.loads(path.read_text())[2])
+                       for path in (self.root / "events").iterdir() if path.stat().st_size)
+
+        self.wait_for(tested, "把關期間未自動測試兩個等待中的 PR")
+        self.assertFalse(any(channel.poll() for channel in (first, second, third)))
