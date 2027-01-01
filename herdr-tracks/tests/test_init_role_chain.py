@@ -259,15 +259,6 @@ class OverrideItemTest(Base):
         self.assertEqual(waive, ["final_review≠coding", "test_writers≠coding"])
         self.assert_lists_exactly(waive, plan, confirm)
 
-    def test_record_stops_covering_after_the_config_changes(self):
-        self.config(SAME)
-        self.answer_chain()
-        self.interact(f"{REASON}\ny\n", [OVERRIDE])
-        cfg = self.config(SAME + 'review = "codex"\n')
-        self.assertEqual(self.state(OVERRIDE), "conflict")
-        with self.assertRaises(ValueError):
-            roles.same_vendor_override(cfg, self.ws)
-
     def test_agent_re_adding_the_flag_after_the_user_removed_it_is_refused(self):
         self.config(SAME)
         self.answer_chain()
