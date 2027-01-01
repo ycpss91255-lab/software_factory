@@ -48,6 +48,17 @@ class PremiseRed(unittest.TestCase):
     def test_red_extending_existing_import_resumes_builder(self):
         self.import_round("from os.path import join as combine, basename, split", True)
 
+    def test_red_changing_or_shadowing_existing_imports_stops(self):
+        for replacement in (
+            "from os.path import join as combine",
+            "from os.path import split as combine, basename",
+            "from os.path import join as pair, basename",
+            "from posixpath import join as combine, basename",
+            "from os.path import join as combine, basename, split as combine",
+        ):
+            with self.subTest(replacement=replacement):
+                self.import_round(replacement, False)
+
     def mixed_round(self, adjust, resume, new_file=False):
         flow = premise.LocalPremiseTest()
         self.addCleanup(flow.doCleanups)
