@@ -288,6 +288,42 @@ class PremiseRed(unittest.TestCase):
                 self.assertNotIn("超出測試檔範圍", body)
                 self.assertRegex(body, r"迴圈|迭代|斷言.{0,12}(減|少|不足|無法)")
 
+    def test_narrowed_rows_in_another_new_test_file_stop_builder(self):
+        flow = premise.LocalPremiseTest()
+        self.addCleanup(flow.doCleanups)
+        dispatch = flow.dispatch
+
+        def respond(argv):
+            if "test-writer" in val(argv, "--name") and flow.due() and not flow.adjusted:
+                flow.adjusted = True
+                path = flow.root / "tests/test_calc.py"
+                rows = path.with_name("test_rows.py")
+                source = ("import unittest\n\nROWS = (100, 101, 102)\n\n\n"
+                          "class Rows(unittest.TestCase):\n"
+                          "    def test_first(self):\n"
+                          "        self.assertEqual(ROWS[0], 100)\n")
+                rows.write_text(source, encoding="utf-8")
+                flow.git("add", str(rows))
+                flow.git("commit", "-qm", premise.PREMISE)
+                red = ("\n    def test_limit(self):\n"
+                       "        from test_rows import ROWS\n"
+                       "        for a in ROWS:\n"
+                       "            self.assertEqual(calc.add(a, 1), 100)\n")
+                path.write_text(path.read_text(encoding="utf-8") + red, encoding="utf-8")
+                flow.git("commit", "-qam", red_message(DISCOVER, "FAIL: test_limit"))
+                rows.write_text(source.replace("(100, 101, 102)", "(100,)"), encoding="utf-8")
+                flow.git("commit", "-qam", premise.PREMISE)
+            return dispatch(argv)
+
+        flow.dispatch = respond
+        result, _ = flow.by_reviewer()
+        self.assertTrue(flow.adjusted)
+        self.assertEqual(names(flow.drive).count(premise.BUILDER), 2, result)
+        self.assertEqual(lead_run.exit_code(result["status"]), 2, result)
+        body = list(flow.io.issue_comments(7))[-1]
+        self.assertNotIn("超出測試檔範圍", body)
+        self.assertRegex(body, r"迴圈|迭代|斷言.{0,12}(減|少|不足|無法)")
+
     def test_same_failure_after_edit_keeping_loop_assertions_resumes_builder(self):
         body = ("calc.add(a, 1)", "calc.add(1, a)")
         for case, header, (before, after) in (
