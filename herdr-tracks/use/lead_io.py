@@ -1322,6 +1322,8 @@ class LeadIO:
                 if merged:
                     self._ensure_issue_closed(issue, n)
                     return {"pr": n, "head_sha": sha[:12], "merge_sha": merged}
+                if st and st["state"] == "OPEN" and st["entry"]:
+                    deadline = self._clock() + self.merge_timeout
             if self._clock() >= deadline:
                 raise MergeError(f"PR #{n} 等待合併逾時（{self.merge_timeout} 秒仍為 {state or '未知'}）")
             self._sleep(self.poll_s)
