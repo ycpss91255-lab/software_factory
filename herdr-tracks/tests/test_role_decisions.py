@@ -42,6 +42,24 @@ class RoleDecisions(unittest.TestCase):
                 self.assertRegex(guidance, r"說明[^。\n]*(?:摘要|內文)|(?:摘要|內文)[^。\n]*說明")
                 self.assertRegex(guidance, r"決[定策][^。\n]*blockers|blockers[^。\n]*決[定策]")
 
+    def test_writer_final_and_redo_tasks_route_explanations(self):
+        import test_lead_run as fixture
+
+        runner, _, _ = fixture.make(_paths.tmpdir())
+        runner.ctx.update(round=2, pr=12, head="a" * 40)
+        tasks = {"first_writer": runner.writer_task({"order": 1, "gh_user": "tw"}, None),
+                 "second_writer": runner.writer_task({"order": 2, "gh_user": "tw"}, "w1"),
+                 "final": runner.final_task(2, [], {}),
+                 "redo_tester": runner.redo_handoff_task("tester", 2, ["缺欄位"]),
+                 "redo_final": runner.redo_handoff_task("final", 2, ["缺欄位"])}
+        for role, task in tasks.items():
+            with self.subTest(role=role):
+                guidance = "\n".join(line for line in task.splitlines() if "decisions" in line and not line.strip().startswith('"'))
+                self.assertFalse("並列入交接留言的 decisions" in guidance)
+                self.assertRegex(guidance, r"decisions[^\n]{0,40}\[\]")
+                self.assertRegex(guidance, r"說明[^。\n]*(?:摘要|內文)|(?:摘要|內文)[^。\n]*說明")
+                self.assertRegex(guidance, r"決[定策][^。\n]*blockers|blockers[^。\n]*決[定策]")
+
     def test_same_tester_corrects_before_delivery(self):
         import hashlib
         import json
