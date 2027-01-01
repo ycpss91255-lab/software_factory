@@ -206,11 +206,11 @@ def _grant_errors(ws):
 
 
 def _approval_errors(text, ws, tests_only):
-    text = "".join(line for _, _, line, code in markdown_blocks(text) if not code)
+    prose = "".join(line for _, _, line, code in markdown_blocks(text) if not code)
     fields = {}
-    for key, value in DELEGATION_FIELD.findall(text):
+    for key, value in DELEGATION_FIELD.findall(prose):
         fields.setdefault(key, []).append(value.strip())
-    personal = re.search(APPROVAL_FIELD, text, re.M)
+    personal = re.search(APPROVAL_FIELD, prose, re.M)
     if "委託核准" not in fields and "委託記錄" not in fields:
         if not tests_only or APPROVAL.search(text):
             return []
