@@ -32,7 +32,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | 類別 | 指令 | 角色 |
 |---|---|---|
 | 唯讀 git | `status`、`diff`、`log`、`show`、`fetch`、`worktree list` | 全部 |
-| 改動 git | `add`、`commit`、`checkout`、`switch`、`merge`（併入自己的分支）、`stash`、`worktree add／remove／prune`；builder 的 commit 只經 `commit_tdd.py`（見下方「commit 的方式」，#303），合併 base 的 merge commit 只經 `merge_base.py`（#582） | lead、builder、admin（驗收 tester 不改 git，#603） |
+| 改動 git | `add`、`commit`、`checkout`、`switch`、`merge`（併入自己的分支）、`stash`、`worktree add／remove／prune`；builder 的 commit 只經 `commit_tdd.py`（見下方「commit 的方式」，#303），合併 base 的 merge commit 只經 `merge_base.py`（#582） | lead、builder、admin（驗收 tester 不改 git，#603；lead 不得 `commit`，#1150） |
 | 送出 PR review | `python3 -I <ws>/.herdr-tracks/app/use/post_review.py --pr <n> --head <40 位 SHA> --body-file <留言檔>`：只收這三個參數；token 只取環境變數 `GH_TOKEN`（沒有就拒絕）；PR 不是 OPEN 或 head 不等於 `--head` 就拒絕不送；相符才 `gh pr review <n> -R <repo> --comment --body-file`，讀回自己最新的 review 印出網址，它的 commit 不是 `--head` 時結束碼 1（#558） | 只有 reviewer（其他角色 deny）；多餘參數 deny；任何角色（admin 除外）直接執行 `gh pr review` deny 並指向這支腳本（#615） |
 | 開 PR | `python3 -I <ws>/.herdr-tracks/app/use/open_pr.py --config <設定檔> --worktree <worktree> --title-file <標題檔> --body-file <描述檔>`：只收這四個參數；先跑 `body_lint pr`，不過就拒絕；repo 取自設定檔 `[forge] repo`、base 取自 `[workspace] default_branch`（沒填用 worktree 的 `origin/HEAD`）、head 取自 worktree 的 HEAD 分支（規則同 `push_branch.py`）；標題檔恰好一行；token 只取環境變數 `GH_TOKEN`；這個分支已有開啟中的 PR 就回報既有網址（`status: exists`）不重開，建立後印出 PR 網址（#563） | 只有 builder（其他角色 deny）；多餘參數 deny；builder 把 `gh pr create` 串進複合指令 deny 並指向這支腳本 |
 | 合併 base | `python3 -I <ws>/.herdr-tracks/app/use/merge_base.py --worktree <worktree>`：只收這個參數；合併 `origin/<base>`（base 取自身分記錄；舊鏈路的記錄沒有 base 時同 `open_pr.py`：設定檔 `[workspace] default_branch`，沒填用 `origin/HEAD`），以 merge commit 提交（主旨 `Merge remote-tracking branch 'origin/<base>' into <分支>`，身分取自身分記錄）；結束碼 3 時，紅燈檔衝突由寫測試的 tester 解開，其餘衝突由 builder 處理。留下衝突標記、紅燈檔與交接版本不符、base 無衝突刪改紅燈檔（新鏈路，範圍同 `builder_red_lock`）、夾帶合併以外的暫存變更、進行中的 merge 不是 `origin/<base>` 時拒絕（#582） | 只有 builder（其他角色 deny）；多餘參數與環境變數前綴 deny；builder 直接 `git commit` 仍 deny |
@@ -86,6 +86,20 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | 以 `>`、`>>`、`&>`、`tee` 寫到 `<ws>/.box` 以外的位置（`/tmp`、家目錄、目標含變數或萬用字元，#303） | 輸出只寫到 `<ws>/.box`；只看結果就接 `2>&1 \| tail -n <行數>`；`/dev/null` 不受限 |
 | 引號、多餘空白、`-R`／`--repo`、`env` 前綴、絕對路徑 `gh` 等換寫法 | deny 規則同時比對原文與收斂後的寫法，換寫法不能繞過（#254） |
 
+## 角色職責（#1150）
+
+角色執行不屬於自己的工作時，`shared/policy.py` 與 `hooks/policy_guard.py` 判定拒絕，訊息寫出交給誰與做法。
+
+| 動作 | 可執行的角色 | 擋下後交給誰 |
+|---|---|---|
+| `coordinator.py dispatch`、`expand` | coordinator | coordinator。缺少 `HERDR_TRACKS_ROLE` 時也擋下 |
+| `git commit`、`commit_tdd.py` | 見下方「commit 的方式」 | builder |
+| 讀已開工 issue 的內文、讀 PR 改動（`gh pr diff`、`pulls/<n>/files`） | coordinator 以外的角色 | lead。`<box>/lead-<n>.state.json` 存在即視為已開工，讀狀態、標籤、留言與未開工 issue 的內文不受影響 |
+| 改 `herdr-tracks/use/` 或 `.herdr-tracks/app/use/` 的檔案（編輯工具、重新導向、`tee`） | 依各角色的寫入範圍，coordinator 不得改 | lead，由 lead 派 builder |
+| `merge_pretest.py --queue` | coordinator 以外的角色 | lead。不帶 `--queue` 時沿用現有的等待順序 |
+
+限制：已有 PR 但沒有 lead 狀態檔的 issue，離線看不出已開工。claude 的 lead 與 coordinator 尚未登錄 `policy_guard.py`，登錄前這些判定對它們不生效，由 #1044 處理。
+
 ## commit 的方式（#222、#303）
 
 - builder 不直接 `git commit`（政策 deny）：多行 `-m` 在核准畫面會被截斷，approvals 看不到完整指令。一律：
@@ -98,7 +112,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 - **禁止** `git -c user.name=…／-c user.email=…`（政策 deny）；不要改 `git config`，也不要自己設環境變數。
 - 合併 base 的 merge commit（#582）：PR 與 base 衝突或落後時，builder 不直接 `git commit`、`commit_tdd.py` 也不建立 Merge commit，一律用 `python3 -I <ws>/.herdr-tracks/app/use/merge_base.py --worktree <worktree>`（任務文字已帶入實際路徑）。沒有進行中的 merge 時它以 `git merge --no-ff --no-commit origin/<base>` 開始（`origin/<base>` 已是祖先就回報 `up_to_date`）；結束碼 3 時先看 `status`（#755）。若為 `red_conflict`，builder 保留進行中的 merge，不改檔，回報 `red_conflict`，將 `files` 填入 `blockers`。lead 派寫測試的 tester 只解開並暫存指定紅燈檔，保留雙方測試與斷言。派工程式驗證交接後，builder 重跑同一指令。若為 `conflicts`，builder 用 CLI 內建編輯功能解開其餘衝突，`git add` 後重跑。紅燈檔須與交接版本完全相同，全部檢查通過才提交。固定入口拒絕時（例如無衝突刪改紅燈檔）以 `git merge --abort` 還原並回報 `blocked_real`。
 - **禁止**用 `.box` 下自製腳本批次建 commit（政策 deny：執行 `.box` 底下的腳本；`.box` 只放訊息檔與記錄）。一個 commit 一次 `git add` 加一次 `commit_tdd.py`。
-- lead 等其他可寫角色仍可直接 `git commit`。複合指令（`git add <paths> && git commit …`、`cd <worktree> && …`、引號 heredoc 的多段落訊息、`bash -lc '…'`）逐段判斷：取最嚴格的一段（deny 先於其他）；未涵蓋的段落依下方「未涵蓋指令的程式分類」處理（#305）。含 `$( )` 或反引號（唯一例外是 `"$(cat <<'EOF' … EOF)"`）、引號不平衡、heredoc 未結束者無法判定，拒絕（`unverifiable`，送 `esc`）。
+- lead 與 supervisor 不得 `git commit`，也不得執行 `commit_tdd.py`（政策 deny，#1150），產品程式交由 builder 提交。admin 仍可直接 `git commit`。複合指令（`git add <paths> && git commit …`、`cd <worktree> && …`、引號 heredoc 的多段落訊息、`bash -lc '…'`）逐段判斷：取最嚴格的一段（deny 先於其他）；未涵蓋的段落依下方「未涵蓋指令的程式分類」處理（#305）。含 `$( )` 或反引號（唯一例外是 `"$(cat <<'EOF' … EOF)"`）、引號不平衡、heredoc 未結束者無法判定，拒絕（`unverifiable`，送 `esc`）。
 - 限制：環境變數是否被 codex／claude 傳進其沙箱的子行程，沒有實測確認；若 `git commit` 回報缺少身分，請上報而不是自行改設定。
 
 ## 介面（#157 的 hook 與預檢使用）
@@ -233,7 +247,7 @@ builder 等 agent 在 herdr pane 內遇到核准提示時，**不得手動送按
 | `control_file` | 寫入、覆寫、移除 `<box>` 本身或其控制檔（`approvals-*.jsonl`、`lead-*`、`*.state.json`、`*.result.json`、`*.task.md`、`*.schema.json`、`team-*.layout.*`、`cleanup-*`、`sandbox-image`）；政策已允許的 `rm`、`mv`、重新導向也一樣。唯一例外：發出提示的 agent 自己這一輪的結果檔 `<box>/<agent>.<hash>.result.json`（hash 取自工具寫的 `<agent>.state.json`），不論以編輯、重新導向或 `cp` 寫入都放行；別的 agent、其他輪次、子目錄，或以符號連結、硬連結指向控制檔一律拒絕（#348）。留言檔 `<agent>.<hash>.comment.md` 不是控制檔（#530） |
 | `history_rewrite` | `git rebase`、`filter-branch`、`filter-repo`、`replace`（只用 merge commit，不改寫歷史） |
 
-**未涵蓋但非重大 → 拒絕（送 `esc`），agent 自行改做法（`uncovered.NON_MAJOR`）：** 理由開頭指向政策檔，並列出允許的做法——測試照原樣跑 `python3 -I -m unittest discover -s <測試目錄>`、改檔用 CLI 內建編輯（codex 的 `apply_patch`）、commit 用 `git add <paths>` 加 `commit_tdd.py`（builder，#303）或 `git commit`（其他可寫角色）、推送用 `push_branch.py`、暫存寫到 `<ws>/.box`、GitHub 用政策允許的 `gh` 寫法。
+**未涵蓋但非重大 → 拒絕（送 `esc`），agent 自行改做法（`uncovered.NON_MAJOR`）：** 理由開頭指向政策檔，並列出允許的做法——測試照原樣跑 `python3 -I -m unittest discover -s <測試目錄>`、改檔用 CLI 內建編輯（codex 的 `apply_patch`）、commit 用 `git add <paths>` 加 `commit_tdd.py`（builder，#303）或 `git commit`（admin）、推送用 `push_branch.py`、暫存寫到 `<ws>/.box`、GitHub 用政策允許的 `gh` 寫法。
 
 | 規則 | 條件 |
 |---|---|

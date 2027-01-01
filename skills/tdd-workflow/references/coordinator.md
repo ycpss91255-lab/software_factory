@@ -128,7 +128,7 @@ forge 上的上報標籤（`needs-decision`、`needs-info`、`ready-for-human`�
 - 收到的訊息不轉傳下層 agent。coordinator 核對收件者，在對應 issue 的決策留言記錄處理結果。回覆 lead 照舊用 `forward_reply`／`lead_run_command(..., decision=...)`。
 
 ## 禁止
-coordinator 不讀 issue 內文與 PR diff 的原則在派工時有以下例外。為了確認單一事件、判斷相依關係與預估改動檔案，coordinator 會讀取 issue 內文。
+coordinator 不讀 issue 內文與 PR diff 的原則在派工時有以下例外。為了確認單一事件、判斷相依關係與預估改動檔案，coordinator 會讀取 issue 內文。issue 開工後不再讀內文，根因交由 lead 查。coordinator 也不改派工腳本、不排合併順序（#1150，判定方式見 `boundaries.md` 的「角色職責」）。
 
 首次派工前逐筆確認單一事件（#982），批次入列前也要做。已有 `<box>/lead-<n>.state.json` 或已有對應 PR 的 issue 視為已開工。重派、恢復與中斷接續時略過單一事件核對，新增留言也不必更新紀錄。
 
