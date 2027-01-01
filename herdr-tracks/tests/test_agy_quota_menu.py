@@ -30,6 +30,7 @@ Quota limit reached  (Google AI Ultra)
 
 Keyboard: ↑/↓ navigate  enter select  esc close
 """
+EMPTY_IDLE = f"\n{RULE}\n>\n{RULE}\nGemini Neon (High) | Ctx 0% | Usage: 7d 100% ↻ 5d\n<workdir>\n"
 START = datetime(2027, 1, 1).timestamp()
 RESET = datetime(2027, 1, 5, 8, 46).timestamp()
 
@@ -64,6 +65,19 @@ class AgyQuotaTest(unittest.TestCase):
                 self.assertEqual((code, result["status"]), (0, "ok"), result)
                 self.assertEqual(run.sent, ["prompt"])
         self.check_reset(QuotaDrive("agy", SCREEN), [])
+
+    def test_past_quota_above_empty_input_allows_dispatch(self):
+        def finish(message):
+            Path(sent_result_path(message)).write_text("{}")
+            return "{}"
+
+        for history in (NOTICE, SCREEN):
+            with self.subTest(history=history):
+                run = QuotaDrive("agy", history + EMPTY_IDLE)
+                run.on_prompt = finish
+                code, result = run.run()
+                self.assertEqual((code, result["status"]), (0, "ok"), result)
+                self.assertEqual(run.sent, ["prompt"])
 
     def test_menu_after_prompt_reports_quota_without_keys(self):
         run = QuotaDrive("agy", AGY_IDLE)
