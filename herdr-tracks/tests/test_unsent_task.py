@@ -38,8 +38,7 @@ class ClaudeDrive(SentDrive):
                 return result
             if "ctrl+u" in a[3:]:
                 self.draft = ""
-            if "enter" in a[3:] and self.draft == self.prompts[0] and (
-                    self.retry_starts or self.keys.count("enter") > 1):
+            if "enter" in a[3:] and self.draft == self.prompts[0] and self.retry_starts:
                 self.activity = "working"
                 self.draft = ""
         return result

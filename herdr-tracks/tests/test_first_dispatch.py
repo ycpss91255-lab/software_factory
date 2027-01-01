@@ -15,7 +15,7 @@ from init_helpers import complete_marker, fake_gh_cli, state_file, topic_record
 from test_expand import FakeGh, issue
 from test_lead_pr_branch import pr
 from test_lead_resume import _block, _comment
-from test_lead_run import GOOD_ISSUE
+from test_lead_run import GOOD_ISSUE, unknown_quota
 from test_team_close import CFG
 from test_wtlayout import GIT_ENV
 
@@ -35,6 +35,7 @@ class FirstDispatch(unittest.TestCase):
         self.ws = Path(_paths.tmpdir())
         self.home = _paths.tmpdir()
         complete_marker(str(self.ws), home=self.home, lint_since=7)
+        unknown_quota(str(self.ws))
         config = self.ws / "c.toml"
         self.args = ["--config", str(config), "--issue", "7", "--slug", "demo",
                      "--branch-type", "fix", "--ws", str(self.ws), "--cwd", str(self.ws)]

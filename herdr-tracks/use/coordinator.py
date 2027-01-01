@@ -39,6 +39,9 @@ KEEP_STATES = ("被擋", "需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN, "疑似
 QUOTA_WAIT = "等待額度"
 LIVE_STATES = ("進行中", "疑似卡住", STUCK_APPROVAL, QUOTA_WAIT)
 ESCALATED_STATES = ("需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN)
+BLOCKED = "被擋"
+BLOCKED_CONFIRM_SAMPLES = 2
+BLOCKED_FIELDS = ("blocked_samples", "blocked_confirmed", "blocked_without_lead", "report_settled")
 STATE_BY_FORGE = {"done": "完成", "needs-decision": "需要決定", "needs-info": "需要決定", **STATE_BY_LABEL}
 STATE_BY_AGENT = {"blocked": "被擋", "working": "進行中", "idle": "進行中", "unknown": "進行中"}
 
@@ -153,6 +156,25 @@ def _new_watch_report(row, message):
     return True
 
 
+def _new_blocked_episode(row, outcome):
+    if row["state"] in ESCALATED_STATES:
+        for field in BLOCKED_FIELDS:
+            row.pop(field, None)
+        return False
+    blocked = row["state"] == BLOCKED
+    if outcome not in ("alive", "skipped") or blocked == bool(row.get("blocked_confirmed")):
+        if outcome in ("alive", "abnormal"):
+            row.pop("blocked_samples", None)
+        return False
+    samples = row.get("blocked_samples", 0) + 1
+    if outcome == "alive" and samples < BLOCKED_CONFIRM_SAMPLES:
+        row["blocked_samples"] = samples
+        return False
+    row.pop("blocked_samples", None)
+    row["blocked_confirmed"] = blocked
+    return blocked
+
+
 class StatusTable:
     def __init__(self):
         self.rows = {}
@@ -173,6 +195,8 @@ class StatusTable:
         prev = self.rows.get(n) or {}
         finished = prev.get("state") == "完成" or "closed" in prev
         self._set(n, "進行中", now)
+        for field in BLOCKED_FIELDS:
+            self.rows[n].pop(field, None)
         if finished:
             self.rows[n].pop("closed", None)
             self.rows[n]["dispatched_at"] = now
@@ -196,9 +220,12 @@ class StatusTable:
 
     def blocked(self, n, now):
         self._set(n, "被擋", now)
+        self.rows[n]["blocked_without_lead"] = True
 
     def on_agent_status(self, n, agent_status, now):
         row = self.rows.get(n)
+        if row:
+            row.pop("blocked_without_lead", None)
         if row and row["state"] in ("完成", "需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN) and agent_status != "blocked":
             return
         state = STATE_BY_AGENT.get(agent_status, "進行中")
@@ -334,7 +361,7 @@ def lead_running(box, n):
     return False
 
 
-def refresh(n, run, machine, table, now, forge=None, box=None, show_pending=False):
+def refresh(n, run, machine, table, now, forge=None, box=None, show_pending=False, resample_blocked=False):
     row = table.rows.get(n)
     if row and row["state"] == "完成":
         return "skipped"
@@ -352,7 +379,8 @@ def refresh(n, run, machine, table, now, forge=None, box=None, show_pending=Fals
             return "reported"
         if row and row["state"] in ESCALATED_STATES:
             table._set(n, "進行中", now)
-    if row and row["state"] not in LIVE_STATES + ("疑似異常",):
+    sampled_states = LIVE_STATES + ("疑似異常",) + ((BLOCKED,) if resample_blocked else ())
+    if row and row["state"] not in sampled_states:
         return "skipped"
     try:
         rc, out = run(_h(machine, ["agent", "list"]))
@@ -383,6 +411,8 @@ def refresh(n, run, machine, table, now, forge=None, box=None, show_pending=Fals
     if mine or lead_running(box, n):
         table.on_agent_status(n, mine.get("agent_status") if mine else "working", now)
         return "alive"
+    if row and row["state"] == BLOCKED and (row.get("blocked_confirmed") or row.get("blocked_without_lead")):
+        return "skipped"
     if not row or row["state"] != "疑似異常":
         table.lead_gone(n, now)
     return "abnormal"
@@ -452,7 +482,8 @@ def lead_run_command(config, issue, slug, ws, cwd, base=None, branch_type=None, 
     return " ".join(parts)
 
 
-def decide(io, target, n, kind, basis, text, date=None, by="coordinator", acceptance="", return_target=None):
+def decide(io, target, n, kind, basis, text, date=None, by="coordinator", acceptance="", return_target=None,
+           waiver=""):
     import decisions
     import lead_io
     errs = report._scan(str(text or "")) + report._scan(str(basis or ""))
@@ -467,7 +498,7 @@ def decide(io, target, n, kind, basis, text, date=None, by="coordinator", accept
                 else io.issue_url(int(cited[0][1:]) if cited else n))
         basis = f"{basis} {link}"
     body = decisions.decision_comment(by, kind, basis, text, date or time.strftime("%Y-%m-%d"),
-                                      acceptance=acceptance)
+                                      acceptance=acceptance, waiver=waiver)
     if target not in ("issue", "pr"):
         raise ValueError(f"target 只能是 issue 或 pr：{target!r}")
     if target == "issue" and kind == "return" and return_target:
@@ -1334,11 +1365,22 @@ def run_decide(a, io=None):
             io.privacy_config = a.config
         target, n = ("pr", a.pr) if a.pr is not None else ("issue", a.issue)
         return_target = None
+        waiver = ""
+        if a.waive_check:
+            import decisions
+            import lead_run
+            if target != "issue" or a.kind != "approve":
+                raise ValueError("--waive-check 只能搭配 --issue 與 --kind approve")
+            allowed = {check for checks in lead_run.REQUIRED_CHECKS.values() for check in checks}
+            refused = [check for check in a.waive_check if check not in allowed - set(lead_run.EVIDENCE_CHECKS)]
+            if refused:
+                raise ValueError(f"不可豁免的檢查項（證據類或不存在）：{'、'.join(refused)}")
+            waiver = decisions.waiver_line(a.waive_check, io.open_return_pr(n))
         if target == "issue" and a.kind == "return":
             import decisions
             return_target = decisions.return_target(io.open_return_pr(n))
         url = decide(io, target, n, a.kind, a.basis, a.text, by=a.by, acceptance=a.acceptance,
-                     return_target=return_target)
+                     return_target=return_target, waiver=waiver)
     except Exception as e:  # noqa: BLE001
         _emit({"error": f"decide 失敗：{str(e)[:300]}"})
         return 1
@@ -1469,6 +1511,8 @@ def watch_all(a, run, now, git, forge, readers, launcher=None, gh=None, resource
             import watch_remote
             reports = watch_remote.poll(a.state, active, readers, sessions,
                                         lambda n: current_branch(_team_box(a, active[n]), n))
+        for n in table.rows.keys() - active.keys():
+            table.rows[n].pop("blocked_samples", None)
         suites = _running_suites(ts)
         for n, row in sorted(active.items()):
             box = _team_box(a, row)
@@ -1480,11 +1524,19 @@ def watch_all(a, run, now, git, forge, readers, launcher=None, gh=None, resource
                 found = reports.get(n) if forge is None else forge(*args, **kwargs) or {}
                 seen.update(found or {})
                 return found
-            refresh(n, run, a.machine, table, ts, forge=report, box=box)
+            was_blocked = row.get("blocked_confirmed")
+            outcome = refresh(n, run, a.machine, table, ts, forge=report, box=box, resample_blocked=True)
+            new_blocked = _new_blocked_episode(row, outcome)
             waiting = None
+            if row["state"] == BLOCKED and seen and row.get("handoff_url"):
+                row["handoff_url"] = None
+                row["report_settled"] = True
             if original[n]["state"] in ESCALATED_STATES and row["state"] in LIVE_STATES:
                 row.pop("probe", None)
                 row["handoff_url"] = None
+                row["report_settled"] = True
+            elif was_blocked and original[n]["state"] == BLOCKED and row["state"] in LIVE_STATES:
+                row.pop("probe", None)
             elif box and _waiting_for_final(round_restart.read_state(box, n)):
                 row.pop("probe", None)
             elif row["state"] in LIVE_STATES:
@@ -1513,6 +1565,11 @@ def watch_all(a, run, now, git, forge, readers, launcher=None, gh=None, resource
             if row["state"] in ESCALATED_STATES:
                 if not _new_watch_report(row, message):
                     continue
+            elif row["state"] == BLOCKED:
+                if not new_blocked:
+                    continue
+                if row.get("report_settled"):
+                    message += "（agent 畫面停住，沒有待決定的上報）"
             elif last.get("message") == message and ts - last["at"] < 300:
                 continue
             alerts[n] = message if waiting is None else f"{message}（已執行 {waiting} 秒）"
@@ -1651,6 +1708,8 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     dc.add_argument("--acceptance", default="", help="驗收條件（未填時標示不變）")
     dc.add_argument("--by", choices=("coordinator", "owner"), default="coordinator",
                     help="實際決定者；預設 coordinator，使用者在對話中親自決定的才給 owner")
+    dc.add_argument("--waive-check", action="append", default=[], metavar="檢查項",
+                    help="approve 時豁免的檢查項，可重複；只對目前的 PR 與 head 有效，證據類不可豁免（#803）")
     dc.add_argument("text", help="決定")
     import dashboard
     dashboard.add_args(sub.add_parser("dashboard", help="長時間運行的只讀看板：定期刷新、狀態變化主動通知、效能指標（#324）"))

@@ -6,6 +6,7 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 import _paths  # noqa: F401
+import fake_herdr  # noqa: E402
 import herdr_drive as hd  # noqa: E402
 from test_state_before_submit import STALLED, SentDrive  # noqa: E402
 
@@ -48,6 +49,13 @@ class TurnFailDrive(SentDrive):
         super().__init__(reply)
         self.turn_screen, self.turn_status = screen_text, status
 
+    def herdr(self, *a, check=True):
+        if a[:2] == ("pane", "process-info"):
+            return fake_herdr.idle_pane()
+        if a[:2] == ("agent", "start"):
+            self.started = True
+        return super().herdr(*a, check=check)
+
     def screen(self, name, lines=80):
         return self.turn_screen if self.prompts else super().screen(name, lines)
 
@@ -55,16 +63,19 @@ class TurnFailDrive(SentDrive):
         return self.turn_status
 
     def run_polling(self):
+        return self.run(poll_s=30)
+
+    def run(self, poll_s=0):
+        self.started = False
         argv = ["herdr_drive.py", "--name", self.name, "--task-file", self.task, "--schema-file", self.schema,
-                "--tab", "i7", "--kind", "codex", "--box", self.box, "--cwd", self.tmp, "--poll-s", "30",
+                "--use-pane", "pW", "--gh-user", "tester", "--kind", "codex", "--box", self.box,
+                "--cwd", self.tmp, "--poll-s", str(poll_s),
                 "--role", "tester"]
         out, code = io.StringIO(), None
         with mock.patch.object(sys, "argv", argv), mock.patch.object(sys, "stderr", io.StringIO()), \
-                mock.patch.object(hd, "ensure_agent"), \
                 mock.patch.object(hd, "herdr", side_effect=self.herdr), \
-                mock.patch.object(hd, "agent_status", side_effect=self.status), \
+                mock.patch.object(hd, "agent_status", side_effect=lambda n: self.status(n) if self.started else None), \
                 mock.patch.object(hd, "screen", side_effect=self.screen), \
-                mock.patch.object(hd, "box_in_worktree", return_value=False), \
                 mock.patch.object(hd.time, "sleep"), \
                 redirect_stdout(out):
             try:
@@ -113,18 +124,20 @@ class CodexTurnStartFailureTest(unittest.TestCase):
         self.assertEqual(len(d.prompts), 1)
 
     def test_stalled_prompt_without_codex_turn_error_keeps_the_generic_report(self):
-        d = TurnFailDrive("› ", reply=STALLED)
+        d = TurnFailDrive("› ", reply=STALLED, status="idle")
         code, data = d.run()
         self.assertEqual(code, 4, data)
-        self.assertEqual(data["error"], "交派後 agent 沒有開始動作")
+        self.assertNotEqual(data.get("reason"), "codex_turn_start_failed")
+        self.assertIn("沒有開始動作", data["error"])
 
     def test_error_text_inside_the_input_box_is_not_a_turn_failure(self):
         rule = "─" * 40
         screen = f"{rule}\n> Failed to start turn: 這是使用者打的字\n{rule}\n"
-        d = TurnFailDrive(screen, reply=STALLED)
+        d = TurnFailDrive(screen, reply=STALLED, status="idle")
         code, data = d.run()
         self.assertEqual(code, 4, data)
-        self.assertEqual(data["error"], "交派後 agent 沒有開始動作")
+        self.assertNotEqual(data.get("reason"), "codex_turn_start_failed")
+        self.assertIn("沒有開始動作", data["error"])
 
 
 if __name__ == "__main__":

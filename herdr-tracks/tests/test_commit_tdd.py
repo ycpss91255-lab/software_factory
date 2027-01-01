@@ -54,6 +54,8 @@ class FakeRun:
             return 0, self.common + "\n", ""
         if "symbolic-ref" in a:
             return (0, self.branch + "\n", "") if self.branch else (1, "", "")
+        if "--name-only" in a and "--cached" in a:
+            return 0, "herdr-tracks/tests/test_commit_tdd.py" + ("\0" if "-z" in a else "\n"), ""
         if "diff" in a and "--cached" in a:
             return (1 if self.staged else 0), "", ""
         if "commit" in a:
@@ -446,9 +448,11 @@ class RealGitTest(unittest.TestCase):
         self.assertEqual(self.git(self.wt, "write-tree"), staged)
 
     def test_red_then_green_multiline_messages_land_intact(self):
-        with open(os.path.join(self.wt, "t.py"), "w", encoding="utf-8") as f:
+        case = os.path.join(self.wt, "herdr-tracks/tests/test_commit_tdd.py")
+        os.makedirs(os.path.dirname(case))
+        with open(case, "w", encoding="utf-8") as f:
             f.write("x = 1\n")
-        self.git(self.wt, "add", "t.py")
+        self.git(self.wt, "add", "herdr-tracks/tests/test_commit_tdd.py")
         rc, out = self.commit(RED + "# git 註解行不進歷史\n", "red.txt")
         self.assertEqual(rc, 0, out)
         body = self.git(self.wt, "log", "-1", "--format=%B")

@@ -177,6 +177,10 @@ def same_vendor_marker(reason):
     return f"<!-- herdr-tracks:same-vendor:{hashlib.sha256(reason.encode('utf-8')).hexdigest()[:12]} -->"
 
 
+def role_switch_marker(stamp):
+    return f"<!-- herdr-tracks:role-switch:{hashlib.sha256(stamp.encode('utf-8')).hexdigest()[:12]} -->"
+
+
 def ignored_prs(comments):
     return {int(m.group(1)) for c in comments for m in _IGNORE_RE.finditer(str(c))}
 
@@ -1079,6 +1083,20 @@ class LeadIO:
         self._notice(issue, "⚠ 警告：本 issue 的角色未依預設分離廠牌（[roles] allow_same_vendor，使用者經 init 於終端機確認）。\n\n"
                             f"原因：{reason}\n\n{lines}\n\n廠牌分離是預設，agent 不得自行設定此例外。\n\n"
                             + marker + "\n")
+        return True
+
+    def record_role_switch(self, issue, rows):
+        marker = role_switch_marker(rows[0]["time"])
+        if any(marker in c for c in self._recorded_bodies(issue)):
+            return False
+
+        def names(value):
+            return "、".join(value) if isinstance(value, list) else value
+
+        lines = "\n".join(f"- {row['role']}：{names(row['old'])} → {names(row['new'])}" for row in rows)
+        quota = "、".join(f"{kind} {'未知' if left is None else f'{left}%'}" for kind, left in rows[0]["quota"].items())
+        self._notice(issue, f"本 issue 的角色已自動換人，不需要操作。\n\n{lines}\n\n原因：{rows[0]['reason']}\n\n"
+                            f"當時每週剩餘：{quota}\n\n" + marker + "\n")
         return True
 
     def _find_pr(self, issue):

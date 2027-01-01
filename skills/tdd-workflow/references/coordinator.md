@@ -32,7 +32,7 @@ sub agent 中斷時，以相同的狀態檔重新啟動一個。已派出的 iss
 ## 發現異常時先追蹤缺陷（#1038）
 
 1. 自己發現異常或收到上報時，先交由背景程序或 subagent 查根因，再對照預期行為判斷是否為缺陷。請使用者同意副作用前，先確認副作用本身是否合理。
-2. 確認是缺陷就查重，沿用既有 issue，查無紀錄就請 admin 開 issue。取得編號後立即派工，確認已有負責人時避免重複派工。
+2. 確認是缺陷就查重，沿用既有 issue，查無紀錄就依 `templates.md` 寫好內文，以 `gh issue create` 帶 `--label` 與 `--body-file` 開 issue（#1210）。取得編號後立即派工，確認已有負責人時避免重複派工。
 3. 再回報使用者，提到缺陷時附 issue 編號與派工狀態。無法取得編號時先說明原因，取得編號後才能請求決定。
 
 `report.validate_escalation` 強制檢查副作用上報的缺陷判斷。請求決定（`needs_decision`）涉及副作用時，填 `decision_kind: side_effect` 與布林值 `is_defect`。任何決定若填 `is_defect: true`，須附正整數 `defect_issue`。純偏好或取捨可省略這兩個缺陷欄位。
@@ -74,7 +74,7 @@ lead 依上報位置寫入 `cause`。程式依這個欄位限制可用的決定�
 python3 -I .herdr-tracks/app/use/coordinator.py watch --all --stuck --state .box/coord/state.json --ws .
 ```
 
-每輪刷新 forge、lead 狀態與停滯判定，等待 30 秒再查。正常時保持靜默，需要處理時印出 issue、狀態與可用的交接連結，同一上報連結只通知一次，持續卡住時每 5 分鐘重報。可加 `--stuck-after review=300` 等參數調整角色時限。前景單輪診斷可加 `--once`。
+每輪刷新 forge、lead 狀態與停滯判定，等待 30 秒再查。正常時保持靜默，需要處理時印出 issue、狀態與可用的交接連結，同一上報連結只通知一次，持續卡住時每 5 分鐘重報。lead 連續 2 次取樣都顯示 blocked 才通知「被擋」，同一次被擋只通知一次，連續 2 次取樣恢復後再次被擋才重新通知。先前的上報已不需決定時，通知不附舊連結，改寫明 agent 畫面停住（#1224）。可加 `--stuck-after review=300` 等參數調整角色時限。前景單輪診斷可加 `--once`。
 
 偵測到目前 PR head 的完整測試行程時，首次顯示「等待完整測試」與已執行秒數，持續等待時每 5 分鐘更新一次。等待期間暫停一般畫面停滯判定，行程達 1800 秒仍未結束就通知「疑似卡住」。核准提示超過 120 秒時，無論完整測試是否超時，都優先通知「疑似卡住（核准提示）」。行程結束後恢復一般判定。
 
@@ -168,7 +168,7 @@ forge 上的上報標籤（`needs-decision`、`needs-info`、`ready-for-human`�
 首次派工前逐筆確認單一事件（#982），批次入列前也要做。已有 `<box>/lead-<n>.state.json` 或已有對應 PR 的 issue 視為已開工。重派、恢復與中斷接續時略過單一事件核對，新增留言也不必更新紀錄。
 
 1. coordinator 讀完整 issue 內文與所有留言，確認只有一個根因與一個修法後，執行 `python3 -I <ws>/.herdr-tracks/app/use/coordinator.py topic --config <設定檔> --ws <ws> --issue <n> --single yes --reason "判斷原因"`。只有 coordinator 與派工角色（`HERDR_TRACKS_ROLE=dispatcher`）可執行，其他帶環境變數 `HERDR_TRACKS_AGENT` 的角色一律拒絕。指令讀取當下內容，在 `<ws>/.box/i<n>-single-topic.json` 只保存判斷、原因、內文與留言的 SHA-256 摘要及時間。派工指定 `--box` 時，記錄也要指定相同目錄。
-2. 多件事用 `--single no` 記錄，派工會被拒絕。由派工 sub agent 拆成不同 issue（開 issue 交給 admin），各自判斷、記錄後再派工。收到 lead 的 `needs-coordinator` 上報時，若問題以 `[split_issue]` 開頭，依留言列出的範圍與驗收條件拆分。
+2. 多件事用 `--single no` 記錄，派工會被拒絕。由派工 sub agent 拆成不同 issue（開 issue 交給主 session，#1210），各自判斷、記錄後再派工。收到 lead 的 `needs-coordinator` 上報時，若問題以 `[split_issue]` 開頭，依留言列出的範圍與驗收條件拆分。
 3. 首次派工時若讀不到內容、紀錄缺漏或損壞、內文或留言摘要不符，先停下，重新讀取、判斷並執行 `topic`。編號小於 `issue_lint_since` 的舊 issue 只豁免 Test seams 與格式檢查。首次派工即使指定 `--no-behavior` 或 `--skip-issue-lint` 也要核對紀錄。
 
 單筆派工從內文擷取前置編號。批次 `expand` 擷取 `Blocked by`，並從標題與內文取路徑字樣預估改動檔案（#317）。批次沿用原有的相依判斷，不追加單筆的 PR 合併檢查。

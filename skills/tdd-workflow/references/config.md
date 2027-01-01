@@ -64,6 +64,7 @@ type = "github"         # github | gitlab（gitlab 尚未實作）
 host = "github.com"
 repo = "owner/repo"
 # full_suite_command = "python3 -I -m unittest discover -s tests"
+# final_timeout_s = 3600  # 沒有 merge queue 時，占住最後把關順位的秒數上限
 # full_suite_ci_check = "full-suite"  # 有 CI 負責完整測試才啟用，commit status 的 context 固定為 full-suite
 # full_suite_ci_account = "github-actions[bot]"  # CI 寫入 commit status 的帳號
 # separation = [["admin", "builder"]]  # 可省略；只能加嚴：與預設相對組合併，不能移除預設配對
@@ -86,7 +87,7 @@ final_reviewer = "..."  # 必填（#432）：最後把關（#414）；與 builde
 
 [workspace]             # 可省略；有填 ws_dir 預檢才檢查佈局（唯讀）
 # ws_dir       = "<name>_ws"  # <name>_ws/src 只放 main；每個 issue 一個 <name>_ws/worktree/<issue>/<slug>
-# （舊的 worktree_dir 設定已不再生效：目錄固定為 <ws>/worktree，#238）
+# （舊的 worktree_dir 設定已不再生效，寫了預檢與 trust.py --auto-config 會警告：目錄固定為 <ws_dir>/worktree/<issue>/<slug>，見 worktree-tools/README.md，#238、#267）
 # default_branch = "main"     # 可省略；src 應在的預設分支。沒填就用 admin 帳號查 repo 的預設分支（#165）
 # 暫存（任務檔、結果檔、狀態檔）預設放 <ws_dir>/.box（herdr_drive.default_box），不放 src 或 worktree（#211）
 
@@ -124,21 +125,31 @@ remote_home = "C:/Users/<user>"
 - **鍵**（`[roles]`，皆可省略）：`test_writers`（清單，依序、1 位以上、不可重複）、`acceptance`、`code_review`、`final_review`；agent 名稱規則同上（別名、去空白、轉小寫），不合法時 `roles.load_chain` 以鍵名說明錯誤。
 - **預設**：`test_writers = ["codex", "claude"]`、`acceptance = "claude"`、`code_review = "codex"`、`final_review = "claude"`（#141 的預設鏈路）。
 - **舊設定的對應**：只有 `coding`、`review` 等舊鍵時照常讀取；`acceptance` 與 `final_review` 沒寫時沿用 `review` 的 agent（`review` 預設 claude，所以什麼都沒寫就是預設鏈路），`test_writers`、`code_review` 用預設值。不沿用 `review` 鍵當 code reviewer：`review` 仍是現行流程的 reviewer／tester，改它的預設會直接改變派工。
-- **廠牌規則**：`final_review` 與 `coding` 不得同廠牌；`test_writers` 至少一位與 `coding` 不同廠牌。違反時預檢「廠牌分離：final_review≠coding」「廠牌分離：test_writers≠coding」為 ✗ 並附 `[roles]` 補法；`roles.py` 輸出 `chain_vendor_violations`，非空時結束碼 1，`lead_run.py` 拒絕執行（連 `--dry-run`）。#308 的 `coding≠review` 已退場（#429）。
+- **廠牌規則**：`final_review` 與 `coding` 不得同廠牌；`test_writers` 至少一位與 `coding` 不同廠牌。違反時預檢「廠牌分離：final_review≠coding」「廠牌分離：test_writers≠coding」為 ✗ 並附 `[roles]` 補法；`roles.py` 輸出 `chain_vendor_violations`，非空時結束碼 1，`lead_run.py` 拒絕執行（連 `--dry-run`）。這裡檢查的是使用者設定的人選。執行中依額度換人時，沒有不同家可用才由同一家擔任，見「依每週剩餘額度選派角色（#919、#1147）」。#308 的 `coding≠review` 已退場（#429）。
 - **init 記錄**：設定檔有 `[roles]` 時，init 的 `role-chain` 項目在一次確認中列出四個角色的建議值（由設定檔算出），使用者按 Enter 採用或輸入修改，答案寫到 `<ws>/.herdr-tracks/settings/role_<鍵>.json`。有工作區時（`roles.py --ws`、`lead_run`、預檢的 `[workspace] ws_dir`）以記錄為準；記錄與設定檔**明確寫的**鍵不同時是設定錯誤（不猜哪個對：移除設定檔的鍵，或刪除記錄後重跑 init），記錄不合法也拒絕。
-- **同廠牌例外（owner 決定，token 不足等）**：廠牌分離是預設，例外**只由 init 記錄**生效。使用者明確需要時，**在終端機**執行 `python3 -I <clone>/herdr-tracks/init/init.py --ws <ws> --config <設定檔>`：有角色組違反廠牌分離時，`same-vendor-override` 項目以白話說明情況與後果，使用者親手輸入原因（Enter、y、yes 不算），或確認畫面上由 agent 撰寫的草稿（#1146，見 tdd-workflow-init 的 `references/init-settings.md`），init 寫入 `<ws>/.herdr-tracks/settings/allow_same_vendor.json`（政策禁止 agent 寫入），內容為原因、被放行的違規清單（`waive`，例如 `final_review≠coding`）與 `[roles]` 表的指紋。`roles.same_vendor_override` 只在記錄格式正確、指紋等於目前的 `[roles]`、且 `waive` 涵蓋目前每一個違規時放行；記錄損壞、屬於不同設定或沒涵蓋目前違規都是設定錯誤（請刪除記錄後重跑 init）；沒有記錄就照常以同廠牌拒絕。設定檔的 `[roles] allow_same_vendor` 不論值為何都是設定錯誤：旗標永遠不能開啟例外，agent 加回旗標即被拒。生效時違規照列，另有 `vendor_warnings`：`roles.py --ws` 結束碼 0、預檢違規列改為 ✓ 並附「⚠ 使用者經 init 明確允許同廠牌（原因：…）」、`lead_run` 在 stderr 與 dry-run 輸出（`same_vendor`）警告，實際執行時在 issue 留一次警告留言。例外涵蓋本節的廠牌規則（舊記錄的 `waive` 含 `coding≠review` 仍視為格式正確）。讀得到記錄的入口：`lead_run.py`、`coordinator.py dispatch`（皆以 `--ws`）、`roles.py --ws`、預檢（`[workspace] ws_dir`）；預檢沒有設定 `ws_dir` 時讀不到記錄，同廠牌違規照常列為 ✗。
+- **同廠牌例外（owner 決定，token 不足等）**：使用者把角色固定為同一家時，例外**只由 init 記錄**生效。依額度自動換人不需要這份記錄。使用者明確需要時，**在終端機**執行 `python3 -I <clone>/herdr-tracks/init/init.py --ws <ws> --config <設定檔>`：有角色組違反廠牌分離時，`same-vendor-override` 項目以白話說明情況與後果，使用者親手輸入原因（Enter、y、yes 不算），或確認畫面上由 agent 撰寫的草稿（#1146，見 tdd-workflow-init 的 `references/init-settings.md`），init 寫入 `<ws>/.herdr-tracks/settings/allow_same_vendor.json`（政策禁止 agent 寫入），內容為原因、被放行的違規清單（`waive`，例如 `final_review≠coding`）與 `[roles]` 表的指紋。`roles.same_vendor_override` 在記錄格式正確時放行，之後改變 `[roles]` 仍然有效，不必刪除或重填（#1147）；記錄損壞是設定錯誤（請刪除記錄後重跑 init）；沒有記錄就照常以同廠牌拒絕。設定檔的 `[roles] allow_same_vendor` 不論值為何都是設定錯誤：旗標永遠不能開啟例外，agent 加回旗標即被拒。生效時違規照列，另有 `vendor_warnings`：`roles.py --ws` 結束碼 0、預檢違規列改為 ✓ 並附「⚠ 使用者經 init 明確允許同廠牌（原因：…）」、`lead_run` 在 stderr 與 dry-run 輸出（`same_vendor`）警告，實際執行時在 issue 留一次警告留言。例外涵蓋本節的廠牌規則（舊記錄的 `waive` 含 `coding≠review` 仍視為格式正確）。讀得到記錄的入口：`lead_run.py`、`coordinator.py dispatch`（皆以 `--ws`）、`roles.py --ws`、預檢（`[workspace] ws_dir`）；預檢沒有設定 `ws_dir` 時讀不到記錄，同廠牌違規照常列為 ✗。
 
-## 依每週剩餘額度選派角色（#919）
+## 依每週剩餘額度選派角色（#919、#1147）
 
-使用者在終端機執行 init 時加上 `--only role-switch`，輸入一行 JSON 並確認。再次指定同一項即可修改。若要調整原始人選和寫測試的人數，使用 `--only role-chain`。例如只允許程式調整第一關審查，可以輸入以下規則。
+自動換人預設開啟，不需要使用者同意或填寫。沒有設定時採用以下內建規則。
+
+- 每個角色先用原本設定的人選，其次依 codex、claude、agy 的順序。
+- 保留值為 codex 10%、claude 5%、agy 15%。
+- `allow_unknown` 為 agy，因為它沒有本機額度來源。
+- 任一家有額度數字或用完標記時，就依規則選派。例如 codex 用完而 agy 額度未知時，由 agy 接續。
+- 三家都沒有額度數字，也沒有用完標記時不換人，沿用設定的人選。先前已換人時，例如標記剛到期，下一次派工換回設定的人選。設定的人選未登入或無法核准時，維持目前的人選。
+
+使用者要關閉或調整時，在終端機執行 init 並加上 `--only role-switch`，輸入一行 JSON 並確認。再次指定同一項即可修改。輸入 `{"enabled":false}` 會關閉自動換人，各角色固定使用設定的人選。輸入 `{"enabled":true}` 會恢復內建規則。若要調整原始人選和寫測試的人數，使用 `--only role-chain`。例如只允許程式調整第一關審查，可以輸入以下規則。
 
 ```json
 {"priority":{"code_review":["codex","agy","claude"]},"reserve":{"codex":10,"agy":15,"claude":5},"allow_unknown":["agy"]}
 ```
 
-`priority` 可列出 `coding`、`test_writers`、`acceptance`、`code_review`、`final_review`、`research`。每次啟動前，lead 依序找出可登入、有核准按鍵且剩餘百分比高於 `reserve` 的人選。最後審查和至少一位寫測試者須與寫程式者不同家，寫測試者維持設定人數。進行中的任務沿用原派工。
+`priority` 可列出 `coding`、`test_writers`、`acceptance`、`code_review`、`final_review`、`research`。每次啟動前，lead 依序找出可登入、有核准按鍵且剩餘百分比高於 `reserve` 的人選。最後審查和至少一位寫測試者優先選與寫程式者不同家的人選，沒有不同家可用時才由同一家擔任。寫測試者以設定人數為上限，人選不足時至少一位。進行中的任務沿用原派工，額度恢復後，下一次派工換回優先人選。
 
-現任額度未知時沿用並記錄。其他候選人額度未知時，只有使用者列入 `allow_unknown` 才能選用，省略此欄代表沒有例外。上例允許 agy 在額度未知時接替審查。若已因沒有合格人選停下，lead 只上報一次，等待期間讀取失敗會繼續等待。
+即使由同一家擔任，最後審查仍須是全新的 agent，審查項目與通過條件不變。每次換人後，lead 在該 issue 留言列出新舊人選、原因與當時各家剩餘額度。留言失敗時，下次選派或流程結束前會再試。
+
+除了上述三家都沒有額度資訊的情況，現任額度未知時沿用並記錄。其他候選人額度未知時，只有列入 `allow_unknown` 才能選用。自訂規則省略此欄代表沒有例外。上例允許 agy 在額度未知時接替審查。若已因沒有合格人選停下，lead 只上報一次，等待期間讀取失敗會繼續等待。
 
 ### 預設資料來源
 
@@ -164,7 +175,7 @@ remote_home = "C:/Users/<user>"
 
 用盡紀錄只影響之後的選派。已啟動的任務照常輪詢並收取結果，不因其他角色寫入的紀錄停下或改派，也不會刪除該紀錄。任務自己回報額度用完時，才改派下一個合格的人選。審查者啟動後，同一輪沿用相同的名稱。
 
-已同意換人規則時，不在 `priority` 內的固定角色若額度用完，也會等待該廠牌恢復後接續。同時有其他停止原因時，程式上報後結束，處理後須重跑 lead。
+採用自訂規則時，不在 `priority` 內的固定角色若額度用完，也會等待該廠牌恢復後接續。同時有其他停止原因時，程式上報後結束，處理後須重跑 lead。
 
 等待期間，程式記下曾受用盡紀錄限制的廠牌。之後 `reset_at` 已到、符合上述解除規則，或紀錄已被其他角色刪除，都視為限制到期。此時額度未知的廠牌仍須列入 `allow_unknown` 才會選用。規則適用所有廠牌與資料來源，重跑 lead 也相同。未曾受限制的廠牌只是讀不到額度，或用盡紀錄無法讀取時，繼續等待。
 
@@ -246,6 +257,16 @@ Dockerfile 的 devel stage 與 glibc 基底由 `tests/test_sf_devel_dockerfile.p
 只有確認佇列會對合併結果執行完整測試，且測試失敗會阻止合併，才可設為 `true`。此時目標分支有佇列，PR 只是落後就不同步，直接對目前的 head 執行完整測試與最後把關（#1168）。完整測試期間只有目標分支前進時，仍照測試結果發布成功或失敗，沒有佇列、無法確認或設定不是 `true` 時發布 `error`（#1187）。有衝突、沒有佇列或無法確認時，最後把關前落後仍會先同步，衝突交給 builder。合併時有佇列就略過比較，沒有佇列仍會比較。程式信任這項宣告，不查核工作流程。若測試停用或只驗證 PR head，請將設定改回 `false`，避免未驗證的合併結果進入目標分支。
 
 同一個 repo 與目標分支一次只有一個 PR 進行最後把關。設為 `true` 時，lead 查到 PR 已在佇列中，就讓下一個 PR 開始把關，再繼續等待合併（#1167）。PR 被移出佇列後要重新把關時，須重新排隊。設為 `false` 或目標分支沒有佇列時，要等 PR 合併或退回，下一個 PR 才能開始。
+
+### 沒有 merge queue 時的自動排隊（#1153）
+
+`lead_run.py` 以 GraphQL 讀取目標分支的 `mergeQueue`。有 merge queue 時不啟用本節的行為。讀不到時每 30 秒重讀，確認沒有之前不提前測試，也不計時。
+
+- **提前測試**：排隊中的一個 lead 會自動執行 `merge_pretest.py`，把持有順位的 PR 與等待中的 PR 依序疊在最新的目標分支上測試。持有者自己會跑完整測試，只在後面的 PR 失敗且原因不明時才重測。目標分支、PR head 或前面的 PR 改變時，停止進行中的測試並重新計算。執行測試的 lead 中斷時，由下一個等待者接手。平行數取自主機負載，本機負載過高時一次測試一個。
+- **失敗或衝突**：自動移出排隊，並在該 issue 留言。單獨疊在目標分支上就有問題時，退回 builder，修好並通過審查後排到隊尾。只有疊上前面的 PR 才有問題時，等那些 PR 離開後再處理。
+- **占住順位逾時**：`[forge]` 的 `final_timeout_s` 設定上限，單位為秒，須為正數，預設 3600。逾時就讓出順位、留言並排到隊尾。等待 GitHub 恢復的時間不計入。已開始合併的 PR 不會因逾時移出，由合併等待上限處理。
+
+提前測試通過後，輪到該 PR 且內容相同時，`full_suite.py` 會沿用結果。審查與合併閘門不變。
 
 ## 合併的等待時限（#1170）
 
