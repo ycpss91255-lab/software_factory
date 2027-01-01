@@ -151,6 +151,21 @@ class WorkspacePolicyTest(WsCase):
             with self.subTest(command=command):
                 self.assert_protected(command)
 
+    def test_heredoc_is_judged_by_its_redirect_target(self):
+        path = ".herdr-tracks/identity/i762-builder.json"
+        for command in (
+            "cat <<'EOF' > .box/note.md\n更新內容\nEOF",
+            f"cat <<'EOF' > .box/note.md\ncp a.json {path}\nEOF",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(self.denial("Bash", command=command))
+        for command in (
+            f"cat <<'EOF' > {path}\n更新內容\nEOF",
+            f"cat <<'EOF' > .box/note.md\n更新內容\nEOF\ncp a.json {path}",
+        ):
+            with self.subTest(command=command):
+                self.assert_protected(command)
+
     def test_sorting_workspace_state_is_a_read(self):
         path = ".herdr-tracks/identity/i762-builder.json"
         for command in (f"sort {path}", f"cat {path} | sort | uniq -c"):
