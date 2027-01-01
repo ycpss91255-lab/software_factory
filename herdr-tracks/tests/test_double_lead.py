@@ -1,9 +1,13 @@
 import fcntl
+import unittest
 from pathlib import Path
 from unittest import mock
 
 import _paths  # noqa: F401
 import coordinator
+import herdr_drive as hd
+import lead
+from test_shell_ready import SlowShellHerdr
 from test_coordinator_cli import Env, cli, setUpModule  # noqa: F401
 
 
@@ -29,3 +33,55 @@ class RunningLead(Env):
         self.assertIn("已在執行", out)
         self.assertNotIn("blocked", out)
         self.assertEqual(coordinator.StatusTable.load(self.state).rows[7]["state"], "進行中")
+
+
+class Pane(SlowShellHerdr):
+    def __init__(self, box, created=True, busy=False, ready_on=None):
+        super().__init__(ready_at=0, executes=False)
+        self.box, self.created, self.busy = box, created, busy
+        self.ready_on = ready_on
+        self.panes = []
+        self.closed = {}
+
+    def slot(self, *args, **kwargs):
+        if len(self.panes) >= 50:
+            raise AssertionError("連續 50 次仍未停止")
+        pane = f"p{len(self.panes)}"
+        self.panes.append(pane)
+        self.executes = len(self.panes) == self.ready_on
+        return {"pane_id": pane, "created": self.created}
+
+    def __call__(self, *args, **kwargs):
+        if args[:2] == ("pane", "process-info"):
+            pid, name = (4243, "sleep") if self.busy else (4242, "fish")
+            info = {"shell_pid": 4242, "foreground_process_group_id": pid,
+                    "foreground_processes": [{"name": name, "pid": pid}]}
+            return {"result": {"process_info": info}}
+        if args[:2] == ("pane", "read"):
+            return {"result": {"text": "screen-trace GH_TOKEN=fixtureSensitiveValue123"}}
+        if args[:2] == ("pane", "close"):
+            self.closed[args[2]] = {p: p.read_text() for p in self.box.rglob("*") if p.is_file()}
+        return super().__call__(*args, **kwargs)
+
+
+class Launch(unittest.TestCase):
+    def setUp(self):
+        self.ws = Path(_paths.tmpdir(), "demo_ws")
+        self.box = self.ws / ".box"
+        self.box.mkdir(parents=True)
+
+    def launch(self, pane):
+        with mock.patch.object(lead.team_layout, "ensure_slot", side_effect=pane.slot), \
+                mock.patch.object(hd.time, "sleep", side_effect=pane.sleep):
+            return lead.launch(7, "cfg.toml", "ws1", str(self.ws), "acct", coordinator="coord-main",
+                               herdr=pane, sleep=pane.sleep, box=str(self.box), cmd="lead_run.py")
+
+    def test_busy_foreground_before_lock_receives_no_input(self):
+        pane = Pane(self.box, created=False, busy=True)
+        with self.assertRaises(RuntimeError) as error:
+            self.launch(pane)
+        self.assertEqual(pane.typed, [])
+        self.assertEqual(pane.closed, {})
+        self.assertEqual(pane.panes, ["p0"])
+        self.assertIn("sleep", str(error.exception))
+        self.assertNotIn("負載過高", str(error.exception))
