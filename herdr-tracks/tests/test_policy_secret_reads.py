@@ -455,6 +455,31 @@ class SecretReads(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertDenied(command)
 
+    def test_reader_path_globs(self):
+        secret = self.home / ".ssh/config"
+        secret.parent.mkdir()
+        secret.touch()
+        (self.wt / "A.md").touch()
+        for command, role in (
+            ("ls *.py 2>/dev/null", "builder"),
+            ("grep -n TDD *.md *.toml", "builder"),
+            ("rg -n TDD *.md *.toml", "lead"),
+            ("cat [[:upper:]].md", "builder"),
+        ):
+            with self.subTest(command=command, role=role):
+                result = self.check_command(command, role)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        (self.wt / "B.md").symlink_to(secret)
+        (self.wt / ".hidden.py").symlink_to(secret)
+        for command in (
+            "cat [[:upper:]].md",
+            "grep -n TDD *.md *.toml",
+            "cat *.py",
+            "cat ../../../../.ssh/*.toml",
+        ):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+
     def test_git_grep_unmatched_path_globs(self):
         (self.home / ".ssh").mkdir()
         (self.wt / "tree/deep").mkdir(parents=True)
