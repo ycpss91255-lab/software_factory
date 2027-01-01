@@ -211,6 +211,13 @@ class WorkspacePolicyTest(WsCase):
             with self.subTest(command=command):
                 self.assert_protected(command)
 
+    def test_git_apply_read_only_modes_and_explicit_apply(self):
+        for mode in ("--stat", "--check"):
+            with self.subTest(mode=mode, apply=False):
+                self.assertIsNone(self.denial("Bash", command=f"git apply {mode} x.patch"))
+            with self.subTest(mode=mode, apply=True):
+                self.assert_protected(f"git apply {mode} --apply x.patch")
+
     def test_github_download_options_count_as_write_targets(self):
         folder = ".herdr-tracks/identity"
         for command in (
