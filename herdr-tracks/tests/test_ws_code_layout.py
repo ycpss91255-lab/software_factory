@@ -30,6 +30,30 @@ class LabelLayout(WsCase):
     def ensure(self, role):
         return team_layout.ensure_slot("i680", role, self.box, run=self.run_herdr)["pane_id"]
 
+    def test_restore_missing_agent_name_in_recorded_slot(self):
+        def run(args):
+            if args[:2] == ["agent", "rename"]:
+                self.assertEqual(args[2], agent["pane_id"])
+                agent["name"] = args[3]
+                return 0, json.dumps({"result": {}})
+            return self.run_herdr(args)
+
+        roles = ("lead", "builder", "tester", "reviewer-spec")
+        slots = {role: self.ensure(role) for role in roles}
+        for role, pane in slots.items():
+            with self.subTest(role=role):
+                expected = self.labels[pane]
+                self.herdr.add_agent(None if role == "lead" else "", pane)
+                agent = self.herdr.agents[-1]
+                try:
+                    result = team_layout.ensure_slot("i680", role, self.box, run=run)
+                except team_layout.TeamLayoutError as exc:
+                    self.fail(f"{expected} 標籤與位置相符仍遭拒絕：{exc}")
+                finally:
+                    self.herdr.agents.remove(agent)
+                self.assertEqual(result["pane_id"], pane)
+                self.assertEqual(agent["name"], expected)
+
     def test_created_panes_get_role_labels(self):
         lead = self.ensure("lead")
         builder = self.ensure("builder")
