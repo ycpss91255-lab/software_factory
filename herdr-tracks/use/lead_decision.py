@@ -422,27 +422,58 @@ def shadows_other_base(before, after, sources):
     return False
 
 
+def called_name(node):
+    return getattr(node.func, "attr", getattr(node.func, "id", "")) if isinstance(node, ast.Call) else ""
+
+
+def asserting_names(tree):
+    calls = {}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            calls.setdefault(node.name, set()).update(
+                "assert" if isinstance(item, ast.Assert) else called_name(item) for item in ast.walk(node))
+    found = set()
+    while True:
+        names = {name for name, used in calls.items()
+                 if any(item.startswith("assert") or item == "fail" or item in found for item in used)}
+        if names == found:
+            return found
+        found = names
+
+
 def assertion_counts(tree):
     branches = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.Match, ast.IfExp, ast.Lambda)
     asserts, exits = {}, {}
+    helpers = asserting_names(tree)
+    rows = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and isinstance(node.value, (ast.Tuple, ast.List, ast.Set)):
+            rows.update((target.id, len(node.value.elts)) for target in node.targets if isinstance(target, ast.Name))
 
-    def visit(node, owner, blocks):
+    def repeats(source):
+        for node in ast.walk(source):
+            if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+                return len(node.elts)
+            name = getattr(node, "attr", getattr(node, "id", None))
+            if name in rows:
+                return rows[name]
+        return 1
+
+    def visit(node, owner, blocks, times):
         for child in ast.iter_child_nodes(node):
             if isinstance(child, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-                visit(child, (*owner, child.name), ())
+                visit(child, (*owner, child.name), (), 1)
                 continue
-            name = ""
-            if isinstance(child, ast.Assert):
-                name = "assert"
-            elif isinstance(child, ast.Call):
-                name = getattr(child.func, "attr", getattr(child.func, "id", ""))
-            if name.startswith("assert") or name == "fail":
-                asserts.setdefault(owner, Counter())[name, blocks] += 1
+            name = "assert" if isinstance(child, ast.Assert) else called_name(child)
+            if name.startswith("assert") or name == "fail" or name in helpers:
+                asserts.setdefault(owner, Counter())[name, blocks] += times
             if isinstance(child, (ast.Return, ast.Raise)) or name == "skipTest":
                 exits[owner] = exits.get(owner, 0) + 1
-            visit(child, owner, (*blocks, type(child).__name__) if isinstance(child, branches) else blocks)
+            loop = repeats(child.iter) if isinstance(child, (ast.For, ast.AsyncFor)) else 1
+            visit(child, owner, (*blocks, type(child).__name__) if isinstance(child, branches) else blocks,
+                  times * loop)
 
-    visit(tree, (), ())
+    visit(tree, (), (), 1)
     return asserts, exits
 
 
@@ -462,7 +493,7 @@ def same_reasons(first, current, again):
         now == before or before != after for before, now, after in zip(*runs))
 
 
-def changed_outcome(root, head, introduced, box):
+def changed_outcome(root, head, introduced, edited, box):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
     import accept
 
@@ -477,7 +508,7 @@ def changed_outcome(root, head, introduced, box):
         def masked(match):
             return "*" if any(sha.startswith(match[0]) for sha in history) else match[0]
 
-        def reasons(sha, key, attempt=1):
+        def outcome(sha, key, attempt=1):
             path, owner, name = key
             if (sha, path, attempt) not in cache:
                 accept.git_in(clone, "checkout", "-q", "--detach", "-f", sha)
@@ -489,19 +520,27 @@ def changed_outcome(root, head, introduced, box):
                     raise ValueError
                 cache[sha, path, attempt] = json.loads(result.stdout)
             report = cache[sha, path, attempt]
-            found = report["tests"].get(f"{Path(path).stem}.{owner}.{name}", report["module"] or ["未執行"])
-            return [re.sub(r"\b[0-9a-f]{7,64}\b", masked, reason) for reason in found]
+            test = f"{Path(path).stem}.{owner}.{name}"
+            found = report["tests"].get(test, report["module"] or ["未執行"])
+            return ([re.sub(r"\b[0-9a-f]{7,64}\b", masked, reason) for reason in found],
+                    report["asserts"].get(test, 0))
 
-        before = {key: reasons(sha, key) if sha else [] for key, sha in introduced.items()}
-        for key, sha in introduced.items():
-            expected, actual = before[key], reasons(head, key)
+        before = {key: outcome(sha, key) if role == "red" or key[0] in edited else ([], 0)
+                  for key, (sha, role) in introduced.items()}
+        for key, (sha, role) in introduced.items():
+            expected, count = before[key]
+            actual, current = outcome(head, key)
+            if role == "premise":
+                expected = []
             if expected != actual:
                 if not expected:
                     return f"新增的守門測試沒有通過（{key[2]}）"
                 if not actual:
                     return f"新測試改成通過（{key[2]}）"
-                if not same_reasons(expected, actual, reasons(sha, key, 2)):
+                if not same_reasons(expected, actual, outcome(sha, key, 2)[0]):
                     return f"新測試的失敗原因改變（{key[2]}）"
+            if key[0] in edited and current < count:
+                return f"實際執行的斷言減少（{key[2]}）"
     return ""
 
 
@@ -545,7 +584,7 @@ def round_tests(root, branch, prior, head, kind, box):
 
     if not prior or not head or prior == head:
         return False, ""
-    parent, introduced, adjusted = prior, {}, False
+    parent, introduced, edited, adjusted = prior, {}, set(), False
     for line in git("rev-list", "--reverse", "--parents", f"{prior}..{head}").decode().splitlines():
         sha, *parents = line.split()
         role = kind(git("log", "-1", "--format=%B", sha).decode())
@@ -576,12 +615,13 @@ def round_tests(root, branch, prior, head, kind, box):
                 reason = "刪除本輪新增的測試" if old - new else weakened(before[path], after[path])
                 if reason:
                     return False, f"{reason}（{sha}）"
-            introduced.update(dict.fromkeys(new - old, sha if role == "red" else None))
+                edited.add(path)
+            introduced.update(dict.fromkeys(new - old, (sha, role)))
         parent = sha
     if adjusted:
         if not introduced:
             return False, ""
-        reason = changed_outcome(root, head, introduced, box)
+        reason = changed_outcome(root, head, introduced, edited, box)
         if reason:
             return False, reason
     return (parent == head and git("branch", "--show-current").decode().strip() == branch
