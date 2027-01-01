@@ -83,6 +83,19 @@ class RoleDuties(unittest.TestCase):
                              capture_output=True, text=True)
         return hook, cli
 
+    def test_dispatcher_prefix_respects_launch_role(self):
+        for action in ("watch --all --state /w/.box/coord/state.json --ws /w",
+                       "topic --config sf.toml --ws /w --issue 1 --single yes --reason demo"):
+            command = f"HERDR_TRACKS_ROLE=dispatcher {USE}/coordinator.py {action}"
+            for role in ("lead", "supervisor", "builder", "tester", "reviewer", "researcher",
+                         "test_writer", "coordinator"):
+                allowed = role == "coordinator"
+                with self.subTest(role=role, action=action, interface="policy"):
+                    self.policy(role, command, allowed)
+                with self.subTest(role=role, action=action, interface="hook"):
+                    result = self.hook(role, command)
+                    self.assertEqual(result.returncode, 0 if allowed else 2, result.stderr)
+
     def test_only_coordinator_dispatches(self):
         for role in ("lead", "supervisor", "admin"):
             for command in (DISPATCH, f"{USE}/coordinator.py dispatch --issues 1:a,2:b",
