@@ -205,6 +205,13 @@ class PremiseRed(unittest.TestCase):
         wrapped = "        with self.subTest(case='low'):\n    " + later
         self.mixed_round(lambda source: source.replace(later, wrapped), True, red_source=red)
 
+    def test_same_native_assert_failure_after_red_edit_resumes_builder(self):
+        red = ("\n    def test_limit(self):\n"
+               "        assert calc.add(100, 1) == 100, 'limit'\n"
+               "        assert calc.add(1, 100) == 100, 'limit'\n")
+        self.mixed_round(lambda source: source.replace("calc.add(100, 1)", "calc.add(50, 51)"), True,
+                         red_source=red)
+
     def test_same_failure_keeping_short_circuit_operand_resumes_builder(self):
         red = ("\n    def test_limit(self):\n"
                "        ready = True\n"
