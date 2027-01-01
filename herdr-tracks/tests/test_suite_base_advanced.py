@@ -189,6 +189,9 @@ class BaseAdvanceTest(unittest.TestCase):
                 self.assertTrue((root / "advanced").exists(), proc.stderr)
                 self.assertEqual([(r["context"], r["state"]) for r in rows],
                                  [("full-suite", "pending"), ("full-suite", expected)], proc.stderr)
-                self.assertEqual(proc.returncode == 0, expected == "success")
-                if expected != "error":
-                    self.assertEqual(rows[-1]["description"], f"test --all (exit {proc.returncode}) tests=1")
+                if expected == "error":
+                    self.assertNotEqual(proc.returncode, 0)
+                else:
+                    expected_code = {"success": 0, "failure": 1}[expected]
+                    self.assertEqual(proc.returncode, expected_code, proc.stderr)
+                    self.assertEqual(rows[-1]["description"], f"test --all (exit {expected_code}) tests=1")
