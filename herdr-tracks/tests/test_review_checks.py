@@ -38,6 +38,18 @@ class ReviewChecks(unittest.TestCase):
         self.assertTrue(any("no_internal_mock" in line and "需核對替換範圍" in line
                             for line in result["suggestions"]))
 
+    def check_only_seam_returned(self, result):
+        self.assertFalse(result["ok"])
+        self.assertEqual([check for _, check, _ in result["problems"]], ["seam_only"])
+        self.assertEqual([source for source, _ in result["review_items"]], ["standards:seam_only"])
+        self.assertTrue(any("no_internal_mock" in line for line in result["suggestions"]))
+
+    def test_minor_beside_return(self):
+        spec, standards = reviews("no_internal_mock", severity="minor")
+        failed = {"pass": False, "reason": "測試改用內部函式"}
+        standards["checks"] = [{**c, **failed} if c["id"] == "seam_only" else c for c in standards["checks"]]
+        self.check_only_seam_returned(lead_run.review_outcome([spec, standards]))
+
     def test_approve_waiver(self):
         head = "a" * 40
         decision = {"id": "coordinator-7ae330d2bf", "kind": "approve", "by": "coordinator",
