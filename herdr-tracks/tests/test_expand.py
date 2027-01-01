@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import shlex
 import shutil
 import sys
 import tempfile
@@ -12,6 +13,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import _paths  # noqa: F401
 import coordinator  # noqa: E402
 import expand  # noqa: E402
+from fake_herdr import FakeHerdr  # noqa: E402
 from init_helpers import complete_marker, topic_record  # noqa: E402
 
 CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
@@ -94,6 +96,25 @@ class Env(unittest.TestCase):
 
     def states(self):
         return {n: r["state"] for n, r in coordinator.StatusTable.load(self.state).rows.items()}
+
+
+class LeadHerdr(FakeHerdr):
+    def __init__(self):
+        super().__init__()
+        self.commands = {}
+
+    def __call__(self, argv):
+        if argv[:2] == ["pane", "process-info"]:
+            pane = argv[argv.index("--pane") + 1]
+            process = {"pid": 1, "name": "fish", "argv": ["fish"], "cmdline": "fish"}
+            if pane in self.commands:
+                command = self.commands[pane]
+                process = {"pid": 2, "name": "python3", "argv": command, "cmdline": shlex.join(command)}
+            return 0, json.dumps({"result": {"process_info": {
+                "pane_id": pane, "shell_pid": 1, "foreground_processes": [process]}}})
+        if argv[:2] == ["pane", "run"] and "lead_run.py" in argv[3]:
+            self.commands[argv[2]] = shlex.split(argv[3])[1:]
+        return super().__call__(argv)
 
 
 class BatchDispatchTest(Env):
@@ -209,6 +230,36 @@ class BatchDispatchTest(Env):
         with mock.patch.object(self, "launcher", interrupted), self.assertRaises(Killed):
             self.batch("7:a")
         self.assertEqual(self.launched, [7])
+        self.assert_resumed_lead_report()
+
+    def interrupt_real_launch(self, after_command):
+        import lead
+
+        class Killed(BaseException):
+            pass
+
+        self.herdr = LeadHerdr()
+
+        def call(*argv):
+            rc, out = self.herdr(list(argv))
+            if rc:
+                raise RuntimeError(out)
+            if "lead_run.py" in argv[-1]:
+                self.launched.append(7)
+                after_command()
+                raise Killed
+            return json.loads(out)
+
+        def interrupted(*args, **kwargs):
+            return lead.launch(*args, herdr=call, sleep=lambda s: None, **kwargs)
+
+        self.gh = FakeGh({7: issue(7)})
+        with mock.patch.object(self, "launcher", interrupted), self.assertRaises(Killed):
+            self.batch("7:a")
+        self.assertEqual(self.launched, [7])
+
+    def test_dispatcher_resumes_lead_command_before_lock(self):
+        self.interrupt_real_launch(lambda: None)
         self.assert_resumed_lead_report()
 
     def assert_resumed_lead_report(self):
