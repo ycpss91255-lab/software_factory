@@ -1,3 +1,4 @@
+from functools import partial
 import getopt
 import json
 import os
@@ -103,6 +104,8 @@ def installed(args, cwd):
 
 
 def transfer_allowed(prog, args, sources, destinations, cwd, writable):
+    parents = prog == "cp" and any(a.startswith("--pa") for a in args)
+    exchange = prog == "mv" and any(a.startswith("--e") for a in args)
     direct = any(a == "--no-target-directory" or (
         a.startswith("-") and not a.startswith("--") and "T" in a) for a in args)
     symbolic = any(a in ("--symbolic", "--symbolic-link") or (
@@ -119,11 +122,27 @@ def transfer_allowed(prog, args, sources, destinations, cwd, writable):
             if out.is_dir():
                 contents = direct or source.rstrip("/").split("/")[-1] in ("", ".", "..")
                 name = "." if contents else Path(source).name
-                if not writable(name, out, tree=prog == "cp"):
+                if parents:
+                    name = os.path.expanduser(source).lstrip("/") or "."
+                if not writable(name, out, tree=prog == "cp" or exchange):
                     return False
             if linked and not writable(source, link_base if symbolic else cwd, tree=True):
                 return False
     return True
+
+
+def release_allowed(args, cwd, tools, tool_writable):
+    if not {"release", "download"} <= set(args) or not any(a.startswith("--clobber") for a in args):
+        return True
+    folder, words = ".", iter(args)
+    for arg in words:
+        if arg in ("-D", "--dir"):
+            folder = next(words, "")
+        elif arg.startswith("--dir="):
+            folder = arg.removeprefix("--dir=")
+        elif arg.startswith("-D"):
+            folder = arg[2:].removeprefix("=")
+    return all(tool_writable(os.path.join(folder, Path(rel).name), cwd) for rel in tools)
 
 
 def without_redirects(args, redirects):
@@ -276,7 +295,7 @@ def cd_target(words, cwd):
     return Path(paths[0]) if paths and len(paths) == 1 else None
 
 
-def segment_allowed(segment, cwd, writable, tools):
+def segment_allowed(segment, cwd, writable, tools, tool_writable):
     denied = False, cwd
     names, body = policy._assignments(segment.strip())
     if set(names) - {"GH_TOKEN", "GH_REPO", "GH_HOST", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "NO_COLOR"}:
@@ -319,6 +338,8 @@ def segment_allowed(segment, cwd, writable, tools):
     elif prog in ("git", "gh", "herdr", "tree"):
         if not output_allowed(prog, without_redirects(args, redirects), cwd, writable):
             return denied
+        if prog == "gh" and not release_allowed(without_redirects(args, redirects), cwd, tools, tool_writable):
+            return denied
     elif prog in SORT_OPTIONS:
         if not sort_allowed(prog, without_redirects(args, redirects), cwd, writable):
             return denied
@@ -339,10 +360,15 @@ def segment_allowed(segment, cwd, writable, tools):
     elif prog in ("cp", "ln"):
         if not transfer_allowed(prog, args, reads, writes, cwd, writable):
             return denied
+    elif prog == "mv" and tools:
+        sources = [path for path, _ in path_changes(prog, args, redirects)]
+        destinations = [path for path in writes if path not in sources]
+        if not transfer_allowed(prog, args, sources, destinations, cwd, tool_writable):
+            return denied
     return True, cwd
 
 
-def shell_allowed(command, cwd, writable, tools):
+def shell_allowed(command, cwd, writable, tools, tool_writable):
     command = policy._TOKEN_SUBST.sub("<tok>", without_heredoc(command))
     command = policy.strip_pipefail(without_comments(command))
     segments, separators, balanced = policy._scan_seps(command)
@@ -365,7 +391,7 @@ def shell_allowed(command, cwd, writable, tools):
             skipped = states - running
         states = set(skipped)
         for base in {base for base, _ in running}:
-            allowed_here, moved = segment_allowed(segment, base, writable, tools)
+            allowed_here, moved = segment_allowed(segment, base, writable, tools, tool_writable)
             if not allowed_here:
                 return False
             states |= {(moved, True), (base, False)}
@@ -383,17 +409,20 @@ def allowed(event):
     pol = policy.load(policy.config_file(path_rules.configured_paths()))
     ctx = dict(ws=str(WS), target=target.path(str(WS)), box=str(WS / ".box"))
     tools = registered_tools()
-    roots = policy._roots(pol["paths"]["deny_write"], ctx) + [str((WS / rel).resolve()) for rel in tools]
+    tool_roots = [str((WS / rel).resolve()) for rel in tools]
+    roots = policy._roots(pol["paths"]["deny_write"], ctx) + tool_roots
 
-    def writable(path, base, *, tree=False):
+    def outside(protected, path, base, *, tree=False):
         paths = uncovered._resolve(path, str(base or "")) if path else None
-        if tree and paths and any(policy._under(root, p) for p in paths for root in roots):
+        if tree and paths and any(policy._under(root, p) for p in paths for root in protected):
             return False
-        return bool(paths) and not any(uncovered._in(p, roots) for p in paths)
+        return bool(paths) and not any(uncovered._in(p, protected) for p in paths)
+
+    writable, tool_writable = partial(outside, roots), partial(outside, tool_roots)
 
     tool, data = event["tool_name"], event["tool_input"]
     if tool in ("Bash", "Monitor"):
-        return shell_allowed(data["command"], cwd, writable, tools)
+        return shell_allowed(data["command"], cwd, writable, tools, tool_writable)
     path = data.get("notebook_path" if tool == "NotebookEdit" else "file_path")
     return bool(path) and writable(path, cwd) and not uncovered._in(str((cwd / path).resolve()), roots)
 
