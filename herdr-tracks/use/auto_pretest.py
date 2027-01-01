@@ -163,7 +163,7 @@ class Pretest:
                 or time.monotonic() < self.next_start):
             return
         self.base, self.rows, self.started = base, rows, time.monotonic()
-        self.out, self.err = tempfile.TemporaryFile("w+"), tempfile.TemporaryFile("w+")
+        self.out, self.err = (tempfile.TemporaryFile("w+", dir=self.box) for _ in range(2))
         holder = [] if rows[0]["number"] else ["--holder", str(rows[0]["pr"])]
         self.proc = subprocess.Popen(
             [sys.executable, "-I", str(HERE / "merge_pretest.py"), "--config", self.config,
