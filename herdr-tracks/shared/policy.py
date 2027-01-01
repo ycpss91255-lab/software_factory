@@ -1527,10 +1527,82 @@ _PREFIX_WORD = re.compile(
 )
 
 
+_ASSIGN_WORD = re.compile(r"(?<![^\s;|&()`])" + _ASSIGN_PREFIX.pattern)
+_COMMENT = re.compile(r"(?<![^\s;|&()<>])#[^\n]*")
+_SINGLE_QUOTED = re.compile(r"'[^']*'")
+_BACKTICK_BODY = re.compile(r"(?:[^`\\]|\\.)*(?=`)", re.S)
+_MAX_SUBSTITUTIONS = 100
+
+
+def _closing(text, i, end):
+    if end == "`":
+        match = _BACKTICK_BODY.match(text, i)
+        return match.end() if match else -1
+    while i < len(text):
+        ch = text[i]
+        if ch == end:
+            return i
+        if ch == "\\":
+            i += 2
+            continue
+        bare = end != '"'
+        if bare and (match := _COMMENT.match(text, i)):
+            i = match.end()
+            continue
+        if text.startswith("$(", i):
+            i = _closing(text, i + 2, ")")
+        elif ch == "`":
+            i = _closing(text, i + 1, "`")
+        elif bare and (match := _DOLLAR_QUOTE.match(text, i)):
+            i = match.end() - 1
+        elif bare and ch == "'":
+            i = text.find("'", i + 1)
+        elif bare and ch in '("':
+            i = _closing(text, i + 1, ")" if ch == "(" else ch)
+        if i < 0:
+            return -1
+        i += 1
+    return -1
+
+
+def _extract_substitutions(text):
+    if text.count("(") + text.count("`") > _MAX_SUBSTITUTIONS:
+        return text, []
+    bodies, kept, quoted, i = [], [], False, 0
+    while i < len(text):
+        ch = text[i]
+        literal = None if quoted else (
+            _COMMENT.match(text, i) or _DOLLAR_QUOTE.match(text, i) or _SINGLE_QUOTED.match(text, i))
+        if ch == "\\" or literal:
+            end = literal.end() if literal else i + 2
+            kept.append(text[i:end])
+            i = end
+            continue
+        if ch == "`" or text.startswith("$(", i) or not quoted and text.startswith(("<(", ">("), i):
+            start = i + (1 if ch == "`" else 2)
+            end = _closing(text, start, "`" if ch == "`" else ")")
+            if end < 0:
+                return text, []
+            body = text[start:end]
+            bodies.append(re.sub(r"\\([\\$`])", r"\1", body) if ch == "`" else body)
+            kept.append("SUBST")
+            i = end + 1
+            continue
+        if ch == '"':
+            quoted = not quoted
+        kept.append(ch)
+        i += 1
+    return "".join(kept), bodies
+
+
 def _unlisted_prefix(cmd, allowed):
     if "=" not in cmd:
         return None
     text = _TOKEN_SUBST.sub("TOKEN", _mask_heredoc(cmd) if "<<" in cmd else cmd)
+    text, bodies = _extract_substitutions(text)
+    for body in bodies:
+        if name := _unlisted_prefix(body, allowed):
+            return name
     dollar_parts = set()
     parts, _, balanced = _scan_seps(text, dollar_parts=dollar_parts)
     commands = []
@@ -1576,7 +1648,7 @@ def _unlisted_prefix(cmd, allowed):
         if inner and (name := _unlisted_prefix(inner, allowed)):
             return name
     if not balanced:
-        for match in _ASSIGN_PREFIX.finditer("\n".join(parts)):
+        for match in _ASSIGN_WORD.finditer("\n".join(parts)):
             if match[1] not in allowed:
                 return match[1]
     return None
