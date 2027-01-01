@@ -68,7 +68,7 @@ init 的 `ws-harness` 項目把下列 Bash 設定（節錄）寫在 `<ws>/.claud
 | `gh issue／pr edit`，旗標只有 `--add-label`、`--add-assignee`、`--remove-assignee`、`--add-reviewer`、`--remove-reviewer`、`--add-project`、`--remove-project`、`--milestone`、`--remove-milestone`、`-R` | 放行。移除標籤另依下列規則 |
 | 移除標籤 | 只放行單一 `gh issue edit 5 --remove-label bug` 或 `gh pr edit 5 --remove-label docs` 形式。編號須為數字，標籤限英數、連字號、冒號、斜線，以逗號分隔。可在後面加固定值 `--add-label`，前面只可加固定值或 `gh auth token` 取得的 `GH_TOKEN`。上報標籤（含舊標籤）請用 `coordinator.py decide` |
 | 複雜指令移除標籤、`gh api` 對 `labels` 路徑使用 DELETE 或 PUT | 擋下。指令文字提及 `gh` 和移除標籤的關鍵字也可能被擋，請把說明寫進檔案 |
-| `gh api` 的方法含 `$`、大括號或反引號，且路徑是 `labels` 或也含這些字元；方法為 DELETE 或 PUT，且路徑含這些字元 | 擋下。無法確定是否移除標籤，方法與路徑請寫固定文字。`{owner}`、`{repo}` 也算大括號 |
+| `gh api` 的方法含 `$`、大括號或反引號，且路徑是 `labels` 或也含這些字元；方法為 DELETE 或 PUT，且路徑含這些字元 | 擋下。無法確定是否移除標籤，方法與路徑請寫固定文字。`{owner}`、`{repo}` 也算大括號。指令替換含巢狀括號等寫法而讀不到方法或路徑時，讀不到的部分視為無法確定 |
 | `gh pr edit` 的 `--base <分支>`、`--base=<分支>`、`-B <分支>`（只改目標分支，**基底不算內容**，#231），可與上面的放行旗標並用 | 放行 |
 | `gh pr edit --base` 與 `--title`、`--body`、`--body-file`、`-t`、`-b`、`-F` 或未知旗標混用；`gh issue edit --base`（issue 沒有基底）；`gh api -X PATCH …/pulls/N`（即使只帶 `base`） | 擋下（改基底只走 `gh pr edit --base`） |
 | `gh issue／pr edit` 帶 `--title`、`--body`、`--body-file` 或任何不在上面清單的旗標 | 擋下 |
