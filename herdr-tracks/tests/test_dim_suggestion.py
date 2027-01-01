@@ -15,6 +15,7 @@ from idle_screens import RULE
 
 
 DIM = "\x1b[2m繼續處理下一個問題\x1b[0m"
+NUMBERED = "\x1b[2m1. 繼續處理下一個問題\x1b[0m"
 PROMPT = ["agent", "prompt", "i7-claude-lead", "選 B"]
 CLEAR = ["agent", "send-keys", "i7-claude-lead", "ctrl+u"]
 
@@ -46,6 +47,11 @@ class DimSuggestionTest(unittest.TestCase):
 
     def test_suggestion_only_sends_exact_reply_once(self):
         result, inputs = self.forward(DIM)
+        self.assertEqual(result, (0, "sent"))
+        self.assertEqual(inputs, [PROMPT])
+
+    def test_numbered_suggestion_sends_exact_reply_once(self):
+        result, inputs = self.forward(NUMBERED)
         self.assertEqual(result, (0, "sent"))
         self.assertEqual(inputs, [PROMPT])
 
@@ -131,6 +137,12 @@ class ExistingClaudeTest(unittest.TestCase):
 
     def test_existing_claude_accepts_task_with_suggestion(self):
         code, data, prompts = self.dispatch_to_existing(DIM)
+        self.assertEqual((code, data["status"]), (5, "running"), data)
+        self.assertEqual(len(prompts), 1)
+        self.assertNotIn("繼續處理下一個問題", " ".join(prompts[0]))
+
+    def test_existing_claude_accepts_task_with_numbered_suggestion(self):
+        code, data, prompts = self.dispatch_to_existing(NUMBERED)
         self.assertEqual((code, data["status"]), (5, "running"), data)
         self.assertEqual(len(prompts), 1)
         self.assertNotIn("繼續處理下一個問題", " ".join(prompts[0]))
