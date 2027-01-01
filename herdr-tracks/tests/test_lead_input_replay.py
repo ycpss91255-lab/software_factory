@@ -6,7 +6,7 @@ from pathlib import Path
 
 import _paths
 from test_accept_replay import DISCOVER, ReplayRepo, red_message
-from test_lead_input_expected import FILE, PREMISE, SOURCE
+from test_lead_input_expected import ASSERTION, FILE, PREMISE, SOURCE
 
 
 class PremiseDecision(unittest.TestCase):
@@ -36,6 +36,23 @@ class PremiseDecision(unittest.TestCase):
         self.assertIs(allowed, False)
         for path in ("calc.py", "pending.txt"):
             self.assertIn(path, failed)
+
+    def test_worktree_changed_during_check_identifies_changed_file(self):
+        for stage, condition in (("replay", "'replay.' in os.getcwd()"), ("verify", "'replay.' not in os.getcwd()")):
+            with self.subTest(stage=stage):
+                self.repo = ReplayRepo(self)
+                stray = str(Path(self.repo.wt) / "stray.txt")
+                source = SOURCE.replace(ASSERTION, f"        if {condition}:\n"
+                                                   f"            open({stray!r}, 'w').close()\n" + ASSERTION)
+                self.pair(source)
+                self.repo.write(FILE, source + "        self.assertEqual(calc.add(0, 1), 1)\n", self.repo.wt)
+                self.repo.commit(PREMISE, self.repo.wt)
+                self.assertEqual(self.repo.git("status", "--porcelain", cwd=self.repo.wt), "")
+                allowed, failed = self.decide()
+                self.assertTrue(Path(stray).exists())
+                self.assertIs(allowed, False)
+                self.assertIn("stray.txt", failed)
+                self.assertNotIn("數量不符", failed)
 
     def strengthen(self):
         self.repo.write(FILE, SOURCE + "        self.assertEqual(calc.add(0, 1), 1)\n", self.repo.wt)
