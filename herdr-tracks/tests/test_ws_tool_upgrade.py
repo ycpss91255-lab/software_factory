@@ -1,5 +1,6 @@
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 import unittest
@@ -8,6 +9,35 @@ import test_init_delegated_upgrade as upgrades
 
 
 class ToolUpgrade(unittest.TestCase):
+    def legacy_workspace(self):
+        fixture = upgrades.DelegatedUpgrade()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        for name, section in ((".codex", "hooks"), (".agents", "herdr-tracks")):
+            path = fixture.root / name / "hooks.json"
+            config = json.loads(path.read_text())
+            groups = config[section]["PreToolUse"]
+            for group in groups:
+                group["hooks"] = [h for h in group["hooks"] if "/ws_policy_guard.py" not in h["command"]]
+            groups[:] = [group for group in groups if group["hooks"]]
+            path.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n")
+        state = Path(fixture.home, ".codex/config.toml")
+        state.write_text(state.read_text().split("[hooks.state.")[0])
+        upgrades.trust_codex_hooks(fixture.home, fixture.ws)
+        fixture.grant()
+        return fixture
+
+    def test_empty_registry_delegated_upgrade_preserves_hooks_and_trust(self):
+        fixture = self.legacy_workspace()
+        files = (fixture.root / ".codex/hooks.json", fixture.root / ".agents/hooks.json",
+                 Path(fixture.home, ".codex/config.toml"))
+        before = {path: path.read_bytes() for path in files}
+        output = fixture.cli("--delegated-upgrade")
+        self.assertNotRegex(output, r"(?i)Trust all|重新信任")
+        self.assertEqual((fixture.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
+        for path in files:
+            self.assertEqual(path.read_bytes(), before[path], path)
+
     def test_upgrade_preserves_registered_tool(self):
         fixture = upgrades.DelegatedUpgrade()
         self.addCleanup(fixture.doCleanups)
