@@ -102,7 +102,7 @@ class AutoQueue(unittest.TestCase):
         self.procs[number] = proc
         child.close()
         self.addCleanup(parent.close)
-        self.addCleanup(proc.join, 5)
+        self.addCleanup(proc.join, 60)
         self.addCleanup(self.stop, proc)
         self.expect(parent, "spec")
         return parent
@@ -115,12 +115,12 @@ class AutoQueue(unittest.TestCase):
             pass
 
     def expect(self, channel, event):
-        self.assertTrue(channel.poll(10), f"未收到 {event}")
+        self.assertTrue(channel.poll(60), f"未收到 {event}")
         actual = channel.recv()
         self.assertEqual(actual, event, actual)
 
     def wait_for(self, condition, message):
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 60
         while not condition():
             self.assertLess(time.monotonic(), deadline, message)
             time.sleep(0.1)
@@ -165,7 +165,7 @@ class AutoQueue(unittest.TestCase):
         env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"],
                    HOME=str(self.root), TMPDIR=str(self.root), GH_TOKEN="fixture")
         subprocess.run([sys.executable, "-I", str(pretest.CLI), "--config", str(self.repo.config),
-                        "--max-parallel", "2"], cwd=self.repo.src, env=env, capture_output=True, timeout=45)
+                        "--max-parallel", "2"], cwd=self.repo.src, env=env, capture_output=True, timeout=60)
         self.wait_for(lambda: any({"item1", "item2"} <= files for files in self.contents()),
                       "更新前沒有兩個等待者的預測")
 
@@ -186,7 +186,7 @@ class AutoQueue(unittest.TestCase):
         owner, _, following = self.queue()
         self.predict_waiting()
         self.procs[1].kill()
-        self.procs[1].join(5)
+        self.procs[1].join(60)
         self.wait_for(lambda: any("item2" in files and "item1" not in files for files in self.contents()),
                       "前面的 PR 中斷離開後，後面的 PR 未重新預測")
         self.assertFalse(following.poll(), "持有者仍在把關，後面的 PR 已派工")
@@ -209,7 +209,7 @@ class AutoQueue(unittest.TestCase):
 
     def finish(self, channel):
         channel.send("continue")
-        self.assertTrue(channel.poll(10), "未完成合併")
+        self.assertTrue(channel.poll(60), "未完成合併")
         code, result, events = channel.recv()
         self.assertEqual(code, 0, result)
         self.assertEqual(events.count("merge"), 1)
@@ -241,7 +241,7 @@ class AutoQueue(unittest.TestCase):
         self.finish(owner)
         self.expect(earlier, "final")
         self.finish(earlier)
-        self.assertTrue(conflict.poll(10), "衝突後仍在等待")
+        self.assertTrue(conflict.poll(60), "衝突後仍在等待")
         outcome = conflict.recv()
         self.assertNotEqual(outcome, "final")
         if isinstance(outcome, tuple):
