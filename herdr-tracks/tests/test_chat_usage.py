@@ -14,12 +14,12 @@ class ChatUsageTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             ws = Path(directory).resolve()
             stamp = "2026-12-22T01:00:00Z"
-            counts = dict(input_tokens=10, output_tokens=20)
             for kind, folder in (("claude", "projects"), ("codex", "sessions")):
                 root = ws / folder
                 root.mkdir()
                 for role, text in (("builder", "DONE"), ("tester", ""), ("lead", "DONE")):
                     sid = f"{kind}-{role}"
+                    counts = dict(input_tokens=10, output_tokens=5 if role == "lead" else 20)
                     prompt = f"{ws}/.box/sf-i1255-{role}.task.md"
                     blocks = [dict(type="text", text=text)] if text else []
                     items = [dict(type="message", role="user", content=[
@@ -50,7 +50,7 @@ class ChatUsageTest(unittest.TestCase):
                 with patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(ws) if kind == "claude" else empty,
                                 CODEX_HOME=str(ws) if kind == "codex" else empty), self.subTest(kind=kind):
                     data = usage.report(ws, 1255)
-                    self.assertEqual(data["total"]["output"], 60)
+                    self.assertEqual(data["total"]["output"], 45)
                     table = usage.table(data)
                     self.assertNotIn("private", table)
                     header = table.splitlines()[1].split("|")
