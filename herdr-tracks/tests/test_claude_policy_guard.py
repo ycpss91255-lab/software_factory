@@ -60,6 +60,16 @@ class ClaudePolicyGuardTest(WsCase):
                 result = self.check_command(role, "demo-report --summary")
                 self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_main_session_follows_coordinator_rules(self):
+        send = (f"python3 -I {self.app}/use/session_message.py --config sf.toml --issue 1 "
+                "--type question --to i2-claude-lead --text demo")
+        for role, agent, code in (("lead", True, 0), ("coordinator", True, 2), (None, False, 2)):
+            with self.subTest(role=role):
+                result = self.check_command(role, send, agent)
+                self.assertEqual(result.returncode, code, result.stderr)
+                if code:
+                    self.assertRegex(result.stderr, "coordinator.*verify")
+
     def test_daily_coordinator_commands(self):
         ws = "/work/demo_ws"
         coordinator = f"python3 -I {ws}/.herdr-tracks/app/use/coordinator.py"
