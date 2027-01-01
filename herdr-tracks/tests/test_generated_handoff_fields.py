@@ -1,0 +1,74 @@
+import hashlib
+import json
+import subprocess
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+import _paths
+import handoff
+import herdr_drive
+import lead
+import lead_run
+from test_body_lint import body_lint
+from test_generated_handoff import ROLES, SOURCE, PublishedInbox
+from test_lead_run import make, ok
+from test_red_by_tester_chain import chain_drive, val
+from test_two_stage_review import FINAL_PASS, TWO
+
+
+def conclusion(slot):
+    return f"核對完成（{slot}）"
+
+
+class GeneratedHandoffFields(unittest.TestCase):
+    def run_fields(self, target=None, change=None, always=False, driver_checks=False):
+        io, drive = PublishedInbox(), chain_drive()
+        drive.on("review-final", ok(FINAL_PASS))
+        resolved = dict(TWO, chain=dict(TWO["chain"], test_writers=TWO["chain"]["test_writers"][:1]))
+        calls = {slot: [] for slot in ROLES}
+
+        def dispatch(argv):
+            rc, raw = drive(argv)
+            data = json.loads(raw)
+            name = val(argv, "--name")
+            slot = next(key for key in ROLES if key in name)
+            task = drive.tasks[name][-1]
+            calls[slot].append((name, task))
+            self.assertLess(len(calls[slot]), 20)
+            complete = dict(data["result"], conclusion=conclusion(slot), notes=[SOURCE])
+            result = json.loads(json.dumps(complete))
+            if change and target in (None, slot) and (always or len(calls[slot]) == 1):
+                change(result)
+            schema = json.loads(Path(val(argv, "--schema-file")).read_text(encoding="utf-8"))
+            if driver_checks and any("conclusion" in error for error in herdr_drive.validate(result, schema)):
+                result = complete
+            digest = hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
+            path = Path(val(argv, "--box")) / f"{name}.{digest}.result.json"
+            path.write_text(json.dumps(result), encoding="utf-8")
+            return rc, json.dumps(dict(data, result=result))
+
+        runner, _, _ = make(_paths.tmpdir(), drive=dispatch, io=io, resolved=resolved, patch_id_fn=lambda: io.head)
+        worktree = Path(runner.wt_path)
+        worktree.mkdir(parents=True, exist_ok=True)
+        git = ["git", "-C", str(worktree), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        subprocess.run([*git, "init", "-q"], check=True)
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+        io.head = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+        runner.bind(io)
+        outcome = lead.run_issue(7, io, max_failures=1)
+        return SimpleNamespace(io=io, calls=calls, code=lead_run.exit_code(outcome["status"]))
+
+    def comment(self, run, slot):
+        found = [body for body in run.io.sent if conclusion(slot) in body]
+        self.assertEqual(len(found), 1, f"{slot} 應送出一則留言")
+        return found[0]
+
+    def test_every_generated_comment_follows_writing_rules(self):
+        run = self.run_fields()
+        for slot in ROLES:
+            with self.subTest(slot=slot):
+                body = self.comment(run, slot)
+                self.assertIn(conclusion(slot), body.strip().splitlines()[0])
+                self.assertEqual(body_lint.check_comment(body, "handoff"), [])
+        self.assertEqual(run.code, 0, run.io.records[-1:])
