@@ -89,6 +89,15 @@ class Launch(unittest.TestCase):
             return lead.launch(7, "cfg.toml", "ws1", str(self.ws), "acct", coordinator="coord-main",
                                herdr=pane, sleep=pane.sleep, box=str(self.box), cmd="lead_run.py")
 
+    def test_new_pane_with_sleep_receives_no_input_or_retry(self):
+        pane = Pane(self.box, busy=True)
+        with self.assertRaises(RuntimeError) as error:
+            self.launch(pane)
+        self.assertEqual(pane.typed, [])
+        self.assertEqual(pane.panes, ["p0"])
+        self.assertIn("sleep", str(error.exception))
+        self.assertNotIn("負載過高", str(error.exception))
+
     def test_busy_foreground_before_lock_receives_no_input(self):
         pane = Pane(self.box, created=False, busy=True)
         with self.assertRaises(RuntimeError) as error:
