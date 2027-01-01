@@ -1,6 +1,9 @@
 import io
+import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 from unittest.mock import patch
 
 from init_helpers import WsCase, init
@@ -79,3 +82,69 @@ class RegistryManagement(RegistryCase):
         self.register("tools/link.sh", success=False)
         self.assertNotIn("outside.sh", self.listing())
         self.assertNotIn("link.sh", self.listing())
+
+
+class RegistryGuard(RegistryCase):
+    command = "bash tools/remote_test.sh status"
+
+    def check_hook(self, tool, role, reason=None, **data):
+        guard = self.root / ".herdr-tracks/app/hooks/ws_policy_guard.py"
+        env = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_TRACKS_")}
+        name = "sf-coordinator" if role == "coordinator" else f"sf-i1225-{role}"
+        env.update(HERDR_TRACKS_AGENT="1", HERDR_TRACKS_WS=self.ws,
+                   HERDR_TRACKS_ROLE=role, HERDR_TRACKS_AGENT_NAME=name)
+        event = dict(hook_event_name="PreToolUse", cwd=self.ws, tool_name=tool, tool_input=data)
+        result = subprocess.run([sys.executable, "-I", str(guard)], cwd=self.ws, env=env,
+                                input=json.dumps(event), capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2 if reason else 0, result.stderr)
+        if reason:
+            self.assertRegex(result.stderr, reason)
+
+    def test_fixed_commands_follow_registration(self):
+        for tool, role, path, program in (
+            ("Bash", "lead", self.script, "bash"),
+            ("Monitor", "coordinator", self.runner, "python3 -I"),
+        ):
+            command = f"{program} {path} status"
+            with self.subTest(tool=tool, state="unregistered"):
+                self.check_hook(tool, role, "未登錄|未註冊|尚未登錄|not registered|unregistered", command=command)
+            with self.subTest(tool=tool, state="registered"):
+                self.register(path, program, role)
+                self.check_hook(tool, role, command=command)
+                self.install()
+                self.check_hook(tool, role, command=command)
+                self.cli("--remove-tool", path)
+                self.check_hook(tool, role, "未登錄|未註冊|尚未登錄|not registered|unregistered", command=command)
+
+    def test_role_content_and_symlink_are_checked_at_execution(self):
+        self.register()
+        self.check_hook("Bash", "lead", command=self.command)
+        self.check_hook("Bash", "coordinator", "角色|role", command=self.command)
+        path = self.root / self.script
+        original = path.read_bytes()
+        path.write_bytes(b"echo no\n")
+        self.check_hook("Monitor", "lead", "雜湊|內容|摘要|hash|digest", command=self.command)
+        copy = self.root / "copy.sh"
+        copy.write_bytes(original)
+        path.unlink()
+        path.symlink_to(copy)
+        self.check_hook("Bash", "lead", "符號連結|連結|路徑|symlink", command=self.command)
+
+    def test_registration_does_not_authorize_other_commands_or_writes(self):
+        self.register()
+        self.register(self.runner, "python3 -I")
+        self.check_hook("Bash", "lead", command=self.command)
+        for command in (
+            f"python3 {self.runner} status",
+            f"python3 -I {self.script} status",
+            f"bash ./{self.script} status",
+            self.command + " && bash tools/other.sh",
+            self.command + " > .herdr-tracks/init.json",
+            self.command + " ; echo x > " + self.script,
+            "echo x > " + self.script,
+        ):
+            with self.subTest(command=command):
+                self.check_hook("Monitor", "lead", r"\S", command=command)
+        for tool in ("Write", "Edit"):
+            with self.subTest(tool=tool):
+                self.check_hook(tool, "lead", r"\S", file_path=str(self.root / self.script))
