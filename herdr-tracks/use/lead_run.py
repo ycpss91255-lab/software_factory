@@ -326,6 +326,12 @@ SEAM_FORMAT_HINT = ("每個 seam 一行，三個欄位都必填，格式為 `介
                     "例如 `介面：hooks/policy_guard.py｜抓得到：判定錯誤｜抓不到：hook 是否被真實載入`。")
 
 
+FREE_TEXT_CHECK = ("第一輪就要指出這類問題：流程判斷不得依 agent 或使用者寫的自由文字，須由產生內容的角色或程式填寫固定欄位，"
+                   "缺少或不合格時採取較嚴格的路徑。例外是外部工具沒有結構化結果可用時才比對其輸出，"
+                   "比對只放在呼叫該工具的地方，排除參數內容，並附實際輸出作為測試資料（#929）。")
+PATTERN_RETURN_CHECK = "同一個比對樣式因漏字第二次被退回時，要求更換做法，不再增加字詞（#929）。"
+
+
 def exit_code(status):
     return {"done": 0, "blocked": 2, "needs-decision": 3, "waiting": 4}[status]
 
@@ -2320,6 +2326,7 @@ class Runner:
                     "另檢查 commit 訊息是否含必填證據（指令、輸出、Red:／Green: SHA）、commit 單一職責與個資，結論寫在 notes。"
                     f"若含（REFACTOR）commit，以 python3 -I {_tool('use/refactor_check.py')} --repo . origin/{self.base}..HEAD 驗證它沒有修改測試檔。"
                     f"依審查資料中的格式檢查結果（必要時才用 python3 -I {_tool('gates/no_comment_lint.py')} --range origin/{self.base}..HEAD --repo .）確認新增或修改的程式行沒有功能說明註解或 docstring，並檢查允許的標記沒有夾帶說明（#415）。"
+                    f"\n{FREE_TEXT_CHECK}\n{PATTERN_RETURN_CHECK}\n"
                     "axis 填 standards。" + self._post_review(pr) + "\n" + self._replay())
             if self.writes_red():
                 duty += ("新鏈路（#426）：紅燈 commit 由寫測試的 tester 集中在前、綠燈在後，不要求逐一交錯；"
@@ -2359,6 +2366,7 @@ class Runner:
                      "是否涵蓋驗收標準。涵蓋不足就補寫並以紅燈 commit 提交。")
         else:
             head += "\n依 issue 的 Test seams 寫測試。"
+        head += f"\n{FREE_TEXT_CHECK}\n{PATTERN_RETURN_CHECK}"
         head += ("\n既有測試（含前一位的測試）有誤、重複或未經 Test seams 時，可以修改或刪除。其餘正確的測試不得改動。"
                  "調整須另以 test(<範圍>): premise — <調整>（#n）提交，本文以「原因：」說明原因與依據。"
                  "逐項說明刪除或改寫後由哪項測試涵蓋原行為，或說明該行為為何不屬於驗收標準。"
@@ -5556,7 +5564,8 @@ class ReviewOnlyRunner(Runner):
             "spec": "面向「Spec」：差異是否符合 issue 的需求與驗收標準、紅綠證據是否成立、是否夾帶無關修改或個資。",
             "standards": ("面向「Standards」：差異是否符合 repo 規範，以及測試與程式碼品質。檢查測試只經約定的 seam、不模擬內部、"
                           "預期值獨立、紅燈原因相符、每個紅燈都有對應綠燈，以及 commit 訊息證據、單一職責與個資。"
-                          f"以 python3 -I {_tool('gates/no_comment_lint.py')} --range {span} --repo {shlex.quote(repo)} 檢查程式註解。"),
+                          f"以 python3 -I {_tool('gates/no_comment_lint.py')} --range {span} --repo {shlex.quote(repo)} 檢查程式註解。"
+                          f"\n{FREE_TEXT_CHECK}"),
         }[step["axis"]]
         return (f"{self._rules(step['name'])}\n\n【只審查（#844），以下與共同規則不同時以本段為準】\n"
                 f"你是 issue #{self.n}（repo {self.repo}）的 {step['slot']}，帳號 {step['gh_user']}。本次識別 {run_id}。\n"

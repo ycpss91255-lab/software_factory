@@ -180,7 +180,8 @@ def is_hook_review(text):
 
 QUOTA = re.compile(r"(?im)^[ \t]*(?:[⚠■●]️?\s*)?You've (?:reached your Google AI \w+ quota limit|"
                    r"hit your (?:weekly|usage|session) limit)\b")
-QUOTA_MENU = re.compile(r"\s*Antigravity CLI\s+quota limit reached\n(?s:.*)\besc close\s*\Z")
+QUOTA_MENU = re.compile(r"\s*Antigravity CLI\s+quota limit reached\n(?s:.*)\besc close\s*"
+                        r"(?:\n[^\n|]+\| Ctx \d+%[^\n]*(?:\n[ \t]*[^\s>›❯─][^\n]*)*\s*)?\Z")
 RESET = re.compile(r"(?i)(?:resets|try again at)\s+((?:[a-z]{3} \d{1,2}(?:,| at) )?\d{1,2}(?::\d\d)?\s*[ap]m)"
                    r"(?:\s*\(([^)]+)\))?")
 
