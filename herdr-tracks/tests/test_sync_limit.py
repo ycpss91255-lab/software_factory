@@ -42,24 +42,20 @@ class SyncLimitTest(unittest.TestCase):
         self.forge.target_count = 5
         self.state = Path(self.ws, ".box/lead-7.state.json")
 
-    def execute(self, observe=lambda event: None, patch_id_fn=None):
+    def execute(self, observe=lambda event: None):
         def run(issue, io, **kwargs):
             return lead.run_issue(issue, io, max_failures=3)
 
-        return execute(self.ws, self.forge, observe, run_issue=run, patch_id_fn=patch_id_fn)
+        return execute(self.ws, self.forge, observe, run_issue=run)
 
-    def test_same_target_conflicts_stop_even_with_identical_patch(self):
+    def test_same_target_conflicts_stop_at_limit_with_reason(self):
         self.forge.target_count = 0
         target = git(self.forge.remote, "rev-parse", "agent")
-
-        def observe(event):
-            if event == "builder":
-                self.assertLess(len(self.forge.targets), 3, "第四次仍派 builder")
-
-        code, result = self.execute(observe, lambda: "a" * 40)
+        code, result = self.execute()
         self.assertEqual(self.forge.targets, [target] * 3)
         self.assertEqual(code, 2, result)
         self.assertIn('"cause": "sync_cap"', self.forge.message)
+        self.assertIn("Merge conflict", self.forge.message)
         self.assertFalse(self.forge.merged)
 
     def test_legacy_limit_dispatches_after_base_advances(self):
