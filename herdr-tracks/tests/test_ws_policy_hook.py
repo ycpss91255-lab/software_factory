@@ -52,11 +52,11 @@ class WorkspacePolicyTest(WsCase):
         for command in (
             "git checkout agent",
             f"git log -- {target}",
-            "git checkout HEAD -- src/README.md",
-            "git checkout -- src/README.md",
-            "git restore --source HEAD -- src/README.md",
-            "git -C src checkout -- .",
-            "git -C src restore .",
+            "git checkout HEAD -- worktree/1/demo/README.md",
+            "git checkout -- worktree/1/demo/README.md",
+            "git restore --source HEAD -- worktree/1/demo/README.md",
+            "git -C worktree/1/demo checkout -- .",
+            "git -C worktree/1/demo restore .",
         ):
             with self.subTest(command=command):
                 self.assertIsNone(self.denial("Bash", command=command))
@@ -65,8 +65,8 @@ class WorkspacePolicyTest(WsCase):
             f"git checkout -- {target}",
             f"git restore --source HEAD -- {target}",
             f"git restore {target}",
-            f"git checkout -- src/README.md {target}",
-            f"git restore src/README.md {target}",
+            f"git checkout -- worktree/1/demo/README.md {target}",
+            f"git restore worktree/1/demo/README.md {target}",
             "git checkout -- .",
             "git restore .",
             "git -C .herdr-tracks checkout HEAD -- harness.json",
