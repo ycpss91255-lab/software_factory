@@ -54,6 +54,17 @@ class WorkspacePolicyTest(WsCase):
         command = "GH_TOKEN=$(gh auth token --user example) gh repo clone owner/repo .herdr-tracks/x"
         self.assert_protected(command)
 
+    def test_github_clone_directory_counts_as_write_target(self):
+        for command in (
+            "gh gist clone abc .herdr-tracks/x",
+            "gh repo clone owner/repo .herdr-tracks/x -- --depth 1",
+        ):
+            with self.subTest(command=command):
+                self.assert_protected("GH_TOKEN=$(gh auth token --user example) " + command)
+        command = "GH_TOKEN=$(gh auth token --user example) gh gist clone abc .box/x"
+        with self.subTest(command=command):
+            self.assertIsNone(self.denial("Bash", command=command))
+
     def test_git_output_files_are_judged_by_target(self):
         target = ".herdr-tracks/x"
         for command in (
