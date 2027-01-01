@@ -38,6 +38,9 @@ KEEP_STATES = ("被擋", "需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN, "疑似
 QUOTA_WAIT = "等待額度"
 LIVE_STATES = ("進行中", "疑似卡住", STUCK_APPROVAL, QUOTA_WAIT)
 ESCALATED_STATES = ("需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN)
+BLOCKED = "被擋"
+BLOCKED_CONFIRM_SAMPLES = 2
+BLOCKED_FIELDS = ("blocked_samples", "blocked_confirmed", "blocked_without_lead", "report_settled")
 STATE_BY_FORGE = {"done": "完成", "needs-decision": "需要決定", "needs-info": "需要決定", **STATE_BY_LABEL}
 STATE_BY_AGENT = {"blocked": "被擋", "working": "進行中", "idle": "進行中", "unknown": "進行中"}
 
@@ -152,6 +155,25 @@ def _new_watch_report(row, message):
     return True
 
 
+def _new_blocked_episode(row, outcome):
+    if row["state"] in ESCALATED_STATES:
+        for field in BLOCKED_FIELDS:
+            row.pop(field, None)
+        return False
+    blocked = row["state"] == BLOCKED
+    if outcome not in ("alive", "skipped") or blocked == bool(row.get("blocked_confirmed")):
+        if outcome in ("alive", "abnormal"):
+            row.pop("blocked_samples", None)
+        return False
+    samples = row.get("blocked_samples", 0) + 1
+    if outcome == "alive" and samples < BLOCKED_CONFIRM_SAMPLES:
+        row["blocked_samples"] = samples
+        return False
+    row.pop("blocked_samples", None)
+    row["blocked_confirmed"] = blocked
+    return blocked
+
+
 class StatusTable:
     def __init__(self):
         self.rows = {}
@@ -172,6 +194,8 @@ class StatusTable:
         prev = self.rows.get(n) or {}
         finished = prev.get("state") == "完成" or "closed" in prev
         self._set(n, "進行中", now)
+        for field in BLOCKED_FIELDS:
+            self.rows[n].pop(field, None)
         if finished:
             self.rows[n].pop("closed", None)
             self.rows[n]["dispatched_at"] = now
@@ -195,9 +219,12 @@ class StatusTable:
 
     def blocked(self, n, now):
         self._set(n, "被擋", now)
+        self.rows[n]["blocked_without_lead"] = True
 
     def on_agent_status(self, n, agent_status, now):
         row = self.rows.get(n)
+        if row:
+            row.pop("blocked_without_lead", None)
         if row and row["state"] in ("完成", "需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN) and agent_status != "blocked":
             return
         state = STATE_BY_AGENT.get(agent_status, "進行中")
@@ -333,7 +360,7 @@ def lead_running(box, n):
     return False
 
 
-def refresh(n, run, machine, table, now, forge=None, box=None, show_pending=False):
+def refresh(n, run, machine, table, now, forge=None, box=None, show_pending=False, resample_blocked=False):
     row = table.rows.get(n)
     if row and row["state"] == "完成":
         return "skipped"
@@ -351,7 +378,8 @@ def refresh(n, run, machine, table, now, forge=None, box=None, show_pending=Fals
             return "reported"
         if row and row["state"] in ESCALATED_STATES:
             table._set(n, "進行中", now)
-    if row and row["state"] not in LIVE_STATES + ("疑似異常",):
+    sampled_states = LIVE_STATES + ("疑似異常",) + ((BLOCKED,) if resample_blocked else ())
+    if row and row["state"] not in sampled_states:
         return "skipped"
     try:
         rc, out = run(_h(machine, ["agent", "list"]))
@@ -382,6 +410,8 @@ def refresh(n, run, machine, table, now, forge=None, box=None, show_pending=Fals
     if mine or lead_running(box, n):
         table.on_agent_status(n, mine.get("agent_status") if mine else "working", now)
         return "alive"
+    if row and row["state"] == BLOCKED and (row.get("blocked_confirmed") or row.get("blocked_without_lead")):
+        return "skipped"
     if not row or row["state"] != "疑似異常":
         table.lead_gone(n, now)
     return "abnormal"
@@ -473,6 +503,7 @@ def decide(io, target, n, kind, basis, text, date=None, by="coordinator", accept
 
 
 BLOCKED_EXIT = 5
+STOP_WAIT_S = 10
 BLOCK_REASONS = (
     ("agent_not_ready", ("agent_not_ready", "blocked during startup"),
      "agent 啟動時被擋（常見：信任資料夾、登入或授權提示）；用 herdr pane read 看畫面，處理後重新 dispatch"),
@@ -983,6 +1014,54 @@ def pause_commands(state, rows, run):
     return commands
 
 
+def request_stop(n, row):
+    import round_restart
+    box = row.get("box")
+    if not box or row.get("closed"):
+        return
+    request = Path(round_restart.pause_path(box, n))
+    if lead_running(box, n):
+        request.touch()
+    else:
+        request.unlink(missing_ok=True)
+
+
+def withdraw_stop(n, row):
+    import round_restart
+    box = row.get("box")
+    if not box:
+        return
+    Path(round_restart.pause_path(box, n)).unlink(missing_ok=True)
+    try:
+        os.unlink(round_restart.pause_path(box, n, "stopped"))
+    except FileNotFoundError:
+        return
+    deadline = time.monotonic() + STOP_WAIT_S
+    while lead_running(box, n):
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"#{n} 的流程正在停下，請稍後再執行 resume")
+        time.sleep(0.1)
+
+
+def pause_status(n, row, run):
+    box = row.get("box")
+    if not box or row.get("closed"):
+        return {}
+    try:
+        agents, _ = _live_team(n, run, None, box, herdr_space.box_code(box))
+        working = [team_layout.role_of_agent(agent.get("name")) or agent.get("name") for agent in agents
+                   if agent.get("agent_status") == "working"]
+    except (team_layout.TeamLayoutError, OSError, RuntimeError, ValueError, KeyError):
+        working = None
+    if working:
+        return {"status": "waiting", "detail": f"等待 {'、'.join(working)} 完成後停下"}
+    if lead_running(box, n):
+        return {"status": "waiting", "detail": "等待目前步驟完成後停下"}
+    if working is None:
+        return {"status": "unknown", "detail": "流程沒有在執行，無法確認角色是否仍在工作"}
+    return {"status": "stopped", "detail": "已停下"}
+
+
 def run_pause(a, run=None, launcher=None):
     import expand
     queue = expand.load_queue(a.state)
@@ -1016,12 +1095,14 @@ def run_pause(a, run=None, launcher=None):
         if problem:
             _emit({"error": problem})
             return 1
+        request_stop(a.issue, row)
     else:
         open_team = row.get("box") and not row.get("closed") and not expand.paused(target)
         rebuild = bool(row) and not row.get("lead_command") and bool(a.slug or a.branch_type or open_team)
         try:
             if rebuild:
                 row["lead_command"] = resume_command(a.issue, row, a.slug, a.branch_type)
+            withdraw_stop(a.issue, row)
             if row and expand.paused(target):
                 resume_lead(a.issue, row, launcher)
         except (team_layout.TeamLayoutError, OSError, RuntimeError, ValueError, KeyError) as exc:
@@ -1036,9 +1117,11 @@ def run_pause(a, run=None, launcher=None):
         if not a.queue and not target:
             del issues[a.issue]
     expand.save_queue(a.state, queue)
+    status = {}
     if row and a.cmd == "pause":
         release_idle(a.issue, row, run or _herdr_run, True)
-    _emit({**scope, "pause": target.get("pause")})
+        status = pause_status(a.issue, row, run or _herdr_run)
+    _emit({**scope, "pause": target.get("pause"), **status})
     return 0
 
 
@@ -1377,10 +1460,17 @@ def _suite_elapsed(suites, box, n, reader):
     return None
 
 
-def _watch_suppressed(entry, box, issue):
+def _stopped_by_pause(entry, box, issue):
     import expand
     import round_restart
-    return (expand.paused(entry) or entry.get("status") == "queued"
+    if not expand.paused(entry) or lead_running(box, issue):
+        return False
+    return not box or not os.path.exists(round_restart.pause_path(box, issue))
+
+
+def _watch_suppressed(entry, box, issue):
+    import round_restart
+    return (_stopped_by_pause(entry, box, issue) or entry.get("status") == "queued"
             or (lead_running(box, issue) and bool(round_restart.read_state(box, issue).get("lead_active"))))
 
 
@@ -1451,6 +1541,8 @@ def watch_all(a, run, now, git, forge, readers, launcher=None, gh=None, resource
             import watch_remote
             reports = watch_remote.poll(a.state, active, readers, sessions,
                                         lambda n: current_branch(_team_box(a, active[n]), n))
+        for n in table.rows.keys() - active.keys():
+            table.rows[n].pop("blocked_samples", None)
         suites = _running_suites(ts)
         for n, row in sorted(active.items()):
             box = _team_box(a, row)
@@ -1462,11 +1554,19 @@ def watch_all(a, run, now, git, forge, readers, launcher=None, gh=None, resource
                 found = reports.get(n) if forge is None else forge(*args, **kwargs) or {}
                 seen.update(found or {})
                 return found
-            refresh(n, run, a.machine, table, ts, forge=report, box=box)
+            was_blocked = row.get("blocked_confirmed")
+            outcome = refresh(n, run, a.machine, table, ts, forge=report, box=box, resample_blocked=True)
+            new_blocked = _new_blocked_episode(row, outcome)
             waiting = None
+            if row["state"] == BLOCKED and seen and row.get("handoff_url"):
+                row["handoff_url"] = None
+                row["report_settled"] = True
             if original[n]["state"] in ESCALATED_STATES and row["state"] in LIVE_STATES:
                 row.pop("probe", None)
                 row["handoff_url"] = None
+                row["report_settled"] = True
+            elif was_blocked and original[n]["state"] == BLOCKED and row["state"] in LIVE_STATES:
+                row.pop("probe", None)
             elif box and _waiting_for_final(round_restart.read_state(box, n)):
                 row.pop("probe", None)
             elif row["state"] in LIVE_STATES:
@@ -1495,6 +1595,11 @@ def watch_all(a, run, now, git, forge, readers, launcher=None, gh=None, resource
             if row["state"] in ESCALATED_STATES:
                 if not _new_watch_report(row, message):
                     continue
+            elif row["state"] == BLOCKED:
+                if not new_blocked:
+                    continue
+                if row.get("report_settled"):
+                    message += "（agent 畫面停住，沒有待決定的上報）"
             elif last.get("message") == message and ts - last["at"] < 300:
                 continue
             alerts[n] = message if waiting is None else f"{message}（已執行 {waiting} 秒）"
@@ -1502,9 +1607,11 @@ def watch_all(a, run, now, git, forge, readers, launcher=None, gh=None, resource
                 alerts[n] = _dispatcher_alert(a, row, message, seen.get("text"))
             row["watch_alert"] = {"message": message, "at": ts}
         for n, row in table.rows.items():
-            if row["state"] != "完成" or _cleanly_closed(row) or expand.paused(issues.get(n, {})):
+            if row["state"] != "完成" or _cleanly_closed(row):
                 continue
             box = _team_box(a, row)
+            if n not in active and _stopped_by_pause(issues.get(n, {}), box, n):
+                continue
             if n not in active and unresolved_team(n, run, a.machine, box):
                 _emit({"error": f"#{n} 無法辨識工作區，請指定 --ws 或 --box"})
                 return 1
@@ -1706,7 +1813,8 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             print(os.getpid(), file=lock, flush=True)
             return watch_all(a, run or _herdr_run, now, git, forge, readers, launcher, gh, resources)
     if a.cmd == "watch":
-        if expand.paused(expand.load_queue(a.state)["issues"].get(a.issue, {})):
+        row = StatusTable.load(a.state).rows.get(a.issue)
+        if _stopped_by_pause(expand.load_queue(a.state)["issues"].get(a.issue, {}), _team_box(a, row), a.issue):
             return 0
     t = StatusTable.load(a.state)
     if forge is None and (a.cmd == "watch" or (a.cmd == "status" and a.refresh)):
@@ -1932,9 +2040,9 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         run = run or _herdr_run
         issues = expand.load_queue(a.state)["issues"]
         for n in sorted(t.rows):
-            if t.rows[n].get("closed") or expand.paused(issues.get(n, {})):
-                continue
             box = _team_box(a, t.rows[n])
+            if t.rows[n].get("closed") or _stopped_by_pause(issues.get(n, {}), box, n):
+                continue
             if unresolved_team(n, run, a.machine, box):
                 _emit({"error": f"#{n} 無法辨識工作區，請指定 --ws 或 --box"})
                 return 1

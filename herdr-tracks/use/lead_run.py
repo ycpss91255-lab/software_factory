@@ -227,6 +227,10 @@ class DriverRunning(Waiting):
     pass
 
 
+class PauseRequested(Waiting):
+    pass
+
+
 class DriveFailed(RuntimeError):
     reason = "coordinator_decision"
 
@@ -319,8 +323,14 @@ SEAM_FORMAT_HINT = ("每個 seam 一行，三個欄位都必填，格式為 `介
                     "例如 `介面：hooks/policy_guard.py｜抓得到：判定錯誤｜抓不到：hook 是否被真實載入`。")
 
 
+FREE_TEXT_CHECK = ("第一輪就要指出這類問題：流程判斷不得依 agent 或使用者寫的自由文字，須由產生內容的角色或程式填寫固定欄位，"
+                   "缺少或不合格時採取較嚴格的路徑。例外是外部工具沒有結構化結果可用時才比對其輸出，"
+                   "比對只放在呼叫該工具的地方，排除參數內容，並附實際輸出作為測試資料（#929）。")
+PATTERN_RETURN_CHECK = "同一個比對樣式因漏字第二次被退回時，要求更換做法，不再增加字詞（#929）。"
+
+
 def exit_code(status):
-    return {"done": 0, "blocked": 2, "needs-decision": 3, "waiting": 4}[status]
+    return {"done": 0, "blocked": 2, "needs-decision": 3, "waiting": 4, "paused": 4}[status]
 
 
 def read_escalations(audit_file):
@@ -858,6 +868,18 @@ class Runner:
         self.review_unsent = False
         self._apply_selection(self.selected)
 
+    def check_pause(self):
+        if any(os.path.exists(round_restart.pause_path(self.box, self.n, state)) for state in ("requested", "stopped")):
+            raise PauseRequested("paused", "已依暫停要求停下，以 coordinator.py resume 接續")
+
+    def confirm_pause(self):
+        stopped = round_restart.pause_path(self.box, self.n, "stopped")
+        try:
+            os.replace(round_restart.pause_path(self.box, self.n), stopped)
+        except FileNotFoundError:
+            return os.path.exists(stopped)
+        return True
+
     def role_waits(self):
         return round_restart.read_state(self.box, self.n).get("role_waits", {})
 
@@ -1211,7 +1233,7 @@ class Runner:
             add(slot, f"{slot} 最新回報", functools.partial(self._report_text, saved["report"], cause), commit, saved["time"])
         return "\n".join(lines)
 
-    def _judgment(self, name, cause, task_key=None, category=None, classification="none"):
+    def _judgment(self, name, cause, task_key=None, category=None, classification="none", *, mid_role=False):
         if classification not in ("none", "seam"):
             return False
         baseline = self._baseline()
@@ -1224,6 +1246,8 @@ class Runner:
         counts = state.get("lead_step_counts", {})
         if key in seen or counts.get(step, 0) >= 3:
             return False
+        if not mid_role:
+            self.check_pause()
         counts[step] = counts.get(step, 0) + 1
         attempts = state.get("lead_attempts", {})
         if task_key is not None:
@@ -1455,6 +1479,7 @@ class Runner:
             expired = None
             record = None
             if not self.task_started:
+                self.check_pause()
                 expired = record_id()
                 try:
                     record = json.loads(path.read_text(encoding="utf-8"))
@@ -1481,6 +1506,8 @@ class Runner:
                         self.set_quota_until(None)
                     continue
             self._wait_for_swap(name, role, digest)
+            if not self.task_started:
+                self.check_pause()
             rc, data = self.parse_drive(*self.drive(argv))
             login = Path(self.box) / f"login-required-{kind}"
             if rc == 3 and data.get("reason") == "login_required":
@@ -1720,7 +1747,7 @@ class Runner:
                 continue
             title = f"{name}（{code}，已等待 {waited} 秒）"
             cause = lead.WorkerReport(f"{title}：{herdr_drive.redact(scr)}", title)
-            if code != "unknown" and self._judgment(name, cause, category=code):
+            if code != "unknown" and self._judgment(name, cause, category=code, mid_role=True):
                 continue
             self.expired_prompts.add(name)
             raise Waiting("blocked", cause)
@@ -1939,10 +1966,29 @@ class Runner:
             parts += ["--policy", there(self.policy_file)]
         return subprocess.list2cmdline(parts) if windows else " ".join(shlex.quote(x) for x in parts)
 
+    def _remote_entry(self):
+        try:
+            remote = configured_paths(self.config).get("remote_test")
+        except (OSError, ValueError):
+            remote = None
+        return f"python3 -I {_tool('use/role_remote.py')} --file <測試檔> [-k <名稱>]" if remote is not None else ""
+
+    def _remote_rule(self):
+        entry = self._remote_entry()
+        if not entry:
+            return ""
+        return (f"\n- 已設定遠端測試機（#1227）：執行測試檔一律用 {entry}。目前目錄在本 issue 的工作樹內時，測試檔寫相對工作樹根目錄的路徑。"
+                "在其他目錄時，寫本 issue 工作樹內該檔的絕對路徑，否則會測到目前目錄的 repo。"
+                "未提交的修改與新檔會一併送出，忽略的檔案不送。直接在本機執行 unittest 或 pytest 會被政策拒絕，"
+                "任務中要求在本機跑的相關測試都以此入口的結果為準。需要核准時申請在沙箱外執行。"
+                "結束碼 75 表示遠端暫時連不上，請稍後重試，不得改在本機執行，也不算紅燈。"
+                "commit 訊息的測試指令仍寫 python3 -I -m unittest discover -s <測試目錄> -p <檔名> 等原格式。")
+
     def _changed_tests(self):
+        command = self._remote_entry() or "python3 -I -m unittest discover -s <測試目錄> -p <檔名> [-q]"
         return (f"推送前只跑 test --changed：以 git diff --name-only origin/{self.base}...HEAD 從 merge-base 找出變更，"
                 "加上未提交的修改，只跑本 issue 修改的測試檔與相關測試。"
-                "逐檔執行 python3 -I -m unittest discover -s <測試目錄> -p <檔名> [-q]，記錄紅綠結果。")
+                f"逐檔執行 {command}，記錄紅綠結果。")
 
     def _suite_command(self, pr, head):
         cmd = ["python3", "-I", os.path.join(HERE, "full_suite.py"), "--pr", str(pr),
@@ -2001,7 +2047,7 @@ class Runner:
 - 不合併 PR、不排 merge queue、不開 issue、不 push 到 {self.base}；一個 issue 一個 PR（Closes #{self.n}）。
 - builder 推送自己的 feature 分支一律用（固定參數；帳號取自設定檔的 builder，只推 {self.branch} 這類 feature 分支、不 force）：{push}
   不得自己拼 credential helper（git -c credential.*、GIT_ASKPASS 等），也不得直接 git push，政策會拒絕（#295）。
-- 測試不得加 -W 或 PYTHONWARNINGS 隱藏警告（政策拒絕）。可接 2>&1 | tail -n <行數>、| rg <樣式> 或 | grep -E <樣式> 過濾輸出，指令前加 set -o pipefail; 保留失敗結束碼。
+- 測試不得加 -W 或 PYTHONWARNINGS 隱藏警告（政策拒絕）。可接 2>&1 | tail -n <行數>、| rg <樣式> 或 | grep -E <樣式> 過濾輸出，指令前加 set -o pipefail; 保留失敗結束碼。{self._remote_rule()}
 - 指令被政策拒絕或未涵蓋時：不要請人手動核准單一指令。未涵蓋的指令由程式分類（#305）：只影響本 worktree 或 <ws>/.box、可還原、無對外寫入的會自動放行；違反 contract 或非重大（無法判定、對外連線、工作區外讀取…）的會被拒絕（esc），照拒絕理由改用政策允許的寫法；只有重大清單（推送到預設分支、刪除遠端資源、repo 設定、對其他 repo 留言、花費或憑證、系統權限、寫入工作區外）才上報。確實需要時在 blocked 回報引用理由，並指出政策檔（預設 herdr-tracks/policy.default.toml，或設定檔 [policy] file）要補哪一條規則。
 {self._tdd_line()}
 - commit 單一職責、訊息中文、結尾引用 issue；不署名。builder 不直接 git commit（多行 -m 在核准畫面會被截斷，政策拒絕）：先 git add <paths>，用 CLI 內建的編輯功能把訊息寫進 {msg}（範本 templates/commit-*.txt），再執行（固定參數；先過 commit_lint，身分固定為該帳號的 noreply 信箱，不帶 --amend／--no-verify／-a）：{commit}
@@ -2285,6 +2331,7 @@ class Runner:
                     "另檢查 commit 訊息是否含必填證據（指令、輸出、Red:／Green: SHA）、commit 單一職責與個資，結論以留言記錄。"
                     f"若含（REFACTOR）commit，以 python3 -I {_tool('use/refactor_check.py')} --repo . origin/{self.base}..HEAD 驗證它沒有修改測試檔。"
                     f"依審查資料中的格式檢查結果（必要時才用 python3 -I {_tool('gates/no_comment_lint.py')} --range origin/{self.base}..HEAD --repo .）確認新增或修改的程式行沒有功能說明註解或 docstring，並檢查允許的標記沒有夾帶說明（#415）。"
+                    f"\n{FREE_TEXT_CHECK}\n{PATTERN_RETURN_CHECK}\n"
                     "axis 填 standards。" + self._post_review(pr) + "\n" + self._replay())
             if self.writes_red():
                 duty += ("新鏈路（#426）：紅燈 commit 由寫測試的 tester 集中在前、綠燈在後，不要求逐一交錯；"
@@ -2324,6 +2371,7 @@ class Runner:
                      "是否涵蓋驗收標準。涵蓋不足就補寫並以紅燈 commit 提交。")
         else:
             head += "\n依 issue 的 Test seams 寫測試。"
+        head += f"\n{FREE_TEXT_CHECK}\n{PATTERN_RETURN_CHECK}"
         head += ("\n既有測試（含前一位的測試）有誤、重複或未經 Test seams 時，可以修改或刪除。其餘正確的測試不得改動。"
                  "調整須另以 test(<範圍>): premise — <調整>（#n）提交，本文以「原因：」說明原因與依據。"
                  "逐項說明刪除或改寫後由哪項測試涵蓋原行為，或說明該行為為何不屬於驗收標準。"
@@ -2677,6 +2725,11 @@ class Runner:
                                completed_writers=completed)
             except WritersShort:
                 break
+            except PauseRequested:
+                if completed and not progress:
+                    round_restart.update_state(self.box, self.n,
+                                               writer_progress=dict(cycle=cycle, kinds=completed, last=prev))
+                raise
             except Waiting as wait:
                 if wait.reason == "running" and "test_writers" in self.selected:
                     progress = dict(cycle=cycle, kinds=completed, last=prev, active=st)
@@ -3885,6 +3938,8 @@ class Runner:
                 blocked[s["name"]] = Waiting("policy", exc.args[0])
                 if poll_s:
                     break
+            except PauseRequested as paused:
+                blocked[s["name"]] = paused
             except Waiting as w:
                 if w.reason != "running":
                     blocked[s["name"]] = w
@@ -3894,14 +3949,18 @@ class Runner:
 
     def _collect_round(self, steps, tasks, rnd):
         done, pending, left = {}, list(steps), ROUND_POLL_S
+
+        def unreported():
+            reported = self.role_waits()
+            return any(not isinstance(w, PauseRequested) and w.quota not in reported for w in blocked.values())
+
         blocked = self._poll_steps(pending, tasks, done, 0, rnd)
         while True:
             pending = [s for s in pending if s["name"] not in done]
             if not pending:
                 return [done[s["name"]] for s in steps]
-            reported = self.role_waits()
             running = [s for s in pending if s["name"] not in blocked]
-            if not running or any(w.quota not in reported for w in blocked.values()):
+            if not running or unreported():
                 break
             poll_s = ROUND_SLICE_S if len(pending) > 1 else left
             if left < max(1, poll_s * len(pending)):
@@ -3912,11 +3971,15 @@ class Runner:
                 raise Waiting("running", "、".join(s["name"] for s in running) + " 仍在工作")
             left -= poll_s * len(pending)
             blocked = self._poll_steps(pending, tasks, done, poll_s, rnd)
-            if any(w.quota not in self.role_waits() for w in blocked.values()):
+            if unreported():
                 others = [s for s in pending if s["name"] not in done and s["name"] not in blocked]
                 blocked.update(self._poll_steps(others, tasks, done, 0, rnd))
         self.still_running = bool(running)
-        blocked = [blocked[s["name"]] for s in pending if s["name"] in blocked]
+        paused = next((w for w in blocked.values() if isinstance(w, PauseRequested)), None)
+        if paused and not running and not unreported():
+            raise paused
+        blocked = [blocked[s["name"]] for s in pending if s["name"] in blocked
+                   and not isinstance(blocked[s["name"]], PauseRequested)]
         detail = "\n\n".join(w.detail for w in blocked)
         if any(isinstance(w.detail, lead.WorkerReport) for w in blocked):
             narrative = "\n\n".join(getattr(w.detail, "narrative", w.detail) for w in blocked)
@@ -4523,6 +4586,7 @@ class Runner:
     def merge_guard(self, issue, binding=None):
         problem = self._merge_problem(binding)
         if not problem:
+            self.check_pause()
             self._claim_merge()
         return problem
 
@@ -5253,7 +5317,7 @@ class Runner:
             round_restart.update_state(self.box, self.n, pending_sync=dict(sync, blocked=True, reported=False))
             raise
         except Waiting as wait:
-            if wait.reason != "running":
+            if wait.reason not in ("running", "paused"):
                 round_restart.update_state(self.box, self.n, pending_sync=dict(sync, blocked=True, reported=False))
             raise
         blocked = bool(self.ctx["blocker"])
@@ -5489,6 +5553,9 @@ class ReviewOnlyRunner(Runner):
     def _judgment(self, *args, **kwargs):
         return False
 
+    def check_pause(self):
+        return None
+
     def clear_escalation(self, label=None):
         return []
 
@@ -5521,7 +5588,8 @@ class ReviewOnlyRunner(Runner):
             "spec": "面向「Spec」：差異是否符合 issue 的需求與驗收標準、紅綠證據是否成立、是否夾帶無關修改或個資。",
             "standards": ("面向「Standards」：差異是否符合 repo 規範，以及測試與程式碼品質。檢查測試只經約定的 seam、不模擬內部、"
                           "預期值獨立、紅燈原因相符、每個紅燈都有對應綠燈，以及 commit 訊息證據、單一職責與個資。"
-                          f"以 python3 -I {_tool('gates/no_comment_lint.py')} --range {span} --repo {shlex.quote(repo)} 檢查程式註解。"),
+                          f"以 python3 -I {_tool('gates/no_comment_lint.py')} --range {span} --repo {shlex.quote(repo)} 檢查程式註解。"
+                          f"\n{FREE_TEXT_CHECK}"),
         }[step["axis"]]
         return (f"{self._rules(step['name'])}\n\n【只審查（#844），以下與共同規則不同時以本段為準】\n"
                 f"你是 issue #{self.n}（repo {self.repo}）的 {step['slot']}，帳號 {step['gh_user']}。本次識別 {run_id}。\n"
@@ -6020,6 +6088,12 @@ def main(argv=None, run=None, home=None, *, wait_for_quota=False):
                 return rc
             try:
                 while not runner.quota_ready():
+                    if not runner.still_running:
+                        try:
+                            runner.check_pause()
+                        except PauseRequested as paused:
+                            if runner.confirm_pause():
+                                return stop_for_pause(paused.detail)
                     runner.set_quota_until(time.time() + 60)
                     time.sleep(30)
                     if runner.still_running:
@@ -6047,6 +6121,11 @@ def startup_records(io, a, resolved, lint_since, skip_reason):
         err = apply_decision(io, a.issue, a.decision, by=a.decided_by)
         if err:
             return f"--decision 記錄失敗：{err}"
+
+
+def stop_for_pause(detail):
+    emit_result({"status": "paused", "detail": detail})
+    return exit_code("paused")
 
 
 def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reason, repo):
@@ -6113,6 +6192,10 @@ def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reas
                 detail = res["detail"]
             except GitHubWaiting as wait:
                 detail = wait.detail
+            except PauseRequested as paused:
+                if not runner.confirm_pause():
+                    continue
+                return stop_for_pause(paused.detail)
             except Waiting as wait:
                 if wait.reason != "running":
                     raise

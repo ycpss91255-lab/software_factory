@@ -40,6 +40,23 @@ coordinator、lead 與各角色每次陳述、判斷或決定時，都要附 iss
 
 同一問題第 2 次退回時，先對照兩輪回饋與最小範例重新檢查 Root cause。上報時列出根因與根據，避免逐案補洞。
 
+## 流程判斷只依固定欄位（#929）
+
+流程判斷不得依 agent 或使用者寫的自由文字，只依固定欄位與程式量得到的事實。需要分類時，由產生內容的角色或程式從固定值中選填。
+
+欄位缺少或值不合格時，採取較嚴格的路徑。意思是選擇會停下、退回或上報的結果，不當成通過，也不從說明文字猜測原意。現有例子如下。
+
+- 未通過的檢查項沒填 `severity` 或填了其他值，視為 `major` 並退回（#803，見 `gates.md`）。
+- 測試有誤的回報缺少 `needs_decision` 分類，第 1 次即上報（#852，見 `lead.md`）。
+
+例外只有外部工具的輸出，而且沒有結構化結果可用時才比對文字。比對須符合以下條件。
+
+1. 只放在呼叫該工具的地方。
+2. 排除傳給工具的參數內容，避免把參數裡的文字當成工具的回應。
+3. 附該工具的實際輸出作為測試資料。
+
+寫測試的 tester 與 Standards reviewer 在第一輪就要指出違反本節的做法。同一個比對樣式因漏字第二次被退回時，更換做法，不再增加字詞。`lead_run` 會把這些要求寫進任務文字。
+
 ## 一個 workflow 一個 issue
 
 - workflow 的輸入是一個 issue 編號，只負責這個 issue。
@@ -119,7 +136,7 @@ issue 開立時先在「## Test seams」欄位約定要測的公開介面，buil
 
 ### 測試範圍（#59、#295、#594、#696）
 
-開發時，寫測試的 tester 與 builder 只跑 `test --changed`。以 `git diff --name-only origin/<基底>...HEAD` 從上游分支的 merge-base 找出變更，加上未提交的修改，逐檔驗證本 issue 修改的測試與相關測試。使用 unittest 時執行 `python3 -I -m unittest discover -s <測試目錄> -p <檔名> -q`。審查時沿用 `accept.py --replay` 重現紅綠，範圍限於紅 commit 修改的測試。
+開發時，寫測試的 tester 與 builder 只跑 `test --changed`。以 `git diff --name-only origin/<基底>...HEAD` 從上游分支的 merge-base 找出變更，加上未提交的修改，逐檔驗證本 issue 修改的測試與相關測試。使用 unittest 時執行 `python3 -I -m unittest discover -s <測試目錄> -p <檔名> -q`。設定 `[remote_test]` 時改用 `python3 -I <ws>/.herdr-tracks/app/use/role_remote.py --file <測試檔> [-k <名稱>]` 在遠端執行，結束碼 75 表示可重試，commit 記錄的測試指令格式不變（#1227）。審查時沿用 `accept.py --replay` 重現紅綠，範圍限於紅 commit 修改的測試。
 
 合併前，每個 PR head 只跑一次完整測試。依以下順序選擇執行者。
 

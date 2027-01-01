@@ -1,3 +1,4 @@
+import fcntl
 import io
 import json
 from pathlib import Path
@@ -44,6 +45,92 @@ class WatchTest(unittest.TestCase):
                 rc = exc.code
         self.assertEqual(rc, 0, err.getvalue())
         return out.getvalue().strip()
+
+    def lead_samples(self, status, *times, forge=None):
+        self.herdr.statuses["i7-claude-lead"] = status
+        return [line for now in times for line in self.poll(now, forge=forge).splitlines()]
+
+    def test_continuous_blocked_notifies_once_beyond_300_seconds(self):
+        notices = self.lead_samples("blocked", 100, 110, 120, 130, 450, 780)
+        self.assertEqual(len(notices), 1, notices)
+        self.assertIn("#7 被擋", notices[0])
+
+    def test_single_blocked_sample_is_silent(self):
+        self.assertEqual(self.lead_samples("working", 100), [])
+        notices = self.lead_samples("blocked", 110)
+        notices.extend(self.lead_samples("working", 120, 130, 140))
+        self.assertEqual(notices, [])
+
+    def test_lead_gone_after_single_blocked_sample_only_alerts_abnormal_once(self):
+        self.assertEqual(self.lead_samples("working", 100), [])
+        self.assertEqual(self.lead_samples("blocked", 110), [])
+        del self.herdr.screens["i7-claude-lead"]
+        notices = "\n".join(self.poll(now) for now in (120, 130))
+        self.assertNotIn("#7 被擋", notices)
+        self.assertEqual(notices.count("#7 疑似異常"), 1, notices)
+
+    def test_blocked_issue_without_any_lead_is_reported_once(self):
+        table = running()
+        table.blocked(7, 0)
+        table.save(self.state)
+        self.herdr = FakeHerdr({})
+        notices = [line for now in (100, 110, 450) for line in self.poll(now).splitlines()]
+        self.assertEqual(notices, ["#7 被擋"])
+
+    def test_alternating_samples_never_confirm_blocked_or_recovery(self):
+        def alternate(start):
+            notices = []
+            for now in range(start, start + 120, 20):
+                notices.extend(self.lead_samples("working", now))
+                notices.extend(self.lead_samples("blocked", now + 10))
+            return notices
+
+        self.assertEqual(alternate(100), [])
+        self.assertEqual(self.lead_samples("working", 220, 230, 240, 250), [])
+        confirmed = self.lead_samples("blocked", 260, 270, 280, 290)
+        self.assertEqual(len(confirmed), 1, confirmed)
+        self.assertIn("#7 被擋", confirmed[0])
+        self.assertEqual(alternate(300), [])
+
+    def test_only_sustained_recovery_rearms_blocked_alert(self):
+        first = self.lead_samples("blocked", 100, 110, 120, 130)
+        self.assertEqual(len(first), 1)
+        self.assertIn("#7 被擋", first[0])
+        self.assertEqual(self.lead_samples("working", 140), [])
+        self.assertEqual(self.lead_samples("blocked", 150, 160, 170, 180), [])
+        self.assertEqual(self.lead_samples("working", 190, 200, 210, 220), [])
+        again = self.lead_samples("blocked", 230, 240, 250, 260)
+        self.assertEqual(len(again), 1)
+        self.assertIn("#7 被擋", again[0])
+
+    def test_blocked_after_decision_describes_screen_without_old_report(self):
+        import decisions
+
+        base = "https://example.invalid/o/r/issues/7#issuecomment-"
+        snapshot = {"state": "OPEN", "labels": [{"name": "needs-coordinator"}], "comments": []}
+        forge = forge_state.GitHubForge("o/r", lambda *args: json.dumps(snapshot), ["lead"])
+
+        def post(number, body):
+            url = base + str(number)
+            snapshot["comments"].append({"author": {"login": "lead"}, "url": url, "body": body})
+            return url
+
+        block = {"phase": "report", "role": "supervisor", "issue": 7, "pr": None,
+                 "head_sha": "", "status": "blocked", "decisions": [], "task_hash": "h70",
+                 "blockers": ["等待決定"], "next": "等待決定"}
+        old = post(70, handoff.render("等待決定", block))
+        self.assertEqual(self.poll(100, forge=forge), f"#7 需 coordinator 決定 {old}")
+        post(71, decisions.decision_comment("coordinator", "approve", old, "繼續執行", "2027-01-01"))
+        snapshot["labels"].clear()
+        notices = self.lead_samples("blocked", 110, 120, 130, 140, forge=forge)
+        self.assertEqual(len(notices), 1)
+        self.assertNotIn(old, notices[0])
+        self.assertIn("#7 被擋", notices[0])
+        self.assertRegex(notices[0], r"畫面.*(停|卡)")
+        snapshot["labels"].append({"name": "needs-coordinator"})
+        new = post(72, handoff.render("再次等待決定", dict(block, task_hash="h72")))
+        self.assertEqual(self.poll(150, forge=forge), f"#7 需 coordinator 決定 {new}")
+        self.assertEqual(self.poll(460, forge=forge), "")
 
     def test_prompt_requires_blocked_when_status_available(self):
         for status in ("blocked", None, "working"):
@@ -409,6 +496,41 @@ class WatchTest(unittest.TestCase):
             issue["pause"] = pause
         with open(os.path.join(self.ws, "state.queue.json"), "w", encoding="utf-8") as stream:
             json.dump({"issues": {"7": issue}, "options": {}}, stream)
+
+    def pause_running_team(self):
+        box = Path(self.ws) / ".box"
+        box.mkdir(exist_ok=True)
+        lock = (box / "lead-7.lock").open("w")
+        self.addCleanup(lock.close)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        self.save_pause({"reason": "資源不足"})
+
+    def test_pending_pause_reports_completion(self):
+        self.pause_running_team()
+        self.report = {"kind": "done", "handoff_url": "https://example.invalid/issues/7#issuecomment-3"}
+        self.assertIn("#7 完成", self.poll(100))
+
+    def test_pending_pause_reports_escalation(self):
+        self.pause_running_team()
+        url = "https://example.invalid/issues/7#issuecomment-4"
+        self.report = {"kind": "needs-coordinator", "handoff_url": url}
+        self.assertIn(url, self.poll(100))
+
+    def test_pending_pause_reports_stall(self):
+        self.pause_running_team()
+        self.assertEqual(self.poll(100), "")
+        self.assertIn("#7 疑似卡住", self.poll(3700))
+
+    def test_single_issue_watch_reports_escalation_during_pending_pause(self):
+        self.pause_running_team()
+        url = "https://example.invalid/issues/7#issuecomment-5"
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = coordinator.main(["watch", "--issue", "7", "--state", self.state, "--ws", self.ws],
+                                  run=self.herdr, now=100, git=FakeGit(),
+                                  forge=lambda n: {"kind": "needs-coordinator", "handoff_url": url})
+        self.assertEqual(rc, 0, out.getvalue())
+        self.assertIn(url, out.getvalue())
 
     def test_only_reasoned_pause_silences_stall_until_resume(self):
         self.save_pause({"reason": "  ", "basis": "#863"})
