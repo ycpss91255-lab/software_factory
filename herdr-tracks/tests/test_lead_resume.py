@@ -263,6 +263,15 @@ class MergedRun(FakeRun):
         self.stuck = stuck
         self.events = []
         self.comments = []
+        self.posted = []
+
+    def __call__(self, cmd, env=None, stdin=None):
+        if cmd[:4] == ["gh", "issue", "comment", "7"]:
+            self.posted.append({"author": self.user, "body": stdin, "url": CMT})
+        return super().__call__(cmd, env, stdin)
+
+    def final_reports(self):
+        return [c for c in self.posted if handoff.is_final(handoff.parse(c["body"]))]
 
     def reply(self, cmd, env=None):
         if cmd[:4] == ["gh", "issue", "view", "7"]:
@@ -322,6 +331,17 @@ class MergedRerunTest(unittest.TestCase):
         result, error = self.rerun(run)
         self.assertEqual(result["status"], "done", error)
         self.assertEqual(run.events, ["CLOSED", "comment"])
+
+    def test_rerun_after_failed_close_only_then_posts_one_final_report(self):
+        run = MergedRun(stuck=True)
+        self.rerun(run)
+        self.assertEqual(run.final_reports(), [])
+        run.comments, run.posted, run.stuck = list(run.posted), [], False
+        run.events.clear()
+        result, error = self.rerun(run)
+        self.assertEqual(result["status"], "done", error)
+        self.assertEqual(run.events, ["OPEN", "close", "CLOSED", "comment"])
+        self.assertEqual(run.posted, run.final_reports())
 
 
 class LeadIOResumeQueriesTest(unittest.TestCase):
