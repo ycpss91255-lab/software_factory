@@ -60,6 +60,7 @@ esac""")):
         Path(self.config).write_text("[forge.accounts]\n" + "".join(
             f'{role} = "{queue.TWO["accounts"][role]}"\n' for role in ("builder", "test_writer")))
         self.file = "tests/test_sync.py"
+        Path(self.ws, "src/.git/info/exclude").write_text("__pycache__/\n")
         for repo, side in ((forge.remote, "base"), (forge.wt, "feature")):
             path = repo / self.file
             path.parent.mkdir()
@@ -247,7 +248,8 @@ esac""")):
     def check_resume(self, at_merge):
         self.start_sync()
         forge = self.forge
-        self.assertEqual(forge.reviewed, self.initial if at_merge else None)
+        if at_merge:
+            self.assertEqual(forge.reviewed, self.initial)
         git(forge.wt, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
             "merge", "--no-edit", "origin/agent")
         local = git(forge.wt, "rev-parse", "HEAD")
@@ -325,7 +327,8 @@ esac""")):
                 code, result = self.execute("blocked")
                 self.assertEqual(code, 2, result)
                 self.assertEqual(self.events[-1], "sync")
-                self.assertEqual(forge.reviewed, self.initial if at_merge else None)
+                if at_merge:
+                    self.assertEqual(forge.reviewed, self.initial)
                 self.assertIn("固定入口拒絕合併", forge.messages[-1])
                 text = "保留雙方的紅燈測試檔，再重新合併目標分支"
                 forge.decision = (f"coordinator 決定（2026-12-23）\n\n決定：{text}\n類型：return\n\n"

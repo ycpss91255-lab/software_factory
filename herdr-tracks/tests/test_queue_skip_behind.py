@@ -3,7 +3,7 @@ import unittest
 import _paths
 import lead
 import lead_io
-from test_final_gate_queue import Forge, execute
+from test_final_gate_queue import Forge, execute, since
 from test_lead_io import mk
 from test_merge_conflict_queue import status
 from test_two_stage_review import FINAL_FIXES, FINAL_PASS
@@ -46,14 +46,14 @@ class QueueSyncTest(unittest.TestCase):
                 self.assertEqual((events, forge.head, updates),
                                  (["suite-a", "final-a", "merge"], original, []))
 
-    def test_conflict_needs_builder_before_suite(self):
-        self.assertEqual(self.flow(QueueForge(conflict=True)),
+    def test_conflict_needs_builder_before_merge(self):
+        self.assertEqual(since(self.flow(QueueForge(conflict=True)), "builder"),
                          ["builder", "suite-b", "final-b", "merge"])
 
-    def test_sync_before_suite_without_confirmed_queue_tests(self):
+    def test_sync_before_merge_without_confirmed_queue_tests(self):
         for queue, enabled in ((False, True), (None, True), (True, False)):
             with self.subTest(queue=queue, enabled=enabled):
-                self.assertEqual(self.flow(QueueForge(queue), enabled),
+                self.assertEqual(since(self.flow(QueueForge(queue), enabled), "sync"),
                                  ["sync", "suite-b", "final-b", "merge"])
 
     def test_unconfirmed_queue_requires_current_base(self):
@@ -65,8 +65,8 @@ class QueueSyncTest(unittest.TestCase):
                 with self.assertRaises(lead_io.StaleBaseError):
                     io.require_current_base(forge.pr, "agent", forge.head, retry_transient=True)
 
-    def test_conflict_found_after_unknown_read_needs_builder_before_suite(self):
-        self.assertEqual(self.flow(LateConflictForge(conflict=True)),
+    def test_conflict_found_after_unknown_read_needs_builder_before_merge(self):
+        self.assertEqual(since(self.flow(LateConflictForge(conflict=True)), "builder"),
                          ["builder", "suite-b", "final-b", "merge"])
 
 
@@ -99,10 +99,10 @@ class QueueStopTest(unittest.TestCase):
         self.assertNotIn("merge", forge.events)
         return [event for event in forge.events if event != "compare"]
 
-    def test_non_boolean_setting_syncs_before_suite(self):
+    def test_non_boolean_setting_syncs_and_retests(self):
         for value in ("true", 1):
             with self.subTest(value=value):
-                self.assertEqual(self.stopped(QueueForge(), value)[:2], ["sync", "suite-b"])
+                self.assertEqual(since(self.stopped(QueueForge(), value), "sync")[:2], ["sync", "suite-b"])
 
     def test_failed_suite_stops_before_final_and_merge(self):
         events = self.stopped(FailedSuiteForge())

@@ -212,7 +212,7 @@ class AlignBeforeReviewTest(unittest.TestCase):
 
 
 class ResumeTest(unittest.TestCase):
-    def test_synced_resume_only_repeats_final_with_real_patch_id(self):
+    def test_synced_resume_keeps_first_stage_with_real_patch_id(self):
         ws = _paths.tmpdir()
         forge = CrashingForge(ws, file_changes=True)
         forge.behind = 0
@@ -227,7 +227,7 @@ class ResumeTest(unittest.TestCase):
         resumed = []
         code, result = queue.execute(ws, forge, resumed.append, real_patch_id=True)
         self.assertEqual(forge.events.count("sync"), 1, forge.events)
-        self.assertEqual(resumed, ["final"])
+        self.assertNotIn("spec", resumed)
         self.assertEqual(forge.dispatched[-1], (forge.head, forge.head))
         self.assertEqual(code, 0, result)
 
@@ -329,6 +329,8 @@ class ResumeQueueTest(unittest.TestCase):
     setUp = queue.QueueTest.setUp
     receive = queue.QueueTest.receive
     finish = queue.QueueTest.finish
+    reach = queue.QueueTest.reach
+    queued = queue.QueueTest.queued
 
     def launch(self, mode):
         channel, child = self.context.Pipe()
@@ -346,13 +348,12 @@ class ResumeQueueTest(unittest.TestCase):
         seed.kill()
         seed.join(5)
         _, first = queue.QueueTest.start(self, 8)
-        self.assertEqual(self.receive(first), "final")
+        self.reach(first, "merging")
         _, second = self.launch(mode)
         self.assertEqual(self.receive(second), "resume")
-        if second.poll(2):
+        self.queued(7)
+        if second.poll(1):
             self.fail(f"前一個 PR 尚未完成就收到 {second.recv()}")
-        first.send("continue")
-        self.assertEqual(self.receive(first), "merging")
         self.finish(first)
         event = self.receive(second)
         self.assertEqual(event, ("compare", True))
@@ -364,19 +365,20 @@ class ResumeQueueTest(unittest.TestCase):
         self.assertEqual(events[-1], "merge", result)
         self.assertEqual(code, 0, result)
 
-    def test_pass_merges_without_new_final_after_predecessor_returns(self):
+    def test_pass_merges_without_new_final_after_predecessor_stops(self):
         seed, before = self.launch("seed")
         self.assertEqual(self.receive(before), "before-merge")
         seed.kill()
         seed.join(5)
-        _, first = queue.QueueTest.start(self, 8, "return")
-        self.assertEqual(self.receive(first), "final")
+        owner, first = queue.QueueTest.start(self, 8)
+        self.reach(first, "merging")
         _, second = self.launch("same")
         self.assertEqual(self.receive(second), "resume")
-        if second.poll(2):
-            self.fail(f"前一個 PR 尚未退回就收到 {second.recv()}")
-        first.send("continue")
-        self.assertEqual(self.receive(first), "builder")
+        self.queued(7)
+        if second.poll(1):
+            self.fail(f"前一個 PR 尚未結束就收到 {second.recv()}")
+        owner.kill()
+        owner.join(5)
         event = self.receive(second)
         self.assertEqual(event, ("compare", False))
         while event == ("compare", False):

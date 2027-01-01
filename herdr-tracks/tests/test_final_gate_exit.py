@@ -1,7 +1,6 @@
 import multiprocessing
 from pathlib import Path
 import re
-import sys
 import time
 import unittest
 
@@ -14,16 +13,22 @@ def worker(ws, n, channel, running):
     forge.running = running
 
     def observe(event):
+        if event == "final":
+            return
         channel.send(event)
         if event == "running":
             forge.running = False
-        elif event == "final":
+        elif event == "merging":
             channel.recv()
 
-    try:
-        code, result = queue.execute(ws, forge, observe)
-    except queue.lead_run.Waiting:
-        sys.exit(4)
+    forge.on_merge = observe
+    while True:
+        try:
+            code, result = queue.execute(ws, forge, observe)
+            break
+        except queue.lead_run.Waiting as wait:
+            if wait.reason != "running":
+                raise
     channel.send((code, result, forge.events))
 
 
@@ -55,29 +60,27 @@ class ExitTest(unittest.TestCase):
         self.assertEqual(code, 0, result)
         self.assertEqual(events[-1], "merge")
 
-    def test_running_final_is_polled_until_merge_before_next_pr(self):
+    def test_running_final_finishes_before_merge_and_next_pr_waits(self):
         _, first = self.start(8, running=True)
-        self.assertEqual(self.receive(first), "final")
-        first.send("continue")
         self.assertEqual(self.receive(first), "running")
+        self.assertEqual(self.receive(first), "merging")
         _, second = self.start(7)
-        if second.poll(2):
-            self.fail(f"前一個 PR 仍在把關，第二個 PR 已派工 {second.recv()}")
-        self.assertEqual(self.receive(first), "final")
+        queue.QueueTest.queued(self, 7)
+        self.assertFalse(second.poll(1), "前一個 PR 尚未合併，第二個 PR 就進入合併")
         self.finish(first)
-        self.assertEqual(self.receive(second), "final")
+        self.assertEqual(self.receive(second), "merging")
         self.finish(second)
 
     def test_watch_detects_stall_after_waiter_is_killed(self):
         _, first = self.start(8)
-        self.assertEqual(self.receive(first), "final")
+        self.assertEqual(self.receive(first), "merging")
         waiter, second = self.start(7)
         state = Path(self.ws, ".box/lead-7.state.json")
         deadline = time.monotonic() + 30
         while not re.search(r"\b13\b", state.read_text()):
             self.assertLess(time.monotonic(), deadline, "狀態沒有顯示等待的 PR")
             time.sleep(0.05)
-        self.assertFalse(second.poll(), "前一個 PR 把關中就已派工")
+        self.assertFalse(second.poll(), "前一個 PR 尚未合併，第二個 PR 就進入合併")
         monitor = queue.watch.WatchTest()
         monitor.ws, monitor.report = self.ws, None
         monitor.state = str(Path(self.ws, "state.json"))
