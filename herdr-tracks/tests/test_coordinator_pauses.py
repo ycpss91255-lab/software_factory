@@ -1,3 +1,4 @@
+from unittest.mock import patch as patch_environment
 import json
 
 import _paths  # noqa: F401
@@ -124,6 +125,7 @@ class PauseTest(Env):
         self.assertIn(URL + "0", poll(3705, *stuck))
         self.assertEqual(poll(3706, *stuck), "")
 
+    @patch_environment.dict("os.environ", HERDR_TRACKS_ROLE="dispatcher")
     def test_stop_tracks_queue_and_issue_pauses_independently(self):
         from unittest.mock import patch
         from test_coordinator_stop_hook import coordinator_stop
