@@ -29,13 +29,17 @@ def skip_report(skipped):
 def check(ctx):
     skipped = {}
     try:
-        conflicts, todo, diff = ws_harness.inspect(ctx.ws, with_diff=True,
+        entries = ws_harness.entries(ctx.ws)
+        conflicts, todo, diff = ws_harness.inspect(ctx.ws, with_diff=True, ents=entries,
                                                   accepted=ctx.options.get("accepted"), skipped=skipped)
     except OSError as e:
         return init.Status("conflict", tr("harness.unknown", error=e))
     report = skip_report(skipped)
     if conflicts:
         return init.Status("conflict", tr("harness.conflict", paths=", ".join(conflicts)), diff=diff)
+    hashes, installed = ws_harness.release_hashes(ctx.ws, entries)
+    fingerprints = dict(fingerprint=init.content_fingerprint(hashes),
+                        installed_fingerprint=init.content_fingerprint(installed) if installed else "")
     writes = [rel for rel, kind, _ in todo if kind not in ("record", "remove")]
     updates = [rel for rel, kind, _ in todo if kind == "update"]
     removes = [rel for rel, kind, _ in todo if kind == "remove"]
@@ -45,10 +49,10 @@ def check(ctx):
             detail += " " + tr("harness.update", paths=", ".join(updates))
         if removes:
             detail += " " + tr("harness.remove", paths=", ".join(removes))
-        return init.Status("missing", detail + report, paths=(*writes, *removes, ws_harness.MANIFEST))
+        return init.Status("missing", detail + report, paths=(*writes, *removes, ws_harness.MANIFEST), **fingerprints)
     if todo:
-        return init.Status("missing", tr("harness.record", ws=ctx.ws) + report, paths=(ws_harness.MANIFEST,))
-    return init.Status("done", tr("harness.done", ws=ctx.ws) + _codex_hint(ctx) + report)
+        return init.Status("missing", tr("harness.record", ws=ctx.ws) + report, paths=(ws_harness.MANIFEST,), **fingerprints)
+    return init.Status("done", tr("harness.done", ws=ctx.ws) + _codex_hint(ctx) + report, **fingerprints)
 
 
 def _link(ctx, path, dest):
