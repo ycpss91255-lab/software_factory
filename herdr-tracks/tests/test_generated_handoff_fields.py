@@ -135,3 +135,13 @@ class GeneratedHandoffFields(unittest.TestCase):
         self.assertEqual(len(run.calls["builder"]), 1)
         self.assertEqual(run.code, 2)
         self.assertFalse([body for body in run.io.sent if "使用 Codex 核對" in body])
+
+    def test_omitting_every_comment_field_still_requires_a_comment(self):
+        def omit(result):
+            del result["conclusion"], result["notes"]
+
+        run = self.run_fields(change=omit, driver_checks=True)
+        for slot in ROLES:
+            with self.subTest(slot=slot):
+                self.comment(run, slot)
+        self.assertEqual(run.code, 0, run.io.records[-1:])
