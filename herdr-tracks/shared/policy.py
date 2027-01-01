@@ -432,6 +432,9 @@ INVESTIGATE_DUTY = ("coordinator 不查已開工 issue 的根因，也不讀 PR 
 _GH_VALUE_OPTIONS = {"-R", "--repo", "--json", "-q", "--jq", "-t", "--template", "-H", "--header", "-X", "--method",
                      "--cache", "--hostname", "-p", "--preview", "--color"}
 _API_ITEM = re.compile(r"(?:^|/)repos/[^/]+/[^/]+/(issues|pulls)/([^/]+)(/files)?/?$")
+_PROGRESS_PATH = (r"\.(?:state|state_reason|labels|assignees|milestone|comments|sub_issues_summary|number|title|"
+                  r"created_at|updated_at|closed_at|html_url)(?:\.\w+|\[\d*\])*")
+_PROGRESS_JQ = re.compile(rf"\s*{_PROGRESS_PATH}(?:\s*,\s*{_PROGRESS_PATH})*\s*")
 
 
 def _started(number, ctx):
@@ -458,13 +461,16 @@ def investigates(words, ctx):
         return True
     if args[:2] == ["issue", "view"]:
         fields = ",".join(options.get("--json", [])).split(",")
-        if options.get("--json") and "body" not in fields:
+        if "body" not in fields and (options.get("--json") or {"-c", "--comments"}.intersection(words)):
             return False
         number = re.sub(r"^#|^https?://\S*/issues/|[?#/].*$", "", args[2]) if len(args) > 2 else ""
         return _started(number, ctx)
     if args[:1] == ["api"] and len(args) > 1:
         item = _API_ITEM.search(re.split(r"[?#]", args[1])[0])
         if item and item[1] == "issues":
+            filters = options.get("-q", []) + options.get("--jq", [])
+            if filters and all(_PROGRESS_JQ.fullmatch(text) for text in filters):
+                return False
             return _started(item[2], ctx)
         headers = options.get("-H", []) + options.get("--header", [])
         return bool(item and (item[3] or any(re.search(r"diff|patch", header) for header in headers)))
