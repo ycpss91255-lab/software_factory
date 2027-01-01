@@ -125,7 +125,8 @@ class RoleDuties(unittest.TestCase):
                     self.assertRegex(hook.stderr, "lead")
             for command in ("issue view 1 --json state,labels,comments", "issue view 2 --json body,comments",
                             "issue view 1 --comments", "api repos/o/r/issues/1 --jq .state",
-                            "api repos/o/r/issues/1 --jq .sub_issues_summary"):
+                            "api repos/o/r/issues/1 --jq .sub_issues_summary", "issue view 1 -c",
+                            "api repos/o/r/issues/1 -q .state", "api repos/o/r/issues/1 --jq '.labels[].name'"):
                 with self.subTest(command=command, allowed=True):
                     hook, cli = self.decisions("coordinator", f"{GH} {command}", ws)
                     self.assertEqual((hook.returncode, cli.returncode), (0, 0), hook.stderr + cli.stderr)
