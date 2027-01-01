@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -6,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 import _paths
+import lead_run
 import remote_suite
 import test_shared_review_data as shared
 
@@ -41,6 +43,30 @@ tar -xf - <&3
 echo 1 >&5
 exec 5>&-
 exec "$@"
+"""
+
+
+INTERRUPT = """import contextlib, os, signal, time, unittest
+from pathlib import Path
+trace, stopped, box = Path({trace!r}), Path({stopped!r}), Path({box!r})
+class Example(unittest.TestCase):
+    def test_case(self):
+        with trace.open("a") as log:
+            print({name!r}, file=log)
+        print("ran", {name!r})
+        rank = trace.read_text().splitlines().index({name!r})
+        deadline = time.monotonic() + 10
+        while rank > 1 and not stopped.exists():
+            self.assertLess(time.monotonic(), deadline)
+            text = ""
+            for path in box.rglob("*"):
+                with contextlib.suppress(OSError):
+                    text += path.read_text(errors="replace") if path.is_file() else ""
+            if rank == 2 and sum(f"ran {{n}}" in text for n in {names!r}) > 1:
+                time.sleep(0.5)
+                os.kill({lead}, signal.SIGINT)
+                stopped.touch()
+            time.sleep(0.05)
 """
 
 
@@ -123,6 +149,11 @@ fi
         self.assertEqual(self.uploads.read_text().splitlines(), ["2"])
         self.assertEqual(self.review.events.count("replay"), 1)
 
+    def saved(self):
+        box = Path(self.review.s.box)
+        text = "".join(p.read_text(errors="replace") for p in box.rglob("*") if p.is_file())
+        return [name for name in self.names if f"ran {name}" in text]
+
     def test_remote_restart_skips_saved_batch_only_on_same_head(self):
         for changed in (False, True):
             with self.subTest(changed=changed):
@@ -130,26 +161,18 @@ fi
                 self.remote()
                 review = self.review
                 trace = Path(review.s.tmp) / "executed"
+                stopped = Path(review.s.tmp) / "stopped"
                 for name in self.names:
-                    path = Path(self.runner.wt_path) / name
-                    with path.open("a") as script:
-                        script.write(f"with open({str(trace)!r}, 'a') as log:\n    print({name!r}, file=log)\n")
+                    (Path(self.runner.wt_path) / name).write_text(INTERRUPT.format(
+                        name=name, trace=str(trace), stopped=str(stopped), box=review.s.box,
+                        names=self.names, lead=os.getpid()))
                 config = self.runner.config
-                save = self.runner._save_packet
-                saved = []
-
-                def interrupt(data, stage):
-                    save(data, stage)
-                    batch = [c for c in data["checks"] if c["kind"] == "related"]
-                    if 0 < len(batch) < len(self.names):
-                        saved.extend(c["command"][-1] for c in batch)
-                        raise KeyboardInterrupt
-
-                with patch.object(self.runner, "_save_packet", interrupt):
-                    with self.assertRaises(KeyboardInterrupt):
-                        self.runner.verify(7)
-                self.assertTrue(saved)
+                with contextlib.suppress(KeyboardInterrupt, lead_run.Waiting):
+                    self.runner.verify(7)
+                self.assertTrue(stopped.exists(), "遠端執行期間沒有先存下已完成的測試檔")
+                self.assertEqual(review.tasks(), [])
                 self.assertFalse(self.base.exists() and any(self.base.iterdir()))
+                saved = self.saved()
                 trace.write_text("")
                 review.restart()
                 review.s.r.config = config
@@ -160,7 +183,7 @@ fi
                                 commits=[shared.red(), shared.green("bld", sha=review.head)])
                 result = review.verify_with_restarts()
                 self.assertEqual(result.get("review"), "pass", result)
-                expected = [n for n in self.names if changed or Path(n).name not in saved]
+                expected = [n for n in self.names if changed or n not in saved]
                 self.assertCountEqual(trace.read_text().splitlines(), expected)
                 self.assertNotIn("related", review.events)
                 packet = json.loads(review.packet().read_text())
