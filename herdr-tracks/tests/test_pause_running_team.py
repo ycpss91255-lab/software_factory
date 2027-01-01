@@ -1,49 +1,68 @@
-import fcntl
-import unittest
+import io
+import json
+from contextlib import redirect_stdout
 from pathlib import Path
 
-import _paths  # noqa: F401
-import test_idle_team
-from test_lead_run import make
-from test_red_by_tester_chain import CHAIN, chain_drive, names
+import _paths
+import coordinator
+from init_helpers import complete_marker
+from test_approve_in_process import ApprovalCase, Screens
+from test_lead_run import ok
+from test_red_by_tester_chain import WROTE
 
 
-def setUpModule():
-    test_idle_team.setUpModule()
+class PausingScreens(Screens):
+    def __init__(self, role, pause):
+        super().__init__({})
+        self.target = role
+        self.pause = pause
+        self.roles = []
+
+    def drive(self, argv):
+        role = argv[argv.index("--name") + 1].split("-", 2)[2]
+        self.roles.append(role)
+        if role == self.target and self.pause:
+            pause, self.pause = self.pause, None
+            pause()
+            return 5, json.dumps(dict(status="running", agent_status="working"))
+        if role.startswith("test-writer"):
+            return 0, json.dumps(ok(WROTE)[1])
+        return super().drive(argv)
 
 
-class PauseRunningTeam(unittest.TestCase):
+class PauseRunningTeam(ApprovalCase):
+    def start(self, role):
+        tmp = _paths.tmpdir()
+        complete_marker(tmp)
+        self.launched = []
+        self.state = str(Path(tmp, "state.json"))
+        self.command = "python3 -I lead_run.py --issue 7 --slug demo --base agent"
+        table = coordinator.StatusTable()
+        table.dispatched(7, 0, config=str(Path(tmp, "c.toml")), box=str(Path(tmp, "box")))
+        table.rows[7]["lead_command"] = self.command
+        table.save(self.state)
+        self.screen = PausingScreens(role, lambda: self.coordinate("pause", "--reason", "資源不足"))
+        return tmp
+
+    def coordinate(self, *args):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = coordinator.main([*args, "--issue", "7", "--state", self.state], run=self.screen,
+                                  launcher=lambda *a, **kw: self.launched.append(kw["cmd"]))
+        self.assertEqual(rc, 0, out.getvalue())
+
+    def resume(self):
+        self.coordinate("resume")
+        self.assertEqual(self.launched, [self.command])
+
     def test_resume_continues_with_second_writer(self):
-        team = test_idle_team.IdleTeam()
-        team.setUp()
-        self.addCleanup(team.tearDown)
-        box = Path(team.box)
-        (box / "lead-7.state.json").write_text("{}")
-        drive = chain_drive()
-        first = "i7-codex-test-writer"
-
-        def dispatch(argv):
-            result = drive(argv)
-            if names(drive) == [first]:
-                team.pause()
-            return result
-
-        def run():
-            runner, _, _ = make(str(Path(team.ws).parent), box=team.box, resolved=CHAIN, drive=dispatch)
-            runner.config = team.config
-            with (box / "lead-7.lock").open("a") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
-                return runner.verify(7)
-
-        run()
+        tmp = self.start("test-writer")
+        self.cli(tmp, flags=())
         with self.subTest(stage="pause"):
-            self.assertEqual(names(drive), [first])
-        before_resume = len(drive.calls)
-        team.cli("resume", "--issue", "7")
-        self.assertEqual([launch[4] for launch in team.launched], [team.command])
-        result = run()
-        self.assertEqual(result["review"], "pass")
+            self.assertEqual(self.screen.roles, ["test-writer", "test-writer"])
+        before_resume = len(self.screen.roles)
+        self.resume()
+        self.cli(tmp, flags=())
         with self.subTest(stage="resume"):
-            self.assertEqual(names(drive).count(first), 1)
-            self.assertEqual(names(drive)[before_resume:before_resume + 2],
-                             ["i7-claude-test-writer-r2", "i7-codex-builder"])
+            self.assertEqual(self.screen.roles.count("test-writer"), 2)
+            self.assertEqual(self.screen.roles[before_resume:before_resume + 2], ["test-writer-r2", "builder"])
