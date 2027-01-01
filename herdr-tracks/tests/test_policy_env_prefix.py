@@ -485,6 +485,27 @@ class EnvPrefixTest(unittest.TestCase):
                 result = self.hook(command, "lead")
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_unlisted_prefix_is_named_with_command_substitution_in_every_position(self):
+        prefixed = "UNLISTED_1111=1 cat AGENTS.md"
+        commands = (
+            'UNLISTED_1111="$(pwd)" cat AGENTS.md',
+            'UNLISTED_1111=1 cat "$(pwd)/AGENTS.md"',
+            'TMPDIR=/tmp/x UNLISTED_1111=1 cat "$(pwd)/AGENTS.md"',
+            f'cat "$(pwd)/AGENTS.md"\n{prefixed}',
+            f'cat "$(pwd)/AGENTS.md";{prefixed}',
+            f'cat "$(pwd)/AGENTS.md"&&{prefixed}',
+            f'cat "$(pwd)/AGENTS.md"|{prefixed}',
+            f'cat "$({prefixed})"',
+            f"cat `{prefixed}`",
+        )
+        for check in (self.cli, self.hook):
+            for command in commands:
+                with self.subTest(interface=check.__name__, command=command):
+                    result = check(command, "lead")
+                    self.assertIn("前置環境變數 UNLISTED_1111", result.stderr,
+                                  f"exit={result.returncode}: {result.stderr}")
+                    self.assertEqual(result.returncode, 2)
+
     def test_existing_decisions(self):
         cases = {
             DIFF: 0,
