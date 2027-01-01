@@ -135,6 +135,29 @@ class Launch(unittest.TestCase):
                     self.assertEqual(pane.closed, {})
                 self.assertEqual(pane.typed, [])
 
+    def test_foreground_without_pids_receives_no_input(self):
+        for created in (True, False):
+            for program in ({}, {"name": "sleep"}):
+                with self.subTest(created=created, program=program):
+                    class NoPidPane(Pane):
+                        def __call__(self, *args, **kwargs):
+                            if args[:2] == ("pane", "process-info"):
+                                return {"result": {"process_info": {"foreground_processes": [program]}}}
+                            return super().__call__(*args, **kwargs)
+
+                    self.setUp()
+                    pane = NoPidPane(self.box, created=created, ready_on=1)
+                    pane.executes = True
+                    error = None
+                    try:
+                        self.launch(pane)
+                    except hd.ShellNotReady as exc:
+                        error = exc
+                    self.assertEqual(pane.typed, [])
+                    self.assertIsNotNone(error)
+                    if not created:
+                        self.assertEqual(pane.closed, {})
+
     def test_new_pane_with_sleep_receives_no_input_or_retry(self):
         pane = Pane(self.box, busy=True)
         with self.assertRaises(RuntimeError) as error:
