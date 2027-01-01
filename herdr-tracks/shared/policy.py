@@ -427,6 +427,50 @@ def dispatches(words):
                for script, action in zip(words, words[1:]))
 
 
+INVESTIGATE_DUTY = ("coordinator 不查已開工 issue 的根因，也不讀 PR 改動，請交由 lead 處理："
+                    "需要進度時只讀狀態、標籤與留言（gh issue view <n> --json state,labels,comments）（#1150）")
+_GH_VALUE_OPTIONS = {"-R", "--repo", "--json", "-q", "--jq", "-t", "--template", "-H", "--header", "-X", "--method",
+                     "--cache", "--hostname", "-p", "--preview", "--color"}
+_API_ITEM = re.compile(r"(?:^|/)repos/[^/]+/[^/]+/(issues|pulls)/([^/]+)(/files)?/?$")
+
+
+def _started(number, ctx):
+    box = ctx.get("box") or (os.path.join(ctx["ws"], ".box") if ctx.get("ws") else None)
+    if not box:
+        return False
+    if number.isdecimal():
+        return os.path.exists(os.path.join(box, f"lead-{number}.state.json"))
+    return bool(glob.glob(os.path.join(glob.escape(box), "lead-*.state.json")))
+
+
+def investigates(words, ctx):
+    if not words or os.path.basename(words[0]) != "gh":
+        return False
+    args, options = [], {}
+    rest = iter(words[1:])
+    for word in rest:
+        flag, attached, value = word.partition("=")
+        if flag in _GH_VALUE_OPTIONS:
+            options.setdefault(flag, []).append(value if attached else next(rest, ""))
+        elif not word.startswith("-"):
+            args.append(word)
+    if args[:2] == ["pr", "diff"]:
+        return True
+    if args[:2] == ["issue", "view"]:
+        fields = ",".join(options.get("--json", [])).split(",")
+        if options.get("--json") and "body" not in fields:
+            return False
+        number = re.sub(r"^#|^https?://\S*/issues/|[?#/].*$", "", args[2]) if len(args) > 2 else ""
+        return _started(number, ctx)
+    if args[:1] == ["api"] and len(args) > 1:
+        item = _API_ITEM.search(re.split(r"[?#]", args[1])[0])
+        if item and item[1] == "issues":
+            return _started(item[2], ctx)
+        headers = options.get("-H", []) + options.get("--header", [])
+        return bool(item and (item[3] or any(re.search(r"diff|patch", header) for header in headers)))
+    return False
+
+
 def shell_command(words):
     if not words:
         return None
@@ -1048,6 +1092,8 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
             return "deny", r["reason"]
     if role != "coordinator" and dispatches(_canon_tokens(body)):
         return "deny", DISPATCH_DUTY
+    if role == "coordinator" and investigates(_canon_tokens(body), ctx):
+        return "deny", INVESTIGATE_DUTY
     if role in ("reviewer", "tester") and re.match(r"^python3?\s+(?:-I\s+)?\S*accept\.py\s+--replay\s", canon):
         if HERE not in sys.path:
             sys.path.insert(0, HERE)
