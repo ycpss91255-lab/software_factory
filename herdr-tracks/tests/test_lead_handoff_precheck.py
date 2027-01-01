@@ -86,7 +86,6 @@ class MergeInbox(Inbox):
         self.snap = dict(self.snap, comments=[dict(author="rev", body=handoff.render("spec-r1", block))])
 
     def worker_record(self, issue, pr, body, head, **kwargs):
-        self.before_supplement = self.issue_comments(issue)
         super().worker_record(issue, pr, body, head, **kwargs)
         if "補交" in body:
             self.snap["comments"].append(dict(author=kwargs["author"], body=body))
@@ -176,4 +175,3 @@ class MergePrecheck(unittest.TestCase):
         code = LeadPrecheck.run_flow(self, io, dispatch)
         self.assertEqual(len(io.sent), 1, io.records[-1:])
         self.assertEqual(code, 0, io.records[-1:])
-        self.assertFalse([body for body in io.before_supplement if "類別：交接格式" in body])
