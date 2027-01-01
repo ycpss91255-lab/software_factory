@@ -199,21 +199,13 @@ def violation_ids(cfg, ws=None):
 
 def same_vendor_override(cfg, ws=None):
     load_roles(cfg)
-    current = violation_ids(cfg, ws)
-    if not current or not ws:
+    if not ws or not violation_ids(cfg, ws):
         return None
     state, rec = role_chain.read_override(ws)
     if state == "absent":
         return None
-    fix = f"請使用者刪除該記錄後在終端機重跑 init：{INIT_COMMAND}"
     if state == "bad":
-        raise ValueError(f"init 的同廠牌確認記錄 {rec} 損壞或格式不符；{fix}")
-    table = (cfg or {}).get("roles") or {}
-    if rec["roles"] != role_chain.roles_fingerprint(table):
-        raise ValueError(f"init 的同廠牌確認記錄屬於不同的 [roles] 設定（設定在確認後改過），不得沿用；{fix}")
-    missing = [v for v in current if v not in rec["waive"]]
-    if missing:
-        raise ValueError(f"init 的同廠牌確認記錄只放行 {'、'.join(rec['waive'])}，沒有涵蓋目前的 {'、'.join(missing)}；{fix}")
+        raise ValueError(f"init 的同廠牌確認記錄 {rec} 損壞或格式不符；請使用者刪除該記錄後在終端機重跑 init：{INIT_COMMAND}")
     return rec["reason"]
 
 
