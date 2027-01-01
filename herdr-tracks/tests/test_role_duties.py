@@ -96,6 +96,16 @@ class RoleDuties(unittest.TestCase):
                 hook, cli = self.decisions(role, command, "/w")
                 self.assertEqual((hook.returncode, cli.returncode), (0, 0), hook.stderr + cli.stderr)
 
+    def test_lead_cannot_commit_through_builder_entry(self):
+        script = f"{USE}/commit_tdd.py --worktree {WT} --message-file /w/.box/i1-commit-msg.txt"
+        for role, command in (("lead", script), ("supervisor", script), ("supervisor", "git commit -m x"),
+                              ("lead", f"git -C {WT} commit -m x"), ("lead", "bash -c 'git commit -m x'")):
+            with self.subTest(role=role, command=command):
+                self.policy(role, command, False)
+                result = self.hook(role, command)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertRegex(result.stderr, "builder|實作")
+
     def test_coordinator_cannot_investigate_started_issue(self):
         with tempfile.TemporaryDirectory() as ws:
             box = Path(ws, ".box")
