@@ -122,3 +122,19 @@ class LocalRoleLimitTest(unittest.TestCase):
         self.assertEqual(holder.wait(timeout=6), 0)
         self.assertEqual(waiter.wait(timeout=6), 0, (third / "output").read_text())
         self.assertTrue((third / "started").exists())
+
+    def test_default_limit_follows_core_count(self):
+        for cores in (1, 64):
+            with self.subTest(cores=cores):
+                first, second = self.trees("first", "second")
+                holder, _ = self.hold(first, limit=None, cores=cores)
+                if cores == 1:
+                    waiter = self.assert_queued(second, limit=None, cores=cores)
+                    (first / "hold").unlink()
+                    self.assertEqual(holder.wait(timeout=6), 0)
+                else:
+                    waiter = self.launch(second, 30, limit=None, cores=cores)
+                self.assertEqual(waiter.wait(timeout=6), 0, (second / "output").read_text())
+                self.assertTrue((second / "started").exists())
+                if cores == 64:
+                    self.assertIsNone(holder.poll())
