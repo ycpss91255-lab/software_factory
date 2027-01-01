@@ -112,3 +112,27 @@ class SyncLimitTest(unittest.TestCase):
         self.assertEqual(reviewed[-1], self.forge.head)
         self.assertEqual(self.forge.suited, self.forge.head)
         self.assertTrue(self.forge.merged)
+
+    def stop_on_stuck_target(self):
+        self.forge.target_count = 1
+        self.forge.clean_syncs = 0
+        target = git(self.forge.remote, "rev-parse", "agent")
+        code, result = self.execute()
+        self.assertEqual((code, self.forge.targets), (2, [target] * 3), result)
+        self.forge.targets.clear()
+        self.forge.clean_syncs = 1
+        self.forge.resumed = True
+        return target
+
+    def assert_synced_once_and_merged(self, target):
+        code, result = self.execute()
+        self.assertEqual(self.forge.targets, [target], self.forge.message)
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.forge.reviewed, self.forge.head)
+        self.assertTrue(self.forge.merged)
+
+    def test_stopped_team_resumes_without_decision_after_target_advances(self):
+        self.stop_on_stuck_target()
+        git(self.forge.remote, "commit", "--allow-empty", "-m", "advance")
+        git(self.forge.wt, "fetch", "origin")
+        self.assert_synced_once_and_merged(git(self.forge.remote, "rev-parse", "agent"))
