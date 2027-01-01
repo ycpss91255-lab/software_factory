@@ -24,7 +24,7 @@ class ConflictForge(GitForge):
         git(self.wt, "fetch", "origin")
         git(self.wt, "merge", "--ff-only", "origin/feat/7-demo")
         git(self.remote, "switch", "agent")
-        if len(self.targets) < 5:
+        if len(self.targets) < self.target_count:
             git(self.remote, "commit", "--allow-empty", "-m", "next base")
             git(self.wt, "fetch", "origin")
             self.behind = 1
@@ -34,6 +34,7 @@ class SyncLimitTest(unittest.TestCase):
     def setUp(self):
         self.ws = _paths.tmpdir()
         self.forge = ConflictForge(self.ws)
+        self.forge.target_count = 5
         self.state = Path(self.ws, ".box/lead-7.state.json")
 
     def execute(self):
@@ -41,6 +42,17 @@ class SyncLimitTest(unittest.TestCase):
             return lead.run_issue(issue, io, max_failures=3)
 
         return execute(self.ws, self.forge, run_issue=run)
+
+    def test_legacy_limit_dispatches_after_base_advances(self):
+        self.forge.target_count = 1
+        self.state.parent.mkdir(exist_ok=True)
+        self.state.write_text(json.dumps(dict(sync_rounds=3, fix_rounds=1)))
+        git(self.forge.remote, "commit", "--allow-empty", "-m", "advance")
+        git(self.forge.wt, "fetch", "origin")
+        target = git(self.forge.remote, "rev-parse", "agent")
+        self.execute()
+        self.assertEqual(self.forge.targets[:1], [target], self.forge.message)
+        self.assertEqual(json.loads(self.state.read_text())["fix_rounds"], 1)
 
     def test_five_advancing_targets_reverify_and_merge(self):
         code, result = self.execute()
