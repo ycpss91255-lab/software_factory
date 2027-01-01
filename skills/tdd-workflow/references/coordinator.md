@@ -7,7 +7,7 @@
 ## 發現異常時先追蹤缺陷（#1038）
 
 1. 自己發現異常或收到上報時，先交由背景程序或 subagent 查根因，再對照預期行為判斷是否為缺陷。請使用者同意副作用前，先確認副作用本身是否合理。
-2. 確認是缺陷就查重，沿用既有 issue，查無紀錄就請 admin 開 issue。取得編號後立即派工，確認已有負責人時避免重複派工。
+2. 確認是缺陷就查重，沿用既有 issue，查無紀錄就依 `templates.md` 寫好內文，以 `gh issue create` 帶 `--label` 與 `--body-file` 開 issue（#1210）。取得編號後立即派工，確認已有負責人時避免重複派工。
 3. 再回報使用者，提到缺陷時附 issue 編號與派工狀態。無法取得編號時先說明原因，取得編號後才能請求決定。
 
 `report.validate_escalation` 強制檢查副作用上報的缺陷判斷。請求決定（`needs_decision`）涉及副作用時，填 `decision_kind: side_effect` 與布林值 `is_defect`。任何決定若填 `is_defect: true`，須附正整數 `defect_issue`。純偏好或取捨可省略這兩個缺陷欄位。
