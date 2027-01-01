@@ -1,6 +1,8 @@
 import json
+import re
 from pathlib import Path
 
+from test_lead_auto_roles import AutoCase
 from test_lead_restart import ScriptedCase
 from test_lead_run import ok
 from test_red_by_tester_chain import WROTE
@@ -58,3 +60,19 @@ class DefaultFallbackTest(ScriptedCase):
         self.assertIn(("review-spec", "codex"), self.calls)
         self.assertIn(("review-standards", "codex"), self.calls)
         self.assertEqual(self.calls[-1], ("review-final", "codex"))
+
+
+class SwitchReportTest(AutoCase):
+    def test_switches_report_reason_and_quota_on_issue(self):
+        self.completed(self.tmp)
+        for role, labels in (("builder", ("coding", "builder", "寫程式")),
+                             ("review-spec", ("code_review", "review", "審查"))):
+            with self.subTest(stage=role):
+                self.assertIn((role, "agy"), self.calls)
+                self.assertTrue(any(
+                    "agy" in body.lower() and "codex" in body.lower()
+                    and {"9", "70"} <= set(re.findall(r"\b\d+\b", body, re.ASCII))
+                    and any(label in body.lower() for label in labels)
+                    and any(word in body.lower() for word in ("額度", "quota", "保留"))
+                    for body in self.screen.comments
+                ), f"{role} 缺少換人原因與當時額度")
