@@ -60,6 +60,23 @@ class LeadPrecheck(unittest.TestCase):
                 self.assertEqual(io.sent, [valid[-1]])
                 self.assertEqual(code, 0, io.records[-1:])
 
+    def test_repeated_bad_handoff_escalates_without_publishing(self):
+        io, drive = Inbox(), chain_drive()
+
+        def dispatch(argv):
+            reply = drive(argv)
+            name = val(argv, "--name")
+            if "review-spec" in name:
+                task = drive.tasks[name][-1]
+                block = dict(handoff.parse(task), next="Codex")
+                reply_file(argv, task, reply, handoff.render(PROSE, block))
+            return reply
+
+        code = self.run_flow(io, dispatch)
+        self.assertEqual(code, 2, io.records[-1:])
+        self.assertEqual(io.sent, [])
+        self.assertTrue(any("交接" in body for body in io.issue_comments(7)))
+
 
 class MergeInbox(Inbox):
     def publish_bad(self):
