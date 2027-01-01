@@ -1,6 +1,7 @@
 import fcntl
 import io
 import os
+import shlex
 import sys
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -215,6 +216,27 @@ class IdleTeam(Base):
         self.assertNotEqual(self.refreshed_state({}), "疑似異常")
         self.cli("resume", "--issue", "7")
         self.assertEqual(self.refreshed_state({"kind": "needs-decision"}), "需要決定")
+
+    def test_resume_rebuilds_and_reuses_command(self):
+        self.start_team()
+        self.pause()
+        self.remove_command()
+        (Path(self.ws) / "worktree" / "7" / "another").mkdir()
+        result, message = self.capture_action("resume", "--slug", "demo", "--branch-type", "fix")
+        self.assertEqual(result, 0, message)
+        self.assertEqual(len(self.launched), 1)
+        command = self.launched[0][4]
+        self.assertEqual(coordinator.StatusTable.load(self.state).rows[7]["lead_command"], command)
+        tokens = shlex.split(command)
+        self.assertTrue(any(Path(token).name == "lead_run.py" for token in tokens))
+        for key, value in [("--issue", "7"), ("--slug", "demo"), ("--branch-type", "fix"),
+                           ("--config", self.config), ("--ws", self.ws)]:
+            self.assertIn(key, tokens)
+            self.assertEqual(tokens[tokens.index(key) + 1], value)
+        self.pause()
+        self.released()
+        self.cli("resume", "--issue", "7")
+        self.assertEqual([entry[4] for entry in self.launched], [command, command])
 
     def test_resume_lists_missing_options(self):
         self.start_team()
