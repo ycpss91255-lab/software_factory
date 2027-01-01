@@ -82,6 +82,16 @@ class Launch(unittest.TestCase):
             self.launch(pane)
         self.assertEqual(pane.typed, [])
         self.assertEqual(pane.closed, {})
+
+    def test_timeout_saves_redacted_screen_and_process_before_close(self):
+        pane = Pane(self.box)
+        with self.assertRaises(hd.ShellNotReady):
+            self.launch(pane)
+        self.assertIn("p0", pane.closed)
+        saved = "\n".join(pane.closed["p0"].values())
+        self.assertIn("screen-trace", saved)
+        self.assertIn("fish", saved)
+        self.assertNotIn("fixtureSensitiveValue123", saved)
         self.assertEqual(pane.panes, ["p0"])
         self.assertIn("sleep", str(error.exception))
         self.assertNotIn("負載過高", str(error.exception))
