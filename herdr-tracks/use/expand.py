@@ -127,6 +127,15 @@ def blockers(issue, state_of=None):
     return None, []
 
 
+def open_blockers(gh, repo, n):
+    def read(number, fields):
+        return json.loads(gh("issue", "view", str(number), "-R", repo, "--json", fields))
+
+    data = read(n, "body,blockedBy")
+    return blockers({"number": n, "body": data.get("body"), "blockedBy": data.get("blockedBy")},
+                    lambda m: read(m, "state")["state"])[1]
+
+
 def find_cycles(edges):
     on_cycle, color = set(), {}
 

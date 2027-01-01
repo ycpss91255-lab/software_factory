@@ -4975,6 +4975,7 @@ class Runner:
         io.usage_section = lambda issue: usage.table(usage.report(self.ws, issue))
         io.decision_authors = sorted(self.trusted_authors())
         io.merge_guard = self.merge_guard
+        io.needs_activation = lambda issue: bool(report.ACTIVATION_CHECK.search(self._contract()[1] or ""))
         io.release_final = self.release_final
         return io
 
