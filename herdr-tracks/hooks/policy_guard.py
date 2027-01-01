@@ -37,6 +37,7 @@ WRAPPER_OPTIONS = {
               "-n", "--max-args", "-P", "--max-procs", "-s", "--max-chars", "--replace"},
 }
 MAX_SHELL_DEPTH = 12
+ROLE_MISSING = "缺少角色設定 HERDR_TRACKS_ROLE，無法確認身分。"
 SHELL_PREFIXES = {"then", "do", "else", "elif", "if", "while", "until", "!"}
 API_VALUE_OPTIONS = {
     "-H", "--header", "-q", "--jq", "-t", "--template",
@@ -462,7 +463,7 @@ def _decide(command, depth, role=None, *, space_only=False):
         if space_only:
             continue
         if role != "coordinator" and policy.dispatches(words):
-            return "deny", policy.DISPATCH_DUTY
+            return "deny", policy.DISPATCH_DUTY if role else ROLE_MISSING + policy.DISPATCH_DUTY
         if words[0] == "gh" and words[1:2] == ["pr"]:
             args = _pr_args(words[2:])
             if args[:1] == ["merge"] and any(
