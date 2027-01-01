@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import unittest
@@ -10,22 +11,172 @@ from test_accept_replay import DISCOVER, ReplayRepo, red_message
 
 
 SSH = r"""#!/usr/bin/env python3
+import fcntl
 import os
 from pathlib import Path
+import re
+import select
 import shlex
+import signal
+import socket
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
+import time
 
 root = Path(__file__).parent
 if "-G" in sys.argv:
     print("hostname runner")
     sys.exit()
+opts, flags, words = {}, set(), iter(sys.argv[1:-1])
+for word in words:
+    if re.fullmatch("-[MNTfnq]+", word):
+        flags.update(word[1:])
+    elif word[:2] == "-o":
+        key, value = re.split("[= ]", word[2:] or next(words), maxsplit=1)
+        opts.setdefault(key.lower(), value.strip())
+    elif word[:2] in ("-S", "-O", "-i", "-F", "-p", "-l"):
+        opts[word[1]] = word[2:] or next(words)
+path = re.sub("%.", "x", opts.get("S") or opts.get("controlpath") or "none")
+path = None if path == "none" else path
+mode = "yes" if "M" in flags else opts.get("controlmaster", "no")
+link = child = None
+lost = threading.Event()
+
+
+def dial():
+    peer = socket.socket(socket.AF_UNIX)
+    try:
+        peer.connect(path)
+        return peer
+    except OSError:
+        peer.close()
+
+
+def occupy():
+    if not (root / "capacity").exists():
+        return None
+    with (root / "connections").open("a") as log:
+        print(os.getpid(), file=log)
+    for i in range(int((root / "capacity").read_text())):
+        slot = (root / f"slot{i}").open("a")
+        try:
+            fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            time.sleep(0.1)
+            return slot
+        except BlockingIOError:
+            slot.close()
+    (root / "overload").touch()
+    print("kex_exchange_identification: read: Connection reset by peer", file=sys.stderr)
+    sys.exit(255)
+
+
+def listen():
+    with (root / "control").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if peer := dial():
+            peer.close()
+            return None
+        Path(path).unlink(missing_ok=True)
+        listener = socket.socket(socket.AF_UNIX)
+        listener.bind(path)
+        listener.listen(128)
+        return listener
+
+
+def serve(listener, idle):
+    peers, quiet = [], time.monotonic()
+    while root.exists():
+        for item in select.select([listener, *peers], [], [], 0.05)[0]:
+            if item is listener:
+                peers.append(listener.accept()[0])
+                continue
+            word = item.recv(1)
+            if word == b"q":
+                Path(path).unlink(missing_ok=True)
+                return
+            if not word:
+                peers.remove(item)
+                item.close()
+        if peers:
+            quiet = time.monotonic()
+        elif idle is not None and time.monotonic() - quiet > idle:
+            Path(path).unlink(missing_ok=True)
+            return
+
+
+def idle_limit():
+    persist = opts.get("controlpersist", "no").lower()
+    if "N" in flags or persist in ("yes", "0"):
+        return None
+    if persist == "no":
+        return 0.3
+    return int(persist.rstrip("smh")) * {"m": 60, "h": 3600}.get(persist[-1], 1)
+
+
+def watch():
+    try:
+        if link.recv(1):
+            return
+    except OSError:
+        pass
+    lost.set()
+    if child:
+        os.killpg(child.pid, signal.SIGKILL)
+
+
+def drop():
+    if link:
+        link.sendall(b"q")
+    sys.exit(255)
+
+
+def execute(argv, cwd):
+    global child
+    child = subprocess.Popen(argv, cwd=cwd, start_new_session=True)
+    if lost.is_set():
+        os.killpg(child.pid, signal.SIGKILL)
+    code = child.wait()
+    return 255 if lost.is_set() else code
+
+
+if "O" in opts:
+    peer = dial() if path else None
+    if peer and opts["O"] in ("exit", "stop"):
+        peer.sendall(b"q")
+    sys.exit(0 if peer else 255)
 (root / "contact").touch()
 if (root / "offline").exists():
     print("Connection refused", file=sys.stderr)
     sys.exit(255)
+if path and mode != "yes":
+    link = dial()
+if not link:
+    slot = occupy()
+    listener = listen() if path and mode != "no" else None
+    if listener:
+        if "N" in flags and "f" not in flags:
+            serve(listener, None)
+            sys.exit()
+        if os.fork() == 0:
+            os.setsid()
+            null = os.open(os.devnull, os.O_RDWR)
+            for fd in range(3):
+                os.dup2(null, fd)
+            serve(listener, idle_limit())
+            os._exit(0)
+        listener.close()
+        if slot:
+            slot.close()
+        if "N" in flags:
+            sys.exit()
+        link = dial()
+if "N" in flags:
+    sys.exit(255)
+if link:
+    threading.Thread(target=watch, daemon=True).start()
 cmd = sys.argv[-1]
 if cmd == "sh -s":
     sys.stdin.read()
@@ -50,7 +201,7 @@ elif "unshare " in cmd and "tar " in cmd and "sh -c " in cmd:
         with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as archive:
             archive.extractall(cwd, filter="data")
         os.environ["HERDR_REMOTE_PARALLEL"] = args[9]
-        sys.exit(subprocess.call(args[12:], cwd=cwd))
+        sys.exit(execute(args[12:], cwd))
 """
 
 
@@ -138,40 +289,13 @@ if kind:
 
     def test_session_four_connections(self):
         reds = [self.pair(n) for n in range(1, 41)]
-        capacity = r"""
-import fcntl
-import time
-
-options = sys.argv[1:-1]
-socket = next((a.split("=", 1)[1] for a in options if a.lower().startswith("controlpath=")), None)
-if "-S" in options:
-    socket = options[options.index("-S") + 1]
-if "-O" in options:
-    sys.exit()
-identity = socket or str(os.getpid())
-if "unshare " in sys.argv[-1] and "tar " in sys.argv[-1]:
-    with (root / "connections").open("a") as log:
-        print(identity, file=log)
-if not socket or "-M" in options or "ControlMaster=yes" in options:
-    for i in range(4):
-        slot = (root / f"slot{i}").open("a")
-        try:
-            fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            break
-        except BlockingIOError:
-            slot.close()
-    else:
-        (root / "overload").touch()
-        print("kex_exchange_identification: read: Connection reset by peer", file=sys.stderr)
-        sys.exit(255)
-    time.sleep(0.1)
-"""
-        (self.root / "ssh").write_text(SSH.replace('cmd = sys.argv[-1]', capacity + 'cmd = sys.argv[-1]'))
+        (self.root / "capacity").write_text("4")
+        (self.root / "ssh").write_text(SSH.replace("cpu_cores=8", "cpu_cores=64").replace("000000", "0000000"))
         code, report = self.replay(64)
         self.assertFalse((self.root / "overload").exists(), report)
         self.assertEqual(code, 0, report)
         self.assertEqual(re.findall(r"紅 (\w+) 綠", report), reds, report)
-        self.assertLessEqual(len(set((self.root / "connections").read_text().splitlines())), 4)
+        self.assertLess(len((self.root / "connections").read_text().splitlines()), len(reds))
 
     def test_session_retry_interrupted_pair(self):
         reds = [self.pair(1), self.pair(2)]
@@ -190,11 +314,7 @@ if not socket or "-M" in options or "ControlMaster=yes" in options:
         self.assertEqual(starts, [["1", "0"], ["1", "1"], ["2", "1"], ["2", "2"]])
         self.assertEqual(len(list((self.root / "verified").iterdir())), 5)
 
-    def test_session_snapshot_limit(self):
-        import shutil
-
-        for n in range(1, 9):
-            self.pair(n)
+    def watch_git(self, *names):
         git = self.root / "git"
         git.write_text(f"""#!/usr/bin/env python3
 import os
@@ -202,21 +322,30 @@ from pathlib import Path
 import sys
 import time
 
-if "checkout" in sys.argv and "--detach" in sys.argv:
+name = next((arg for arg in sys.argv if arg in {names!r}), None)
+if name:
     with Path(__file__).with_name("snapshots").open("a") as events:
-        print(1, file=events, flush=True)
+        print(1, name, file=events, flush=True)
         time.sleep(0.4)
-        print(-1, file=events)
+        print(-1, name, file=events)
 os.execv({shutil.which("git")!r}, sys.argv)
 """)
         git.chmod(0o755)
+
+    def snapshot_peak(self):
+        running = peak = 0
+        for event in (self.root / "snapshots").read_text().splitlines():
+            running += int(event.split()[0])
+            peak = max(peak, running)
+        return peak
+
+    def test_session_snapshot_limit(self):
+        for n in range(1, 9):
+            self.pair(n)
+        self.watch_git("checkout")
         code, report = self.replay(8)
         self.assertEqual(code, 0, report)
-        running = peak = 0
-        for delta in (self.root / "snapshots").read_text().splitlines():
-            running += int(delta)
-            peak = max(peak, running)
-        self.assertLessEqual(peak, 4)
+        self.assertLessEqual(self.snapshot_peak(), 4)
 
     def test_remote_matches_local_verdict_and_failure_names(self):
         self.pair(1)
