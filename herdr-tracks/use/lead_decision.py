@@ -1,6 +1,7 @@
 import argparse
 import ast
 from collections import Counter
+import functools
 import json
 import os
 from pathlib import Path
@@ -457,7 +458,8 @@ def literal_rows(node):
 
 
 def words(*nodes):
-    found = {getattr(item, "attr", getattr(item, "id", None)) for node in nodes for item in ast.walk(node)}
+    found = {item.name if isinstance(item, ast.alias) else getattr(item, "attr", getattr(item, "id", None))
+             for node in nodes for item in ast.walk(node)}
     return found - {None, "self", "cls"}
 
 
@@ -501,10 +503,18 @@ def controls(function, helpers):
             yield tuple(node.generators)
 
 
-def control_flow(tree):
-    helpers = asserting_names(tree)
+def joined(trees):
+    return ast.Module(body=[ast.ClassDef(name=path, bases=[], keywords=[], body=tree.body, decorator_list=[])
+                            for path, tree in trees.items()], type_ignores=[])
+
+
+def control_flow(tree, helpers):
     defined = dict(functions(tree))
-    imported = {item.asname or item.name.split(".")[0] for item in ast.walk(tree) if isinstance(item, ast.alias)}
+    joined_modules = {Path(node.name).stem for node in tree.body}
+    imported = {item.asname or item.name.split(".")[0] for node in ast.walk(tree)
+                if isinstance(node, (ast.Import, ast.ImportFrom))
+                and (getattr(node, "module", None) or "").split(".")[-1] not in joined_modules
+                for item in node.names}
     setups = [node for name, node in defined.items() if name[-1].lower().endswith(("setup", "setupclass", "setupmodule"))]
     inside = {id(item) for node in defined.values() for item in ast.walk(node)}
     shared = [part for part in fragments(tree) if id(part[0]) not in inside]
@@ -556,11 +566,10 @@ def control_flow(tree):
     return {owner: Counter(found.values()) for owner, found in flows.items()}
 
 
-def assertion_counts(tree):
+def assertion_counts(tree, helpers):
     branches = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.Match, ast.IfExp, ast.Lambda,
                 ast.BoolOp, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
     asserts, exits = {}, {}
-    helpers = asserting_names(tree)
 
     def visit(node, owner, blocks, times):
         for child in ast.iter_child_nodes(node):
@@ -579,16 +588,18 @@ def assertion_counts(tree):
     return asserts, exits
 
 
-def weakened(before, after):
-    before, after = ast.parse(before), ast.parse(after)
-    old, old_exits = assertion_counts(before)
-    new, new_exits = assertion_counts(after)
+def weakened(before, after, touched):
+    old_helpers, new_helpers = asserting_names(joined(before)), asserting_names(joined(after))
+    before, after = (joined({path: tree for path, tree in trees.items() if path in touched})
+                     for trees in (before, after))
+    old, old_exits = assertion_counts(before, old_helpers)
+    new, new_exits = assertion_counts(after, new_helpers)
     if any(not counts <= new.get(owner, Counter()) for owner, counts in old.items()):
         return "斷言減少或移入條件區塊"
     if any(new_exits.get(owner, 0) > old_exits.get(owner, 0) for owner in old):
         return "新增提前結束或略過迴圈的敘述，無法確認斷言次數"
-    flow = control_flow(after)
-    if any(parts and parts != flow.get(owner) for owner, parts in control_flow(before).items()):
+    flow = control_flow(after, new_helpers)
+    if any(parts and parts != flow.get(owner) for owner, parts in control_flow(before, old_helpers).items()):
         return "迴圈或條件的控制內容改變，無法確認斷言次數"
     return ""
 
@@ -687,6 +698,7 @@ def round_tests(root, branch, prior, head, kind, box):
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=root, stderr=subprocess.PIPE)
 
+    @functools.lru_cache(maxsize=None)
     def source(sha, path):
         entry = git("ls-tree", sha, "--", ":(literal)" + path)
         if not entry:
@@ -694,6 +706,28 @@ def round_tests(root, branch, prior, head, kind, box):
         if not entry.startswith(b"100644 blob "):
             raise ValueError
         return {path: git("cat-file", "blob", entry.split()[2])}
+
+    def with_imports(revision, path):
+        trees, pending = {}, [path]
+        while pending:
+            current = pending.pop()
+            if current in trees or "tests" not in Path(current).parts[:-1]:
+                continue
+            try:
+                data = source(revision, current).get(current)
+            except ValueError:
+                continue
+            if data is None:
+                continue
+            trees[current] = ast.parse(data)
+            for node in ast.walk(trees[current]):
+                modules = [node.module] if isinstance(node, ast.ImportFrom) else []
+                if isinstance(node, ast.Import) or modules == [None]:
+                    modules = [item.name for item in node.names]
+                for module in modules:
+                    relative = Path(*module.split(".")).with_suffix(".py")
+                    pending.extend(((Path(current).parent / relative).as_posix(), relative.as_posix()))
+        return trees
 
     def test_sources(revision, path):
         parts = Path(path).parts
@@ -723,7 +757,7 @@ def round_tests(root, branch, prior, head, kind, box):
 
     if not prior or not head or prior == head:
         return False, ""
-    parent, introduced, edited, adjusted = prior, {}, set(), False
+    parent, introduced, touched, edited, adjusted = prior, {}, set(), set(), False
     for line in git("rev-list", "--reverse", "--parents", f"{prior}..{head}").decode().splitlines():
         sha, *parents = line.split()
         role = kind(git("log", "-1", "--format=%B", sha).decode())
@@ -751,10 +785,18 @@ def round_tests(root, branch, prior, head, kind, box):
             if role == "red" and not (extends and old < new):
                 return False, f"紅燈提交沒有新增測試，或修改了本輪新增的測試（{sha}）"
             if not extends:
-                reason = "刪除本輪新增的測試" if old - new else weakened(before[path], after[path])
-                if reason:
-                    return False, f"{reason}（{sha}）"
-                edited.add(path)
+                if old - new:
+                    return False, f"刪除本輪新增的測試（{sha}）"
+                touched.add(path)
+                for target in sorted({path} | {key[0] for key in introduced}):
+                    trees = with_imports(parent, target), with_imports(sha, target)
+                    if path not in trees[0].keys() | trees[1].keys() or target not in trees[0]:
+                        continue
+                    reason = weakened(*trees, touched | {target})
+                    if reason:
+                        return False, f"{reason}（{sha}）"
+                    edited.add(target)
+            touched.add(path)
             introduced.update(dict.fromkeys(new - old, (sha, role)))
         parent = sha
     if adjusted:
