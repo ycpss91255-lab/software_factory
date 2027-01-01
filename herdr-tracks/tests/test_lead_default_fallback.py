@@ -117,6 +117,28 @@ class DefaultFallbackTest(ScriptedCase):
         self.assertEqual({kind for _, kind in self.calls}, {"agy"})
         self.assertEqual(self.calls[-1], ("review-final", "agy"))
 
+    def test_final_review_by_the_builder_session_is_refused(self):
+        self.quota(0, 0, 91)
+        pane = self.screen.add_tab("i7")[1]
+        answer = self.answer
+        sessions = {}
+
+        def reuse(argv):
+            name = argv[argv.index("--name") + 1]
+            self.screen.add_agent(name, pane)
+            agent = self.screen.agents[-1]
+            if name.endswith("-review-final"):
+                agent["agent_session"] = sessions["builder"]
+            sessions[name.split("-", 2)[2]] = agent["agent_session"]
+            return answer(argv)
+
+        self.answer = reuse
+        rc, result = self.cli(self.tmp)
+        self.assertIn("review-final", dict(self.calls))
+        self.assertNotEqual(rc, 0, result)
+        self.assertNotEqual(result["status"], "done")
+        self.assertTrue(any("final-r1" in body and "session" in body for body in self.screen.comments))
+
 
 class SwitchReportTest(AutoCase):
     def test_switches_report_reason_and_quota_on_issue(self):
