@@ -157,6 +157,18 @@ class PremiseRed(unittest.TestCase):
     def test_same_failure_after_red_edit_resumes_builder(self):
         self.mixed_round(lambda source: source.replace("calc.add(100, 1)", "calc.add(1, 100)"), True)
 
+    def test_different_assertion_failing_after_red_edit_stops_before_builder(self):
+        reporting_sha = (
+            "\n    def test_limit(self):\n"
+            "        import subprocess\n"
+            "        sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()\n"
+            "        self.assertEqual(calc.add(99, 1), 100, msg=f'commit {sha}')\n"
+            "        self.assertEqual(calc.add(100, 1), 100, msg=f'commit {sha}')\n")
+        for name, red in (("plain", None), ("reporting_sha", reporting_sha)):
+            with self.subTest(name=name):
+                self.mixed_round(lambda source: source.replace("calc.add(99, 1)", "calc.add(98, 1)"), False,
+                                 red_source=red)
+
     def test_premise_in_new_file_resumes_builder(self):
         guard = ("\n    def test_zero(self):\n"
                  "        self.assertEqual(calc.add(0, 3), 3)\n")
