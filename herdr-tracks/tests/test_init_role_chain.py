@@ -268,6 +268,28 @@ class OverrideScreenTest(Base):
         self.assertTrue(shown, screen)
         self.assertRegex(result, r"(?:已確認|已寫入|已記錄|已儲存|已允許|完成).*改用自己寫的說明")
 
+    def draft_is_pending(self):
+        _, screen = self.interact("", [OVERRIDE], self.draft)
+        return "其他工具本週額度已用完" in screen and "草稿" in screen
+
+    def test_draft_stays_pending_until_confirmed_in_a_terminal(self):
+        self.assertTrue(self.draft_is_pending())
+        with self.assertRaises(guided.NotInteractive):
+            init.interact_all(self.ws, io.StringIO("y\n"), io.StringIO(), home=self.home, only=[OVERRIDE],
+                              env=self.draft)
+        self.assertTrue(self.draft_is_pending())
+        with self.assertRaises(guided.AgentRefused):
+            self.interact("y\n", [OVERRIDE], {**self.draft, "HERDR_TRACKS_AGENT": "1"})
+        self.assertTrue(self.draft_is_pending())
+        with mock.patch.dict(os.environ, self.draft):
+            init.run(self.ws, dry_run=False, consent=True, home=self.home, only=[OVERRIDE])
+        self.assertTrue(self.draft_is_pending())
+        for reply in ("\n", "n\n"):
+            self.interact(reply, [OVERRIDE], self.draft)
+            self.assertTrue(self.draft_is_pending(), reply)
+        self.interact("y\n", [OVERRIDE], self.draft)
+        self.assertFalse(self.draft_is_pending())
+
 
 class OverrideItemTest(Base):
     def answer_chain(self):
