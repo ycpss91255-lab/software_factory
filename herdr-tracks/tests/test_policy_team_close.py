@@ -92,6 +92,16 @@ class GhCloseHookTest(unittest.TestCase):
                     if role != "admin":
                         self.assertIn("關閉", err)
 
+    def test_long_repo_option_before_close_preserves_role_restriction(self):
+        for role, expected in (("builder", 2), ("coordinator", 2), ("admin", 0)):
+            for kind in ("issue", "pr"):
+                for option in ("", "--repo o/r ", "--repo=o/r "):
+                    with self.subTest(role=role, kind=kind, option=option):
+                        rc, err = check(f"GH_TOKEN=$(gh auth token --user a) gh {kind} {option}close 5", role)
+                        self.assertEqual(rc, expected, err)
+                        if expected:
+                            self.assertIn("只有 admin 可以關閉", err)
+
     def test_agents_closing_pr_or_issue_exit_2_with_reason_and_abandon_example(self):
         for role in ("lead", "builder", "coordinator"):
             for cmd in ("gh pr close 3", "gh issue close 5", "gh api repos/o/r/pulls/3 -f state=closed"):
