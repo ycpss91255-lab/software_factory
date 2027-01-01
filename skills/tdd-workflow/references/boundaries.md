@@ -100,6 +100,8 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | 改 `herdr-tracks/use/` 或 `.herdr-tracks/app/use/` 的檔案（編輯工具、重新導向、`tee`） | 依各角色的寫入範圍，coordinator 不得改 | lead，由 lead 派 builder |
 | `merge_pretest.py --queue` | coordinator 以外的角色 | lead。不帶 `--queue` 時沿用現有的等待順序 |
 
+coordinator 查已開工 issue 的進度時，`gh issue view` 帶 `--comments`、`-c` 或不含 body 的 `--json` 放行。`gh api repos/<owner>/<repo>/issues/<n>` 須以 `--jq` 或 `-q` 指定進度欄位，例如 `.state`、`.labels[].name`、`.sub_issues_summary`，多個欄位以逗號分隔。物件、管線與其他運算式無法確認不含內文，一律擋下。
+
 限制：已有 PR 但沒有 lead 狀態檔的 issue，離線看不出已開工。claude 的 lead 與 coordinator 尚未登錄 `policy_guard.py`，登錄前這些判定對它們不生效，由 #1044 處理。
 
 ## commit 的方式（#222、#303）
