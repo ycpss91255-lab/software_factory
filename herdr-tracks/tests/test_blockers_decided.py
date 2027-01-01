@@ -140,6 +140,14 @@ class BlockersDecidedTest(unittest.TestCase):
         link = "https://github.com/example/project/pull/8#issuecomment-101"
         check(self.snapshot(ruling(link), comments=[handoff(link)]), 0)
 
+    def test_report_decision_requires_handoff_url(self):
+        snapshot = self.snapshot(handoff(REPORT, 2, report=True), ruling(REPORT))
+        del snapshot["comments"][0]["url"]
+        output = check(snapshot, 1)
+        detail = next(line for line in output.splitlines() if "decision_records" in line)
+        self.assertIn("builder blockers[0]", detail)
+        self.assertRegex(detail, r"(?i)url|網址|連結")
+
     def test_unresolved_blockers(self):
         unrelated = handoff(REPORT, 2, [f"缺少其他資料（{ISSUE}）"], report=True)
         newer = handoff(ISSUE + "#issuecomment-104", 4, [f"缺少新權限（{ISSUE}）"])
