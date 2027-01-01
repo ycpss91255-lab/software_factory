@@ -25,6 +25,7 @@ if __name__ == "__main__":
 from init_contract import (SCHEMA, STATES, compare_versions, load_marker, marker_path, skill_version,  # noqa: E402,F401
                            _entry_problem, _vkey)
 from init_i18n import tr  # noqa: E402
+import ws_tools  # noqa: E402
 
 
 class InitError(Exception):
@@ -863,6 +864,11 @@ def main(argv=None):
     upgrade.add_argument("--revoke-upgrade", action="store_true")
     upgrade.add_argument("--delegated-upgrade", action="store_true")
     upgrade.add_argument("--restore-upgrade", metavar="BACKUP")
+    upgrade.add_argument("--register-tool", metavar="PATH", help=tr("tools.help_register"))
+    upgrade.add_argument("--list-tools", action="store_true", help=tr("tools.help_list"))
+    upgrade.add_argument("--remove-tool", metavar="PATH", help=tr("tools.help_remove"))
+    ap.add_argument("--interpreter", choices=ws_tools.INTERPRETERS, help=tr("tools.help_interpreter"))
+    ap.add_argument("--role", action="append", choices=ws_tools.ROLES, help=tr("tools.help_role"))
     a = ap.parse_args(argv)
     if a.config:
         os.environ["HERDR_TRACKS_CONFIG"] = os.path.abspath(a.config)
@@ -878,6 +884,10 @@ def main(argv=None):
         if a.grant_upgrade or a.revoke_upgrade or a.delegated_upgrade or a.restore_upgrade is not None:
             import delegated_upgrade
             return delegated_upgrade.run(a)
+        if (a.list_tools or a.register_tool is not None or a.remove_tool is not None
+                or a.interpreter or a.role):
+            import init_tools
+            return init_tools.run(a)
         if a.apply and a.yes:
             plan = run(a.ws, dry_run=False, consent=True, home=a.home, options=options, only=a.only)
             print(json.dumps(plan, ensure_ascii=False) if a.json else render(plan))
