@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import sys
@@ -58,3 +59,14 @@ class UpgradeConfigGuard(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         commands = [f"{entry} --delegated-upgrade" for entry in (self.entry, self.configured)]
         self.assertTrue(any(command in result.stderr for command in commands), result.stderr)
+
+    def test_documented_upgrade_command_is_allowed(self):
+        guide = TRACKS.parent / "skills/tdd-workflow-init/references/install.md"
+        documented = re.findall(r"`(python3 [^`\n]*--delegated-upgrade[^`\n]*)`", guide.read_text(encoding="utf-8"))
+        self.assertTrue(documented)
+        for command in documented:
+            for name, path in (("<clone>", TRACKS.parent), ("<ws>", self.ws), ("<config>", self.config)):
+                command = command.replace(name, shlex.quote(str(path)))
+            with self.subTest(command=command):
+                result = self.guard(command)
+                self.assertEqual(result.returncode, 0, result.stderr)
