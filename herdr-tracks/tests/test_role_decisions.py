@@ -41,3 +41,48 @@ class RoleDecisions(unittest.TestCase):
                 self.assertRegex(guidance, r"decisions[^\n]{0,40}\[\]")
                 self.assertRegex(guidance, "摘要|內文")
                 self.assertIn("blockers", guidance)
+
+    def test_same_tester_corrects_before_delivery(self):
+        import hashlib
+        import json
+        from pathlib import Path
+
+        import test_lead_run as fixture
+
+        box = Path(_paths.tmpdir())
+        calls, delivered = [], []
+
+        class Inbox(fixture.FakeIO):
+            def worker_record(self, issue, pr, body, head, **kwargs):
+                delivered.append(handoff.parse(body))
+
+        def worker(argv):
+            name = argv[argv.index("--name") + 1]
+            task = Path(argv[argv.index("--task-file") + 1]).read_text()
+            schema = json.loads(Path(argv[argv.index("--schema-file") + 1]).read_text())
+            digest = hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
+            record = handoff.parse(task)
+            calls.append((name, task))
+            if len(calls) == 1:
+                record["decisions"] = ["測試說明"]
+            else:
+                self.assertEqual(2, len(calls))
+                record["decisions"] = []
+            body = handoff.render("結論：tester-r1 測試說明 https://example.org/issues/7", record)
+            (box / f"{name}.{digest}.comment.md").write_text(body)
+            result = fixture.finding("tester")
+            (box / f"{name}.{digest}.result.json").write_text(json.dumps(result))
+            return 0, json.dumps(fixture.ok(result)[1])
+
+        runner, _, _ = fixture.make(str(box), box=str(box), io=Inbox(), drive=worker)
+        head = "a" * 40
+        runner.ctx.update(pr=12, head=head, round=1, gate_redo=[
+            dict(axis="tester", round=1, head=head, errors=["缺欄位"])])
+        runner.fix(7, "補交接")
+        self.assertEqual(2, len(calls))
+        self.assertEqual(calls[0][0], calls[1][0])
+        feedback = "\n".join(line for line in calls[1][1].splitlines() if line not in calls[0][1].splitlines())
+        self.assertIn("decisions", feedback)
+        self.assertEqual([[]], [block["decisions"] for block in delivered])
+        self.assertEqual(1, runner.ctx["round"])
+        self.assertFalse(runner.io.calls.count(("comment", 7)))
