@@ -146,8 +146,8 @@ class BatsReplayTest(unittest.TestCase):
                 r.commit("test(calc): premise — 補充其他案例（#1）\n\n原因：補足其他環境。", r.wt)
                 r.write("just", (
                     "#!/bin/sh\n"
-                    f"if grep -q 'true;' {path}; then echo 'ok 1 opens'; exit 0; fi\n"
-                    "echo 'not ok 1 opens'\nexit 1\n"
+                    f"if grep -q 'false;' {path}; then echo 'not ok 1 opens'; exit 1; fi\n"
+                    "echo 'ok 1 opens'\nexit 0\n"
                 ), r.root)
                 Path(r.root, "just").chmod(0o755)
                 with mock.patch.dict(os.environ, {"PATH": r.root + os.pathsep + os.environ["PATH"]}):
