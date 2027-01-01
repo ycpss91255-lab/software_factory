@@ -103,6 +103,23 @@ class BlockersDecidedTest(unittest.TestCase):
                 self.assertIn("builder blockers[0]", detail)
                 self.assertRegex(detail, label)
 
+    def test_present_snapshot_field_not_reported_missing(self):
+        link, time = r"(?i)url|網址|連結", r"createdAt|時間"
+        for case, records, source, field, absent in (
+            ("no decision", [], None, None, (link, time)),
+            ("no url", [ruling()], "comments", "url", (time,)),
+            ("no handoff time", [ruling()], "comments", "createdAt", (link,)),
+            ("no decision time", [ruling()], "issue_decisions", "createdAt", (link,)),
+        ):
+            snapshot = self.snapshot(*records)
+            if source:
+                del snapshot[source][0][field]
+            output = check(snapshot, 1)
+            detail = next(line for line in output.splitlines() if "decision_records" in line)
+            for label in absent:
+                with self.subTest(case=case, label=label):
+                    self.assertNotRegex(detail, label)
+
     def test_later_decision_cites_handoff(self):
         check(self.snapshot(ruling()), 0)
 
