@@ -1527,7 +1527,6 @@ _PREFIX_WORD = re.compile(
 )
 
 
-_ASSIGN_WORD = re.compile(r"(?<![^\s;|&()`])" + _ASSIGN_PREFIX.pattern)
 _COMMENT = re.compile(r"(?<![^\s;|&()<>])#[^\n]*")
 _SINGLE_QUOTED = re.compile(r"'[^']*'")
 _BACKTICK_BODY = re.compile(r"(?:[^`\\]|\\.)*(?=`)", re.S)
@@ -1582,7 +1581,8 @@ def _extract_substitutions(text):
             start = i + (1 if ch == "`" else 2)
             end = _closing(text, start, "`" if ch == "`" else ")")
             if end < 0:
-                return text, []
+                kept.append(text[i:] if quoted else "")
+                break
             body = text[start:end]
             bodies.append(re.sub(r"\\([\\$`])", r"\1", body) if ch == "`" else body)
             kept.append("SUBST")
@@ -1604,7 +1604,7 @@ def _unlisted_prefix(cmd, allowed):
         if name := _unlisted_prefix(body, allowed):
             return name
     dollar_parts = set()
-    parts, _, balanced = _scan_seps(text, dollar_parts=dollar_parts)
+    parts = _scan_seps(text, dollar_parts=dollar_parts)[0]
     commands = []
     for index, part in enumerate(parts):
         words = []
@@ -1612,7 +1612,6 @@ def _unlisted_prefix(cmd, allowed):
         for token in _PREFIX_WORD.finditer(part):
             raw = token[0]
             if token.lastgroup == "invalid":
-                balanced = False
                 break
             if token.lastgroup == "redirect":
                 target = True
@@ -1635,22 +1634,15 @@ def _unlisted_prefix(cmd, allowed):
                         if (match := _ASSIGN_PREFIX.match(word)) and match[1] not in allowed:
                             return match[1]
                 words.append(raw)
-        if target:
-            balanced = False
         if words:
             commands.append(words)
     for words in commands:
         try:
             inner = shell_command(shlex.split(" ".join(words)))
         except ValueError:
-            balanced = False
             continue
         if inner and (name := _unlisted_prefix(inner, allowed)):
             return name
-    if not balanced:
-        for match in _ASSIGN_WORD.finditer("\n".join(parts)):
-            if match[1] not in allowed:
-                return match[1]
     return None
 
 
