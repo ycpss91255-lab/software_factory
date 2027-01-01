@@ -85,7 +85,7 @@ class CliTest(WsCase):
         d["items"].remove(matches[0])
         self.assertEqual([i["name"] for i in d["items"]], ["trust", "issue-pr-templates", "issue-lint-since", "target-repo", "herdr-space",
                                                          "workspace-code", "ws-harness", "status-line", "sandbox-consent", "sandbox-image", "agents-md",
-                                                         "role-chain", "same-vendor-override"])
+                                                         "role-switch", "role-chain", "same-vendor-override"])
 
     def test_ws_inside_git_worktree_is_refused(self):
         repo = os.path.join(self.tmp, "repo")
