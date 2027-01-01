@@ -13,13 +13,7 @@ issue lead（第二層，每個 issue 一位）
   └─ tester
 ```
 
-| 角色 | 職責 |
-| --- | --- |
-| coordinator | 派送 issue、追蹤狀態、轉達上報與使用者決定。 |
-| issue lead | 管理單一 issue 的需求、工作樹、角色交接、驗收與收尾。 |
-| builder | 依 issue 實作，在本機驗證，並開啟對應的 PR。 |
-| reviewer | 檢查 PR 符合需求與工程規範。 |
-| tester | 驗證驗收標準，並將測試結果與證據記錄在 issue 或 PR。 |
+各角色的職責、界線與範圍外的事交給誰，以[共通規則](../skills/tdd-workflow/references/rules.md)「角色分工（預設）」的角色表為準。
 
 ## 目錄與兩個 skill（#287）
 
@@ -38,7 +32,7 @@ init 寫入 `<ws>/.herdr-tracks/init.json`，use 預檢只讀；版本不一致�
 
 1. 依[安裝指南]（兩個 skill 都要裝；先以 tdd-workflow-init 完成設定）(../skills/tdd-workflow-init/references/install.md)安裝工具並設定工作區，接著執行[啟動前檢查](../skills/tdd-workflow/references/preflight.md)。
 2. 依 [coordinator 操作說明](../skills/tdd-workflow/references/coordinator.md)用 `dispatch` 派送已備妥需求與驗收標準的 issue，並用 `watch` 追蹤進度。
-3. [issue lead 操作說明](../skills/tdd-workflow/references/lead.md)列出啟動指令與各階段。各角色在 issue 或 PR 留交接紀錄，lead 將最終狀態和留言連結回報給 coordinator。
+3. [issue lead 操作說明](../skills/tdd-workflow/references/lead.md)列出啟動指令與各階段。各角色將交接寫入本機留言檔，由 lead 送到 issue 或 PR。lead 將最終狀態和留言連結回報給 coordinator。
 
 ## 上報規則
 

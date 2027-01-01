@@ -228,7 +228,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 2. 開一個只改文件的小 issue（宣告 `lite` 前先用完整模式），影響範圍一個檔案。
 3. coordinator 以 `coordinator.dispatch(<n>, …)` 開 `i<n>` tab 與 `i<n>-claude-lead`，用 `watch` 等待。
 4. lead 以 `LeadIO(repo, <lead 帳號>, verifier=…, fixer=…, cleaner=…, coordinator=<coordinator agent 名稱>)` 跑 `lead.run_issue`。
-5. 檢查：PR 為 merge commit、issue 有最終交接留言、tab 與 agent 已關閉、coordinator 狀態表為「完成」，且 coordinator 全程沒有讀 issue 內文。
+5. 檢查：PR 為 merge commit、issue 有最終交接留言、tab 與 agent 已關閉、coordinator 狀態表為「完成」，且 coordinator 在派工以外沒有讀 issue 內文，也沒有讀 PR diff。
 6. 另跑一次故意讓閘門連續失敗，確認上報（`ready-for-human` label 加決策請求留言）。
 
 
@@ -278,7 +278,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 
 ## 上報清單（#986）
 
-lead 負責把 issue 做到結案。只有以下四種情況需要回報，前三種先在 issue 留言並加上對應標籤，再傳送留言連結給 coordinator。
+lead 的職責與界線以 `rules.md`「角色分工（預設）」的角色表為準。只有以下四種情況需要回報，前三種先在 issue 留言並加上對應標籤，再傳送留言連結給 coordinator。
 
 1. 需要使用者決定或核准，例如對外發布或不可還原的動作。列出待決事項與影響。
 2. 開工後發現 issue 包含多件事，停止實作並以固定類型 `split_issue` 上報（#982）。沿用 `kind=coordinator_decision` 與 `needs-coordinator` 標籤，問題欄以 `[split_issue]` 開頭，列出各自的根因、修法、範圍與驗收條件。lead 沒有開 issue 的權限，由 coordinator 拆分後重新派工。

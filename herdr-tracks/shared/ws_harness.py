@@ -2,6 +2,7 @@ import difflib
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import shlex
 import stat
@@ -38,6 +39,8 @@ AGY_HOOK_NAME = "herdr-tracks"
 AGY_FLAG = "--agy"
 HOOK_TIMEOUT_S = 30
 MANIFEST = os.path.join(".herdr-tracks", "harness.json")
+GRANT = ".herdr-tracks/upgrade-delegation.json"
+HOOK_FILES = (CLAUDE_SETTINGS, CODEX_HOOKS, AGY_HOOKS)
 DIFF_LIMIT = 4000
 APP_KINDS = ("app", "app-exec")
 RECORDED = ("file", *APP_KINDS)
@@ -233,11 +236,58 @@ def _diff(ws, rel, want):
     return text[:DIFF_LIMIT]
 
 
-def inspect(ws, with_diff=False):
+def accepted_files(ws):
+    path = Path(ws) / GRANT
+    if path.is_symlink() or path.parent.is_symlink():
+        return {}
+    try:
+        grant = json.loads(path.read_text(encoding="utf-8"))
+        files = grant.get("accepted")
+        if grant.get("workspace") == os.path.realpath(ws) and isinstance(files, dict):
+            return files
+    except (OSError, ValueError, AttributeError):
+        pass
+    return {}
+
+
+def file_bytes(ws, rel):
+    path = Path(ws) / rel
+    if not path.is_symlink() and path.is_file() and path.resolve() == Path(ws).resolve() / rel:
+        return path.read_bytes()
+    return None
+
+
+def matches(ws, rel, record):
+    data = file_bytes(ws, rel)
+    return (data is not None and isinstance(record, dict)
+            and hashlib.sha256(data).hexdigest() == record.get("sha256"))
+
+
+def standard_hooks(rel, want):
+    if rel not in HOOK_FILES:
+        return set()
+    section = AGY_HOOK_NAME if rel == AGY_HOOKS else "hooks"
+    return {f"{event} {group.get('matcher', '*')} {hook['command']}"
+            for event, groups in json.loads(want)[section].items()
+            for group in groups for hook in group["hooks"]}
+
+
+def inspect(ws, with_diff=False, accepted=None, skipped=None):
+    if accepted is None:
+        accepted = accepted_files(ws)
     man = load_manifest(ws)
     conflicts, todo, diffs = [], [], []
     ents = entries(ws)
     for rel, kind, want in ents:
+        if kind == "file" and rel in accepted:
+            record = accepted[rel]
+            if not matches(ws, rel, record):
+                conflicts.append(rel)
+            elif skipped is not None:
+                old = set(record.get("hooks", []))
+                new = standard_hooks(rel, want)
+                skipped[rel] = sorted("- " + h for h in old - new) + sorted("+ " + h for h in new - old)
+            continue
         st = state_of(ws, rel, kind, want)
         if st == "missing" or (st == "differs" and kind in APP_KINDS):
             todo.append((rel, kind, want))
@@ -267,8 +317,12 @@ def drift(ws):
     man = load_manifest(ws)
     out = [] if os.path.isfile(os.path.join(ws, MANIFEST)) else [MANIFEST]
     unrecorded = False
+    accepted = accepted_files(ws)
     for rel, kind, want in ents:
-        if state_of(ws, rel, kind, want) != "ok":
+        if kind == "file" and rel in accepted:
+            if not matches(ws, rel, accepted[rel]):
+                out.append(rel)
+        elif state_of(ws, rel, kind, want) != "ok":
             out.append(rel)
         elif kind in RECORDED and not _untouched(ws, rel, man.get(rel)):
             unrecorded = True
