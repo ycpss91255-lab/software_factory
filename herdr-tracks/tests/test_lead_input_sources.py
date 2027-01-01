@@ -33,6 +33,9 @@ class ResultSources(unittest.TestCase):
             with self.subTest(body=body):
                 self.denied(body)
 
+    def test_constructed_result_does_not_hide_expected_limit_change(self):
+        self.denied("self.assertGreaterEqual(Amount(1, 2), money(3))")
+
     def denied(self, body):
         before = SOURCE.replace("import calc\n", "import calc\nfrom calc import Amount, TABLE, TOTAL\n"
                                                  "from helpers import money\n")
