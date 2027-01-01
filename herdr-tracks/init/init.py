@@ -314,12 +314,18 @@ def _now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 
 
+def _install_baseline(entry):
+    if not entry:
+        return None
+    if entry["state"] != "done":
+        return entry.get("baseline")
+    return {k: entry[k] for k in ("version", "fingerprint") if k in entry}
+
+
 def _next_marker(prev, rows, now):
     items = dict(prev["items"])
     for r in rows:
         old = prev["items"].get(r["name"])
-        if r.get("version_error") or (old and old.get("fingerprint") and r["action"] in ("failed", "declined")):
-            continue
         fp = (r.get("fingerprint") or None) if r["state"] == "done" else None
         paths = list(r.get("paths") or ()) if r["state"] == "done" else []
         if r["state"] == "done":
@@ -333,6 +339,9 @@ def _next_marker(prev, rows, now):
             items[r["name"]]["fingerprint"] = fp
         if paths:
             items[r["name"]]["paths"] = paths
+        baseline = _install_baseline(old)
+        if baseline and r["state"] != "done":
+            items[r["name"]]["baseline"] = baseline
     return {"schema": SCHEMA, "skill_version": skill_version(), "items": items}
 
 
@@ -389,18 +398,16 @@ def _row(item, st):
 
 
 def _check_version(item, row, prev):
-    old = prev["items"].get(item.name)
-    if item.name == "ws-harness" or item.manual_only or not old or item.version > old["version"]:
+    baseline = _install_baseline(prev["items"].get(item.name))
+    if item.name == "ws-harness" or item.manual_only or not baseline or item.version > baseline["version"]:
         return
-    baseline = old.get("fingerprint")
-    if not baseline and old["state"] == "done":
-        baseline = row["installed_fingerprint"]
-    if not baseline:
+    fingerprint = baseline.get("fingerprint") or row["installed_fingerprint"]
+    if not fingerprint:
         return
     comparable = row["state"] == "done" or bool(row["fingerprint"])
-    if item.version < old["version"] or (comparable and row["fingerprint"] != baseline):
+    if item.version < baseline["version"] or (comparable and row["fingerprint"] != fingerprint):
         row.update(version_error=True, action="failed", state="conflict",
-                   detail=tr("init.version_required", version=old["version"]))
+                   detail=tr("init.version_required", version=baseline["version"]))
 
 
 def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, only=None, now=None, apply_only=None):
@@ -449,9 +456,9 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
         if apply_only is not None and item.name not in apply_only:
             row["action"] = "declined"
             continue
-        old = prev["items"].get(item.name)
-        if (item.name != "ws-harness" and old and old.get("fingerprint")
-                and not row["fingerprint"] and item.version == old["version"]):
+        baseline = _install_baseline(prev["items"].get(item.name))
+        if (item.name != "ws-harness" and baseline and baseline.get("fingerprint")
+                and not row["fingerprint"] and item.version == baseline["version"]):
             ctx._locked_version = item.version
         try:
             apply_item(item, ctx)
@@ -466,6 +473,7 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
         row["state"], row["diff"], row["fingerprint"], row["paths"] = st.state, st.diff, st.fingerprint, list(st.paths)
         if row["action"] == "applied":
             row["detail"] = st.detail
+        if row["action"] == "applied" or st.state == "done":
             _check_version(item, row, prev)
             if row.get("version_error"):
                 plan["failed"] = True
