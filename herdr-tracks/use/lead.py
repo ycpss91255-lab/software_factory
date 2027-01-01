@@ -154,6 +154,10 @@ def root_cause_report(feedback):
             f"本輪回報的原因與依據：{feedback}")
 
 
+class HumanApproval(str):
+    pass
+
+
 def judge(result, failures, max_failures=MAX_FAILURES):
     if result.get("blocker"):
         kind = result.get("reason") or "unrecoverable"
@@ -302,7 +306,8 @@ def _run_issue(issue, io, max_failures):
         if why and _hook(io, "redo_merge_handoff", False, issue, why, act.get("binding")):
             continue
         if why:
-            act = {"action": "escalate", "escalation": {"kind": "coordinator_decision", "question": f"合併閘門拒絕：{why}"}}
+            kind = "unrecoverable" if isinstance(why, HumanApproval) else "coordinator_decision"
+            act = {"action": "escalate", "escalation": {"kind": kind, "question": f"合併閘門拒絕：{why}"}}
             break
         try:
             if stale_head and (act.get("binding") or {}).get("head_sha") == stale_head:

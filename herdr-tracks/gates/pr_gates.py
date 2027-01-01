@@ -28,6 +28,7 @@ import decisions  # noqa: E402
 import handoff  # noqa: E402
 import full_suite  # noqa: E402
 import no_comment_lint  # noqa: E402
+import whitelist_approval  # noqa: E402
 
 DEFAULTS_NOTE = ("警示門檻為保守的起始值，尚未以真實資料校準（待校準）；"
                  "累積足夠的 PR 資料後再依實際分布調整，可用設定檔覆寫。")
@@ -716,6 +717,19 @@ def gate_decision_records(pr, cfg):
                 "缺少對應決策留言：" + "、".join(missing) if missing else "決策留言齊全")
 
 
+def gate_whitelist(pr, cfg):
+    premises = {p for c in _own_commits(pr) if _commit_lint().kind(_full(c)) == "premise"
+                for p in _paths(c.get("files", []))}
+    missing, found = whitelist_approval.pending(pr, cfg, premises)
+    if not missing:
+        return _res("whitelist_approval", "gate", "pass", "白名單的放寬已有使用者核准" if found else "沒有放寬白名單")
+    listed = "\n".join(f"- {item}\n  影響：{effect}" for item, effect in missing)
+    return _res("whitelist_approval", "gate", "fail",
+                f"這個 PR 會放寬 lead 可自行決定的白名單，或無法判斷是否放寬，需要使用者核准才能合併：\n{listed}\n"
+                "使用者在 issue 留言同意後，由 lead 在同一則留言逐行列出上列每個項目（不含「影響」），"
+                "另起一行寫「使用者核准：<留言連結>」，再重跑原指令。核准只對列出的項目有效。")
+
+
 def gate_no_comments(pr):
     if "diff" not in pr:
         return _res("no_functional_comments", "gate", "skip", "快照沒有 diff")
@@ -755,7 +769,7 @@ def evaluate(pr, config=None):
     gates = [gate_closes(pr), gate_description_format(pr), gate_chain(pr, cfg), gate_description_shas(pr), gate_table(pr),
              gate_messages(pr), gate_refactor(pr, cfg), gate_privacy(pr), gate_handoff(pr, cfg), gate_no_comments(pr),
              gate_red_author(pr, cfg), gate_builder_tests(pr, cfg),
-             gate_red_tests_only(pr, cfg), gate_decision_records(pr, cfg)]
+             gate_red_tests_only(pr, cfg), gate_decision_records(pr, cfg), gate_whitelist(pr, cfg)]
     if cfg.get("require_full_suite"):
         gates.append(gate_full_suite(pr, cfg) if "statuses" in pr else _legacy_suite_snapshot(pr, cfg))
     return gates + [warn_evidence_in_description(pr), warn_merge_overlap(pr, cfg)] + warnings(pr, cfg)
