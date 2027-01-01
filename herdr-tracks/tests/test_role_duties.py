@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 
 
@@ -69,6 +70,35 @@ class RoleDuties(unittest.TestCase):
             with self.subTest(role=role):
                 result = self.hook(role, command)
                 self.assertEqual(result.returncode, 0, result.stderr)
+
+    def decisions(self, role, command, ws):
+        env = dict(PATH=os.defpath, HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ROLE=role,
+                   HERDR_TRACKS_WS=ws, HERDR_TRACKS_BOX=f"{ws}/.box")
+        data = dict(hook_event_name="PreToolUse", tool_name="Bash", cwd=ws, tool_input={"command": command})
+        hook = subprocess.run([sys.executable, "-I", ROOT / "hooks/policy_guard.py"],
+                              env=env, input=json.dumps(data), capture_output=True, text=True)
+        cli = subprocess.run([sys.executable, "-I", ROOT / "shared/policy.py", "check-command", "--role", role,
+                              "--cwd", ws, "--ws", ws, "--box", f"{ws}/.box", command],
+                             capture_output=True, text=True)
+        return hook, cli
+
+    def test_coordinator_cannot_investigate_started_issue(self):
+        with tempfile.TemporaryDirectory() as ws:
+            box = Path(ws, ".box")
+            box.mkdir()
+            (box / "lead-1.state.json").write_text("{}", encoding="utf-8")
+            for command in ("issue view 1", "issue view 1 -R o/r --json body", "issue view 1 --json body,comments",
+                            "api repos/o/r/issues/1", "api repos/o/r/pulls/3/files"):
+                hook, cli = self.decisions("coordinator", f"{GH} {command}", ws)
+                with self.subTest(command=command, interface="policy"):
+                    self.assertEqual((cli.returncode, cli.stdout.strip()), (2, "deny"), cli.stderr)
+                with self.subTest(command=command, interface="hook"):
+                    self.assertEqual(hook.returncode, 2, hook.stderr)
+                    self.assertRegex(hook.stderr, "lead")
+            for command in ("issue view 1 --json state,labels,comments", "issue view 2 --json body,comments"):
+                with self.subTest(command=command, allowed=True):
+                    hook, cli = self.decisions("coordinator", f"{GH} {command}", ws)
+                    self.assertEqual((hook.returncode, cli.returncode), (0, 0), hook.stderr + cli.stderr)
 
     def test_coordinator_delegates_issue_work(self):
         for command, owner in (
