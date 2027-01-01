@@ -20,6 +20,7 @@ import argparse
 import fnmatch
 import getopt
 import glob
+import itertools
 import os
 import re
 import shlex
@@ -241,8 +242,13 @@ def decide_path(pol, path, mode, ctx):
     return "uncovered", f"{path} 不在可讀範圍；請上報"
 
 
+_ESCAPED_QUOTE = re.compile(r"'(?:[^'\\]|\\[^'])*\\'")
+
+
 def _scan(cmd):
     segs, _seps, balanced = _scan_seps(cmd)
+    if not balanced:
+        segs += [s for s in _scan_seps(cmd, shell="sh")[0] if s not in segs]
     return [s.strip() for s in segs if s.strip()], balanced
 
 
@@ -286,15 +292,15 @@ def _ambiguous_segments(cmd, shell):
 
 
 def _scan_seps(cmd, continued=None, shell=None):
-    segs, seps, buf, q, i, subst = [], [], [], None, 0, False
+    segs, seps, buf, q, i, subst, unclear = [], [], [], None, 0, False, False
     while i < len(cmd):
         ch = cmd[i]
         if q is None and cmd.startswith(("<(", ">("), i):
             subst = True
-        elif q != "'" and (cmd.startswith("$(", i) or ch == "`"):
+        elif q not in ("'", "$'") and (cmd.startswith("$(", i) or ch == "`"):
             subst = True
         if ch == "\\" and q != "'" and i + 1 < len(cmd):
-            if cmd[i + 1] != "\n":
+            if cmd[i + 1] != "\n" or q == "$'":
                 buf.append(ch + cmd[i + 1])
             elif continued is not None:
                 continued.add(len(segs))
@@ -302,10 +308,15 @@ def _scan_seps(cmd, continued=None, shell=None):
             continue
         if q:
             buf.append(ch)
-            if ch == q:
+            if ch == q[-1]:
                 q = None
         elif ch in "'\"":
             q = ch
+            dollars = len(list(itertools.takewhile("$".__eq__, reversed(buf))))
+            if ch == "'" and dollars % 2:
+                unclear = unclear or bool(_ESCAPED_QUOTE.match(cmd, i))
+                if shell not in ("sh", "dash"):
+                    q = "$'"
             buf.append(ch)
         elif ch == "\n" or ch == ";":
             segs.append("".join(buf)); buf = []
@@ -322,7 +333,7 @@ def _scan_seps(cmd, continued=None, shell=None):
             buf.append(ch)
         i += 1
     segs.append("".join(buf))
-    return segs, seps, q is None and not subst and not _ambiguous_segments(cmd, shell)
+    return segs, seps, q is None and not subst and not unclear and not _ambiguous_segments(cmd, shell)
 
 
 _HEREDOC = re.compile(
