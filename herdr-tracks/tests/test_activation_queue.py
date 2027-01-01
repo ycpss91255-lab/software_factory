@@ -116,6 +116,9 @@ class ActivationQueue(Env):
         self.assert_closed_without_result_waits(
             "尚未部署，之後補上「實測結果：執行 `<指令>`，輸出 <結果>」。")
 
+    def test_closed_with_command_not_yet_run_still_waits(self):
+        self.assert_closed_without_result_waits("實測結果：尚未執行 `grep -c x y`，輸出待補。")
+
     def test_closed_blocker_does_not_complete_untested_feature(self):
         data = self.after_final_handoff()
         data["blockedBy"]["nodes"][0]["state"] = "CLOSED"
