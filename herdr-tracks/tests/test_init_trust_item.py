@@ -1,6 +1,7 @@
 import json
 import os
 import unittest
+from pathlib import Path
 
 from init_helpers import WsCase, init, snapshot
 
@@ -43,6 +44,28 @@ class TrustItemTest(WsCase):
         self.assertEqual(sorted(projs), sorted([self.ws, os.path.join(self.ws, "src")]))
         self.assertTrue(os.path.isfile(os.path.join(self.home, CODEX)))
         self.assertTrue(os.path.isfile(os.path.join(self.home, AGY)))
+
+    def test_apply_trust_with_regular_and_linked_config_directories(self):
+        for linked in (None, ".codex", ".gemini"):
+            with self.subTest(linked=linked):
+                base = Path(self.tmp, linked or "regular")
+                home = base / "home"
+                ws = base / "demo_ws"
+                home.mkdir(parents=True)
+                ws.mkdir()
+                for folder in (".codex", ".gemini"):
+                    if folder == linked:
+                        target = base / "external"
+                        target.mkdir()
+                        (home / folder).symlink_to(target, target_is_directory=True)
+                    else:
+                        (home / folder).mkdir()
+                plan = init.run(str(ws), home=str(home), only=["trust"], dry_run=False,
+                                consent=True, apply_only={"trust"}, options={"interactive": True})
+                row = item(plan, "trust")
+                self.assertEqual((row["state"], row["action"]), ("done", "applied"), row)
+                for config in (CODEX, AGY):
+                    self.assertTrue((home / config).is_file())
 
     def test_second_run_changes_nothing(self):
         self.run_init(dry_run=False, consent=True)
