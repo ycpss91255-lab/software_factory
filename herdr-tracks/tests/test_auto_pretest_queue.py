@@ -1,5 +1,6 @@
 import json
 import multiprocessing
+from multiprocessing.connection import wait
 import os
 from pathlib import Path
 import signal
@@ -31,8 +32,12 @@ def run_lead(root, number, head, channel):
 
         def reply(self, cmd, env=None):
             path = next((arg for arg in cmd if "/branches/" in arg), "")
+            enabled = (root / "merge-queue").exists()
             if "/rules/branches/" in path:
-                return 0, "[]"
+                rule = dict(type="merge_queue", parameters=dict(merge_method="MERGE"))
+                return 0, json.dumps([rule] if enabled else [])
+            if enabled and cmd[1:3] == ["api", "graphql"] and not any("pageInfo" in arg for arg in cmd):
+                return gate.status(state="MERGED" if self.merged else "OPEN", sha=self.head)
             if path:
                 tip = (root / "base").read_text()
                 return 0, tip if "--jq" in cmd else json.dumps(dict(commit=dict(sha=tip)))
@@ -188,6 +193,19 @@ class AutoQueue(unittest.TestCase):
         self.finish(owner)
         self.expect(following, "final")
         self.finish(following)
+
+    def test_merge_queue_keeps_order_without_pretest(self):
+        self.prepare()
+        config = self.repo.config
+        config.write_text(config.read_text().replace("[forge]", "[forge]\nfinal_timeout_s = 2"))
+        for name in ("merge-queue", "running-3"):
+            (self.root / name).touch()
+        channels = self.queue("running")
+        log = self.root / ".box/comments.jsonl"
+        before = log.read_text()
+        self.assertEqual(wait(channels, timeout=5), [], "啟用 merge queue 時順位改變")
+        self.assertEqual(self.contents(), [])
+        self.assertEqual(log.read_text(), before)
 
     def finish(self, channel):
         channel.send("continue")
