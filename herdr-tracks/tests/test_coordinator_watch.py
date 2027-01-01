@@ -54,6 +54,23 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(len(notices), 1, notices)
         self.assertIn("#7 被擋", notices[0])
 
+    def test_single_blocked_sample_is_silent(self):
+        self.assertEqual(self.lead_samples("working", 100), [])
+        notices = self.lead_samples("blocked", 110)
+        notices.extend(self.lead_samples("working", 120, 130, 140))
+        self.assertEqual(notices, [])
+
+    def test_only_sustained_recovery_rearms_blocked_alert(self):
+        first = self.lead_samples("blocked", 100, 110, 120, 130)
+        self.assertEqual(len(first), 1)
+        self.assertIn("#7 被擋", first[0])
+        self.assertEqual(self.lead_samples("working", 140), [])
+        self.assertEqual(self.lead_samples("blocked", 150, 160, 170, 180), [])
+        self.assertEqual(self.lead_samples("working", 190, 200, 210, 220), [])
+        again = self.lead_samples("blocked", 230, 240, 250, 260)
+        self.assertEqual(len(again), 1)
+        self.assertIn("#7 被擋", again[0])
+
     def test_prompt_requires_blocked_when_status_available(self):
         for status in ("blocked", None, "working"):
             with self.subTest(status=status):
