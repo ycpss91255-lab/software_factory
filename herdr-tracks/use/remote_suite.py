@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+from contextlib import contextmanager
 import io
 import json
 import math
@@ -7,11 +8,14 @@ import os
 import re
 from pathlib import PurePosixPath
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
 import tarfile
+import tempfile
 import threading
+import time
 import tomllib
 import uuid
 from urllib.parse import urlsplit
@@ -20,11 +24,20 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import resources  # noqa: E402
 
 REQUIRED_KEYS = ("ssh_target", "tmp_dir", "max_parallel", "tmpfs_mb", "memory_mb")
-POSITIVE_INT_KEYS = ("min_parallel", "max_parallel", "tmpfs_mb", "memory_mb")
+POSITIVE_INT_KEYS = ("min_parallel", "max_parallel", "tmpfs_mb", "memory_mb", "max_connections")
 REQUIRED_TOOLS = ("sh", "unshare", "mount", "tar", "timeout", "python3", "git", "cat",
                   "mkdir", "rmdir", "sleep", "id", "awk", "cut", "nice")
 RUN_PREFIX = "ht-remote-"
 SAFE_ENV_KEYS = {"HOME", "PATH", "LANG", "USER", "TZ", "SYSTEMROOT", "TEMP", "TMP", "SSH_AUTH_SOCK"}
+
+SHARED_LINK_SCRIPT = r"""
+exec 3<&0
+"$@" </dev/null 3<&- &
+p=$!
+( cat <&3; kill "$p" ) >/dev/null 2>&1 &
+exec 3<&-
+wait "$p"
+"""
 
 STALE_CLEANUP_PY = r"""
 import os, re, sys, time
@@ -364,6 +377,7 @@ def parse_config(cfg, run=_local_ssh_config):
         "max_parallel": raw["max_parallel"],
         "tmpfs_mb": raw["tmpfs_mb"],
         "memory_mb": raw["memory_mb"],
+        "max_connections": raw.get("max_connections", 4),
     }
     if ssh_key and ssh_key.strip():
         parsed["ssh_key"] = ssh_key.strip()
@@ -394,6 +408,152 @@ def ssh_base(rcfg, connect_timeout=10):
     return cmd
 
 
+class SharedLink:
+    def __init__(self, proc=None, path=None):
+        self.proc = proc
+        self.path = path
+        self.users = 0
+        self.suspect = False
+
+
+class ConnectionPool:
+    def __init__(self, rcfg):
+        self.rcfg = rcfg
+        self.limit = rcfg["max_connections"]
+        self.links = []
+        self.error = None
+        self.opened = 0
+        self.lock = threading.Lock()
+        base = tempfile.gettempdir()
+        self.folder = tempfile.mkdtemp(prefix="ht-ssh-", dir=base if len(os.fsencode(base)) <= 60 else "/tmp")
+
+    def command(self, path, *options):
+        base = ssh_base(self.rcfg)
+        return [*base[:-1], "-o", f"ControlPath={path}", *options, base[-1]]
+
+    def alive(self, link):
+        if link.proc.poll() is not None:
+            return False
+        try:
+            return subprocess.run(
+                self.command(link.path, "-O", "check"), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, env=ssh_env(), timeout=5,
+            ).returncode == 0
+        except subprocess.TimeoutExpired:
+            return False
+
+    def discard(self, link):
+        if link.proc.poll() is None:
+            link.proc.stdin.close()
+            try:
+                link.proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+        _terminate_group(link.proc)
+        link.proc.stdin.close()
+
+    def open(self):
+        self.opened += 1
+        path = os.path.join(self.folder, str(self.opened))
+        command = self.command(path, "-o", "ControlMaster=yes", "-o", "ControlPersist=no", "-N")
+        with tempfile.TemporaryFile() as log:
+            link = SharedLink(subprocess.Popen(
+                ["sh", "-c", SHARED_LINK_SCRIPT, "_", *command], stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL, stderr=log, env=ssh_env(), start_new_session=True,
+            ), path)
+            deadline = time.monotonic() + 30
+            while link.proc.poll() is None and time.monotonic() < deadline:
+                if os.path.exists(path) and self.alive(link):
+                    return link
+                time.sleep(0.05)
+            self.discard(link)
+            log.seek(0)
+            detail = log.read().decode("utf-8", errors="replace").strip() or "建立共用連線逾時"
+        raise RemoteUnavailableError(f"遠端測試機連線失敗：{detail}")
+
+    def acquire(self):
+        with self.lock:
+            if self.error:
+                raise RemoteUnavailableError(self.error)
+            for link in list(self.links):
+                if link.proc.poll() is not None or link.suspect and not self.alive(link):
+                    self.links.remove(link)
+                    self.discard(link)
+                link.suspect = False
+            chosen = min(self.links, key=lambda link: link.users, default=None)
+            if len(self.links) < self.limit and (chosen is None or chosen.users):
+                try:
+                    chosen = self.open()
+                    self.links.append(chosen)
+                except RemoteUnavailableError as exc:
+                    if chosen is None:
+                        self.error = str(exc)
+                        raise
+                    self.limit = len(self.links)
+            chosen.users += 1
+            return chosen
+
+    def release(self, link, returncode):
+        with self.lock:
+            link.users -= 1
+            if returncode is None or returncode == 255 or returncode < 0:
+                link.suspect = True
+
+    def close(self):
+        with self.lock:
+            while self.links:
+                self.discard(self.links.pop())
+            shutil.rmtree(self.folder, ignore_errors=True)
+
+
+def acquire_link(rcfg):
+    pool = rcfg.get("connections")
+    if pool is None:
+        return None, ssh_base(rcfg)
+    link = pool.acquire()
+    return link, pool.command(link.path, "-o", "ControlMaster=no", "-o", "ProxyCommand=false")
+
+
+def release_link(rcfg, link, returncode):
+    if link is not None:
+        rcfg["connections"].release(link, returncode)
+
+
+def run_ssh(rcfg, remote_cmd, timeout, **stdin):
+    link, base = acquire_link(rcfg)
+    returncode = None
+    try:
+        proc = subprocess.run(
+            [*base, remote_cmd],
+            env=ssh_env(),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            **(stdin or {"stdin": subprocess.DEVNULL}),
+        )
+        returncode = proc.returncode
+        return proc
+    finally:
+        release_link(rcfg, link, returncode)
+
+
+@contextmanager
+def shared_connections(rcfg, max_age):
+    shared = rcfg.copy()
+    pool = shared["connections"] = ConnectionPool(rcfg)
+    try:
+        check_tools(shared)
+        shared["parallel"], _ = probe_remote(shared)
+        cleanup_stale_empty(shared, max_age)
+        yield shared
+    except RemoteTestError as exc:
+        raise type(exc)(output_mask(shared)(str(exc))) from None
+    finally:
+        pool.close()
+
+
 def tool_check_command(rcfg):
     tools = " ".join(REQUIRED_TOOLS)
     base = os.path.normpath("/" + rcfg["tmp_dir"].lstrip("/"))
@@ -421,16 +581,7 @@ def tool_output(rcfg, stdout):
 
 def probe_remote(rcfg, timeout=30):
     try:
-        proc = subprocess.run(
-            [*ssh_base(rcfg), "sh -s"],
-            input=resources.PROBE,
-            env=ssh_env(),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-        )
+        proc = run_ssh(rcfg, "sh -s", timeout, input=resources.PROBE)
     except subprocess.TimeoutExpired:
         raise RemoteUnavailableError("遠端測試機資源查詢逾時") from None
     except FileNotFoundError:
@@ -457,16 +608,7 @@ def probe_remote(rcfg, timeout=30):
 
 def check_tools(rcfg, timeout=20):
     try:
-        proc = subprocess.run(
-            [*ssh_base(rcfg), tool_check_command(rcfg)],
-            stdin=subprocess.DEVNULL,
-            env=ssh_env(),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-        )
+        proc = run_ssh(rcfg, tool_check_command(rcfg), timeout)
     except subprocess.TimeoutExpired:
         raise RemoteUnavailableError("遠端測試機工具檢查逾時") from None
     except FileNotFoundError:
@@ -488,16 +630,7 @@ def cleanup_stale_empty(rcfg, max_age=1800, timeout=20):
         shlex.quote(rcfg["tmp_dir"]), shlex.quote(RUN_PREFIX), str(max_age),
     ])
     try:
-        proc = subprocess.run(
-            [*ssh_base(rcfg), remote_cmd],
-            stdin=subprocess.DEVNULL,
-            env=ssh_env(),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-        )
+        proc = run_ssh(rcfg, remote_cmd, timeout)
     except subprocess.TimeoutExpired:
         raise RemoteCleanupDisconnectError(f"遠端啟動前清除舊空資料夾逾時（{timeout} 秒）") from None
     except FileNotFoundError:
@@ -549,18 +682,11 @@ def verify_clean(rcfg, run_dir, timeout=20):
         "sh", "-c", shlex.quote(VERIFY_CLEAN_SCRIPT), "_", shlex.quote(run_dir),
     ])
     try:
-        proc = subprocess.run(
-            [*ssh_base(rcfg), remote_cmd],
-            stdin=subprocess.DEVNULL,
-            env=ssh_env(),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-        )
+        proc = run_ssh(rcfg, remote_cmd, timeout)
     except subprocess.TimeoutExpired:
         raise RemoteCleanupDisconnectError(f"遠端清除確認逾時：{run_dir}") from None
+    except RemoteUnavailableError as exc:
+        raise RemoteCleanupDisconnectError(f"無法確認遠端清除（{run_dir}）：{exc}") from None
     except FileNotFoundError:
         raise RemoteCleanupError("本機找不到 ssh，無法確認遠端清除") from None
     residue = (proc.stdout or "").strip()
@@ -707,9 +833,12 @@ def _run_remote(worktree, command, rcfg, timeout, run_dir, on_line=None, untrack
         raise RemoteTestError(f"工作樹不存在：{worktree}")
     if not command or not all(isinstance(arg, str) for arg in command):
         raise RemoteTestError("測試指令不得為空")
-    check_tools(rcfg)
-    parallel, _ = probe_remote(rcfg)
-    cleanup_stale_empty(rcfg, max_age=timeout)
+    if "connections" in rcfg:
+        parallel = rcfg["parallel"]
+    else:
+        check_tools(rcfg)
+        parallel, _ = probe_remote(rcfg)
+        cleanup_stale_empty(rcfg, max_age=timeout)
     archive = pack_worktree(worktree, untracked)
     mem_kb = rcfg["memory_mb"] * 1024
     remote_cmd = " ".join([
@@ -724,8 +853,9 @@ def _run_remote(worktree, command, rcfg, timeout, run_dir, on_line=None, untrack
         shlex.quote(INNER_USER_SCRIPT),
         *(shlex.quote(arg) for arg in command),
     ])
+    link, base = acquire_link(rcfg)
     proc = subprocess.Popen(
-        [*ssh_base(rcfg), remote_cmd],
+        [*base, remote_cmd],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -772,6 +902,7 @@ def _run_remote(worktree, command, rcfg, timeout, run_dir, on_line=None, untrack
             pass
         out_thread.join(timeout=5)
         err_thread.join(timeout=5)
+        release_link(rcfg, link, returncode)
         try:
             verify_clean(rcfg, run_dir)
         except RemoteCleanupError as clean_err:

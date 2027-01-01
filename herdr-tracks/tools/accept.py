@@ -754,24 +754,24 @@ def judge_local(pairs, repo, snapshot, judge):
 
 
 def judge_remote(pairs, repo, snapshot, judge, rcfg):
-    try:
-        parallel, _ = remote_suite.probe_remote(rcfg)
-    except remote_suite.RemoteTestError as exc:
-        raise ReplayEnvironmentError(exc, remote_suite.output_mask(rcfg)) from exc
     reports = [[] for _ in pairs]
 
-    def work(pair, report):
+    def work(pair, report, shared):
         with tempfile.TemporaryDirectory(dir=snapshot, ignore_cleanup_errors=True) as directory:
-            return judge(pair, partial(run_remote_at, *create_clone(repo, directory), rcfg), report.append)
+            return judge(pair, partial(run_remote_at, *create_clone(repo, directory), shared), report.append)
 
-    pool = ThreadPoolExecutor(min(parallel, len(pairs)))
     try:
-        jobs = [pool.submit(work, pair, report) for pair, report in zip(pairs, reports)]
-        for job in as_completed(jobs):
-            if isinstance(job.exception(), ReplayEnvironmentError):
-                raise job.exception()
-    finally:
-        pool.shutdown(cancel_futures=True)
+        with remote_suite.shared_connections(rcfg, REPLAY_TIMEOUT + 60) as shared:
+            pool = ThreadPoolExecutor(min(shared["parallel"], len(pairs)))
+            try:
+                jobs = [pool.submit(work, pair, report, shared) for pair, report in zip(pairs, reports)]
+                for job in as_completed(jobs):
+                    if isinstance(job.exception(), ReplayEnvironmentError):
+                        raise job.exception()
+            finally:
+                pool.shutdown(cancel_futures=True)
+    except remote_suite.RemoteTestError as exc:
+        raise ReplayEnvironmentError(exc) from exc
     for job, report in zip(jobs, reports):
         for line in report:
             print(line)
