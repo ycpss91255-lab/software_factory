@@ -56,6 +56,23 @@ class SecretReads(unittest.TestCase):
                 with self.subTest(command=command):
                     self.assertDenied(command)
 
+    def test_grep_glob_dollar(self):
+        for command in ("grep x.*$ notes", "grep -n x.*$ AGENTS.md"):
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        for command in (
+            "grep x.*$UNKNOWN notes",
+            "grep x.*${X} notes",
+            "grep ~/.ssh/*$",
+        ):
+            with self.subTest(command=command):
+                self.assertDenied(command)
+        result = self.check_command("grep x.*$(pwd) notes")
+        self.assertIn(result.stdout.strip(), ("deny", "uncovered"))
+        self.assertIn(result.returncode, (2, 3))
+        self.assertTrue(result.stderr.strip())
+
     def test_raw_command_protected_paths(self):
         for command in (
             "cat notes # ~/.s's'h/config",
