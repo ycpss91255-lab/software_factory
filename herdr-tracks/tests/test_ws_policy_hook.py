@@ -218,6 +218,14 @@ class WorkspacePolicyTest(WsCase):
             with self.subTest(mode=mode, apply=True):
                 self.assert_protected(f"git apply {mode} --apply x.patch")
 
+    def test_git_config_file_distinguishes_reads_and_writes(self):
+        for option in ("--file", "-f"):
+            command = f"git config {option} .herdr-tracks/x.conf"
+            with self.subTest(option=option, operation="get"):
+                self.assertIsNone(self.denial("Bash", command=f"{command} --get a.b"))
+            with self.subTest(option=option, operation="set"):
+                self.assert_protected(f"{command} a.b c")
+
     def test_github_download_options_count_as_write_targets(self):
         folder = ".herdr-tracks/identity"
         for command in (
