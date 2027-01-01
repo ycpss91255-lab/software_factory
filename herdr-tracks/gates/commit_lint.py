@@ -20,6 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import bounded_run  # noqa: E402
+import single_issue  # noqa: E402
 import target  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -34,7 +35,7 @@ PREMISE_SUBJECT = re.compile(r"^test\([^)]+\): premise\s+[—-]\s+\S")
 WRITER_KINDS = ("red", "premise")
 REFACTOR_SUBJECT = re.compile(r"^refactor(?:\([^)]+\))?: [（(]REFACTOR[）)]\S")
 GREEN_SUBJECT = re.compile(r"^(?:feat|fix|perf)(?:\([^)]+\))?:\s+\S")
-ISSUE_REF = re.compile(r"[（(]#\d+[)）]")
+ISSUE_REF = re.compile(r"[（(]#(\d+)[)）]")
 RED_REF = re.compile(r"^Red:\s*(" + SHA_LINE + r")\s*$", re.M)
 GREEN_REF = re.compile(r"^Green:\s*(" + SHA_LINE + r")\s*$", re.M)
 SECTIONS = {
@@ -184,6 +185,17 @@ def check(message, *, sha=None):
     return errs
 
 
+def check_before_push(message):
+    errs = check(message)
+    text = _clean(message)
+    s = _subject(text)
+    if s.startswith(("Merge ", "Revert ")):
+        return errs
+    own = {("", int(number)) for number in ISSUE_REF.findall(s)[-1:]}
+    return errs + [f"這行文字會關閉其他 issue：{line}。請改寫，例如拿掉 # 或關鍵字；關閉本題只寫 Closes #n"
+                   for line in single_issue.foreign_lines(text, own)]
+
+
 def _report(label, message, errs):
     k = kind(message)
     print(f"✗ {label}（{k}）")
@@ -200,7 +212,7 @@ def check_range(repo, rng):
         if not rec.strip():
             continue
         sha, _, msg = rec.strip("\n").partition("\x1f")
-        errs = check(msg)
+        errs = check_before_push(msg)
         if errs:
             bad.append((sha.strip(), msg, errs))
     return bad
@@ -223,7 +235,7 @@ def main(argv=None):
         ap.error("需要訊息檔或 --range")
     with open(a.file, encoding="utf-8") as f:
         msg = f.read()
-    errs = check(msg)
+    errs = check_before_push(msg)
     if errs:
         _report(_subject(msg) or "(空訊息)", msg, errs)
         return 1

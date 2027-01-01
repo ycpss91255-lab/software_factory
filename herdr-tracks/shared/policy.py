@@ -460,6 +460,75 @@ def _tool(rel):
 
 
 SPACE_CONSENT = "建立 space 需使用者同意，請使用者自行在 init tab 回答"
+DISPATCH_DUTY = ("只有 coordinator 角色可以派工（dispatch、expand），請交由 coordinator 處理："
+                 "在交接留言或上報寫明要派的 issue 編號與原因（#1150）")
+
+
+def dispatches(words):
+    if not words or not re.fullmatch(r"python[\d.]*|coordinator\.py", os.path.basename(words[0])):
+        return False
+    return any(os.path.basename(script) == "coordinator.py" and action in ("dispatch", "expand")
+               for script, action in zip(words, words[1:]))
+
+
+INVESTIGATE_DUTY = ("coordinator 不查已開工 issue 的根因，也不讀 PR 改動，請交由 lead 處理："
+                    "需要進度時只讀狀態、標籤與留言（gh issue view <n> --json state,labels,comments）（#1150）")
+_GH_VALUE_OPTIONS = {"-R", "--repo", "--json", "-q", "--jq", "-t", "--template", "-H", "--header", "-X", "--method",
+                     "--cache", "--hostname", "-p", "--preview", "--color"}
+_API_ITEM = re.compile(r"(?:^|/)repos/[^/]+/[^/]+/(issues|pulls)/([^/]+)(/files)?/?$")
+_PROGRESS_PATH = (r"\.(?:state|state_reason|labels|assignees|milestone|comments|sub_issues_summary|number|title|"
+                  r"created_at|updated_at|closed_at|html_url)(?:\.\w+|\[\d*\])*")
+_PROGRESS_JQ = re.compile(rf"\s*{_PROGRESS_PATH}(?:\s*,\s*{_PROGRESS_PATH})*\s*")
+
+
+def _started(number, ctx):
+    box = ctx.get("box") or (os.path.join(ctx["ws"], ".box") if ctx.get("ws") else None)
+    if not box:
+        return False
+    if number.isdecimal():
+        return os.path.exists(os.path.join(box, f"lead-{number}.state.json"))
+    return bool(glob.glob(os.path.join(glob.escape(box), "lead-*.state.json")))
+
+
+def investigates(words, ctx):
+    if not words or os.path.basename(words[0]) != "gh":
+        return False
+    args, options = [], {}
+    rest = iter(words[1:])
+    for word in rest:
+        flag, attached, value = word.partition("=")
+        if flag in _GH_VALUE_OPTIONS:
+            options.setdefault(flag, []).append(value if attached else next(rest, ""))
+        elif not word.startswith("-"):
+            args.append(word)
+    if args[:2] == ["pr", "diff"]:
+        return True
+    if args[:2] == ["issue", "view"]:
+        fields = ",".join(options.get("--json", [])).split(",")
+        if "body" not in fields and (options.get("--json") or {"-c", "--comments"}.intersection(words)):
+            return False
+        number = re.sub(r"^#|^https?://\S*/issues/|[?#/].*$", "", args[2]) if len(args) > 2 else ""
+        return _started(number, ctx)
+    if args[:1] == ["api"] and len(args) > 1:
+        item = _API_ITEM.search(re.split(r"[?#]", args[1])[0])
+        if item and item[1] == "issues":
+            filters = options.get("-q", []) + options.get("--jq", [])
+            if filters and all(_PROGRESS_JQ.fullmatch(text) for text in filters):
+                return False
+            return _started(item[2], ctx)
+        headers = options.get("-H", []) + options.get("--header", [])
+        return bool(item and (item[3] or any(re.search(r"diff|patch", header) for header in headers)))
+    return False
+
+
+SCRIPT_DUTY = ("coordinator 不改派工腳本，請交由 lead 派 builder 修改："
+               "先在 issue 寫明現象與原因，由團隊在 worktree 修改並開 PR（#1150）")
+_DISPATCH_SCRIPT = re.compile(r"/(?:herdr-tracks|herdr_tracks|\.herdr-tracks/app)/use/")
+
+
+def edits_dispatch_script(path, cwd):
+    full = os.path.abspath(os.path.join(cwd or "", os.path.expanduser(path)))
+    return any(_DISPATCH_SCRIPT.search(candidate) for candidate in (full, _real(full)))
 
 
 def shell_command(words):
@@ -1250,6 +1319,12 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
     if role in {"builder", "test_writer"} and _local_suite(htoks, body, ctx.get("pytest_addopts", False)):
         return "deny", ("完整測試由最後把關執行，請只跑相關的單一測試檔，discover 用 -p 指定檔名。"
                         "測試指令政策見 herdr-tracks/policy.default.toml，單檔限制見 shared/policy.py（#850）。")
+    if role != "coordinator" and dispatches(htoks):
+        return "deny", DISPATCH_DUTY
+    if role == "coordinator" and investigates(htoks, ctx):
+        return "deny", INVESTIGATE_DUTY
+    if role == "coordinator" and any(edits_dispatch_script(target, cwd) for target in _write_targets(seg) or []):
+        return "deny", SCRIPT_DUTY
     if role in ("reviewer", "tester") and re.match(r"^python3?\s+(?:-I\s+)?\S*accept\.py\s+--replay\s", canon):
         if HERE not in sys.path:
             sys.path.insert(0, HERE)
