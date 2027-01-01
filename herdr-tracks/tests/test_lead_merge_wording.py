@@ -33,17 +33,17 @@ class LeadMergeWordingTest(unittest.TestCase):
 
 
 class IssueCreateWordingTest(unittest.TestCase):
-    def test_rules_say_only_admin_opens_issues_and_triage_mapping_is_open(self):
+    def test_rules_limit_issue_creation_to_coordinator_or_admin_and_leave_triage_pending(self):
         rules = read("rules.md")
         self.assertNotIn("政策角色 `supervisor`）可以開 issue", rules)
-        self.assertIn("只有 admin 可以開 issue", rules)
+        self.assertIn("開 issue 由 coordinator 或 admin 處理（政策只對這兩個角色放行", rules)
         self.assertIn("triage 角色", rules)
         self.assertIn("待確認", rules)
 
-    def test_boundaries_say_only_admin_opens_issues(self):
+    def test_boundaries_limit_issue_creation_to_coordinator_and_admin(self):
         b = read("boundaries.md")
         row = next(ln for ln in b.splitlines() if ln.startswith("| 開 issue |"))
-        self.assertIn("只有 admin", row)
+        self.assertIn("| coordinator、admin；builder 等其他角色 deny", row)
         self.assertNotIn("triage（supervisor）", b)
         self.assertNotIn("admin 與 triage（supervisor）", b)
 
