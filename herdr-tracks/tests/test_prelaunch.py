@@ -110,6 +110,21 @@ class Prelaunch(unittest.TestCase):
                     self.assertIn(".box/coord/state.json", output)
                     self.assertFalse((cwd / ".box/coord/state.json").exists())
 
+    def test_state_in_src_subdirectory_is_rejected(self):
+        nested = self.team.src / "docs"
+        (nested / ".box/coord").mkdir(parents=True)
+        for ws in (".", str(nested)):
+            with self.subTest(ws="relative" if ws == "." else "absolute"):
+                result = subprocess.run(
+                    [sys.executable, "-I", coordinator.__file__, "status",
+                     "--ws", ws, "--state", ".box/coord/state.json"],
+                    cwd=nested, capture_output=True, text=True,
+                )
+                output = result.stdout + result.stderr
+                self.assertNotEqual(result.returncode, 0, output)
+                self.assertIn(".box/coord/state.json", output)
+                self.assertFalse((nested / ".box/coord/state.json").exists())
+
     def test_sweep_requires_abandonment_record(self):
         self.dispatch()
         rc, out = self.call("sweep", "--done", "7", "--close", "--ws", str(self.team.ws))
