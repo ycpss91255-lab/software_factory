@@ -50,3 +50,15 @@ class SystemReplayVerdict(unittest.TestCase):
         status, output, runs = self.replay(f"bats {SYSTEM} --tap --print-output-on-failure", [SYSTEM])
         self.assertEqual(status, 0, output)
         self.assertEqual(runs, [f"{SYSTEM} red", f"{SYSTEM} green"])
+
+    def test_refusal_names_the_missing_file_or_option(self):
+        for command, reason in (
+            ("just test system", "測試檔|檔案|路徑"),
+            ("bats --tap --print-output-on-failure", "測試檔|檔案|路徑"),
+            (f"bats {SYSTEM} --tap --filter opens", "filter|參數|選項"),
+        ):
+            with self.subTest(command=command):
+                status, output, runs = self.replay(command, [SYSTEM])
+                self.assertEqual(status, 1, output)
+                self.assertEqual(runs, [], output)
+                self.assertRegex(output, rf"無法重跑：.*(?:{reason})")
