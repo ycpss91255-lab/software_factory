@@ -1430,10 +1430,17 @@ def _suite_elapsed(suites, box, n, reader):
     return None
 
 
-def _watch_suppressed(entry, box, issue):
+def _stopped_by_pause(entry, box, issue):
     import expand
     import round_restart
-    return (expand.paused(entry) or entry.get("status") == "queued"
+    if not expand.paused(entry) or lead_running(box, issue):
+        return False
+    return not box or not os.path.exists(round_restart.pause_path(box, issue))
+
+
+def _watch_suppressed(entry, box, issue):
+    import round_restart
+    return (_stopped_by_pause(entry, box, issue) or entry.get("status") == "queued"
             or (lead_running(box, issue) and bool(round_restart.read_state(box, issue).get("lead_active"))))
 
 
@@ -1555,9 +1562,11 @@ def watch_all(a, run, now, git, forge, readers, launcher=None, gh=None, resource
                 alerts[n] = _dispatcher_alert(a, row, message, seen.get("text"))
             row["watch_alert"] = {"message": message, "at": ts}
         for n, row in table.rows.items():
-            if row["state"] != "完成" or _cleanly_closed(row) or expand.paused(issues.get(n, {})):
+            if row["state"] != "完成" or _cleanly_closed(row):
                 continue
             box = _team_box(a, row)
+            if n not in active and _stopped_by_pause(issues.get(n, {}), box, n):
+                continue
             if n not in active and unresolved_team(n, run, a.machine, box):
                 _emit({"error": f"#{n} 無法辨識工作區，請指定 --ws 或 --box"})
                 return 1
@@ -1759,7 +1768,8 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             print(os.getpid(), file=lock, flush=True)
             return watch_all(a, run or _herdr_run, now, git, forge, readers, launcher, gh, resources)
     if a.cmd == "watch":
-        if expand.paused(expand.load_queue(a.state)["issues"].get(a.issue, {})):
+        row = StatusTable.load(a.state).rows.get(a.issue)
+        if _stopped_by_pause(expand.load_queue(a.state)["issues"].get(a.issue, {}), _team_box(a, row), a.issue):
             return 0
     t = StatusTable.load(a.state)
     if forge is None and (a.cmd == "watch" or (a.cmd == "status" and a.refresh)):
@@ -1985,9 +1995,9 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         run = run or _herdr_run
         issues = expand.load_queue(a.state)["issues"]
         for n in sorted(t.rows):
-            if t.rows[n].get("closed") or expand.paused(issues.get(n, {})):
-                continue
             box = _team_box(a, t.rows[n])
+            if t.rows[n].get("closed") or _stopped_by_pause(issues.get(n, {}), box, n):
+                continue
             if unresolved_team(n, run, a.machine, box):
                 _emit({"error": f"#{n} 無法辨識工作區，請指定 --ws 或 --box"})
                 return 1
