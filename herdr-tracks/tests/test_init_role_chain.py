@@ -289,6 +289,13 @@ class OverrideScreenTest(Base):
         self.assertIn("其他工具本週額度已用完", screen)
         self.assertRegex(screen, r"(?i)agent.{0,20}草稿|草稿.{0,20}agent")
         self.assertRegex(screen, r"改寫|修改|編輯|另輸入")
+        self.assertRegex(
+            screen,
+            r"(?i)(?=[^\n]*claude)(?=[^\n]*(?:寫程式|開發|撰寫程式))[^\n]*(?:審查|把關|審核)[^\n]*\n"
+            r"[^\n]*(?:同意|允許)[^\n]*(?:記錄|儲存|寫入|允許|放行|繼續)[^\n]*\n"
+            r"[^\n]*(?:不同意|拒絕)[^\n]*(?:不會|無法|不能|停止|需|改|取消)",
+        )
+        self.assertNotRegex(screen, r"final_review|≠|指紋|sha256|同廠牌|廠牌分離|角色組|\[roles\]|allow_same_vendor")
         self.assertIn("沒有寫入", screen)
 
     def test_one_y_accepts_the_displayed_draft(self):
