@@ -4636,6 +4636,16 @@ def resolve_retries(cfg, ws, state):
     return resolved
 
 
+def merge_options(cfg):
+    merge = cfg.get("merge", {})
+    if "merge_timeout" not in merge:
+        return {}
+    seconds = merge["merge_timeout"]
+    if type(seconds) is not int or seconds <= 0:
+        raise ValueError("[merge] merge_timeout 必須是正整數秒數")
+    return {"merge_timeout": seconds}
+
+
 def main(argv=None, run=None, home=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", required=True)
@@ -4714,6 +4724,7 @@ def main(argv=None, run=None, home=None):
             raise ValueError(legacy)
         lint_since = body_lint.issue_lint_since(a.ws)
         sandbox.load_config(cfg)
+        merging = merge_options(cfg)
     except ValueError as e:
         print(json.dumps({"error": f"設定有誤：{e}"}, ensure_ascii=False))
         return 1
@@ -4757,7 +4768,7 @@ def main(argv=None, run=None, home=None):
         print(json.dumps({"error": "查不到 repo 的預設分支：請在設定檔 [workspace] default_branch 填入，或以 --base 指定"}, ensure_ascii=False))
         return 1
 
-    io = lead_io.LeadIO(repo, acct["lead"], box=box)
+    io = lead_io.LeadIO(repo, acct["lead"], box=box, **merging)
     io.queue_runs_tests = cfg.get("merge", {}).get("queue_runs_tests", False)
     runner = Runner(io, _default_drive, _default_sh, lambda pr: fetch_snapshot(io, repo, pr, runner.wt_path),
                     resolved, a.issue, a.slug, repo,
