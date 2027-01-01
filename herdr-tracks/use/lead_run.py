@@ -773,6 +773,7 @@ class Runner:
         self.quota_only = False
         self.wait_for_quota = False
         self.still_running = False
+        self.task_started = False
         self._apply_selection(self.selected)
 
     def role_waits(self):
@@ -852,11 +853,12 @@ class Runner:
         if self.code:
             role = "tester" if axis == "tester" else f"review-{axis}"
             return herdr_space.agent_name(self.code, self.n, role, rnd)
-        return round_restart.agent_name(self.n, self.kind_of(axis, rnd), axis, rnd)
+        saved = self._kept_reviewer(axis, rnd)
+        return saved.get("name") or round_restart.agent_name(self.n, self.kind_of(axis, rnd), axis, rnd)
 
     def kind_of(self, axis, rnd=None):
-        saved = self.review_kinds.get(round_restart.layout_role(axis))
-        if saved and saved["round"] == (rnd or self.ctx["round"]) and saved["pr"] == self.ctx["pr"]:
+        saved = self._kept_reviewer(axis, rnd or self.ctx["round"])
+        if saved:
             return saved["kind"]
         if axis == "tester" and self.chain_on() and (self.R.get("chain") or {}).get("acceptance"):
             return self.R["chain"]["acceptance"]
@@ -1046,6 +1048,7 @@ class Runner:
             retry = f"\n停止後第 {attempt} 次接續，請重新確認現況。" if attempt else ""
             try:
                 request = task
+                self.task_started = False
                 if merge_writer and kind != original_kind:
                     request = task.replace(self.commit_approval(role, original_kind), self.commit_approval(role, kind), 1)
                 result = self._drive_step(name, kind, gh_user, role, request + retry, schema, poll_s, instance)
@@ -1069,8 +1072,8 @@ class Runner:
                 if not stats.get(kind, {}).get("limited"):
                     raise
                 raise self._quota_wait(key, str(exc), stats, kind) from exc
-            except Waiting as wait:
-                if wait.reason == "running" and self.selected:
+            except (Waiting, PolicyEscalation) as wait:
+                if self.selected and (self.task_started or getattr(wait, "reason", None) == "running"):
                     pinned[task_key] = kind
                     round_restart.update_state(self.box, self.n, role_tasks=pinned)
                 raise
@@ -1114,16 +1117,71 @@ class Runner:
                 if not ready:
                     raise DriveFailed(f"{name} 等待 swap 恢復逾時：{reason}")
 
+    def _task_running(self, rc, data, kind, name, digest):
+        if rc in (0, 5):
+            return True
+        if rc != 3 or data.get("reason") in ("login_required", "trust_folder"):
+            return False
+        prompt = approvals.parse_prompt(data.get("screen", ""), kind)
+        if prompt:
+            return prompt["type"] != "trust"
+        state = herdr_drive.load_state(Path(self.box) / f"{name}.state.json")
+        return state.get("hash") == digest and state.get("phase") == "submitted"
+
+    def _keep_reviewer(self, name, kind, role):
+        slot = team_layout.role_of_agent(name)
+        target = dict(round=self.ctx["round"], pr=self.ctx["pr"])
+        if role not in ("review", "tester", "final_review") or not slot or not all(target.values()):
+            return
+        kept = round_restart.read_state(self.box, self.n).get("started_reviewers", {})
+        saved = kept.get(slot, {})
+        if all(saved.get(k) == v for k, v in target.items()) and saved["name"] != name:
+            return
+        kept[slot] = dict(target, name=name, kind=kind)
+        round_restart.update_state(self.box, self.n, started_reviewers=kept)
+
+    def _kept_reviewer(self, axis, rnd):
+        slot = round_restart.layout_role(axis)
+        for source in (self.review_kinds, round_restart.read_state(self.box, self.n).get("started_reviewers", {})):
+            saved = source.get(slot)
+            if saved and saved["round"] == rnd and saved["pr"] == self.ctx["pr"]:
+                return saved
+        return {}
+
     def _drive_with_quota(self, argv, kind, name, role, digest):
         path = Path(self.box) / f"quota-{kind}.json"
         deadline = time.time() + lead_io.RATE_LIMIT_TIMEOUT
-        while True:
+        task_id = f"{name}:{kind}:{digest}"
+        key = QUOTA_ROLES.get(role, role)
+        switchable = key in (roles.policy(self.ws) or {}).get("priority", {})
+
+        def record_id():
             try:
-                record = json.loads(path.read_text(encoding="utf-8"))
+                found = path.stat()
             except FileNotFoundError:
-                record = None
+                return None
+            return [found.st_mtime_ns, found.st_ino]
+
+        while True:
+            started = round_restart.read_state(self.box, self.n).get("started_tasks", {})
+            self.task_started = task_id in started
+            expired = None
+            record = None
+            if not self.task_started:
+                expired = record_id()
+                try:
+                    record = json.loads(path.read_text(encoding="utf-8"))
+                except FileNotFoundError:
+                    expired = None
             if record is not None:
+                limited = roles.weekly(self.ws, self.box)[kind].get("limited")
+                if limited:
+                    expired = None
+                    if switchable:
+                        raise QuotaStopped(f"{kind} 額度用完，恢復時間 {record['reset_at']}")
                 reset = record["reset_at"]
+                if limited and reset is None and key in self.role_waits():
+                    raise QuotaHeld(f"{kind} 額度用完，恢復時間 未知，請確認後再接續")
                 if reset is not None and reset > deadline:
                     raise QuotaHeld(f"{kind} 額度用完，恢復時間 {reset}，請確認後再接續")
                 delay = reset - time.time() if reset is not None else 0
@@ -1143,24 +1201,37 @@ class Runner:
             elif rc in (0, 5) and not data.get("cached"):
                 login.unlink(missing_ok=True)
             quota = rc == 3 and data.get("reason") == "quota"
-            if not quota and (not record or rc not in (0, 5) or data.get("cached")):
-                return rc, data
+            if not quota:
+                if not self.task_started and self._task_running(rc, data, kind, name, digest):
+                    self.task_started = True
+                    started[task_id] = expired
+                    round_restart.update_state(self.box, self.n, started_tasks=started)
+                    self._keep_reviewer(name, kind, role)
+                    self._end_wait(key)
+                expired = started.get(task_id)
+                if not expired or rc not in (0, 5) or data.get("cached"):
+                    return rc, data
             with path.with_suffix(".lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 if not quota:
-                    if path.exists() and json.loads(path.read_text(encoding="utf-8")) == record:
+                    if record_id() == expired:
                         path.unlink()
+                    started[task_id] = None
+                    round_restart.update_state(self.box, self.n, started_tasks=started)
                     return rc, data
+                if self.task_started:
+                    del started[task_id]
+                    round_restart.update_state(self.box, self.n, started_tasks=started)
+                    self.task_started = False
                 screen = data.get("screen")
-                digest = hashlib.sha256(screen.encode()).hexdigest() if screen else None
-                if digest and record and digest == record.get("screen_hash") and reset is not None:
+                shown = hashlib.sha256(screen.encode()).hexdigest() if screen else None
+                if shown and record and shown == record.get("screen_hash") and reset is not None:
                     raise WorkerNeedsHuman(f"{kind} 額度仍未恢復，畫面恢復時間 {reset}")
                 reset = data.get("reset_at")
                 with tempfile.NamedTemporaryFile("w", dir=self.box, delete=False) as stream:
-                    json.dump(dict(kind=kind, reset_at=reset, screen_hash=digest), stream)
+                    json.dump(dict(kind=kind, reset_at=reset, screen_hash=shown), stream)
                 os.replace(stream.name, path)
-            key = QUOTA_ROLES.get(role, role)
-            if key in (roles.policy(self.ws) or {}).get("priority", {}):
+            if switchable:
                 raise QuotaStopped(f"{kind} 額度用完，恢復時間 {reset}")
             if reset is None:
                 raise QuotaHeld(f"{kind} 額度用完，恢復時間 未知，請確認後再接續")
@@ -1363,7 +1434,6 @@ class Runner:
             del failures[slot]
             round_restart.update_state(self.box, self.n, start_failures=failures)
         if rc in (0, 5):
-            self._end_wait(QUOTA_ROLES.get(role, role))
             state = round_restart.read_state(self.box, self.n)
             if state.get("stalled_worker") == name and not state.get("role_waits"):
                 if "needs-coordinator" in self.clear_escalation("needs-coordinator"):
