@@ -12,7 +12,7 @@ class ApprovalWithoutTable(WsCase):
         configure_code(self.ws, "sf")
         box = str(Path(self.ws, ".box"))
         ctx = dict(ws=self.ws, box=box, issue="7", worktree=self.ws)
-        screen = FakeHerdr(CODEX_SCREEN.format(cmd="python3 -m unittest discover -s tests"))
+        screen = FakeHerdr(CODEX_SCREEN.format(cmd="python3 -m unittest discover -s tests -p test_a.py"))
 
         def herdr(*args):
             if args[:2] == ("agent", "list"):
