@@ -52,3 +52,20 @@ class RoleDuties(unittest.TestCase):
                 result = self.hook(role, command)
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertRegex(result.stderr, "coordinator|主控|角色|ROLE")
+
+    def test_product_commit_requires_builder(self):
+        for command in ("git commit -m x", "git commit -m x -- herdr-tracks/shared/policy.py"):
+            with self.subTest(command=command, interface="policy"):
+                self.policy("lead", command, False)
+            with self.subTest(command=command, interface="hook"):
+                result = self.hook("lead", command)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertRegex(result.stderr, "builder|實作")
+        commit = f"{USE}/commit_tdd.py --worktree {WT} --message-file /w/.box/i1-commit-msg.txt"
+        for role, command in (("builder", commit), ("test_writer", commit),
+                              ("lead", f"{USE}/lead_run.py --help"),
+                              ("tester", "python3 -I -m unittest discover -s tests"),
+                              ("reviewer", "git diff HEAD"), ("researcher", "git log -1")):
+            with self.subTest(role=role):
+                result = self.hook(role, command)
+                self.assertEqual(result.returncode, 0, result.stderr)
