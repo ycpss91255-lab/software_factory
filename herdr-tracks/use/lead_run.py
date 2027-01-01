@@ -228,6 +228,10 @@ class DriveFailed(RuntimeError):
         super().__init__(*(herdr_drive.redact(a) if isinstance(a, str) else a for a in args))
 
 
+class HandoffRejected(RuntimeError):
+    pass
+
+
 REVIEW_SETTINGS = {"tester": "acceptance", "reviewer-spec": "code_review",
                    "reviewer-standards": "code_review", "reviewer-final": "final_review"}
 
@@ -239,8 +243,10 @@ class StartFailed(DriveFailed):
 HUMAN_SCREEN_REASONS = tuple(r for r, _, _ in herdr_drive.BLOCK_RULES)
 UNRECOGNISED_GRACE_S = 90
 MAX_CONSECUTIVE_APPROVALS = 3
+MAX_HANDOFF_FIXES = 3
 ROUND_POLL_S = 480
 ROUND_SLICE_S = 10
+WINDOW_RETRY_S = 10
 
 
 def screen_key(screen):
@@ -426,6 +432,10 @@ def classify_finding(f, pr_shas):
     if not _in_pr(p[2], pr_shas):
         return "suggestion", f"證據 SHA {p[2][:7]} 不屬於本 PR"
     return "blocking", ""
+
+
+def task_digest(task, schema):
+    return hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
 
 
 def decision_value(item):
@@ -627,8 +637,8 @@ def fetch_snapshot(io, repo, pr, worktree=None):
             if f["path"] not in previous:
                 raise IncompleteSnapshot("files", head, len(previous), len(renamed), "缺少改名前的路徑")
             f["previous_filename"] = previous[f["path"]]
-    info["comments"] = _pull_rows(io, repo, pr, head, "comments", "createdAt body author { login }")
-    info["reviews"] = _pull_rows(io, repo, pr, head, "reviews", "submittedAt body author { login }")
+    info["comments"] = _pull_rows(io, repo, pr, head, "comments", "url createdAt body author { login }")
+    info["reviews"] = _pull_rows(io, repo, pr, head, "reviews", "url submittedAt body author { login }")
     commits = []
     for entry in entries:
         c = entry["commit"]
@@ -678,6 +688,8 @@ def _comments_and_reviews(info):
         row = {"body": c.get("body", ""), "author": (c.get("author") or {}).get("login")}
         if stamp:
             row["createdAt"] = stamp
+        if c.get("url"):
+            row["url"] = c["url"]
         comments.append(row)
     return comments
 
@@ -1057,7 +1069,7 @@ class Runner:
                 self.task_started = False
                 if merge_writer and kind != original_kind:
                     request = task.replace(self.commit_approval(role, original_kind), self.commit_approval(role, kind), 1)
-                result = self._drive_step(name, kind, gh_user, role, request + retry, schema, poll_s, instance)
+                result = self._drive_corrected(name, kind, gh_user, role, request + retry, schema, poll_s, instance)
             except QuotaStopped:
                 if kind in exhausted:
                     raise
@@ -1100,6 +1112,26 @@ class Runner:
                 cause = "紅燈衝突或測試交接：" + cause
             if not self._judgment(name, cause, task_key, code, decision_value(result)):
                 return result
+
+    def _drive_corrected(self, name, kind, gh_user, role, task, schema, poll_s, instance):
+        original = f"{name}.{task_digest(task, schema)}"
+        while True:
+            fixes = round_restart.read_state(self.box, self.n).get("handoff_fixes", {})
+            count, used = fixes.get(original, (0, 0))
+            request = task
+            if count:
+                request += (f"\n\n【第 {count} 次修正交接】\n你剛完成的交接留言未送出：{handoff.NO_DECISIONS}。\n"
+                            "不重做已完成的工作，不重複提交或推送。"
+                            f"參考同一暫存目錄的 {original}.comment.md 與 {original}.result.json，"
+                            "把改正後的完整留言寫到本次指定的留言檔，結果檔沿用原本的內容寫到本次指定的路徑。")
+            try:
+                return self._drive_step(name, kind, gh_user, role, request, schema, poll_s, instance, corrected=bool(count))
+            except HandoffRejected as exc:
+                exhausted = used == MAX_HANDOFF_FIXES
+                fixes[original] = (count + 1, 1 if exhausted else used + 1)
+                round_restart.update_state(self.box, self.n, handoff_fixes=fixes)
+                if exhausted:
+                    raise DriveFailed(f"{name} 的交接留言修正 {used} 次仍不合格：{exc}") from exc
 
     def _prompt_agent(self, name):
         agents = self._approval_herdr("agent", "list").get("result", {}).get("agents", [])
@@ -1244,7 +1276,19 @@ class Runner:
             if reset <= time.time():
                 raise WorkerNeedsHuman(f"{kind} 額度仍未恢復，畫面恢復時間 {reset}")
 
-    def _drive_step(self, name, kind, gh_user, role, task, schema, poll_s, instance):
+    def _wait_for_window(self, name, error):
+        waits = round_restart.read_state(self.box, self.n).get("window_waits", [])
+        if not waits:
+            reason = handoff._AGENT_NAME.sub("agent", herdr_drive.redact(error))
+            lead_io.send_generated(self.io, self.n, f"結論：{team_layout.WINDOW_SMALL}，流程等待中，視窗恢復後會自動接續。\n\n"
+                                                    f"原因：{reason}\n"
+                                                    f"依據：https://github.com/{self.repo}/issues/{self.n}")
+        if name not in waits:
+            round_restart.update_state(self.box, self.n, window_waits=[*waits, name])
+        time.sleep(WINDOW_RETRY_S)
+        raise Waiting("running", error)
+
+    def _drive_step(self, name, kind, gh_user, role, task, schema, poll_s, instance, corrected=False):
         if kind == "claude" and role not in CLAUDE_GUARD_ROLES:
             raise DriveFailed(f"claude 角色 {role} 沒有指定寫檔與指令檢查，拒絕啟動（#1151）")
         if self.code:
@@ -1308,7 +1352,7 @@ class Runner:
             argv += ["--model", st["model"]]
         if st.get("effort"):
             argv += ["--effort", st["effort"]]
-        digest = hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
+        digest = task_digest(task, schema)
         if role == "test_writer":
             self.ctx.setdefault("writer_results", {})[name] = Path(self.box, f"{name}.{digest}.result.json")
         slot = f"test_writer-{instance}" if role == "test_writer" else role_slot or role
@@ -1344,6 +1388,11 @@ class Runner:
         while True:
             rc, data = self._drive_with_quota(argv, kind, name, role, digest)
             error = data.get("error") or ""
+            if rc == 4 and team_layout.WINDOW_SMALL in error:
+                self._wait_for_window(name, error)
+            waits = round_restart.read_state(self.box, self.n).get("window_waits", [])
+            if rc != 4 and name in waits:
+                round_restart.update_state(self.box, self.n, window_waits=[w for w in waits if w != name])
             if rc == 4 and re.search(r"每欄最多 \d+ 個 \d+ 行的 pane；.+ 未建立", error):
                 if not reclaimed:
                     reclaimed = True
@@ -1466,7 +1515,12 @@ class Runner:
                 head = self.ctx.get("head")
                 if review and not head:
                     head = (handoff.parse(body) or {}).get("head_sha")
-                self.io.worker_record(self.n, pr, body, head if review else None, author=gh_user, source=path.name)
+                head = head if review else None
+                errors = handoff.decision_errors(handoff.parse(body))
+                if errors and (corrected or not data.get("cached")
+                               or not self.io.worker_published(self.n, pr, head, gh_user, path.name)):
+                    raise HandoffRejected("；".join(errors))
+                self.io.worker_record(self.n, pr, body, head, author=gh_user, source=path.name)
             return result
         if rc == 3:
             scr = data.get("screen", "")
@@ -1706,7 +1760,7 @@ class Runner:
 - 受操作邊界約束（references/boundaries.md）：只寫入自己的 worktree 與任務暫存目錄；政策未涵蓋的指令視為禁止，遇到就停下並回報。
 - 不使用 fork：分支一律在本 repo（origin），不 fork、不從 fork 開 PR。
 - 溝通層級（#380）：你只透過自己的 lead 溝通（交接留言與結果檔）；不得傳 session message（SendMessage）或以 herdr 傳訊給 coordinator、其他 issue 的 lead 或使用者，也不得請使用者操作你的 pane。需要人介入（信任、登入、核准以外的提示）就在結果檔回報 blocked，由 lead 以 needs-coordinator 上報。
-- 決策記錄：影響結果的決定（批准、拒絕、退回、跳過、範圍或 seam 變更）都要留決策留言（寫決定、理由、依據），並列入交接留言的 decisions；只在 pane 或對話裡做的決定視為沒發生；builder、tester、reviewer 只能提出，不能自行放行（格式見 references/decisions.md）。"""
+- 決策記錄：builder、tester、reviewer、researcher 沒有決定權，只能提出，不能自行放行。交接留言的 decisions 一律填 []，測試說明寫在摘要或留言內文。需要別人決定的事（例如跳過、範圍或 seam 變更）連同理由與依據寫在 blockers，由有決定權的角色留決策留言。只在 pane 或對話裡做的決定視為沒發生（格式見 references/decisions.md）。"""
 
     def _tdd_line(self):
         if self.writes_red():
@@ -2570,12 +2624,13 @@ class Runner:
             base = state.get("premise_base")
             prior = base.get("head") if isinstance(base, dict) else None
             try:
-                new_reds = lead_decision.only_new_reds(
-                    self.wt_path, self.branch, prior, self._worktree_head(), commit_lint.kind)
+                resumable, reason = lead_decision.round_tests(
+                    self.wt_path, self.branch, prior, self._worktree_head(), commit_lint.kind, self.box)
             except (ValueError, SyntaxError, OSError, RecursionError, subprocess.SubprocessError):
-                new_reds = False
-            if not new_reds and not self._verified_strengthening(prior=prior):
-                cause = "測試前提變更未通過斷言、範圍與重播檢查" + self.ctx.pop("strengthening_error", "")
+                resumable, reason = False, ""
+            if not resumable and not self._verified_strengthening(prior=prior):
+                error = self.ctx.pop("strengthening_error", "")
+                cause = "測試前提變更未通過斷言、範圍與重播檢查" + (f"；round：{reason}" if reason else error)
                 if self._local_stop("premise", cause):
                     return self._builder(feedback, retried=retried, task=task, sync=sync)
                 self._hold_tests_wrong(cause)
@@ -5040,6 +5095,16 @@ def resolve_retries(cfg, ws, state):
     return resolved
 
 
+def merge_options(cfg):
+    merge = cfg.get("merge", {})
+    if "merge_timeout" not in merge:
+        return {}
+    seconds = merge["merge_timeout"]
+    if type(seconds) is not int or seconds <= 0:
+        raise ValueError("[merge] merge_timeout 必須是正整數秒數")
+    return {"merge_timeout": seconds}
+
+
 def main(argv=None, run=None, home=None, *, wait_for_quota=False):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", required=True)
@@ -5119,6 +5184,7 @@ def main(argv=None, run=None, home=None, *, wait_for_quota=False):
             raise ValueError(legacy)
         lint_since = body_lint.issue_lint_since(a.ws)
         sandbox.load_config(cfg)
+        merging = merge_options(cfg)
     except ValueError as e:
         print(json.dumps({"error": f"設定有誤：{e}"}, ensure_ascii=False))
         return 1
@@ -5162,7 +5228,7 @@ def main(argv=None, run=None, home=None, *, wait_for_quota=False):
         print(json.dumps({"error": "查不到 repo 的預設分支：請在設定檔 [workspace] default_branch 填入，或以 --base 指定"}, ensure_ascii=False))
         return 1
 
-    io = lead_io.LeadIO(repo, acct["lead"], box=box)
+    io = lead_io.LeadIO(repo, acct["lead"], box=box, **merging)
     io.queue_runs_tests = cfg.get("merge", {}).get("queue_runs_tests", False)
     runner = Runner(io, _default_drive, _default_sh, lambda pr: fetch_snapshot(io, repo, pr, runner.wt_path),
                     resolved, a.issue, a.slug, repo,
