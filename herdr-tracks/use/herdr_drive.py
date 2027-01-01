@@ -136,6 +136,7 @@ INPUT_HINT = "agent 輸入框有清不掉的文字（#356），沒有交派：�
 APPROVAL_HINT = ("agent 停在核准提示（指令或檔案編輯）：執行 lead_run 給的 approve_cmd（approvals.py handle），依政策判定後回應並留稽核；"
                  "不要手動按鍵")
 _SECRET = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,})")
+SECRET_KV = re.compile(r"(?i)\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY))(\s*[=:]\s*)\S+")
 _HERDR_CODE = re.compile(r'"code"\s*:\s*"([A-Za-z0-9_.-]+)"|\b([a-z]+(?:_[a-z]+)+):')
 _HOME = re.compile(r"(?:/ho" + r"me|/Us" + r"ers|[A-Za-z]:[\\/]+Us" + r"ers)[\\/]+(?!<)[A-Za-z0-9_.-]+")
 
@@ -878,9 +879,15 @@ def _mark(marker, remote):
 READY_PREFIX = "HTRDY_"
 SHELL_PROMPT_TIMEOUT_MS = 30000
 SHELL_READY_TIMEOUT_MS = 90000
+IDLE_TRIES = 5
+IDLE_WAIT_S = 1
 
 
 class ShellNotReady(RuntimeError):
+    pass
+
+
+class PaneBusy(ShellNotReady):
     pass
 
 
@@ -892,16 +899,50 @@ def marker_cmd(marker, remote=False):
     return _mark(marker, remote)[2:]
 
 
-def wait_shell_ready(call, pane, init_cmd, close=True):
+def _busy_names(info):
+    fg = _foreground(info)
+    return [] if idle_shell(info) else [str(p.get("name") or p.get("pid") or "未知程序") for p in fg]
+
+
+def _require_idle(call, pane):
+    for attempt in range(IDLE_TRIES):
+        if attempt:
+            time.sleep(IDLE_WAIT_S)
+        names = _busy_names(process_info(call, pane))
+        if not names:
+            return
+    raise PaneBusy(f"pane {pane} 的前景有其他程序在執行（{', '.join(names)}），未送出初始化指令，保留該 pane")
+
+
+def _save_timeout_scene(call, pane, info, box):
+    if not box:
+        return ""
+    text = read_text(call("pane", "read", pane, "--source", "recent-unwrapped", "--lines", "80"))
+    if _blank(text):
+        text = read_text(call("pane", "read", pane, "--source", "visible"))
+    hide = lambda value: SECRET_KV.sub(r"\1\2<REDACTED>", redact(str(value)))
+    scene = {"pane": pane, "screen": hide(text),
+             "foreground": [{"name": hide(p.get("name")), "pid": p.get("pid")} for p in _foreground(info)]}
+    name = f"shell-timeout-{re.sub(r'[^A-Za-z0-9]+', '-', str(pane))}-{secrets.token_hex(4)}.json"
+    try:
+        write_json_atomic(os.path.join(box, name), scene)
+    except OSError as e:
+        return f"，現場保存失敗（{type(e).__name__}）"
+    return f"，現場保存於 {os.path.basename(os.path.abspath(box))}/{name}"
+
+
+def wait_shell_ready(call, pane, init_cmd, close=True, box=None):
     call("pane", "wait-output", pane, "--regex", r"\S", "--source", "visible", "--timeout", str(SHELL_PROMPT_TIMEOUT_MS))
-    _run_until_marker(call, pane, init_cmd, close)
+    if not close:
+        _require_idle(call, pane)
+    _run_until_marker(call, pane, init_cmd, close, box)
 
 
-def settle_shell(call, pane, remote=False, close=True):
-    _run_until_marker(call, pane, lambda m: marker_cmd(m, remote), close)
+def settle_shell(call, pane, remote=False, close=True, box=None):
+    _run_until_marker(call, pane, lambda m: marker_cmd(m, remote), close, box)
 
 
-def _run_until_marker(call, pane, line, close):
+def _run_until_marker(call, pane, line, close, box=None):
     marker = ready_marker()
     sent = call("pane", "run", pane, line(marker))
     if isinstance(sent, dict) and "error" in sent:
@@ -909,10 +950,15 @@ def _run_until_marker(call, pane, line, close):
     got = call("pane", "wait-output", pane, "--match", marker, "--source", "visible",
                "--timeout", str(SHELL_READY_TIMEOUT_MS))
     if isinstance(got, dict) and "error" in got:
+        info = process_info(call, pane)
+        names = _busy_names(info)
+        saved = _save_timeout_scene(call, pane, info, box)
         if close:
             call("pane", "close", pane)
-        raise ShellNotReady(f"shell 未就緒：pane {pane} 在 {SHELL_READY_TIMEOUT_MS // 1000} 秒內沒有執行初始化指令"
-                            f"（機器負載過高或 shell 啟動失敗），未啟動 agent{'，已關閉該 pane' if close else ''}")
+        cause = f"前景有其他程序：{', '.join(names)}" if names else "機器負載過高或 shell 啟動失敗"
+        raise (PaneBusy if names else ShellNotReady)(
+            f"shell 未就緒：pane {pane} 在 {SHELL_READY_TIMEOUT_MS // 1000} 秒內沒有執行初始化指令{saved}"
+            f"（{cause}），未啟動 agent{'，已關閉該 pane' if close else ''}")
 
 
 def _opt(a, key):
@@ -1144,13 +1190,13 @@ def ensure_agent(a):
                                              policy_env=policy_env,
                                              issue=issue_from_tab(getattr(a, "tab", None)), marker=m,
                                              edit_guard=guards[0] if a.kind == "agy" else None),
-                     close=not a.use_pane)
+                     close=new_pane, box=_opt(a, "box"))
     try:
         start_with_retry(lambda: herdr("agent", "start", a.name, "--kind", a.kind, "--pane", pane, "--timeout", "120000",
                                        "--", *worker_args(a, settings_file)),
                          new_pane=new_pane, exists=lambda: agent_status(a.name) is not None,
                          settle=lambda: settle_shell(lambda *x: herdr(*x, check=False), pane, remote=bool(MACHINE),
-                                                     close=new_pane),
+                                                     close=new_pane, box=_opt(a, "box")),
                          inspect_pane=lambda: process_info(lambda *x: herdr(*x, check=False), pane))
         return True
     except RuntimeError as e:
