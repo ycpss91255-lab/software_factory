@@ -1421,6 +1421,8 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         rc, sbx = sandbox.gate(cfg, a.ws)
         if rc:
             t.blocked(a.issue, ts)
+            t.rows[a.issue].setdefault("config", a.config)
+            t.rows[a.issue].setdefault("box", _team_box(a))
             notes = _flush_notifications(t)
             t.save(a.state)
             _emit(sandbox.blocked_payload(sbx, a.issue))
