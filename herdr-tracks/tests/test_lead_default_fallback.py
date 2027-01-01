@@ -56,13 +56,12 @@ class DefaultFallbackTest(ScriptedCase):
 
     def test_recovery_separates_final_from_running_builder(self):
         self.quota(0, 89, 0)
-        self.screen.prompts["builder"] = ["git status"]
-        drive = self.answer
+        answer = self.answer
 
         def recover(argv):
-            result = drive(argv)
             self.quota(93, 89, 0)
-            return result
+            self.answer = answer
+            return 5, json.dumps(dict(status="running", agent_status="working"))
 
         self.answer = recover
         self.completed(self.tmp)
