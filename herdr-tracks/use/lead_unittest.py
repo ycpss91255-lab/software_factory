@@ -1,5 +1,3 @@
-from collections import Counter
-import functools
 import json
 import os
 from pathlib import Path
@@ -69,36 +67,12 @@ class Reasons(unittest.TestResult):
         self.note(test, "unexpectedSuccess")
 
 
-def count_assertions():
-    counts, active = Counter(), []
-
-    def counted(method):
-        @functools.wraps(method)
-        def call(test, *args, **kwargs):
-            if active:
-                return method(test, *args, **kwargs)
-            counts[test.id()] += 1
-            active.append(method)
-            try:
-                return method(test, *args, **kwargs)
-            finally:
-                active.clear()
-        return call
-
-    for name in dir(unittest.TestCase):
-        if name.startswith("assert") or name == "fail":
-            setattr(unittest.TestCase, name, counted(getattr(unittest.TestCase, name)))
-    return counts
-
-
 def report_reasons(path):
     result = Reasons(path)
     with os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8") as report:
         os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
-        counts = count_assertions()
         unittest.TestLoader().discover(str(path.parent), pattern=path.name).run(result)
-        json.dump(dict(tests=result.reasons, module=result.module, asserts=counts,
-                       places=result.places, source=path.read_text(encoding="utf-8")), report)
+        json.dump(dict(tests=result.reasons, module=result.module, places=result.places), report)
     return 0
 
 

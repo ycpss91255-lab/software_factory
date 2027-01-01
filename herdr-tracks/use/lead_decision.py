@@ -427,40 +427,8 @@ def called_name(node):
     return getattr(node.func, "attr", getattr(node.func, "id", "")) if isinstance(node, ast.Call) else ""
 
 
-def asserting_names(tree):
-    calls = {}
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            calls.setdefault(node.name, set()).update(
-                "assert" if isinstance(item, ast.Assert) else called_name(item) for item in ast.walk(node))
-    found = set()
-    while True:
-        names = {name for name, used in calls.items()
-                 if any(item.startswith("assert") or item == "fail" or item in found for item in used)}
-        if names == found:
-            return found
-        found = names
-
-
-def is_assertion(node, helpers):
-    name = "assert" if isinstance(node, ast.Assert) else called_name(node)
-    return name.startswith("assert") or name == "fail" or name in helpers
-
-
-def is_exit(node):
-    return (isinstance(node, (ast.Return, ast.Raise, ast.Break, ast.Continue))
-            or called_name(node) == "skipTest")
-
-
-def literal_rows(node):
-    return (isinstance(node, (ast.For, ast.AsyncFor)) and isinstance(node.iter, (ast.Tuple, ast.List))
-            and not any(isinstance(item, ast.Starred) for item in node.iter.elts))
-
-
-def words(*nodes):
-    found = {item.name if isinstance(item, ast.alias) else getattr(item, "attr", getattr(item, "id", None))
-             for node in nodes for item in ast.walk(node)}
-    return found - {None, "self", "cls"}
+def is_assertion(node):
+    return isinstance(node, ast.Assert) or called_name(node).startswith("assert") or called_name(node) == "fail"
 
 
 def functions(node, owner=()):
@@ -473,135 +441,111 @@ def functions(node, owner=()):
         yield from functions(child, name)
 
 
-def fragments(node):
-    for item in ast.walk(node):
-        if isinstance(item, (ast.For, ast.AsyncFor)):
-            yield item.target, item.iter
-        elif isinstance(item, (ast.With, ast.AsyncWith)):
-            yield tuple(item.items)
-        elif isinstance(item, ast.NamedExpr) or (
-                isinstance(item, ast.stmt) and not hasattr(item, "body") and not isinstance(item, ast.Match)):
-            yield (item,)
+def outline(node):
+    if isinstance(node, ast.Assert):
+        return "assert"
+    if is_assertion(node):
+        return "assert", ast.dump(node.func)
+    if isinstance(node, ast.AST):
+        return type(node).__name__, *(outline(value) for _, value in ast.iter_fields(node))
+    return tuple(map(outline, node)) if isinstance(node, list) else repr(node)
 
 
-def controls(function, helpers):
-    for node in ast.walk(function):
-        if not any(is_assertion(item, helpers) or is_exit(item) for item in ast.walk(node)):
-            continue
-        if isinstance(node, (ast.For, ast.AsyncFor)) and not literal_rows(node):
-            yield (node.iter,)
-        elif isinstance(node, (ast.While, ast.If, ast.IfExp)):
-            yield (node.test,)
-        elif isinstance(node, ast.BoolOp):
-            reached = [index for index, value in enumerate(node.values)
-                       if any(is_assertion(item, helpers) for item in ast.walk(value))]
-            if reached and reached[-1]:
-                yield (*node.values[:reached[-1]], node.op)
-        elif isinstance(node, ast.Match):
-            yield (node.subject, *(part for case in node.cases for part in (case.pattern, case.guard) if part))
-        elif isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
-            yield tuple(node.generators)
+def content(node):
+    return Counter((type(item).__name__, repr([value for _, value in ast.iter_fields(item)
+                                               if not isinstance(value, (ast.AST, list))]))
+                   for item in ast.walk(node))
 
 
-def joined(trees):
-    return ast.Module(body=[ast.ClassDef(name=path, bases=[], keywords=[], body=tree.body, decorator_list=[])
-                            for path, tree in trees.items()], type_ignores=[])
+def dumped(value):
+    return [ast.dump(item) if isinstance(item, ast.AST) else item
+            for item in (value if isinstance(value, list) else [value])]
 
 
-def control_flow(tree, helpers):
-    defined = dict(functions(tree))
-    joined_modules = {Path(node.name).stem for node in tree.body}
-    imported = {item.asname or item.name.split(".")[0] for node in ast.walk(tree)
-                if isinstance(node, (ast.Import, ast.ImportFrom))
-                and (getattr(node, "module", None) or "").split(".")[-1] not in joined_modules
-                for item in node.names}
-    setups = [node for name, node in defined.items() if name[-1].lower().endswith(("setup", "setupclass", "setupmodule"))]
-    inside = {id(item) for node in defined.values() for item in ast.walk(node)}
-    shared = [part for part in fragments(tree) if id(part[0]) not in inside]
-    shared.extend(part for node in setups for part in fragments(node))
-    flows = {owner: {} for owner in defined}
-    known = {owner: set() for owner in defined}
-    pending = []
+def unwrapped(block):
+    for node in block:
+        if (isinstance(node, ast.With) and len(node.items) == 1 and node.items[0].optional_vars is None
+                and called_name(node.items[0].context_expr) == "subTest"
+                and sum(isinstance(item, (ast.Call, ast.NamedExpr)) for item in ast.walk(node.items[0])) == 1):
+            yield from unwrapped(node.body)
+        else:
+            yield node
 
-    def record(owner, parts):
-        key = tuple(map(id, parts))
-        if key not in flows[owner]:
-            flows[owner][key] = "".join(map(ast.dump, parts))
-            pending.append((owner, words(*parts)))
 
-    def affects(parts, names):
-        for part in parts:
-            for item in ast.walk(part):
-                if isinstance(getattr(item, "ctx", None), (ast.Store, ast.Del)) and names & words(item):
-                    return True
-                if isinstance(item, ast.alias) and (item.asname or item.name.split(".")[0]) in names:
-                    return True
-                if (isinstance(item, ast.Call) and isinstance(item.func, ast.Attribute)
-                        and names & words(item.func.value) - imported):
-                    return True
-            if (isinstance(part, ast.Expr) and not any(is_assertion(item, helpers) for item in ast.walk(part))
-                    and names & words(part) - imported):
+class Adjustment:
+    def __init__(self, before, after):
+        self.before, self.after = ast.parse(before), ast.parse(after)
+        self.pairs, self.rewritten = [], []
+        self.kept = self.same_node(self.before, self.after)
+
+    def reason(self):
+        if self.kept:
+            return ""
+        count = {owner: sum(map(is_assertion, ast.walk(node))) for owner, node in functions(self.after)}
+        if any(sum(map(is_assertion, ast.walk(node))) > count.get(owner, 0) for owner, node in functions(self.before)):
+            return "斷言減少"
+        return "斷言以外的內容改變，無法確認斷言沒有減少"
+
+    def same_node(self, old, new):
+        if type(old) is not type(new):
+            return False
+        for field, value in ast.iter_fields(old):
+            current = getattr(new, field)
+            if field in ("body", "orelse", "finalbody", "handlers", "cases") and isinstance(value, list):
+                if not self.same_block(value, current, isinstance(old, (ast.Module, ast.ClassDef))):
+                    return False
+            elif dumped(value) != dumped(current):
+                if field == "iter" and isinstance(value, (ast.Tuple, ast.List)) and type(value) is type(current) \
+                        and dumped(value.elts) == dumped(current.elts)[:len(value.elts)]:
+                    continue
+                if outline(old) != outline(new) and outline(value) != outline(current):
+                    return False
+                self.rewritten.append(old)
+        if hasattr(old, "lineno"):
+            self.pairs.append((old, new))
+        return True
+
+    def same_block(self, old, new, scope):
+        old, new = list(unwrapped(old)), list(unwrapped(new))
+        if scope:
+            taken = {getattr(item, "name", getattr(item, "id", None)) for node in old for item in ast.walk(node)}
+            new = [node for node in new if getattr(node, "name", None) in taken or not (
+                isinstance(node, ast.ClassDef) or isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and node.name.startswith("test"))]
+        if len(old) == len(new):
+            return all(map(self.same_node, old, new))
+        rest = iter(old)
+        wanted = next(rest, None)
+        for node in new:
+            if wanted is not None and ast.dump(node) == ast.dump(wanted):
+                self.same_node(wanted, node)
+                wanted = next(rest, None)
+            elif not isinstance(node, ast.Assert) and not (isinstance(node, ast.Expr) and is_assertion(node.value)):
+                return False
+        return wanted is None
+
+    def located(self, line, side):
+        inside = [pair for pair in self.pairs if pair[side].lineno <= line <= pair[side].end_lineno]
+        return min(inside, key=lambda pair: pair[side].end_lineno - pair[side].lineno, default=None)
+
+    def failing(self, before, after):
+        if list(map(len, before)) != list(map(len, after)):
+            return None
+        found = [(self.located(old, 0), self.located(new, 1)) for old, new in zip(sum(before, []), sum(after, []))]
+        if any(old is None or old is not new for old, new in found):
+            return None
+        return [old[0] for old, _ in found]
+
+    def unconfirmed(self, failing, passing):
+        partners = {id(old): new for old, new in self.pairs}
+        for node in self.rewritten:
+            if any(node is item for item in failing):
+                continue
+            owner = next((name for name, body in functions(self.before)
+                          if any(item is node for item in ast.walk(body))), None)
+            if owner not in passing or content(node) != content(partners[id(node)]):
                 return True
         return False
-
-    for owner, node in defined.items():
-        for parts in controls(node, helpers):
-            record(owner, parts)
-    while pending:
-        owner, names = pending.pop()
-        names -= known[owner]
-        known[owner] |= names
-        node = defined[owner]
-        for parts in (*fragments(node), *shared):
-            if affects(parts, names):
-                record(owner, parts)
-        for other, definition in defined.items():
-            if other != owner and other[-1] in names:
-                record(owner, (definition,))
-        if names & {item.arg for item in ast.walk(node.args) if isinstance(item, ast.arg)}:
-            for caller, body in defined.items():
-                for call in ast.walk(body):
-                    if called_name(call) == owner[-1]:
-                        record(caller, (call,))
-    return {owner: Counter(found.values()) for owner, found in flows.items()}
-
-
-def assertion_counts(tree, helpers):
-    branches = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.Match, ast.IfExp, ast.Lambda,
-                ast.BoolOp, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
-    asserts, exits = {}, {}
-
-    def visit(node, owner, blocks, times):
-        for child in ast.iter_child_nodes(node):
-            if isinstance(child, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-                visit(child, (*owner, child.name), (), 1)
-                continue
-            if is_assertion(child, helpers):
-                asserts.setdefault(owner, Counter())[called_name(child) or "assert", blocks] += times
-            if is_exit(child):
-                exits[owner] = exits.get(owner, 0) + 1
-            loop = len(child.iter.elts) if literal_rows(child) else 1
-            visit(child, owner, (*blocks, type(child).__name__) if isinstance(child, branches) else blocks,
-                  times * loop)
-
-    visit(tree, (), (), 1)
-    return asserts, exits
-
-
-def weakened(before, after, touched):
-    old_helpers, new_helpers = asserting_names(joined(before)), asserting_names(joined(after))
-    before, after = (joined({path: tree for path, tree in trees.items() if path in touched})
-                     for trees in (before, after))
-    old, old_exits = assertion_counts(before, old_helpers)
-    new, new_exits = assertion_counts(after, new_helpers)
-    if any(not counts <= new.get(owner, Counter()) for owner, counts in old.items()):
-        return "斷言減少或移入條件區塊"
-    if any(new_exits.get(owner, 0) > old_exits.get(owner, 0) for owner in old):
-        return "新增提前結束或略過迴圈的敘述，無法確認斷言次數"
-    flow = control_flow(after, new_helpers)
-    if any(parts and parts != flow.get(owner) for owner, parts in control_flow(before, old_helpers).items()):
-        return "迴圈或條件的控制內容改變，無法確認斷言次數"
-    return ""
 
 
 def same_reasons(first, current, again):
@@ -610,36 +554,7 @@ def same_reasons(first, current, again):
         now == before or before != after for before, now, after in zip(*runs))
 
 
-def around(source, line):
-    tree = ast.parse(source)
-    inside = [node for _, node in functions(tree) if node.lineno <= line <= node.end_lineno]
-    function = max(inside, key=lambda node: node.lineno, default=tree)
-    placed = [(getattr(parts[0], "context_expr", parts[0]), parts) for parts in fragments(function)]
-    placed.sort(key=lambda item: (item[0].lineno, item[0].col_offset))
-    found = ["".join(map(ast.dump, parts)) for _, parts in placed]
-    reached = sum(node.lineno <= line for node, _ in placed)
-    return found[:reached], found[reached:]
-
-
-def only_inserts(before, after):
-    rest = iter(after)
-    return all(item in rest for item in before)
-
-
-def same_place(before, after, test):
-    old, new = before["places"].get(test, []), after["places"].get(test, [])
-    if not old or list(map(len, old)) != list(map(len, new)) or not all(old):
-        return False
-    for first, second in zip(sum(old, []), sum(new, [])):
-        (kept, later), (current, following) = around(before["source"], first), around(after["source"], second)
-        if not kept or kept[-1:] != current[-1:]:
-            return False
-        if not only_inserts(kept, current) or not only_inserts(later, following):
-            return False
-    return True
-
-
-def changed_outcome(root, head, introduced, edited, box):
+def changed_outcome(root, head, introduced, edits, box):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
     import accept
 
@@ -669,28 +584,45 @@ def changed_outcome(root, head, introduced, edited, box):
             test = f"{Path(path).stem}.{owner}.{name}"
             found = report["tests"].get(test, report["module"] or ["未執行"])
             return ([re.sub(r"\b[0-9a-f]{7,64}\b", masked, reason) for reason in found],
-                    report["asserts"].get(test, 0))
+                    report["places"].get(test, []))
 
-        before = {key: outcome(sha, key) if role == "red" or key[0] in edited else ([], 0)
-                  for key, (sha, role) in introduced.items()}
+        def changed(key, old, new, expected):
+            actual = outcome(new, key)[0]
+            if expected == actual:
+                return ""
+            if not expected:
+                return f"新增的守門測試沒有通過（{key[2]}）"
+            if not actual:
+                return f"新測試改成通過（{key[2]}）"
+            if not same_reasons(expected, actual, outcome(old, key, new)[0]):
+                return f"新測試的失敗原因改變（{key[2]}）"
+            return ""
+
+        needed = {(sha, key) for key, (sha, role) in introduced.items() if role == "red"}
+        needed.update((sha, key) for parent, child, _, keys in edits for key in keys for sha in (parent, child))
+        for sha in reversed(history):
+            for key in introduced:
+                if (sha, key) in needed:
+                    outcome(sha, key)
         for key, (sha, role) in introduced.items():
-            expected, count = before[key]
-            actual, current = outcome(head, key)
-            if role == "premise":
-                expected = []
-            if expected != actual:
+            reason = changed(key, sha, head, outcome(sha, key)[0] if role == "red" else [])
+            if reason:
+                return reason
+        for parent, child, adjustment, keys in edits:
+            failing, passing = [], set()
+            for key in keys:
+                expected, places = outcome(parent, key)
+                reason = changed(key, parent, child, expected)
+                if reason:
+                    return f"{reason}（{child}）"
+                found = adjustment.failing(places, outcome(child, key)[1])
+                if found is None:
+                    return f"新測試改由另一個斷言失敗（{key[2]}）（{child}）"
+                failing.extend(found)
                 if not expected:
-                    return f"新增的守門測試沒有通過（{key[2]}）"
-                if not actual:
-                    return f"新測試改成通過（{key[2]}）"
-                if not same_reasons(expected, actual, outcome(sha, key, 2)[0]):
-                    return f"新測試的失敗原因改變（{key[2]}）"
-            if key[0] in edited and current < count:
-                return f"實際執行的斷言減少（{key[2]}）"
-            test = f"{Path(key[0]).stem}.{key[1]}.{key[2]}"
-            if key[0] in edited and expected and current != count and not same_place(
-                    cache[sha, key[0], 1], cache[head, key[0], 1], test):
-                return f"新測試改由另一個斷言失敗（{key[2]}）"
+                    passing.add(key[1:])
+            if adjustment.unconfirmed(failing, passing):
+                return f"改寫了失敗點以外的斷言，無法確認斷言沒有減少（{child}）"
     return ""
 
 
@@ -706,28 +638,6 @@ def round_tests(root, branch, prior, head, kind, box):
         if not entry.startswith(b"100644 blob "):
             raise ValueError
         return {path: git("cat-file", "blob", entry.split()[2])}
-
-    def with_imports(revision, path):
-        trees, pending = {}, [path]
-        while pending:
-            current = pending.pop()
-            if current in trees or "tests" not in Path(current).parts[:-1]:
-                continue
-            try:
-                data = source(revision, current).get(current)
-            except ValueError:
-                continue
-            if data is None:
-                continue
-            trees[current] = ast.parse(data)
-            for node in ast.walk(trees[current]):
-                modules = [node.module] if isinstance(node, ast.ImportFrom) else []
-                if isinstance(node, ast.Import) or modules == [None]:
-                    modules = [item.name for item in node.names]
-                for module in modules:
-                    relative = Path(*module.split(".")).with_suffix(".py")
-                    pending.extend(((Path(current).parent / relative).as_posix(), relative.as_posix()))
-        return trees
 
     def test_sources(revision, path):
         parts = Path(path).parts
@@ -757,7 +667,7 @@ def round_tests(root, branch, prior, head, kind, box):
 
     if not prior or not head or prior == head:
         return False, ""
-    parent, introduced, touched, edited, adjusted = prior, {}, set(), set(), False
+    parent, introduced, edits, adjusted = prior, {}, [], False
     for line in git("rev-list", "--reverse", "--parents", f"{prior}..{head}").decode().splitlines():
         sha, *parents = line.split()
         role = kind(git("log", "-1", "--format=%B", sha).decode())
@@ -787,22 +697,16 @@ def round_tests(root, branch, prior, head, kind, box):
             if not extends:
                 if old - new:
                     return False, f"刪除本輪新增的測試（{sha}）"
-                touched.add(path)
-                for target in sorted({path} | {key[0] for key in introduced}):
-                    trees = with_imports(parent, target), with_imports(sha, target)
-                    if path not in trees[0].keys() | trees[1].keys() or target not in trees[0]:
-                        continue
-                    reason = weakened(*trees, touched | {target})
-                    if reason:
-                        return False, f"{reason}（{sha}）"
-                    edited.add(target)
-            touched.add(path)
+                adjustment = Adjustment(before[path], after[path])
+                if not adjustment.kept:
+                    return False, f"{adjustment.reason()}（{sha}）"
+                edits.append((parent, sha, adjustment, [key for key in introduced if key[0] == path]))
             introduced.update(dict.fromkeys(new - old, (sha, role)))
         parent = sha
     if adjusted:
         if not introduced:
             return False, ""
-        reason = changed_outcome(root, head, introduced, edited, box)
+        reason = changed_outcome(root, head, introduced, edits, box)
         if reason:
             return False, reason
     return (parent == head and git("branch", "--show-current").decode().strip() == branch
