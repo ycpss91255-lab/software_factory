@@ -194,6 +194,22 @@ class OverrideScreenTest(Base):
         for q in self.item(CHAIN).questions:
             self.setting(q.key, guided.default_for(q, self.ws))
 
+    draft = {"HERDR_TRACKS_SAME_VENDOR_REASON_DRAFT": "其他工具本週額度已用完"}
+
+    def test_agent_draft_is_visible_before_terminal_consent(self):
+        _, screen = self.interact("", [OVERRIDE], self.draft)
+        self.assertIn("其他工具本週額度已用完", screen)
+        self.assertRegex(screen, r"(?i)agent.{0,20}草稿|草稿.{0,20}agent")
+        self.assertRegex(screen, r"改寫|修改|編輯|另輸入")
+        self.assertIn("沒有寫入", screen)
+
+    def test_one_y_accepts_the_displayed_draft(self):
+        _, screen = self.interact("y\n", [OVERRIDE], self.draft)
+        self.assertIn("其他工具本週額度已用完", screen)
+        self.assertNotIn("沒有寫入", screen)
+        self.assertRegex(screen, r"(?:已確認|已寫入|已記錄|已儲存|完成).*其他工具本週額度已用完")
+
+
     def test_explains_the_choice_in_three_plain_lines(self):
         _, screen = self.interact(f"{REASON}\nn\n", [OVERRIDE])
         self.assertRegex(
