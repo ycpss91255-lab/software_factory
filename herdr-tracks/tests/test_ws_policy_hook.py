@@ -130,6 +130,8 @@ class WorkspacePolicyTest(WsCase):
         ):
             with self.subTest(command=command):
                 self.assertIsNone(self.denial("Bash", command=command))
+        (repo / "README.md").unlink()
+        self.assert_protected("git -C src checkout README.md")
 
     def test_git_pathspecs_reaching_protected_files_are_denied(self):
         for command in (
