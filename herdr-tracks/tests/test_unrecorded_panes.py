@@ -110,6 +110,21 @@ class WatchUnrecorded(unittest.TestCase):
         self.assertIn("#7", notices[0])
         self.assertNotIn("#7", notices[1])
 
+    @patch.dict("os.environ", HERDR_WORKSPACE_ID="w1")
+    def test_watch_reports_unclosed_residual_once(self):
+        state = running()
+        state.on_forge(7, {"kind": "done"}, 1)
+        state.on_closed(7, 2, ["tab t1"], [])
+        state.save(self.state)
+        self.ws = _paths.tmpdir()
+        configure_code(self.ws, "sf")
+        row = {"workspace_id": "w1", "tab_id": "w1:t7"}
+        self.herdr = StatefulHerdr([dict(row, pane_id="w1:p7", name="sf-i7-tester-r15")],
+                                   [dict(row, label="i7")], never={"w1:t7", "w1:p7"})
+        notices = [self.poll(t) for t in (100, 130, 410)]
+        self.assertRegex(notices[0], r"#7.*殘留.*(w1:p7|sf-i7-tester-r15)")
+        self.assertNotIn("#7", "".join(notices[1:]))
+
 
 class CleanupUnrecorded(unittest.TestCase):
     def setUp(self):
