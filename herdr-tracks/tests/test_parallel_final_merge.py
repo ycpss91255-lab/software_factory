@@ -86,6 +86,15 @@ class FailingForge(queue.Forge):
         return rc, out
 
 
+class StoppingForge(queue.Forge):
+    stopping = True
+
+    def reply(self, cmd, env=None):
+        if self.stopping and any("/compare/" in a for a in cmd):
+            raise KeyboardInterrupt
+        return super().reply(cmd, env)
+
+
 class ReusedReviewTest(unittest.TestCase):
     def setUp(self):
         self.ws = _paths.tmpdir()
@@ -118,3 +127,13 @@ class ReusedReviewTest(unittest.TestCase):
         self.assertEqual(events[:4], ["suite-a", "final-a", "sync", "suite-b"], result)
         if forge.merged:
             self.assertIn("final-b", events[:events.index("merge")], "差異已改變，卻以原審查結果合併")
+
+    def test_restart_with_changed_diff_reviews_same_head_again(self):
+        forge = StoppingForge(7, 12, 0)
+        with self.assertRaises(KeyboardInterrupt):
+            queue.execute(self.ws, forge, patch_id_fn=lambda: "before")
+        self.assertEqual(self.events(forge), ["suite-a", "final-a"])
+        forge.stopping = False
+        code, result = queue.execute(self.ws, forge, patch_id_fn=lambda: "after")
+        self.assertEqual(self.events(forge), ["suite-a", "final-a", "final-a", "merge"], result)
+        self.assertEqual(code, 0, result)
