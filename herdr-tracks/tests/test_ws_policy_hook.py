@@ -51,6 +51,18 @@ class WorkspacePolicyTest(WsCase):
             with self.subTest(command=command):
                 self.assertIsNone(self.denial("Bash", command=command))
 
+    def test_git_worktree_changes_in_protected_paths_are_denied(self):
+        for command in (
+            "git worktree add .herdr-tracks/x",
+            "git -C src worktree add ../.herdr-tracks/x",
+            "git -C .herdr-tracks worktree add list",
+            "git worktree move worktree/1/a .herdr-tracks/a",
+            "git -C src worktree remove ../.herdr-tracks/a",
+            "git -C src worktree list > .herdr-tracks/identity/i762-builder.json",
+        ):
+            with self.subTest(command=command):
+                self.assert_protected(command)
+
     def test_find_with_grouped_name_filters_is_allowed(self):
         for command in (
             "find .herdr-tracks -type f -name '*.json' -o -name '*.md'",
