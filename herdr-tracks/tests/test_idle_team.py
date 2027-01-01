@@ -1,6 +1,9 @@
 import fcntl
+import io
 import os
+import shlex
 import sys
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -76,6 +79,41 @@ class IdleTeam(Base):
         table = tl.load_table(self.box, 7)[0] or {}
         self.assertFalse(table.get("slots"))
         self.assertFalse(table.get("column"))
+
+    def remove_command(self):
+        table = coordinator.StatusTable.load(self.state)
+        del table.rows[7]["lead_command"]
+        table.save(self.state)
+
+    def capture_action(self, action, *options):
+        output = io.StringIO()
+        args = [action, "--state", self.state, "--issue", "7", *options]
+        with redirect_stdout(output), redirect_stderr(output):
+            try:
+                result = coordinator.main(args, run=self.fh, launcher=self.launch)
+            except SystemExit as exc:
+                result = exc.code
+        return result, output.getvalue()
+
+    def test_pause_keeps_team_without_command(self):
+        self.start_team()
+        self.remove_command()
+        _, message = self.capture_action("pause", "--reason", "等待決定")
+        self.assertCountEqual([a["pane_id"] for a in self.fh.agents], self.slots.values())
+        self.assertEqual(self.table()["slots"], self.slots)
+        self.assertRegex(message, "lead_command|啟動指令|接回|--slug")
+        self.preserved()
+
+    def test_pause_keeps_team_without_config(self):
+        self.start_team()
+        table = coordinator.StatusTable.load(self.state)
+        del table.rows[7]["config"]
+        table.save(self.state)
+        _, message = self.capture_action("pause", "--reason", "等待決定")
+        self.assertCountEqual([a["pane_id"] for a in self.fh.agents], self.slots.values())
+        self.assertEqual(self.table()["slots"], self.slots)
+        self.assertIn("config", message)
+        self.preserved()
 
     def test_pause_releases_entire_team_and_preserves_work(self):
         self.start_team()
@@ -190,6 +228,84 @@ class IdleTeam(Base):
         self.cli("resume", "--issue", "7")
         self.assertEqual(self.refreshed_state({"kind": "needs-decision"}), "需要決定")
 
+    def test_resume_rebuilds_and_reuses_command(self):
+        self.start_team()
+        self.pause()
+        self.remove_command()
+        (Path(self.ws) / "worktree" / "7" / "another").mkdir()
+        result, message = self.capture_action("resume", "--slug", "demo", "--branch-type", "fix")
+        self.assertEqual(result, 0, message)
+        self.assertEqual(len(self.launched), 1)
+        command = self.launched[0][4]
+        self.assertEqual(coordinator.StatusTable.load(self.state).rows[7]["lead_command"], command)
+        tokens = shlex.split(command)
+        self.assertTrue(any(Path(token).name == "lead_run.py" for token in tokens))
+        for key, value in [("--issue", "7"), ("--slug", "demo"), ("--branch-type", "fix"),
+                           ("--config", self.config), ("--ws", self.ws)]:
+            self.assertIn(key, tokens)
+            self.assertEqual(tokens[tokens.index(key) + 1], value)
+        self.pause()
+        self.released()
+        self.cli("resume", "--issue", "7")
+        self.assertEqual([entry[4] for entry in self.launched], [command, command])
+
+    def test_resume_rebuilds_command_with_working_directory(self):
+        self.pause()
+        self.remove_command()
+        result, message = self.capture_action("resume", "--slug", "demo", "--branch-type", "fix")
+        self.assertEqual(result, 0, message)
+        tokens = shlex.split(self.launched[0][4])
+        self.assertIn("--cwd", tokens)
+        self.assertTrue(Path(tokens[tokens.index("--cwd") + 1]).is_dir())
+
+    def test_resume_lists_missing_options(self):
+        self.start_team()
+        self.pause()
+        self.remove_command()
+        for options, missing in [
+            ((), ("--slug", "--branch-type")),
+            (("--slug", "demo"), ("--branch-type",)),
+            (("--branch-type", "fix"), ("--slug",)),
+        ]:
+            result, message = self.capture_action("resume", *options)
+            self.assertNotEqual(result, 0)
+            self.assertFalse(self.launched)
+            for option in missing:
+                self.assertIn(option, message)
+
+    def test_resume_requires_options_after_pause_rejected_without_command(self):
+        self.start_team()
+        self.remove_command()
+        result, message = self.capture_action("pause", "--reason", "等待決定")
+        self.assertNotEqual(result, 0, message)
+        result, message = self.capture_action("resume")
+        self.assertFalse(self.launched)
+        self.assertEqual(self.table()["slots"], self.slots)
+        self.assertCountEqual(self.fh.rects(self.tid())[0], self.slots.values())
+        self.assertNotEqual(result, 0, message)
+        self.assertIn("--slug", message)
+        self.assertIn("--branch-type", message)
+
+    def test_resume_rejects_invalid_slug_then_accepts_correction(self):
+        self.start_team()
+        self.remove_command()
+        self.capture_action("pause", "--reason", "等待決定")
+        result, message = self.capture_action("resume", "--slug", "Bad_Slug", "--branch-type", "fix")
+        self.assertNotEqual(result, 0, message)
+        self.assertIn("slug", message)
+        self.assertFalse(coordinator.StatusTable.load(self.state).rows[7].get("lead_command"))
+        result, message = self.capture_action("resume", "--slug", "demo", "--branch-type", "fix")
+        self.assertEqual(result, 0, message)
+        self.assertFalse(self.launched)
+        self.assertEqual(self.table()["slots"], self.slots)
+        command = coordinator.StatusTable.load(self.state).rows[7]["lead_command"]
+        tokens = shlex.split(command)
+        self.assertEqual(tokens[tokens.index("--slug") + 1], "demo")
+        self.pause()
+        self.released()
+        self.cli("resume", "--issue", "7")
+        self.assertEqual([entry[4] for entry in self.launched], [command])
+
     def test_resume_without_lead_command(self):
         self.check_missing_launch_field("lead_command")
 
@@ -198,11 +314,11 @@ class IdleTeam(Base):
 
     def check_missing_launch_field(self, field):
         self.start_team()
+        self.pause()
+        self.released()
         table = coordinator.StatusTable.load(self.state)
         saved = table.rows[7].pop(field)
         table.save(self.state)
-        self.pause()
-        self.released()
         args = ["resume", "--issue", "7", "--state", self.state]
         result = coordinator.main(args, run=self.fh, launcher=self.launch)
         self.assertFalse(self.launched)
@@ -287,12 +403,12 @@ class IdleTeam(Base):
 
     def check_running_team_without_field(self, field):
         self.start_team()
-        table = coordinator.StatusTable.load(self.state)
-        table.rows[7].pop(field)
-        table.save(self.state)
         with open(Path(self.box) / "lead-7.lock", "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             self.pause()
+            table = coordinator.StatusTable.load(self.state)
+            table.rows[7].pop(field)
+            table.save(self.state)
             self.cli("resume", "--issue", "7")
         self.cli("sweep", "--close", "--box", self.box)
         self.assertFalse(self.launched)
