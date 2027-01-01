@@ -268,6 +268,40 @@ class BatsReplayTest(unittest.TestCase):
 
 
 class ReplayPassTest(unittest.TestCase):
+    def test_green_uses_reviewed_head_only_when_premise_fails(self):
+        original = TEST_CALC.format(a=1, b=2, want=3)
+        stricter = original + "        self.assertEqual(calc.add(2, 3), 5)\n"
+        extra = original + "\n    def test_more(self):\n        self.assertEqual(calc.add(2, 3), 5)\n"
+        for revision, result, expected in (
+            (stricter, "a + b", 0),
+            (extra, "a + b", 0),
+            (extra, "3 if a == 1 else 4", 1),
+            (TEST_CALC.format(a=2, b=1, want=3), "0", 0),
+            (None, "0", 0),
+        ):
+            with self.subTest(revision=revision, result=result):
+                r = ReplayRepo(self)
+                red = r.red()
+                green = r.green(red, body="def add(a, b):\n    return 3\n")
+                if revision:
+                    r.write("tests/test_calc.py", revision, r.wt)
+                    premise = r.commit("test(calc): premise — 調整相加案例（#1）\n\n原因：驗證其他輸入。", r.wt)
+                r.write("calc.py", f"def add(a, b):\n    return {result}\n", r.wt)
+                head = r.commit("fix(calc): 調整相加結果（#1）", r.wt)
+
+                status, out = r.replay("--head", head)
+
+                self.assertEqual(status, expected, out)
+                self.assertIn(f"綠 退出碼 {expected}", out)
+                if revision in (stricter, extra):
+                    self.assertRegex(out, rf"(?im)^.*(?:綠|head|改用|採用).*{head[:7]}")
+                    self.assertIn(premise[:7], out)
+                    self.assertRegex(out, r"premise.*(?:未通過|不通過|失敗|退出碼 1)")
+                    if expected:
+                        self.assertIn("AssertionError: 4 != 5", out)
+                else:
+                    self.assertIn((premise if revision else green)[:7], out)
+
     def test_unittest_green_replays_the_corrected_premise(self):
         r = ReplayRepo(self)
         red = r.red(want=4)
