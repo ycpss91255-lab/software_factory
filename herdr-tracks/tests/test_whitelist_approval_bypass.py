@@ -2,7 +2,7 @@ import difflib
 import unittest
 
 import test_whitelist_approval as base
-from test_whitelist_approval import APPROVAL, BASE, FIRST, POLICY, RELAXED, SECOND, snapshot
+from test_whitelist_approval import APPROVAL, BASE, FIRST, POLICY, RELAXED, SECOND, TEST, snapshot
 
 LINK = "https://github.com/o/r/issues/7#issuecomment-123"
 
@@ -43,6 +43,15 @@ class WhitelistBypassTest(unittest.TestCase):
             data["diff"] = (f"diff --git a/{POLICY} b/{other}\nsimilarity index 100%\n"
                             f"rename from {POLICY}\nrename to {other}\n")
             self.check(data, True)
+
+    def test_new_whitelist_test_does_not_hide_removed_one(self):
+        script = ("herdr-tracks/use/lead_decision.py", "limit = 0\n", "limit = 1\n")
+        old = "def test_policy():\n    assert allowed('stash_builder') is False\n"
+        added = ("herdr-tracks/tests/test_lead_whitelist_limit.py", "", old.replace("policy", "limit"))
+        for name, changes, blocked in [("只新增測試", (script, added), False),
+                                       ("新增並刪除既有測試", (script, added, (TEST, old, "")), True)]:
+            with self.subTest(name=name):
+                self.check(snapshot(*changes), blocked)
 
 
 if __name__ == "__main__":
