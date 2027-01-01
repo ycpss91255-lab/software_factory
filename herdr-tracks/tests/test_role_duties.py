@@ -113,14 +113,17 @@ class RoleDuties(unittest.TestCase):
             box.mkdir()
             (box / "lead-1.state.json").write_text("{}", encoding="utf-8")
             for command in ("issue view 1", "issue view 1 -R o/r --json body", "issue view 1 --json body,comments",
-                            "api repos/o/r/issues/1", "api repos/o/r/pulls/3/files"):
+                            "api repos/o/r/issues/1", "api repos/o/r/issues/1 --jq .body",
+                            "api repos/o/r/issues/1 --jq .", "api repos/o/r/pulls/3/files"):
                 hook, cli = self.decisions("coordinator", f"{GH} {command}", ws)
                 with self.subTest(command=command, interface="policy"):
                     self.assertEqual((cli.returncode, cli.stdout.strip()), (2, "deny"), cli.stderr)
                 with self.subTest(command=command, interface="hook"):
                     self.assertEqual(hook.returncode, 2, hook.stderr)
                     self.assertRegex(hook.stderr, "lead")
-            for command in ("issue view 1 --json state,labels,comments", "issue view 2 --json body,comments"):
+            for command in ("issue view 1 --json state,labels,comments", "issue view 2 --json body,comments",
+                            "issue view 1 --comments", "api repos/o/r/issues/1 --jq .state",
+                            "api repos/o/r/issues/1 --jq .sub_issues_summary"):
                 with self.subTest(command=command, allowed=True):
                     hook, cli = self.decisions("coordinator", f"{GH} {command}", ws)
                     self.assertEqual((hook.returncode, cli.returncode), (0, 0), hook.stderr + cli.stderr)
