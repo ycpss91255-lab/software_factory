@@ -119,22 +119,27 @@ init 產生的 `<ws>/.claude/settings.json` 包含下列設定，重跑時沿用
 
 `--state` 與 `dispatch`、`expand` 共用狀態表。佇列與設定內容不變時，hook 在 60 秒內重用同目錄的 `state.stop.json`，包含空結果。期間資源或 GitHub 相依關係的變化可能延後反映。
 
-# hook：edit_scope_guard 限制 claude 寫測試者的檔案編輯與 shell 寫檔（#428、#433）
+# hook：edit_scope_guard 限制 claude 各角色的檔案編輯與 shell 指令（#428、#433、#1151）
 
-`hooks/edit_scope_guard.py` 是 Claude Code 的 PreToolUse hook。claude 以 `--permission-mode auto` 執行，檔案編輯不出核准提示，approvals 看不到；這個 hook 讓 claude 寫測試者在 Write、Edit、MultiEdit、NotebookEdit 時套用與 codex 編輯提示相同的判定（`approvals._classify_edit`）。
+`hooks/edit_scope_guard.py` 是 Claude Code 的 PreToolUse hook。claude 以 `--permission-mode auto` 執行，檔案編輯不出核准提示，approvals 看不到；這個 hook 讓 claude 各角色在 Write、Edit、MultiEdit、NotebookEdit 時套用與 codex 編輯提示相同的判定（`approvals._classify_edit`），builder 另外不可修改測試檔（#1151）。
+
+下表前兩列與 Bash 寫檔目標的兩列是寫測試者的規則，其他角色另列。
 
 | 情況 | 結果 |
 |---|---|
 | 寫入 worktree 內的測試檔（`pr_gates.TEST_RX`）、自己這一輪的結果檔、`<ws>/.box` 的 commit 訊息檔 | 放行 |
 | 寫入實作檔、worktree 與 `<box>` 以外的路徑、`<box>` 的控制檔 | 擋下，結束碼 2，stderr 以「已擋下」開頭 |
+| builder（`--role builder`，#1151）寫入 worktree 的非測試檔、自己這一輪的結果檔與留言檔、`<box>` 的非控制檔 | 放行 |
+| builder 寫入 worktree 內的測試檔（相對路徑與符號連結先解析成實際位置）、worktree 與 `<box>` 以外的路徑、`<box>` 的控制檔 | 擋下（#1151） |
+| researcher（`--role researcher`，#1151）寫入自己這一輪的結果檔與留言檔以外的路徑 | 擋下 |
 | Bash 的寫檔目標（重新導向、`tee`、`rm`、`mv` 的來源與目的、`cp`、`touch`、`sed -i`、`perl -i`、`truncate`、`dd of=`，含 `cd`、`sh -c`、`env` 前綴）是測試檔或 `<box>` 的非控制檔（#433，`approvals.test_writer_shell`） | 放行 |
 | Bash 的寫檔目標是實作檔、範圍外或 `<box>` 控制檔；含 `$( )`、反引號、子 shell、`xargs` 交給寫檔程式、`find -exec／-delete` 看不出目標 | 擋下（#433） |
-| 驗收 tester 與 reviewer（spec、standards、最後把關）的 Bash（`--role tester`／`reviewer`，#609）：以 `approvals.decide` 判定，與 codex 指令核准提示同一條路徑；只有放行（approve）通過，拒絕與上報都擋下（hook 沒有可上報的對象）。`accept.py --replay`、`post_review.py`、`gh pr comment --body-file`、唯讀 `git`／`gh` 放行；`git` 寫入、檔案寫入、`commit_tdd.py`、環境變數前綴、絕對路徑與複合指令擋下；帶 `--repo` 時指向其他 repo 的 `gh` 指令擋下 | 依判定 |
+| 驗收 tester、reviewer（spec、standards、最後把關）與 researcher 的 Bash（`--role tester`／`reviewer`／`researcher`，#609、#1151）：以 `approvals.decide` 判定，與 codex 指令核准提示同一條路徑；只有放行（approve）通過，拒絕與上報都擋下（hook 沒有可上報的對象）。`accept.py --replay` 對驗收 tester 與 reviewer 放行，`post_review.py` 只對 reviewer 放行；`gh pr comment --body-file`、唯讀 `git`／`gh` 放行；`git` 寫入、檔案寫入、`commit_tdd.py`、環境變數前綴、絕對路徑與複合指令擋下；帶 `--repo` 時指向其他 repo 的 `gh` 指令擋下 | 依判定 |
 | 其他工具（Read 等） | 放行 |
 | 輸入不是 JSON、格式不符、沒有寫入路徑或指令 | 擋下（fail-closed） |
 
 ## 安裝（由程式做）
-不改任何 `settings.json`。`lead_run` 派出 claude 寫測試者時以 `herdr_drive.py --edit-guard "<hook 指令>" --shell-guard "<hook 指令>"` 啟動，`herdr_drive` 把 PreToolUse（matcher `Write|Edit|MultiEdit|NotebookEdit` 與 `Bash` 各一筆）併入既有關閉提示建議的同一個 `--settings` JSON。遠端（`--machine`）改把同一份設定寫成 `<box>/<agent>.settings.json`、以 scp 上傳到遠端暫存目錄，再以 `--settings <遠端路徑>` 啟動；上傳失敗就不啟動（#433）。遠端啟動前另做 hook 自我檢查：以 ssh 在遠端執行每個 hook 指令原字串，經 stdin 送兩個假事件，Write 沒有路徑必須回 2、Read 必須回 0，不符或逾時就不啟動並以結束碼 4 回報原因（#437）。hook 指令帶 `--role test_writer --worktree <worktree> --box <box> --ws <ws> --agent <名稱>`（有 repo 時加 `--repo <owner/name>`），不依賴環境變數。claude 的驗收 tester 與 reviewer 也以同一支 hook 的 `--edit-guard`、`--shell-guard` 啟動，`--role` 為 `tester` 或 `reviewer`（#609）。
+不改任何 `settings.json`。`lead_run` 派出任何 claude 角色都以 `herdr_drive.py --edit-guard "<hook 指令>" --shell-guard "<hook 指令>"` 啟動，檢查角色取自 `CLAUDE_GUARD_ROLES`，不在表內的角色拒絕啟動（#1151）。`herdr_drive` 把 PreToolUse（matcher `Write|Edit|MultiEdit|NotebookEdit` 與 `Bash` 各一筆）併入既有關閉提示建議的同一個 `--settings` JSON。遠端（`--machine`）改把同一份設定寫成 `<box>/<agent>.settings.json`、以 scp 上傳到遠端暫存目錄，再以 `--settings <遠端路徑>` 啟動；上傳失敗就不啟動（#433）。遠端啟動前另做 hook 自我檢查：以 ssh 在遠端執行每個 hook 指令原字串，經 stdin 送兩個假事件，Write 沒有路徑必須回 2、Read 必須回 0，不符或逾時就不啟動並以結束碼 4 回報原因（#437）。hook 指令帶 `--role <檢查角色> --worktree <worktree> --box <box> --ws <ws> --agent <名稱>`（有 repo 時加 `--repo <owner/name>`），不依賴環境變數。`--role` 為 `test_writer`、`builder`、`tester`、`reviewer` 或 `researcher`（#428、#470、#609、#1151）。
 
 ## 限制
 - 遠端的 hook 指令要在遠端機器可執行（路徑與 python）。`lead_run` 對標為遠端的角色（`remote_roles`，目前沒有任何流程會設定，`lead_run` 仍不派遠端角色）改以 `[machine] remote_home` 為遠端 `<ws>` 組指令：skill、worktree、`--policy` 以相對 `<ws>` 的路徑接到 `remote_home`（一律斜線），`--box` 為 `remote_home/herdr_box`（與 driver 預設 `--remote-box` 相同），`--ws` 為 `remote_home`；`remote_home` 是磁碟機代號開頭（Windows）用 `python`，否則用 `python3`。路徑不在 `<ws>` 底下（例如 `[policy] file` 放在 `<ws>` 外）就拒絕組指令，不退回本機路徑；本機角色維持原指令（#612）。自我檢查經 ssh 的預設 shell 執行，抓得到沒有 python3、hook 路徑錯誤、hook 回 0；抓不到 claude 在遠端執行 hook 時所用 shell 的引號差異與 claude 版本對 hook 協定的變更（#437）。
