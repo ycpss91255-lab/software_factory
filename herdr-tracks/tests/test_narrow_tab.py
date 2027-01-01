@@ -94,3 +94,13 @@ class NarrowTabTest(unittest.TestCase):
         reports = [body for body in self.io.posted if "124" in body and "寬" in body]
         self.assertEqual(len(reports), 1, self.io.posted)
         self.assertNotIn("start_failed", "".join(self.io.posted))
+
+    def test_reconnected_window_controls_layout(self):
+        self.local.start_background(240, 72)
+        self.dispatch()
+        self.local.clients = [(203, 60)]
+        result = self.runner.verify(7)
+        self.assertEqual(result.get("review"), "pass", result)
+        self.assertEqual((self.local.w, self.local.h), (203, 60))
+        self.assertIsNone(self.local.background)
+        self.assertEqual(self.local.texts, [])
