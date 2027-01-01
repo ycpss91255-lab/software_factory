@@ -507,7 +507,7 @@ def without_suggestion(styled):
             keep = prompt.match(lines[top + 1]).end()
             body = ["".join(c for i, c in enumerate(lines[k]) if (k == top + 1 and i < keep) or not marks[k][i])
                     for k in range(top + 1, end)]
-            if prompt is _INPUT or not "".join(body)[keep:].strip():
+            if not "".join(body)[keep:].strip():
                 lines[top + 1:end] = body
     return "\n".join(lines)
 
