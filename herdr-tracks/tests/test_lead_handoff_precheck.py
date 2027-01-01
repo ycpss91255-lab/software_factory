@@ -77,6 +77,22 @@ class LeadPrecheck(unittest.TestCase):
         self.assertEqual(io.sent, [])
         self.assertTrue(any("交接" in body for body in io.issue_comments(7)))
 
+    def test_repeated_missing_or_broken_block_escalates_without_publishing(self):
+        for bad in (PROSE, BROKEN):
+            with self.subTest(bad=bad):
+                io, drive = Inbox(), chain_drive()
+
+                def dispatch(argv):
+                    reply = drive(argv)
+                    name = val(argv, "--name")
+                    if "review-spec" in name:
+                        reply_file(argv, drive.tasks[name][-1], reply, bad)
+                    return reply
+
+                code = self.run_flow(io, dispatch)
+                self.assertEqual(code, 2, io.records[-1:])
+                self.assertEqual(io.sent, [])
+
 
 class MergeInbox(Inbox):
     def publish_bad(self):
