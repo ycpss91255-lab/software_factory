@@ -10,6 +10,27 @@ from test_lead_input_expected import FILE, PREMISE, SOURCE
 
 
 class PremiseDecision(unittest.TestCase):
+    def strengthen(self):
+        self.repo.write(FILE, SOURCE + "        self.assertEqual(calc.add(0, 1), 1)\n", self.repo.wt)
+        self.repo.commit(PREMISE, self.repo.wt)
+
+    def test_successful_replay_with_withdrawn_pair_allows_strengthening(self):
+        repo = self.repo
+        repo.write(FILE, SOURCE.replace("test_add", "test_old"), repo.wt)
+        withdrawn = repo.commit(red_message(DISCOVER, "FAIL: test_old"), repo.wt)
+        repo.write(FILE, "", repo.wt)
+        repo.commit(PREMISE, repo.wt)
+        repo.write(FILE, SOURCE, repo.wt)
+        active = repo.commit(red_message(DISCOVER, "FAIL: test_add"), repo.wt)
+        self.prior = repo.green(withdrawn, active)
+        self.strengthen()
+        code, output = repo.replay()
+        self.assertEqual(code, 0, output)
+        self.assertIn("已由 premise 撤回", output)
+        self.assertIn("紅綠重跑通過（1 組）", output)
+        allowed, failed = self.decide()
+        self.assertIs(allowed, True, failed)
+
     def setUp(self):
         self.repo = ReplayRepo(self)
 
