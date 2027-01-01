@@ -41,6 +41,8 @@ elif "unshare " in cmd and "tar " in cmd and "sh -c " in cmd:
     assert run.parent == root / "remote"
     (root / "started" / run.name).touch()
     data = sys.stdin.buffer.read()
+    if (root / "residue").exists():
+        run.mkdir()
     if (root / "disconnect").exists():
         sys.exit(255)
     with tempfile.TemporaryDirectory(dir=run.parent) as cwd:
@@ -89,7 +91,7 @@ class Case(unittest.TestCase):
         self.r.green(red, body=str(n), rel="value")
         return red[:12]
 
-    def replay(self, limit=None):
+    def launch(self, limit=None):
         config = '[init]\nlang = "en"\n'
         if limit:
             config += (f'[remote_test]\nssh_target = "runner"\ntmp_dir = "{self.root / "remote"}"\n'
@@ -103,10 +105,14 @@ class Case(unittest.TestCase):
             capture_output=True, text=True, timeout=45,
         )
         self.assertFalse(list(Path(self.r.box, "replay").glob("*")))
+        return result.returncode, result.stdout + result.stderr
+
+    def replay(self, limit=None):
+        code, report = self.launch(limit)
         self.assertFalse(list((self.root / "remote").iterdir()))
         self.assertEqual(*({p.name for p in (self.root / folder).iterdir()}
                            for folder in ("started", "verified")))
-        return result.returncode, result.stdout + result.stderr
+        return code, report
 
     def test_remote_matches_local_verdict_and_failure_names(self):
         self.pair(1)
@@ -163,3 +169,11 @@ class Case(unittest.TestCase):
                 self.assertEqual(self.trace.read_text(), "")
                 self.assertTrue((self.root / "contact").exists())
                 self.assertEqual(any((self.root / "started").iterdir()), mode == "disconnect")
+
+    def test_remote_residue_prevents_success(self):
+        self.pair(1)
+        (self.root / "residue").touch()
+        code, report = self.launch(1)
+        self.assertNotEqual(code, 0, report)
+        self.assertNotIn("紅綠重跑通過", report)
+        self.assertTrue(list((self.root / "verified").iterdir()), report)
