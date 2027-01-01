@@ -71,6 +71,28 @@ class ToolUpgrade(unittest.TestCase):
                 self.assertNotIn("/ws_policy_guard.py", path.read_text())
                 self.assertEqual(path.read_bytes(), before[path])
 
+    def test_registered_workspace_upgrade_keeps_guards_and_trust(self):
+        for args in (("--only", "ws-harness", "--apply", "--yes"), ("--delegated-upgrade",)):
+            with self.subTest(args=args):
+                fixture = self.legacy_workspace()
+                (fixture.root / "remote.sh").write_text("echo ok\n")
+                fixture.cli("--register-tool", "remote.sh", "--interpreter", "bash", "--role", "lead",
+                            terminal=True, agent=False)
+                hooks = [fixture.root / name / "hooks.json" for name in (".codex", ".agents")]
+                config = Path(fixture.home, ".codex/config.toml")
+                before = {path: path.read_bytes() for path in (*hooks, config)}
+                delegated = args == ("--delegated-upgrade",)
+                output = fixture.cli(*args, agent=None if delegated else False)
+                self.assertNotRegex(output, r"(?i)Trust all|重新信任")
+                self.assertEqual((fixture.root / ".herdr-tracks/app/VERSION").read_text(), "1.1.0\n")
+                for path in hooks:
+                    self.assertIn("/ws_policy_guard.py", path.read_text())
+                for path, data in before.items():
+                    self.assertEqual(path.read_bytes(), data, path)
+                state = tomllib.loads(config.read_text())["hooks"]["state"]
+                for key, digest in codex_hook_records(fixture.ws).items():
+                    self.assertEqual(state.get(key, {}).get("trusted_hash"), digest, key)
+
     def test_upgrade_preserves_registered_tool(self):
         fixture = upgrades.DelegatedUpgrade()
         self.addCleanup(fixture.doCleanups)
