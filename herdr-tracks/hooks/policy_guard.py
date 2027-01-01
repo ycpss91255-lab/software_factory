@@ -23,9 +23,11 @@ PUSH_BATCH_OPTIONS = {"--all", "--branches", "--mirror"}
 SHELL_REDIRECTION = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|([<>])""")
 WRAPPER_OPTIONS = {
     "command": set(),
+    "env": {"-a", "--argv0", "-C", "--chdir", "-u", "--unset"},
     "exec": {"-a"},
     "nice": {"-n", "--adjustment"},
     "nohup": set(),
+    "setsid": set(),
     "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
     "time": {"-f", "--format", "-o", "--output"},
     "timeout": {"-k", "-s", "--kill-after", "--signal"},
@@ -126,18 +128,39 @@ def _check_api(args):
     return "allow", ""
 
 
+ENV_SPLIT = re.compile(r"(?:-[i0v]*S|--split-string(?:=|$))(.*)", re.S)
+ENV_VALUE_CLUSTER = re.compile(r"-[i0v]+[aCu]")
+
+
+def _split_words(text):
+    try:
+        return shlex.split(text)
+    except ValueError:
+        return text.split()
+
+
 def _unwrap(words):
-    while words and os.path.basename(words[0]) in WRAPPER_OPTIONS:
-        wrapper = os.path.basename(words[0])
-        i = 1
-        while i < len(words) and words[i].startswith("-") and words[i] != "-":
+    while words and (words[0].startswith("-") or os.path.basename(words[0]) in WRAPPER_OPTIONS):
+        bare_env = words[0].startswith("-")
+        wrapper = "env" if bare_env else os.path.basename(words[0])
+        i = 0 if bare_env else 1
+        while i < len(words) and words[i].startswith("-") and (words[i] != "-" or wrapper == "env"):
             flag = words[i]
             i += 1
             if flag == "--":
                 break
             if wrapper == "command" and flag in {"-v", "-V"}:
                 return []
-            if flag in WRAPPER_OPTIONS[wrapper]:
+            split = ENV_SPLIT.fullmatch(flag) if wrapper == "env" else None
+            if split:
+                value = split[1]
+                if not value:
+                    value = words[i] if i < len(words) else ""
+                    i += 1
+                words = [*_split_words(value), *words[i:]]
+                i = 0
+                continue
+            if flag in WRAPPER_OPTIONS[wrapper] or (wrapper == "env" and ENV_VALUE_CLUSTER.fullmatch(flag)):
                 i += 1
         if wrapper == "timeout":
             i += 1
