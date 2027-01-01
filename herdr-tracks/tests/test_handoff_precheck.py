@@ -4,13 +4,14 @@ import unittest
 import _paths  # noqa: F401
 import handoff
 import test_drive_idle_fallback as idle
-from test_review_handoff_gate import GOOD
+from test_review_handoff_gate import BAD, GOOD
 
 
 PROSE = "結論：Codex 不支援此操作。https://example.org/issues/7"
 VALID = handoff.render(PROSE, GOOD)
 INVALID = handoff.render(PROSE, dict(GOOD, blockers=["Codex 不支援此操作"]))
 BROKEN = PROSE + "\n\n```json\n{\n```"
+GATE_ONLY = {"task_hash": BAD, "blockers": dict(GOOD, blockers=["缺少權限"]), "next": dict(GOOD, next="可能是設定錯誤")}
 
 
 class DrivePrecheck(unittest.TestCase):
@@ -34,6 +35,14 @@ class DrivePrecheck(unittest.TestCase):
                 returned = prompts[1][len(os.path.commonprefix(prompts)):]
                 self.assertRegex(returned, "交接|留言")
                 self.assertRegex(returned, "blockers" if body == INVALID else "JSON|區塊")
+
+    def test_every_gate_rule_is_checked_before_accepting_result(self):
+        for field, block in GATE_ONLY.items():
+            with self.subTest(field=field):
+                code, output, prompts = self.submit(handoff.render(PROSE, block), VALID)
+                self.assertEqual(code, 0, output)
+                self.assertEqual(len(prompts), 2, output)
+                self.assertIn(field, prompts[1][len(os.path.commonprefix(prompts)):])
 
     def test_repeated_invalid_comment_exhausts_retries(self):
         code, output, prompts = self.submit(*([INVALID] * 12))
