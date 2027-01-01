@@ -3,7 +3,9 @@ __doc__ = """檢出目標提交並執行驗收。"""
 
 import argparse
 import ast
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import fnmatch
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -13,8 +15,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "use"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gates"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
 import commit_lint  # noqa: E402
@@ -27,6 +31,7 @@ from red_message import (  # noqa: E402
     SUMMARY, bats_failure_names, bats_paths, bats_test_names, has_legacy_python_name, python_failure_names,
     replay_commands, section, summary_failure_details, without_bats_note,
 )
+import remote_suite  # noqa: E402
 import tool_paths  # noqa: E402
 
 ROOT = Path(tool_paths.clone_dir() or os.getcwd())
@@ -48,6 +53,34 @@ REPLAY_TAIL = 20
 RESULT_LINE = re.compile(r"^(Ran \d+ tests? in .*|OK\b.*|FAILED\b.*|NO TESTS RAN\b.*|=+ .*\d+ (?:passed|failed|error).* =+)$",
                          re.M)
 REPLAY_ENV_KEEP = {"PATH", "HOME", "LANG", "LANGUAGE", "TZ", "USER", "LOGNAME", "TERM"}
+REMOTE_ENV_KEEP = REPLAY_ENV_KEEP | {"MALLOC_ARENA_MAX"}
+REMOTE_RUN_PY = r"""
+import json, os, shutil, subprocess, sys, tempfile
+keep, timeout, commands = json.loads(sys.argv[1])
+env = {k: v for k, v in os.environ.items() if k in keep or k.startswith("LC_")}
+env["TMPDIR"] = tempfile.gettempdir()
+results = []
+for where, extra, argv in commands:
+    try:
+        proc = subprocess.run(argv, cwd=where, env={**env, **extra}, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                              encoding="utf-8", errors="replace", timeout=timeout)
+        results.append(["done", proc.returncode, proc.stdout])
+    except subprocess.TimeoutExpired:
+        results.append(["timeout", -1, ""])
+    except OSError as exc:
+        name = argv[0]
+        outside = os.path.isabs(name) or "/" not in name
+        missing = outside and shutil.which(name, path=env.get("PATH")) is None
+        results.append(["missing" if missing else "error", -1, exc.strerror or str(exc)])
+print(json.dumps(results))
+"""
+
+
+class ReplayEnvironmentError(Exception):
+    def __init__(self, cause, mask=str):
+        super().__init__(mask(str(cause)))
+        self.exit_code = cause.exit_code
 
 
 def replay_env(extra):
@@ -454,12 +487,24 @@ def named_tests(repo, sha, paths):
     return found
 
 
+def red_test_paths(repo, red):
+    cfg = configured_paths()
+    changed = git_in(repo, "diff", "--no-renames", "--name-only", "-z", f"{red}^", red)
+    return {path for path in changed.split("\0") if path and is_test_path(path, cfg)}
+
+
+def missing_premise_tests(repo, red, premise, target, tests, runs):
+    paths = red_test_paths(repo, red)
+    expected = set(named_tests(repo, premise, paths))
+    if tests and all("-k" in argv for _, (_, _, argv) in runs):
+        expected = {(path, name) for path, name in expected if (path, f"*.{name}") in tests}
+    return sorted(name for _, name in expected - named_tests(repo, target, paths).keys())
+
+
 def adopted_premise(repo, red, green, target, premises):
     if not premises:
         return None
-    cfg = configured_paths()
-    changed = git_in(repo, "diff", "--no-renames", "--name-only", "-z", f"{red}^", red)
-    paths = {path for path in changed.split("\0") if path and is_test_path(path, cfg)}
+    paths = red_test_paths(repo, red)
     if not paths:
         return None
     author = git_in(repo, "log", "-1", "--format=%ae", red)
@@ -538,25 +583,94 @@ def apply_replay_diff(clone, tmp, patch, tests):
             raise ValueError("本文 diff 只能修改既有程式檔")
 
 
-def run_at(clone, tmp, sha, commands, runner, go_runner=None, *, patch=None, tests=()):
+def create_clone(repo, directory):
+    clone, tmp = os.path.join(directory, "repo"), os.path.join(directory, "tmp")
+    os.mkdir(tmp)
+    git_in(repo, "clone", "--shared", "--no-checkout", "-q", repo, clone)
+    return clone, tmp
+
+
+def prepare_snapshot(clone, tmp, sha, patch, tests):
     git_in(clone, "checkout", "-q", "--detach", "-f", sha)
     git_in(clone, "clean", "-qfdx")
     if patch is not None:
         apply_replay_diff(clone, tmp, patch, tests)
-    clone_root = Path(clone).resolve()
-    code, outputs = 0, []
+    return Path(clone).resolve()
+
+
+def snapshot_command(clone_root, where, argv, runner, go_runner):
+    run_cwd = Path(clone_root, where).resolve() if where else clone_root
+    if not run_cwd.is_relative_to(clone_root):
+        raise ValueError(f"無法執行：目錄超出快照範圍（{where}）")
+    if argv[:2] == ["go", "test"]:
+        for package in validate_go_test_args(argv[2:]):
+            if not (run_cwd / package).resolve().is_relative_to(clone_root):
+                raise ValueError(f"無法執行：Go 套件超出快照範圍（{package}）")
+        if go_runner:
+            argv = [*go_runner, *argv[2:]]
+    elif runner:
+        argv = file_command(runner, clone_root, argv[-1])
+    return run_cwd, argv
+
+
+def snapshot_result(results):
+    code = next((line_code for line_code, _ in results if line_code), 0)
+    return code, "\n".join(output for _, output in results), results
+
+
+def remote_results(clone, plan, rcfg):
+    lines = []
+    spec = json.dumps([sorted(REMOTE_ENV_KEEP), REPLAY_TIMEOUT, plan])
+    try:
+        result = remote_suite.run_remote(
+            clone, ["python3", "-I", "-c", REMOTE_RUN_PY, spec], rcfg,
+            timeout=REPLAY_TIMEOUT * len(plan) + 60, on_line=lambda line, mask: lines.append((line, mask)),
+        )
+        try:
+            line, mask = lines[-1]
+            results = json.loads(line)
+        except (IndexError, ValueError):
+            raise remote_suite.RemoteTestError(
+                f"遠端重跑結果不完整（退出碼 {result['returncode']}）：{result['stderr'].strip()[-1500:]}"
+            ) from None
+        for (_, _, argv), (status, _, detail) in zip(plan, results, strict=True):
+            if status == "missing":
+                raise remote_suite.RemoteTestError(f"遠端測試機無法執行 {argv[0]}：{detail}")
+    except remote_suite.RemoteTestError as exc:
+        raise ReplayEnvironmentError(exc) from exc
+    return results, mask
+
+
+def run_remote_at(clone, tmp, rcfg, sha, commands, runner, go_runner=None, *, patch=None, tests=()):
+    clone_root = prepare_snapshot(clone, tmp, sha, patch, tests)
+    plan = []
     for _, (where, env, argv) in commands:
-        run_cwd = Path(clone, where).resolve() if where else clone_root
-        if not run_cwd.is_relative_to(clone_root):
-            raise ValueError(f"無法執行：目錄超出快照範圍（{where}）")
-        if argv[:2] == ["go", "test"]:
-            for package in validate_go_test_args(argv[2:]):
-                if not (run_cwd / package).resolve().is_relative_to(clone_root):
-                    raise ValueError(f"無法執行：Go 套件超出快照範圍（{package}）")
-            if go_runner:
-                argv = [*go_runner, *argv[2:]]
+        run_cwd, argv = snapshot_command(clone_root, where, argv, runner, go_runner)
+        plan.append([str(run_cwd.relative_to(clone_root)), env,
+                     ["python3" if arg == sys.executable else arg for arg in argv]])
+    received, mask = remote_results(clone, plan, rcfg)
+    results = []
+    for (_, _, argv), (status, code, output) in zip(plan, received, strict=True):
+        if status == "timeout":
+            if runner:
+                raise ValueError("無法執行：測試執行器逾時")
+            output = f"逾時（{REPLAY_TIMEOUT} 秒）"
+        elif status == "error":
+            output = f"無法執行 {argv[0]}：{output}"
+            if runner:
+                raise ValueError(output)
         elif runner:
-            argv = file_command(runner, clone, argv[-1])
+            check_execution(code, output)
+        results.append((code, output))
+    code, output, results = snapshot_result(results)
+    return code, output, results, mask(output)
+
+
+def run_at(clone, tmp, sha, commands, runner, go_runner=None, *, patch=None, tests=()):
+    clone_root = prepare_snapshot(clone, tmp, sha, patch, tests)
+    results = []
+    for _, (where, env, argv) in commands:
+        run_cwd, argv = snapshot_command(clone_root, where, argv, runner, go_runner)
         try:
             result = run_command(argv, cwd=str(run_cwd), extra={**env, "TMPDIR": tmp},
                                  merge=True, timeout=REPLAY_TIMEOUT, hermetic=True)
@@ -571,10 +685,9 @@ def run_at(clone, tmp, sha, commands, runner, go_runner=None, *, patch=None, tes
             if runner:
                 raise ValueError(f"無法執行 {argv[0]}：{exc.strerror or exc}") from exc
             line_code, output = -1, f"無法執行 {argv[0]}：{exc.strerror or exc}"
-        outputs.append(output)
-        if line_code and not code:
-            code = line_code
-    return code, "\n".join(outputs)
+        results.append((line_code, output))
+    code, output, results = snapshot_result(results)
+    return code, output, results, output
 
 
 def red_reason(message, output, repo, red, runs):
@@ -620,13 +733,49 @@ def red_reason(message, output, repo, red, runs):
     return True, f"符合（{'、'.join(seen)}）" + (f"；未出現：{'、'.join(missing)}" if missing else "")
 
 
-def show_side(side, code, output):
+def files_without_red(message, repo, red, runs, results):
+    return [argv[-1] for (_, (_, _, argv)), (code, output) in zip(runs, results, strict=True)
+            if code == 0 or not red_reason(message, output, repo, red, runs)[0]]
+
+
+def show_side(emit, side, code, output):
     results = "；".join(line.strip() for line in RESULT_LINE.findall(output))
-    print(f"  {side} 退出碼 {code}")
-    print(f"    結果：{results or '輸出沒有 unittest／pytest 結果行'}")
+    emit(f"  {side} 退出碼 {code}")
+    emit(f"    結果：{results or '輸出沒有 unittest／pytest 結果行'}")
     lines = [line.rstrip() for line in output.splitlines() if line.strip()]
     for line in lines[-REPLAY_TAIL:]:
-        print(f"    | {line}")
+        emit(f"    | {line}")
+
+
+def judge_local(pairs, repo, snapshot, judge):
+    execute = partial(run_at, *create_clone(repo, snapshot))
+    for pair in pairs:
+        yield judge(pair, execute, print)
+
+
+def judge_remote(pairs, repo, snapshot, judge, rcfg):
+    try:
+        parallel, _ = remote_suite.probe_remote(rcfg)
+    except remote_suite.RemoteTestError as exc:
+        raise ReplayEnvironmentError(exc, remote_suite.output_mask(rcfg)) from exc
+    reports = [[] for _ in pairs]
+
+    def work(pair, report):
+        with tempfile.TemporaryDirectory(dir=snapshot, ignore_cleanup_errors=True) as directory:
+            return judge(pair, partial(run_remote_at, *create_clone(repo, directory), rcfg), report.append)
+
+    pool = ThreadPoolExecutor(min(parallel, len(pairs)))
+    try:
+        jobs = [pool.submit(work, pair, report) for pair, report in zip(pairs, reports)]
+        for job in as_completed(jobs):
+            if isinstance(job.exception(), ReplayEnvironmentError):
+                raise job.exception()
+    finally:
+        pool.shutdown(cancel_futures=True)
+    for job, report in zip(jobs, reports):
+        for line in report:
+            print(line)
+        yield job.result()
 
 
 def replay(args):
@@ -648,17 +797,18 @@ def replay(args):
         return 0
     if not pairs:
         raise ValueError(f"{args.base}..{args.branch} 沒有紅綠 commit 對（綠 commit 本文的 Red: 行）")
+    try:
+        rcfg = remote_suite.load_config(os.environ.get("HERDR_TRACKS_CONFIG"))
+    except remote_suite.RemoteTestError as exc:
+        raise ReplayEnvironmentError(exc) from exc
     parent = os.path.join(box, REPLAY_DIR)
     os.makedirs(parent, exist_ok=True)
     snapshot = tempfile.mkdtemp(prefix="replay.", dir=parent)
-    failed = 0
-    withdrawn = 0
     try:
-        clone, tmp = os.path.join(snapshot, "repo"), os.path.join(snapshot, "tmp")
-        os.mkdir(tmp)
-        git_in(repo, "clone", "--shared", "--no-checkout", "-q", repo, clone)
-        cache = {}
-        for red, green, ordered in pairs:
+        cache, locks, guard = {}, {}, threading.Lock()
+
+        def judge(pair, execute, emit):
+            red, green, ordered = pair
             head = f"紅 {red[:12]} 綠 {green[:12]}"
             try:
                 if not ordered:
@@ -666,9 +816,12 @@ def replay(args):
                 message = git_in(repo, "log", "-1", "--format=%B", red)
                 commands = replay_commands(message)
                 is_go = commands[0][1][2][0] == "go"
+                has_system = any(argv[0] == "bats" for _, (_, _, argv) in commands)
+                if has_system and not runner:
+                    raise ValueError("系統測試須設定 [test] command 才能重跑測試檔")
                 unmatched = []
                 if is_go:
-                    if not go_runner and shutil.which("go") is None:
+                    if rcfg is None and not go_runner and shutil.which("go") is None:
                         raise ValueError("找不到 go 執行檔，且未設定 test.go_command")
                     runs = []
                     for _, (where, env, argv) in commands:
@@ -680,61 +833,90 @@ def replay(args):
                 empty = len(unmatched) == len(commands)
                 premise = not empty and retraction(repo, red, green, tests, premises)
                 if premise:
-                    withdrawn += 1
-                    print(f"{head}：已由 premise 撤回（{premise}）")
-                    continue
+                    emit(f"{head}：已由 premise 撤回（{premise}）")
+                    return None
                 adopted = adopted_premise(repo, red, green, target, premises)
             except ValueError as exc:
-                failed += 1
-                print(f"{head}：不通過\n  無法重跑：{exc}")
-                continue
-            results = []
-            for sha in (red, adopted or green):
+                emit(f"{head}：不通過\n  無法重跑：{exc}")
+                return False
+
+            def run_cached(sha):
                 key = (sha, tuple(line for line, _ in runs))
-                if key not in cache:
-                    if is_go:
-                        cache[key] = run_at(clone, tmp, sha, commands, None, go_runner)
+                with guard:
+                    lock = locks.setdefault(key, threading.Lock())
+                with lock:
+                    if key not in cache:
+                        if is_go:
+                            cache[key] = execute(sha, commands, None, go_runner)
+                        else:
+                            cache[key] = execute(sha, runs, runner)
+                    return cache[key]
+
+            red_code, red_out, red_results, red_shown = run_cached(red)
+            green_code, _, _, green_shown = run_cached(adopted or green)
+            used = adopted or green
+            choice = "premise 已通過" if adopted else "沒有可採用的 premise"
+            if adopted and green_code:
+                choice = f"premise {adopted} 未通過，退出碼 {green_code}"
+                if adopted == target:
+                    choice += "；它就是審查對象"
+                else:
+                    try:
+                        missing = missing_premise_tests(repo, red, adopted, target, tests, runs)
+                        problem = f"缺少 premise 的測試 {'、'.join(missing)}" if missing else ""
+                    except ValueError as exc:
+                        problem = str(exc)
+                    if problem:
+                        choice += f"；未改用審查對象 {target}：{problem}"
                     else:
-                        cache[key] = run_at(clone, tmp, sha, runs, runner)
-                results.append(cache[key])
-            (red_code, red_out), (green_code, green_out) = results
+                        used = target
+                        green_code, _, _, green_shown = run_cached(target)
+                        choice += "；改用審查對象"
             patches = re.findall(r"^```diff[ \t]*\n(.*?)^```[ \t]*$", message, re.M | re.S)
             if red_code == 0 and patches:
                 head += "（附diff）"
                 try:
                     if not summary_failure_details(message)[1]:
                         raise ValueError("附 diff 的紅燈摘要沒有列出失敗測試")
-                    red_code, red_out = run_at(
-                        clone, tmp, red, commands if is_go else runs, None if is_go else runner,
+                    red_code, red_out, red_results, red_shown = execute(
+                        red, commands if is_go else runs, None if is_go else runner,
                         go_runner if is_go else None, patch="".join(patches), tests=tests,
                     )
                 except ValueError as exc:
-                    failed += 1
-                    print(f"{head}：不通過\n  無法重跑：{exc}")
-                    continue
+                    emit(f"{head}：不通過\n  無法重跑：{exc}")
+                    return False
             matched, reason = red_reason(message, red_out, repo, red, runs)
+            if matched and has_system:
+                without_red = files_without_red(message, repo, red, runs, red_results)
+                if without_red:
+                    matched, reason = False, f"不符（{'、'.join(without_red)} 在紅燈沒有摘要列出的失敗）"
             passed = not empty and red_code != 0 and green_code == 0 and matched
-            failed += not passed
-            print(f"{head}：{'通過' if passed else '不通過'}")
-            print(f"  指令：{' ; '.join(line for line, _ in commands)}")
+            emit(f"{head}：{'通過' if passed else '不通過'}")
+            emit(f"  指令：{' ; '.join(dict.fromkeys(line for line, _ in commands))}")
             for line in unmatched:
-                print(f"  沒有選到這筆改到的測試：{line}")
+                emit(f"  沒有選到這筆改到的測試：{line}")
             if empty:
-                print("  -k 與紅燈改動的測試交集為空，該指令未縮小，不能判定通過")
+                emit("  -k 與紅燈改動的測試交集為空，該指令未縮小，不能判定通過")
             if [run for _, run in runs] != [run for _, run in commands]:
-                print(f"  實跑：{' ; '.join(line for line, _ in runs)}")
-            show_side("紅", red_code, red_out)
-            print(f"  紅燈原因：{reason}")
-            if adopted:
-                print(f"  綠燈採用的 premise：{adopted}")
-            show_side("綠", green_code, green_out)
+                emit(f"  實跑：{' ; '.join(line for line, _ in runs)}")
+            show_side(emit, "紅", red_code, red_shown)
+            emit(f"  紅燈原因：{reason}")
+            emit(f"  綠燈採用的提交：{used}（{choice}）")
+            show_side(emit, "綠", green_code, green_shown)
+            return passed
+
+        if rcfg is None:
+            verdicts = list(judge_local(pairs, repo, snapshot, judge))
+        else:
+            verdicts = list(judge_remote(pairs, repo, snapshot, judge, rcfg))
     finally:
         shutil.rmtree(snapshot, ignore_errors=True)
         try:
             os.rmdir(parent)
         except OSError:
             pass
-    active = len(pairs) - withdrawn
+    active = len(pairs) - verdicts.count(None)
+    failed = verdicts.count(False)
     if not active:
         print("紅綠重跑不通過（全部紅燈已撤回）")
         return 1
@@ -769,6 +951,10 @@ def main(argv=None, *, run=run_command):
             if config is not None:
                 os.environ["HERDR_TRACKS_CONFIG"] = config
             return replay(args)
+        except ReplayEnvironmentError as exc:
+            retry = exc.exit_code == remote_suite.RemoteUnavailableError.exit_code
+            print(f"遠端重跑未完成，沒有判定結果（{'可重試' if retry else '須先排除環境問題'}）：{exc}")
+            return exc.exit_code
         except (ValueError, OSError) as exc:
             print(f"紅綠重跑不通過：{exc}")
             return 1

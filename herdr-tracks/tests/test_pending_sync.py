@@ -9,6 +9,7 @@ from unittest.mock import patch
 import _paths
 import test_final_gate_queue as queue
 from test_final_gate_queue import git, lead, lead_run, val
+from test_lead_run import unknown_quota
 
 
 class SyncForge(queue.GitForge):
@@ -138,6 +139,7 @@ esac""")):
                 return 0, "test --all (exit 0) tests=1"
             return lead_run._default_sh(argv, **kw)
 
+        unknown_quota(self.ws)
         runner = lead_run.Runner(io, dispatch, shell,
                                  lambda pr: lead_run.fetch_snapshot(io, io.repo, pr, runner.wt_path),
                                  queue.TWO, 7, "demo", io.repo, self.ws, self.ws, str(Path(self.ws, ".box")),
@@ -263,7 +265,7 @@ esac""")):
         self.assertEqual(forge.reviewed, local)
         self.assertTrue(forge.merged)
         state = json.loads(Path(self.ws, ".box/lead-7.state.json").read_text())
-        self.assertEqual(state["sync_rounds"], 1)
+        self.assertNotIn("pending_sync", state)
 
     def test_done_without_new_head_stops_before_review(self):
         self.prepare()
@@ -370,7 +372,7 @@ esac""")):
         self.assertEqual(forge.reviewed, local)
         self.assertTrue(forge.merged)
         state = json.loads(Path(self.ws, ".box/lead-7.state.json").read_text())
-        self.assertEqual(state["sync_rounds"], 1)
+        self.assertNotIn("pending_sync", state)
 
     def test_interrupted_return_sync_resumes_without_second_dispatch(self):
         for at_merge in (True, False):
@@ -403,4 +405,4 @@ esac""")):
         self.assertEqual(forge.reviewed, local)
         self.assertTrue(forge.merged)
         state = json.loads(Path(self.ws, ".box/lead-7.state.json").read_text())
-        self.assertEqual(state["sync_rounds"], 1)
+        self.assertNotIn("pending_sync", state)

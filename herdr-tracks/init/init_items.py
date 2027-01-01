@@ -1,27 +1,28 @@
 import json
 from datetime import datetime, timezone
+from functools import partial
 import os
 import subprocess
 import sys
 import tomllib
 
-import guided
-import herdr_space
-import init
-import init_agents_md
-import init_contract
-import init_harness
-import init_roles
-import init_sandbox
-import init_sandbox_image
-import init_templates
-import policy
-import target
-import trust
-import ws_harness
-
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gates"))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+import guided  # noqa: E402
+import herdr_space  # noqa: E402
+import init  # noqa: E402
+import init_agents_md  # noqa: E402
+import init_contract  # noqa: E402
+import init_harness  # noqa: E402
+import init_roles  # noqa: E402
+import init_sandbox  # noqa: E402
+import init_sandbox_image  # noqa: E402
+import init_templates  # noqa: E402
+import policy  # noqa: E402
+import target  # noqa: E402
+import trust  # noqa: E402
+import ws_harness  # noqa: E402
 import body_lint  # noqa: E402
 import commit_lint  # noqa: E402
 from init_i18n import tr  # noqa: E402
@@ -113,11 +114,46 @@ def trust_apply(ctx):
         if approved != _detail(ctx, ch, hooks):
             raise init.InitError(tr("items.trust_changed"))
     backup = trust.backup_dir(ctx.ws)
-    trust.apply(ctx.home, ch, backup_dir=backup)
-    trust.apply_hooks(ctx.home, hooks, backup)
+    trust.apply(ctx.home, ch, backup_dir=backup, backup_writer=partial(ctx.write_text, overwrite=True))
+    trust.apply_hooks(ctx.home, hooks, backup, backup_writer=ctx.write_text)
 
 
 TEMPLATES = os.path.abspath(init_templates.DEFAULT_TEMPLATES)
+
+
+def _contains_hook(value):
+    if isinstance(value, list):
+        return any(_contains_hook(v) for v in value)
+    if not isinstance(value, dict):
+        return False
+    command = value.get("command")
+    if isinstance(command, str) and any("/hooks/" + name in command.replace("\\", "/")
+                                        for name in ws_harness.HOOK_DEPLOYMENTS):
+        return True
+    return any(_contains_hook(v) for v in value.values())
+
+
+def target_warnings(ws):
+    try:
+        repo = target.path(ws)
+    except (ValueError, OSError):
+        return []
+    if not os.path.isdir(repo):
+        return []
+    paths = []
+    for rel in (ws_harness.CLAUDE_SETTINGS, ws_harness.CODEX_HOOKS, ws_harness.AGY_HOOKS):
+        try:
+            with open(os.path.join(repo, rel), encoding="utf-8") as f:
+                if _contains_hook(json.load(f)):
+                    paths.append(rel)
+        except (OSError, ValueError):
+            continue
+    try:
+        paths.extend(".github/" + f["path"] for f in init_templates.classify(TEMPLATES, repo, {})
+                     if f["status"] in ("identical", "upgrade"))
+    except (OSError, ValueError):
+        pass
+    return [tr("init.target_warning", paths=", ".join(paths))] if paths else []
 
 
 def _diffs(files):
@@ -147,14 +183,16 @@ def templates_check(ctx):
     if any(f["status"] == "differs" for f in files):
         return init.Status("conflict", tr("items.tpl_differs", gh=gh), _diffs(files))
     paths = tuple(os.path.join(gh, f["path"]) for f in files if f["status"] != "identical") + (path,)
+    fingerprints = dict(fingerprint=init.content_fingerprint(hashes),
+                        installed_fingerprint=init.content_fingerprint(installed) if installed else "")
     if any(f["status"] == "upgrade" for f in files):
-        return init.Status("missing", tr("items.tpl_upgrade", gh=gh), paths=paths)
+        return init.Status("missing", tr("items.tpl_upgrade", gh=gh), paths=paths, **fingerprints)
     n = sum(f["status"] == "missing" for f in files)
     if n:
-        return init.Status("missing", tr("items.tpl_missing", n=n, gh=gh), paths=paths)
+        return init.Status("missing", tr("items.tpl_missing", n=n, gh=gh), paths=paths, **fingerprints)
     if installed != hashes:
-        return init.Status("missing", tr("items.tpl_record", gh=gh), paths=paths)
-    return init.Status("done", tr("items.tpl_done", gh=gh))
+        return init.Status("missing", tr("items.tpl_record", gh=gh), paths=paths, **fingerprints)
+    return init.Status("done", tr("items.tpl_done", gh=gh), **fingerprints)
 
 
 def templates_apply(ctx):

@@ -1,3 +1,6 @@
+import argparse
+import contextlib
+import io
 import json
 import os
 import sys
@@ -253,6 +256,110 @@ class RunnerResumeTest(unittest.TestCase):
 def lead_run_good_build():
     import test_lead_run
     return test_lead_run.GOOD_BUILD
+
+
+class MergedRun(FakeRun):
+    def __init__(self, stuck=False):
+        super().__init__()
+        self.state = "OPEN"
+        self.stuck = stuck
+        self.events = []
+        self.comments = []
+        self.posted = []
+
+    def __call__(self, cmd, env=None, stdin=None):
+        if cmd[:4] == ["gh", "issue", "comment", "7"]:
+            self.posted.append({"author": self.user, "body": stdin, "url": CMT})
+        return super().__call__(cmd, env, stdin)
+
+    def final_reports(self):
+        return [c for c in self.posted if handoff.is_final(handoff.parse(c["body"]))]
+
+    def reply(self, cmd, env=None):
+        if cmd[:4] == ["gh", "issue", "view", "7"]:
+            if cmd[-2:] == ["--json", "state"]:
+                self.events.append(self.state)
+                return 0, json.dumps({"state": self.state})
+            if "comments" in cmd:
+                return 0, json.dumps(self.comments)
+        if cmd[:4] == ["gh", "issue", "close", "7"]:
+            self.events.append("close")
+            if not self.stuck:
+                self.state = "CLOSED"
+            return 0, ""
+        if cmd[:4] == ["gh", "issue", "comment", "7"]:
+            self.events.append("comment")
+            return 0, CMT
+        return super().reply(cmd, env)
+
+
+class MergedRerunTest(unittest.TestCase):
+    def rerun(self, run, state="MERGED", abandon=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            forge, _ = mk(run)
+            forge.pr_snapshot = RunFakeIO().pr_snapshot
+            runner, *_ = make(tmp, io=forge)
+            run.on("gh", "pr", "list", out=json.dumps([
+                dict(OPEN, state=state, body="Closes #7", headRefName=runner.branch)]))
+            err = io.StringIO()
+            runner.bind(forge)
+            if abandon:
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    lead_run.run_abandon(runner, forge, argparse.Namespace(issue=7, abandon=abandon), runner.box)
+                return json.loads(out.getvalue().strip().splitlines()[-1]), err.getvalue()
+            result = lead.run_issue_safe(7, forge, err=err)
+            return result, err.getvalue()
+
+    def test_merged_rerun_confirms_closure_before_done_and_is_idempotent(self):
+        run = MergedRun()
+        result, error = self.rerun(run)
+        self.assertEqual(result["status"], "done", error)
+        self.assertEqual(run.state, "CLOSED")
+        self.assertEqual([e for e in run.events if e != "comment"], ["OPEN", "close", "CLOSED"])
+        run.comments = [_comment(_block(lead.ROLE, "report"))]
+        run.events.clear()
+        result, error = self.rerun(run)
+        self.assertEqual(result["status"], "done", error)
+        self.assertEqual(run.events, ["CLOSED"])
+
+    def test_merged_rerun_reports_both_numbers_when_close_does_not_take_effect(self):
+        run = MergedRun(stuck=True)
+        result, error = self.rerun(run)
+        self.assertNotEqual(result["status"], "done")
+        self.assertIn("close", run.events)
+        message = error + json.dumps(result, ensure_ascii=False)
+        self.assertIn("PR #12", message)
+        self.assertIn("issue #7", message)
+
+    def test_merged_rerun_confirms_already_closed_issue_and_only_posts_final_report(self):
+        run = MergedRun()
+        run.state = "CLOSED"
+        result, error = self.rerun(run)
+        self.assertEqual(result["status"], "done", error)
+        self.assertEqual(run.events, ["CLOSED", "comment"])
+
+    def test_rerun_after_failed_close_only_then_posts_one_final_report(self):
+        run = MergedRun(stuck=True)
+        self.rerun(run)
+        self.assertEqual(run.final_reports(), [])
+        run.comments, run.posted, run.stuck = list(run.posted), [], False
+        run.events.clear()
+        result, error = self.rerun(run)
+        self.assertEqual(result["status"], "done", error)
+        self.assertEqual(run.events, ["OPEN", "close", "CLOSED", "comment"])
+        self.assertEqual(run.posted, run.final_reports())
+
+    def test_unmerged_and_abandoned_wrapup_leave_the_issue_open(self):
+        for abandon, comments in ((None, 1), ("需求取消", 2)):
+            with self.subTest(abandon=abandon):
+                run = MergedRun()
+                result, error = self.rerun(run, state="CLOSED", abandon=abandon)
+                self.assertEqual(result["status"], "done", error)
+                self.assertEqual(run.state, "OPEN")
+                self.assertNotIn("close", run.events)
+                self.assertEqual(len(run.posted), comments)
+                self.assertEqual(len(run.final_reports()), 1)
 
 
 class LeadIOResumeQueriesTest(unittest.TestCase):

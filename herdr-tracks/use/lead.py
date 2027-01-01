@@ -22,6 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ESCALATION_KINDS = report.KINDS
 LEAD_DECIDES = ("approve", "reject", "return", "merge")
 MAX_FAILURES = 3
+SHELL_ATTEMPTS = 2
 ROLE = "supervisor"
 
 CLEANUP_HOOKS = []
@@ -106,21 +107,31 @@ def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, 
             return 0, json.dumps(herdr(*argv))
         except RuntimeError as e:
             return 1, str(e)
-    got = team_layout.ensure_slot(tab_label(issue), "lead", box or herdr_drive.default_box(cwd), workspace=workspace,
-                                  cwd=cwd, run=run)
-    pane = got["pane_id"]
-    if code and box and os.environ.get("HERDR_PANE_ID"):
-        table, _ = team_layout.load_table(box, issue)
-        table["coordinator_pane"] = os.environ["HERDR_PANE_ID"]
-        team_layout.save_table(box, issue, table)
-    herdr_drive.wait_shell_ready(_soft(herdr), pane, lambda m: herdr_drive.pane_init_cmd(gh_user, cwd, issue=issue, marker=m))
+    team_box = box or herdr_drive.default_box(cwd)
+    for attempt in range(1, SHELL_ATTEMPTS + 1):
+        got = team_layout.ensure_slot(tab_label(issue), "lead", team_box, workspace=workspace, cwd=cwd, run=run)
+        pane, created = got["pane_id"], bool(got.get("created"))
+        if code and box and os.environ.get("HERDR_PANE_ID"):
+            table, _ = team_layout.load_table(box, issue)
+            table["coordinator_pane"] = os.environ["HERDR_PANE_ID"]
+            team_layout.save_table(box, issue, table)
+        try:
+            herdr_drive.wait_shell_ready(_soft(herdr), pane,
+                                         lambda m: herdr_drive.pane_init_cmd(gh_user, cwd, issue=issue, marker=m),
+                                         close=created, box=team_box)
+            break
+        except herdr_drive.PaneBusy:
+            raise
+        except herdr_drive.ShellNotReady:
+            if not created or attempt == SHELL_ATTEMPTS:
+                raise
     if cmd:
         herdr("pane", "run", pane, cmd)
         return name
     herdr_drive.start_with_retry(lambda: herdr("agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", "120000",
                                                "--", *herdr_drive.start_args("claude", name, model, effort)),
-                                 new_pane=bool(got.get("created")), sleep=sleep,
-                                 settle=lambda: herdr_drive.settle_shell(_soft(herdr), pane, close=bool(got.get("created"))),
+                                 new_pane=created, sleep=sleep,
+                                 settle=lambda: herdr_drive.settle_shell(_soft(herdr), pane, close=created, box=team_box),
                                  inspect_pane=lambda: herdr_drive.process_info(_soft(herdr), pane))
     brief = prompt(issue, config_path, cmd, coordinator)
     if test_host:
@@ -234,11 +245,18 @@ def _run_issue(issue, io, max_failures):
     if rs["stage"] == "blocked":
         return _escalate(issue, io, {"kind": "unrecoverable", "question": rs.get("reason") or "PR 狀態無法續跑"})
     if rs["stage"] == "wrapup":
+        try:
+            _hook(io, "_ensure_issue_closed", None, issue, rs.get("pr"))
+        except lead_io.GhError as exc:
+            if lead_io.transient(exc):
+                raise
+            res = _escalate(issue, io, {"kind": "unrecoverable", "question": f"收尾前確認 issue 關閉失敗，未回報完成：{exc}"})
+            return dict(res, detail=str(exc))
         return close_team(issue, io, "merged", rs.get("pr"), rs.get("head_sha"), bool(rs.get("reported")), resumed=True)
     if rs["stage"] == "closed":
         return close_team(issue, io, "closed", rs.get("pr"), rs.get("head_sha"), bool(rs.get("reported")))
     failures = None
-    syncs = _hook(io, "sync_rounds", 0, issue)
+    syncs = 0
     recorded = False
     stale_head = None
     while True:
@@ -247,11 +265,14 @@ def _run_issue(issue, io, max_failures):
         except lead_io.MergeConflictError as exc:
             _hook(io, "release_final", None)
             feedback = merge_base_feedback(exc, _hook(io, "merge_base_command", None, issue))
+            syncs = _hook(io, "sync_failures", syncs, issue)
             if syncs >= max_failures and not _hook(io, "local_fix", False, feedback, True):
                 _hook(io, "record_cap", None, feedback, True)
-                return _escalate(issue, io, {"kind": "coordinator_decision", "question": feedback}, cause="sync_cap")
+                question = (f"目標分支沒有前進，builder 連續 {syncs} 次同步後仍衝突或落後，"
+                            f"達上限 {max_failures}。\n{feedback}")
+                return _escalate(issue, io, {"kind": "coordinator_decision", "question": question}, cause="sync_cap")
             getattr(io, "sync_base", io.fix)(issue, feedback)
-            syncs = _hook(io, "sync_rounds", syncs + 1, issue)
+            syncs += 1
             continue
         except lead_io.GhError as exc:
             if lead_io.transient(exc):
@@ -278,6 +299,8 @@ def _run_issue(issue, io, max_failures):
         if act["action"] != "merge":
             break
         why = _hook(io, "merge_guard", None, issue, act.get("binding"))
+        if why and _hook(io, "redo_merge_handoff", False, issue, why, act.get("binding")):
+            continue
         if why:
             act = {"action": "escalate", "escalation": {"kind": "coordinator_decision", "question": f"合併閘門拒絕：{why}"}}
             break
@@ -302,13 +325,14 @@ def _run_issue(issue, io, max_failures):
             if isinstance(e, lead_io.StaleBaseError):
                 stale_head = act["binding"]["head_sha"]
             feedback = merge_base_feedback(e, _hook(io, "merge_base_command", None, issue))
+            syncs = _hook(io, "sync_failures", syncs, issue)
             if syncs >= max_failures and not _hook(io, "local_fix", False, feedback, True):
                 _hook(io, "record_cap", None, feedback, True)
-                question = (f"PR 與 base 衝突或落後，已退回 builder 合併 base 後累計 {syncs} 次未通過，"
+                question = (f"PR 與 base 衝突或落後，目標分支沒有前進，builder 連續 {syncs} 次同步後仍未通過，"
                             f"達上限 {max_failures}，未合併：{e}")
                 return _escalate(issue, io, {"kind": "coordinator_decision", "question": question}, cause="sync_cap")
             getattr(io, "sync_base", io.fix)(issue, feedback)
-            syncs = _hook(io, "sync_rounds", syncs + 1, issue)
+            syncs += 1
             continue
         except lead_io.ChecksPendingError as e:
             act = {"action": "escalate", "escalation": {"kind": "coordinator_decision", "question": f"必要 CI 未跑完，未合併：{e}"}}
@@ -320,6 +344,7 @@ def _run_issue(issue, io, max_failures):
                 raise
             act = {"action": "escalate", "escalation": {"kind": "unrecoverable", "question": f"合併失敗：{e}"}}
             break
+        _hook(io, "record_merged", None, m.get("pr"))
         _hook(io, "release_final", None)
         return close_team(issue, io, "merged", m.get("pr"), m.get("head_sha"), False,
                           merge_sha=m.get("merge_sha"),

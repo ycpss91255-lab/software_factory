@@ -14,7 +14,7 @@ import round_restart
 import test_coordinator_watch as watch
 from fake_herdr import FakeHerdr
 from test_lead_io import FakeRun, mk
-from test_lead_run import GOOD_BUILD, GOOD_ISSUE, SNAP, ok
+from test_lead_run import GOOD_BUILD, GOOD_ISSUE, SNAP, ok, unknown_quota
 from test_merge_conflict_queue import status
 from test_red_by_tester_chain import chain_drive, val
 from test_review_handoff_gate import GOOD, cmt
@@ -150,7 +150,7 @@ def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="
             if getattr(forge, "running", False):
                 observe("running")
                 return 5, json.dumps({"status": "running", "agent_status": "working"})
-        elif "builder" in name and len(drive.tasks.get(name, [])):
+        elif "builder" in name and (getattr(forge, "resumed", False) or len(drive.tasks.get(name, []))):
             forge.events.append("builder")
             observe("builder")
             forge.advance()
@@ -180,6 +180,7 @@ def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="
             return proc.returncode, proc.stdout
         return 0, ""
 
+    unknown_quota(ws)
     runner = lead_run.Runner(io, dispatch, shell,
                              lambda pr: lead_run.fetch_snapshot(io, io.repo, pr, runner.wt_path),
                              TWO, n, "demo", io.repo, ws, ws, str(Path(ws, ".box")),

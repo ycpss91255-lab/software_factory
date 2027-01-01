@@ -431,7 +431,8 @@ def pr_denial(command, cwd=None, depth=0):
     return None
 
 
-def _decide(command, depth, role=None, *, space_only=False):
+def _decide(command, depth, role=None, *, space_only=False, role_uncertain=False):
+    role_uncertain = role_uncertain or policy.may_change_role(command)
     if mentions_space_creation(command):
         return "deny", SPACE_CONSENT
     if depth > MAX_SHELL_DEPTH:
@@ -441,7 +442,7 @@ def _decide(command, depth, role=None, *, space_only=False):
     except ValueError as error:
         return "deny", str(error)
     for body in nested:
-        verdict, reason = _decide(body, depth + 1, role, space_only=space_only)
+        verdict, reason = _decide(body, depth + 1, role, space_only=space_only, role_uncertain=role_uncertain)
         if verdict == "deny" and (not space_only or reason == SPACE_CONSENT):
             return verdict, reason
     for segment in _split(outer):
@@ -449,6 +450,8 @@ def _decide(command, depth, role=None, *, space_only=False):
         while words and words[0] in SHELL_PREFIXES:
             words = _canon_tokens(shlex.join(words[1:]))
         words = _unwrap(words)
+        if not space_only and role != "coordinator" and policy.dispatches(words, segment, role_uncertain):
+            return "deny", policy.DISPATCH_DUTY if role else ROLE_MISSING + policy.DISPATCH_DUTY
         if not words:
             continue
         if not space_only and ("$" in words[0] or "__substitution__" in words[0]):
@@ -457,13 +460,11 @@ def _decide(command, depth, role=None, *, space_only=False):
             return "deny", SPACE_CONSENT
         inner = " ".join(words[1:]) if words[0] == "eval" else shell_command(words)
         if inner:
-            verdict, reason = _decide(inner, depth + 1, role, space_only=space_only)
+            verdict, reason = _decide(inner, depth + 1, role, space_only=space_only, role_uncertain=role_uncertain)
             if verdict == "deny" and (not space_only or reason == SPACE_CONSENT):
                 return verdict, reason
         if space_only:
             continue
-        if role != "coordinator" and policy.dispatches(words):
-            return "deny", policy.DISPATCH_DUTY if role else ROLE_MISSING + policy.DISPATCH_DUTY
         if words[0] == "gh" and words[1:2] == ["pr"]:
             args = _pr_args(words[2:])
             if args[:1] == ["merge"] and any(
@@ -606,7 +607,71 @@ def _git_target(words, cwd, ctx):
     return rest, cwd
 
 
-def management_denial(rules, role, command, ctx, cwd, depth=0, derived=False):
+ISSUE_VALUE_OPTIONS = {
+    "-R", "--repo", "-a", "--assignee", "-b", "--body", "-F", "--body-file", "-l", "--label",
+    "-m", "--milestone", "-p", "--project", "--recover", "-T", "--template", "-t", "--title",
+}
+
+
+def _issue_create_args(words):
+    if words[0] != "gh":
+        return None
+    args = _pr_args(words[1:])
+    if args[:1] != ["issue"]:
+        return None
+    args = _pr_args(args[1:])
+    return args[1:] if args[:1] in (["create"], ["new"]) else None
+
+
+def _runs_alone(segments, nested):
+    if nested or len(segments) != 1:
+        return False
+    plain = segments[0].replace("<tok>", "").replace("2>&1", "")
+    return not any(match.group(1) for match in SHELL_REDIRECTION.finditer(plain))
+
+
+def issue_create_denial(args, ctx, cwd, alone, wrapped):
+    labels, body_file = [], ""
+    options = iter(args)
+    for arg in options:
+        if arg == "--":
+            break
+        flag, equals, value = arg.partition("=")
+        if re.match(r"-[^-].", arg):
+            flag, equals, value = arg[:2], "=", arg[2:].removeprefix("=")
+        if flag not in ISSUE_VALUE_OPTIONS:
+            continue
+        if not equals:
+            value = next(options, "")
+        if flag in {"-l", "--label"}:
+            labels += [label.strip() for label in value.split(",") if label.strip()]
+        elif flag in {"-F", "--body-file"}:
+            body_file = value
+    errors = []
+    if not alone:
+        errors.append("請單獨執行，不可串接其他指令、命令替換或重新導向，內文檔請先寫好")
+    if not labels:
+        errors.append("缺少 --label")
+    if not body_file:
+        errors.append("缺少 --body-file")
+    elif wrapped and not os.path.isabs(body_file):
+        errors.append("以 env、bash -c 等包裝執行時，--body-file 請使用絕對路徑")
+    else:
+        path = Path(cwd, body_file)
+        try:
+            text = path.read_text(encoding="utf-8") if path.is_file() else None
+        except (OSError, ValueError):
+            text = None
+        if text is None:
+            errors.append("讀不到 --body-file 指定的檔案，請先寫好檔案並使用固定路徑")
+        else:
+            sys.path.insert(0, str(APP / "gates"))
+            import body_lint
+            errors += body_lint.check_issue_submission(text, "feature", labels, ctx.get("ws"))
+    return "gh issue create 不合格：" + "；".join(errors) + "（#1210）" if errors else None
+
+
+def management_denial(rules, role, command, ctx, cwd, depth=0, derived=False, alone=True):
     import uncovered
     if depth > MAX_SHELL_DEPTH:
         return "Shell 指令巢狀層數超過檢查上限", "guard"
@@ -615,7 +680,9 @@ def management_denial(rules, role, command, ctx, cwd, depth=0, derived=False):
         return reason or "政策禁止此指令", "policy"
     masked = _mask_data(command)
     inner = [(body, cwd) for body in _substitutions(masked, split_groups=True)[1]]
-    for segment in policy._scan(masked)[0]:
+    segments = policy._scan(masked)[0]
+    alone = alone and _runs_alone(segments, inner)
+    for segment in segments:
         result = uncovered._segment(rules, role, segment, ctx, cwd)
         if result["verdict"] == "deny" and result["rule"] in CONTRACT_RULES:
             return result["reason"], result["rule"]
@@ -627,6 +694,11 @@ def management_denial(rules, role, command, ctx, cwd, depth=0, derived=False):
         words = _unwrap(words)
         if not words:
             continue
+        created = _issue_create_args(words) if role == "coordinator" else None
+        if created is not None:
+            denial = issue_create_denial(created, ctx, cwd, alone, derived or words != original)
+            if denial:
+                return denial, "guard"
         nested = " ".join(words[1:]) if words[0] == "eval" else shell_command(words)
         if nested:
             inner.append((nested, cwd))
@@ -637,7 +709,7 @@ def management_denial(rules, role, command, ctx, cwd, depth=0, derived=False):
         elif words != original:
             inner.append((shlex.join(words), cwd))
     for body, directory in inner:
-        found = management_denial(rules, role, body, ctx, directory, depth + 1, True)
+        found = management_denial(rules, role, body, ctx, directory, depth + 1, True, alone)
         if found:
             return found
     return None
@@ -666,7 +738,7 @@ def command_policy(command, cwd, denial, role=None):
     if not management:
         denial = commit_denial(command, cwd, ctx) or denial
     if denial:
-        result = "reject", denial, "contract", "guard"
+        result = "reject", policy.prefix_denial(rules, command, denial), "contract", "guard"
     elif management:
         result = management_policy(rules, role, command, ctx, cwd)
     else:

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import io
+import json
 import math
 import os
 import re
@@ -220,6 +221,25 @@ fi
 exit "$rc"
 """
 
+BATCH_PY = r"""
+import json, os, subprocess, sys, threading
+from concurrent.futures import ThreadPoolExecutor
+lock = threading.Lock()
+def run(item):
+    index, command = item
+    try:
+        proc = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace")
+        code, output = proc.returncode, proc.stdout + proc.stderr
+    except OSError as exc:
+        code, output = 127, str(exc)
+    with lock:
+        print(json.dumps([index, code, output]), flush=True)
+threading.stack_size(1 << 20)
+with ThreadPoolExecutor(int(os.environ["HERDR_REMOTE_PARALLEL"])) as pool:
+    list(pool.map(run, enumerate(json.loads(sys.argv[1]))))
+"""
+
 VERIFY_CLEAN_SCRIPT = r"""
 run=$1
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
@@ -233,26 +253,33 @@ exit 1
 
 
 class RemoteTestError(ValueError):
-    def __init__(self, message, *, stdout="", stderr=""):
+    exit_code = 78
+
+    def __init__(self, message, *, stdout="", stderr="", signum=None):
         super().__init__(message)
         self.stdout = stdout
         self.stderr = stderr
+        self.signum = signum
 
 
 class RemoteConfigError(RemoteTestError):
-    exit_code = 78
+    pass
 
 
 class RemoteUnavailableError(RemoteTestError):
-    pass
+    exit_code = 75
 
 
 class RemoteDisconnectError(RemoteTestError):
-    pass
+    exit_code = 75
 
 
 class RemoteCleanupError(RemoteTestError):
     pass
+
+
+class RemoteCleanupDisconnectError(RemoteCleanupError):
+    exit_code = 75
 
 
 def _local_ssh_config(cmd):
@@ -472,7 +499,7 @@ def cleanup_stale_empty(rcfg, max_age=1800, timeout=20):
             timeout=timeout,
         )
     except subprocess.TimeoutExpired:
-        raise RemoteCleanupError(f"遠端啟動前清除舊空資料夾逾時（{timeout} 秒）") from None
+        raise RemoteCleanupDisconnectError(f"遠端啟動前清除舊空資料夾逾時（{timeout} 秒）") from None
     except FileNotFoundError:
         raise RemoteCleanupError("本機找不到 ssh，無法清除舊空資料夾") from None
     if proc.returncode == 255 or proc.returncode < 0:
@@ -492,10 +519,11 @@ def _anonymous_member(member):
     return member
 
 
-def pack_worktree(worktree):
+def pack_worktree(worktree, untracked=False):
     root = os.path.abspath(worktree)
+    others = ["--others", "--exclude-standard"] if untracked else []
     listed = subprocess.run(
-        ["git", "-C", root, "ls-files", "-z", "--cached"],
+        ["git", "-C", root, "ls-files", "-z", "--cached", *others],
         env=ssh_env(),
         capture_output=True,
         timeout=60,
@@ -532,13 +560,15 @@ def verify_clean(rcfg, run_dir, timeout=20):
             timeout=timeout,
         )
     except subprocess.TimeoutExpired:
-        raise RemoteCleanupError(f"遠端清除確認逾時：{run_dir}") from None
+        raise RemoteCleanupDisconnectError(f"遠端清除確認逾時：{run_dir}") from None
     except FileNotFoundError:
         raise RemoteCleanupError("本機找不到 ssh，無法確認遠端清除") from None
     residue = (proc.stdout or "").strip()
     if proc.returncode != 0 or residue:
         detail = residue or (proc.stderr or "").strip() or f"退出碼 {proc.returncode}"
-        raise RemoteCleanupError(f"遠端清除失敗或仍有殘留（{run_dir}）：{detail}")
+        lost = proc.returncode == 255 or proc.returncode < 0
+        kind = RemoteCleanupDisconnectError if lost else RemoteCleanupError
+        raise kind(f"遠端清除失敗或仍有殘留（{run_dir}）：{detail}")
 
 
 def _terminate_group(proc):
@@ -565,10 +595,12 @@ def _terminate_group(proc):
             pass
 
 
-def _drain(stream, bucket):
+def _drain(stream, bucket, on_line=None):
     try:
-        while chunk := stream.read(65536):
+        for chunk in stream if on_line else iter(lambda: stream.read(65536), b""):
             bucket.append(chunk)
+            if on_line:
+                on_line(chunk)
     finally:
         stream.close()
 
@@ -629,16 +661,38 @@ def output_mask(rcfg, name=None):
     return mask
 
 
-def run_remote(worktree, command, rcfg, timeout=1800):
+def run_batch(worktree, commands, rcfg, on_result, timeout=1800):
+    errors = []
+
+    def receive(line, mask):
+        try:
+            index, code, output = json.loads(line)
+        except (TypeError, ValueError):
+            return
+        try:
+            on_result(index, code, mask(output))
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    command = ["python3", "-I", "-c", BATCH_PY, json.dumps(commands)]
+    result = run_remote(worktree, command, rcfg, timeout, on_line=receive)
+    if errors:
+        raise errors[0]
+    return result
+
+
+def run_remote(worktree, command, rcfg, timeout=1800, on_line=None, untracked=False):
     name = RUN_PREFIX + uuid.uuid4().hex[:12]
     run_dir = rcfg["tmp_dir"].rstrip("/") + "/" + name
     rcfg = rcfg.copy()
+    receive = on_line and (lambda line: on_line(line, output_mask(rcfg, name)))
 
     try:
-        result = _run_remote(worktree, command, rcfg, timeout, run_dir)
+        result = _run_remote(worktree, command, rcfg, timeout, run_dir, receive, untracked)
     except RemoteTestError as exc:
         mask = output_mask(rcfg, name)
-        raise type(exc)(mask(str(exc)), stdout=mask(exc.stdout), stderr=mask(exc.stderr)) from None
+        raise type(exc)(mask(str(exc)), stdout=mask(exc.stdout), stderr=mask(exc.stderr),
+                        signum=exc.signum) from None
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise RemoteTestError(output_mask(rcfg, name)(str(exc))) from None
     mask = output_mask(rcfg, name)
@@ -648,7 +702,7 @@ def run_remote(worktree, command, rcfg, timeout=1800):
     return result
 
 
-def _run_remote(worktree, command, rcfg, timeout, run_dir):
+def _run_remote(worktree, command, rcfg, timeout, run_dir, on_line=None, untracked=False):
     if not os.path.isdir(worktree):
         raise RemoteTestError(f"工作樹不存在：{worktree}")
     if not command or not all(isinstance(arg, str) for arg in command):
@@ -656,7 +710,7 @@ def _run_remote(worktree, command, rcfg, timeout, run_dir):
     check_tools(rcfg)
     parallel, _ = probe_remote(rcfg)
     cleanup_stale_empty(rcfg, max_age=timeout)
-    archive = pack_worktree(worktree)
+    archive = pack_worktree(worktree, untracked)
     mem_kb = rcfg["memory_mb"] * 1024
     remote_cmd = " ".join([
         "sh", "-c", shlex.quote(REMOTE_EXEC_SCRIPT), "_",
@@ -679,7 +733,7 @@ def _run_remote(worktree, command, rcfg, timeout, run_dir):
         start_new_session=True,
     )
     out_chunks, err_chunks = [], []
-    out_thread = threading.Thread(target=_drain, args=(proc.stdout, out_chunks), daemon=True)
+    out_thread = threading.Thread(target=_drain, args=(proc.stdout, out_chunks, on_line), daemon=True)
     err_thread = threading.Thread(target=_drain, args=(proc.stderr, err_chunks), daemon=True)
     in_thread = threading.Thread(target=_feed, args=(proc.stdin, archive), daemon=True)
     out_thread.start()
@@ -705,7 +759,7 @@ def _run_remote(worktree, command, rcfg, timeout, run_dir):
     except KeyboardInterrupt:
         _terminate_group(proc)
         sig = interrupted[0] if interrupted else signal.SIGINT
-        main_error = RemoteTestError(f"遠端測試被訊號終止（{sig}）")
+        main_error = RemoteTestError(f"遠端測試被訊號終止（{sig}）", signum=sig)
     finally:
         for sig, prev in installed.items():
             signal.signal(sig, prev)
@@ -721,13 +775,16 @@ def _run_remote(worktree, command, rcfg, timeout, run_dir):
         try:
             verify_clean(rcfg, run_dir)
         except RemoteCleanupError as clean_err:
-            if main_error is None:
+            if main_error is None and returncode is not None and (returncode == 255 or returncode < 0):
+                main_error = RemoteCleanupDisconnectError(f"遠端測試機連線中斷；{clean_err}")
+            elif main_error is None:
                 main_error = clean_err
             else:
-                main_error = RemoteCleanupError(
+                main_error = type(clean_err)(
                     f"{main_error}；{clean_err}",
                     stdout=main_error.stdout,
                     stderr=main_error.stderr,
+                    signum=main_error.signum,
                 )
     stdout = b"".join(out_chunks).decode("utf-8", errors="replace")
     stderr = b"".join(err_chunks).decode("utf-8", errors="replace")

@@ -177,6 +177,10 @@ def same_vendor_marker(reason):
     return f"<!-- herdr-tracks:same-vendor:{hashlib.sha256(reason.encode('utf-8')).hexdigest()[:12]} -->"
 
 
+def role_switch_marker(stamp):
+    return f"<!-- herdr-tracks:role-switch:{hashlib.sha256(stamp.encode('utf-8')).hexdigest()[:12]} -->"
+
+
 def ignored_prs(comments):
     return {int(m.group(1)) for c in comments for m in _IGNORE_RE.finditer(str(c))}
 
@@ -577,10 +581,25 @@ class LeadIO:
     def _comment(self, kind, n, body):
         return self._record(kind, n, body)
 
-    def worker_record(self, issue, pr, body, head, author=None, source=None):
+    @staticmethod
+    def _worker_key(issue, pr, head, author, source):
         action = "review" if head else "pr" if pr else "issue"
         key = hashlib.sha256(json.dumps([issue, pr, action, author, source]).encode()).hexdigest() if source else None
+        return action, key
+
+    def worker_record(self, issue, pr, body, head, author=None, source=None):
+        action, key = self._worker_key(issue, pr, head, author, source)
         return self._record(action, pr or issue, body, head, issue, author, key)
+
+    def worker_published(self, issue, pr, head, author, source):
+        action, key = self._worker_key(issue, pr, head, author, source)
+        marker = f"<!-- outbox:{key} -->"
+        target = pr or issue
+        bodies = [self._review_bodies(target)] if action == "review" else self.issue_comments(target, fresh=True)
+        return any(marker in body for body in bodies)
+
+    def _review_bodies(self, pr):
+        return self._gh("api", f"repos/{self.repo}/pulls/{pr}/reviews", "--paginate", "--jq", ".[].body")[1]
 
     def _record(self, action, n, body, head=None, issue=None, author=None, key=None):
         item = dict(action=action, target=n, issue=issue or n, body=body, head=head,
@@ -644,7 +663,7 @@ class LeadIO:
                     self._read_item(path)
                 except ValueError as exc:
                     print(f"failed-outbox/{path.name} 損毀：{exc}", file=sys.stderr)
-            result = ""
+            result, outdated = "", False
             for path in sorted(folder.iterdir()):
                 if not path.is_file():
                     continue
@@ -672,9 +691,10 @@ class LeadIO:
                     path.replace(rejected / path.name)
                     print(f"{owner}：{exc}，原文保留於 {rejected.name}/{path.name}", file=sys.stderr)
                     result = ""
+                    outdated |= path == current and isinstance(exc, StaleVerificationError)
                     continue
                 path.unlink()
-            return result
+            return False if outdated else result
 
     def _check_public_body(self, body):
         if not self.privacy_config:
@@ -707,8 +727,7 @@ class LeadIO:
         marker = f"<!-- outbox:{row['key']} -->"
         if replay:
             if kind == "review":
-                existing = self._gh("api", f"repos/{self.repo}/pulls/{n}/reviews", "--paginate",
-                                    "--jq", ".[].body")[1]
+                existing = self._review_bodies(n)
             elif kind == "issue" and (block := handoff.parse(body)) and not handoff.validate(block) and (
                     block["phase"] == "report" and block["status"] == "blocked" and block["issue"] == n):
                 records = self.issue_comment_records(n, fresh=True)
@@ -1029,6 +1048,20 @@ class LeadIO:
         self._notice(issue, "⚠ 警告：本 issue 的角色未依預設分離廠牌（[roles] allow_same_vendor，使用者經 init 於終端機確認）。\n\n"
                             f"原因：{reason}\n\n{lines}\n\n廠牌分離是預設，agent 不得自行設定此例外。\n\n"
                             + marker + "\n")
+        return True
+
+    def record_role_switch(self, issue, rows):
+        marker = role_switch_marker(rows[0]["time"])
+        if any(marker in c for c in self._recorded_bodies(issue)):
+            return False
+
+        def names(value):
+            return "、".join(value) if isinstance(value, list) else value
+
+        lines = "\n".join(f"- {row['role']}：{names(row['old'])} → {names(row['new'])}" for row in rows)
+        quota = "、".join(f"{kind} {'未知' if left is None else f'{left}%'}" for kind, left in rows[0]["quota"].items())
+        self._notice(issue, f"本 issue 的角色已自動換人，不需要操作。\n\n{lines}\n\n原因：{rows[0]['reason']}\n\n"
+                            f"當時每週剩餘：{quota}\n\n" + marker + "\n")
         return True
 
     def _find_pr(self, issue):
