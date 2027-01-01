@@ -100,6 +100,17 @@ fi
             self.assertIn(f"ran tests/{check['command'][-1]} 2", check["output"])
             self.assertEqual(check["output"].count("ran tests/"), 1)
 
+    def test_remote_failure_returns_original_feedback(self):
+        self.remote(fail=self.names[1])
+        result = self.review.verify_with_restarts()
+        self.assertEqual(result.get("review"), "return", result)
+        self.assertIn("related 失敗 (exit 1)", result["feedback"])
+        self.assertIn("test_case_1", result["feedback"])
+        self.assertIn("AssertionError", result["feedback"])
+        self.assertEqual(self.review.tasks(), [])
+        self.assertNotIn("related", self.review.events)
+        self.assertFalse(self.base.exists() and any(self.base.iterdir()))
+
     def test_interrupted_local_review_reuses_only_same_head(self):
         for changed in (False, True):
             with self.subTest(changed=changed):
