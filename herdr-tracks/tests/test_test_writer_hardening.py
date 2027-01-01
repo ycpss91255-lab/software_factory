@@ -26,7 +26,7 @@ class TestWriterDiscardCommandTest(unittest.TestCase):
 
     def test_test_writer_may_still_stage_run_tests_and_commit_red(self):
         for cmd in ("git add tests/test_a.py", "git status", "git log --oneline -3", "git diff",
-                    "python3 -I -m unittest discover -s tests",
+                    "python3 -I -m unittest discover -s tests -p test_a.py",
                     "python3 -I herdr-tracks/use/commit_tdd.py --worktree " + WT
                     + " --message-file /w/p_ws/.box/i7-commit-msg.txt"):
             self.assertEqual(self.decide(cmd)[0], "allow", cmd)

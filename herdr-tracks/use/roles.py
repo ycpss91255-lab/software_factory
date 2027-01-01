@@ -1,6 +1,17 @@
+import argparse
+import json
 import os
 import re
+import shlex
+import shutil
+import subprocess
 import sys
+import tempfile
+import time
+import tomllib
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
 
 _SHARED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared")
 if _SHARED not in sys.path:
@@ -160,8 +171,12 @@ def require_coordinator(name):
 
 
 def check_chain_vendor(cfg, ws=None):
-    builder = VENDOR[load_roles(cfg)["coding"]]
-    chain = load_chain(cfg, ws)
+    kinds, chain = assignments(cfg, ws)
+    return violations(kinds["coding"], chain)
+
+
+def violations(coding, chain):
+    builder = VENDOR[coding]
     out = []
     if VENDOR[chain["final_review"]] == builder:
         out.append(("final_review", "coding", builder))
@@ -346,6 +361,161 @@ def check_separation(cfg):
     return out
 
 
+def policy(ws):
+    path = Path(ws, ".herdr-tracks/settings/role_switch.json")
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    if not isinstance(record, dict) or record.get("key") != "role_switch" or not isinstance(record.get("value"), dict):
+        raise ValueError("請使用者重新確認切換規則")
+    return role_chain.switch_policy(record["value"])
+
+
+def journal(ws):
+    return Path(ws, ".herdr-tracks/role-switch.jsonl")
+
+
+@contextmanager
+def locked_journal(ws):
+    import fcntl
+    with journal(ws).with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def init_versions(ws):
+    versions = {}
+    for key, setting in role_chain.SETTING_KEYS.items():
+        try:
+            versions[key] = os.stat(role_chain.setting_path(ws, setting)).st_mtime_ns
+        except FileNotFoundError:
+            versions[key] = None
+    return versions
+
+
+def last_switch(ws, issue=None, *, latest=False):
+    path = journal(ws)
+    if path.exists():
+        for line in reversed(path.read_text(encoding="utf-8").splitlines()):
+            row = json.loads(line)
+            if not isinstance(row, dict):
+                raise ValueError("角色切換紀錄損壞")
+            if "current" in row and (latest or row.get("issue") == issue):
+                if not isinstance(row["current"], dict):
+                    raise ValueError("角色切換紀錄損壞")
+                if "init_versions" in row:
+                    for key, version in init_versions(ws).items():
+                        if row["init_versions"].get(key) != version:
+                            row["current"].pop(key, None)
+                            row.get("pins", {}).pop(key, None)
+                            if key in (row.get("previous") or {}):
+                                row.pop("previous")
+                return row
+    return {}
+
+
+def record_switch(ws, before, changes, reason, quota, **metadata):
+    metadata["init_versions"] = init_versions(ws)
+    path = journal(ws)
+    prior = path.read_bytes() if path.exists() else b""
+    stamp = datetime.now(timezone.utc).isoformat()
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        try:
+            stream.write(prior)
+            for key, value in changes.items():
+                row = dict(time=stamp, role=key, old=before[key], new=value, reason=reason, quota=quota, **metadata)
+                stream.write((json.dumps(row, ensure_ascii=False) + "\n").encode())
+            stream.close()
+            os.replace(stream.name, path)
+        finally:
+            Path(stream.name).unlink(missing_ok=True)
+
+
+def review_warning(coding, review):
+    if VENDOR[coding] == VENDOR[review]:
+        return [f"code_review 與 coding 同廠牌（{coding}）"]
+    return []
+
+
+def switch(argv):
+    role = os.environ.get("HERDR_TRACKS_ROLE")
+    if role != "coordinator" and (role or os.environ.get("HERDR_TRACKS_AGENT") or os.environ.get("HERDR_TRACKS_ISSUE")):
+        raise ValueError("只有 coordinator 可以切換或還原角色")
+    parser = argparse.ArgumentParser()
+    for flag in ("ws", "config", "reason", "quota"):
+        parser.add_argument("--" + flag, required=True)
+    if argv[0] == "switch":
+        parser.add_argument("--changes", required=True)
+    else:
+        parser.add_argument("--issue", type=int)
+    args = parser.parse_args(argv[1:])
+    ws = args.ws
+    rules = policy(ws)
+    quota = json.loads(args.quota)
+    if not rules or not args.reason.strip() or not isinstance(quota, dict):
+        raise ValueError("缺少使用者同意、原因或額度")
+    if any(k not in AGENTS or not role_chain.percent(v) for k, v in quota.items()):
+        raise ValueError("額度格式錯誤")
+    with locked_journal(ws):
+        with open(args.config, "rb") as stream:
+            cfg = tomllib.load(stream)
+            resolved = resolve_all(cfg, ws)
+        before = dict(resolved["chain"], coding=resolved["roles"]["coding"])
+        last = {} if argv[0] == "switch" else last_switch(ws, args.issue, latest=args.issue is None)
+        issue = last.get("issue")
+        if issue is not None:
+            before.update(last["current"])
+        changes = json.loads(args.changes) if argv[0] == "switch" else last.get("previous")
+        if not isinstance(changes, dict) or not changes or changes.keys() - before.keys():
+            raise ValueError("缺少有效的切換內容或還原紀錄")
+        base = dict(load_chain(cfg, ws), coding=load_roles(cfg)["coding"])
+        for key, value in changes.items():
+            names = _chain_writers(value) if key == "test_writers" else [value]
+            if key == "test_writers":
+                configured = key in cfg.get("roles", {}) or role_chain.read_chain_record(ws, key)[0] == "ok"
+                if configured and len(names) != len(base[key]):
+                    raise ValueError("test_writers 人數必須符合使用者設定")
+                changes[key] = names
+            for name in names:
+                if name not in rules["priority"].get(key, []) or quota.get(name, -1) <= rules["reserve"][name]:
+                    raise ValueError(f"{key} 超出使用者同意範圍或額度不足")
+        after = before | changes
+        hits = violations(after["coding"], after)
+        if hits:
+            raise ValueError(f"違反角色分工 {hits}")
+        metadata = {}
+        if issue is None:
+            current = {k: v for k, v in after.items() if base[k] != v}
+            pins = last_switch(ws).get("pins", {})
+            if argv[0] == "switch":
+                pins.update(changes)
+            else:
+                for key in changes:
+                    pins.pop(key, None)
+            metadata["pins"] = pins
+        else:
+            current = last["current"] | changes
+        record_switch(ws, before, changes, args.reason, quota,
+                      current=current, previous={k: before[k] for k in changes}, issue=issue, **metadata)
+    print(json.dumps(dict(roles=after, warnings=review_warning(after["coding"], after["code_review"])), ensure_ascii=False))
+    return 0
+
+
+def assignments(cfg, ws=None):
+    kinds = load_roles(cfg)
+    chain = load_chain(cfg, ws)
+    changes = last_switch(ws).get("current", {}) if ws else {}
+    for key, value in changes.items():
+        if key == "coding":
+            kinds[key] = canonical_agent(key, value)
+        elif key in CHAIN_KEYS:
+            chain[key] = _chain_writers(value) if key == "test_writers" else canonical_agent(key, value)
+        else:
+            raise ValueError("角色切換紀錄損壞")
+    return kinds, chain
+
+
 def resolve_all(cfg, ws=None):
     import os
     import sys
@@ -359,22 +529,290 @@ def resolve_all(cfg, ws=None):
     ci_account = ((cfg or {}).get("forge") or {}).get("full_suite_ci_account")
     if ci_account is not None and (not isinstance(ci_account, str) or not ci_account.strip()):
         raise ValueError("forge.full_suite_ci_account 必須是 CI 建立者帳號")
+    kinds, chain = assignments(cfg, ws)
+    hits = violations(kinds["coding"], chain)
+    warnings = vendor_warnings(cfg, ws) if hits else []
+    if not hits:
+        warnings.extend(review_warning(kinds["coding"], chain["code_review"]))
     return {
         "full_suite_ci_account": ci_account.strip() if ci_account else None,
         "full_suite_ci_check": check.strip(),
         "test": (cfg or {}).get("test", {}),
-        "roles": load_roles(cfg),
+        "roles": kinds,
         "coordinator": coordinator_session(cfg, ws),
         "accounts": resolve_accounts(cfg),
         "separation_violations": [list(v) for v in check_separation(cfg)],
-        "chain": load_chain(cfg, ws),
-        "chain_vendor_violations": [list(v) for v in check_chain_vendor(cfg, ws)],
-        "same_vendor_override": same_vendor_override(cfg, ws),
-        "vendor_warnings": vendor_warnings(cfg, ws),
+        "chain": chain,
+        "chain_vendor_violations": [list(v) for v in hits],
+        "same_vendor_override": same_vendor_override(cfg, ws) if hits else None,
+        "vendor_warnings": warnings,
         "start_args": {k: start_args(k, "{name}") for k in AGENTS},
         "agent_settings": settings_for(cfg),
         "language": effective_language(cfg, ((cfg or {}).get("forge") or {}).get("repo")),
     }
+
+
+class NoCandidate(Exception):
+    def __init__(self, key, stats):
+        super().__init__(f"{key} 沒有符合週額度、登入、核准與分工規則的人選")
+        self.stats = stats
+
+
+def _weekly_sample(used, reset, now, recorded_at):
+    if not role_chain.percent(used) or type(reset) not in (int, float) or reset <= 0:
+        return dict(remaining=None)
+    return dict(remaining=100 if reset <= now else 100 - used, recorded_at=recorded_at, reset_at=reset)
+
+
+def _codex_weekly(home, now):
+    path = max((home / ".codex/sessions").rglob("*.jsonl"), key=lambda p: p.stat().st_mtime_ns)
+    primary = None
+    with path.open("rb") as stream:
+        modified = os.fstat(stream.fileno()).st_mtime
+        for line in stream:
+            if b'"rate_limits"' not in line:
+                continue
+            try:
+                event = json.loads(line)
+                value = event["payload"]["rate_limits"]["primary"]
+            except (KeyError, TypeError, ValueError):
+                continue
+            if isinstance(value, dict):
+                primary = value
+                stamp = event.get("timestamp", modified)
+    if primary and primary.get("window_minutes") == 10080:
+        if isinstance(stamp, str):
+            try:
+                stamp = datetime.fromisoformat(stamp).timestamp()
+            except (ValueError, OverflowError, OSError):
+                stamp = None
+        return _weekly_sample(primary.get("used_percent"), primary.get("resets_at"), now, stamp)
+
+
+def _claude_weekly(home, now):
+    path = max((home / ".cache/ccstatusline").glob("usage-*.json"), key=lambda p: p.stat().st_mtime_ns)
+    if now - path.stat().st_mtime > 86400:
+        return None
+    data = json.loads(path.read_text(encoding="utf-8"))
+    reset = data["weeklyResetAt"]
+    if isinstance(reset, str):
+        reset = datetime.fromisoformat(reset).timestamp()
+    return _weekly_sample(data["weeklyUsage"], reset, now, path.stat().st_mtime)
+
+
+def _quota_limit(kind, box, now, sample):
+    try:
+        with (box / f"quota-{kind}.json").open(encoding="utf-8") as stream:
+            reset = json.load(stream)["reset_at"]
+            exhausted = os.fstat(stream.fileno()).st_mtime
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError):
+        return dict(limited=True)
+    if reset is None:
+        stamp = sample.get("recorded_at")
+        weekly_reset = sample.get("reset_at")
+        remaining = sample.get("remaining")
+        if type(weekly_reset) in (int, float) and exhausted < weekly_reset <= now:
+            return dict(remaining=100)
+        if (type(stamp) in (int, float) and exhausted < stamp <= now
+                and role_chain.percent(remaining) and remaining > 0):
+            return None
+        if now - exhausted >= 3600:
+            return None
+        return dict(remaining=0, limited=True)
+    if type(reset) in (int, float) and reset > now:
+        return dict(remaining=0, limited=True)
+    return None
+
+
+def _local_quota(kind, now):
+    try:
+        if kind == "codex":
+            return _codex_weekly(Path.home(), now) or dict(remaining=None)
+        if kind == "claude":
+            return _claude_weekly(Path.home(), now) or dict(remaining=None)
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        pass
+    return dict(remaining=None)
+
+
+def _logged_in(kind, box, now):
+    executable = shutil.which(kind)
+    if not executable:
+        return False
+    marker = box / f"login-required-{kind}"
+    try:
+        age = now - marker.stat().st_mtime
+    except FileNotFoundError:
+        return True
+    query = {"codex": ["login", "status"], "claude": ["auth", "status"]}.get(kind)
+    if query and os.path.getsize(executable):
+        try:
+            result = subprocess.run([executable, *query], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        if result.returncode:
+            return False
+    elif age < 3600:
+        return False
+    marker.unlink(missing_ok=True)
+    return True
+
+
+def _local_weekly(box):
+    import approvals
+    now = time.time()
+    return {kind: dict(_local_quota(kind, now),
+                       logged_in=_logged_in(kind, box, now),
+                       approval=kind in approvals.APPROVE_KEY) for kind in AGENTS}
+
+
+def weekly(ws, box=None):
+    command = os.environ.get("HERDR_TRACKS_WEEKLY_QUOTA_COMMAND", "").strip()
+    try:
+        if command:
+            result = subprocess.run(shlex.split(command), stdin=subprocess.DEVNULL, capture_output=True,
+                                    timeout=15, check=True, encoding="utf-8")
+            data = json.loads(result.stdout)
+        else:
+            try:
+                data = json.loads(Path(ws, ".herdr-tracks/weekly-quota.json").read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                data = _local_weekly(Path(box) if box else Path(ws, ".box"))
+    except (ValueError, OSError, subprocess.SubprocessError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    stats = {k: data[k] if isinstance(data.get(k), dict) else {} for k in AGENTS}
+    root = Path(box) if box else Path(ws, ".box")
+    now = time.time()
+    for kind, sample in stats.items():
+        limit = _quota_limit(kind, root, now, sample)
+        if limit:
+            sample.update(limit)
+        sample.pop("recorded_at", None)
+        sample.pop("reset_at", None)
+    return stats
+
+
+def quota_recovered(previous, sample, allowed=(), quota_limited=()):
+    return any(status != previous[name]
+               and (previous[name].get("logged_in") is False
+                    or role_chain.percent(status.get("remaining"))
+                    or (name in allowed and name in quota_limited and not status.get("limited")))
+               and status.get("logged_in") is True and status.get("approval") is True
+               for name, status in sample.items())
+
+
+def manual_choices(ws, rules, quota):
+    if not last_switch(ws).get("pins"):
+        return {}
+    with locked_journal(ws):
+        last = last_switch(ws)
+        pins = last.get("pins", {})
+        released = {}
+        for role, value in list(pins.items()):
+            names = value if isinstance(value, list) else [value]
+            if any(name not in rules["priority"].get(role, [])
+                   or (quota[name] is not None and quota[name] <= rules["reserve"][name]) for name in names):
+                released[role] = pins.pop(role)
+        if released:
+            record_switch(ws, released, released, "額度或授權範圍不符，解除手動指定", quota,
+                          current=last["current"], previous=last.get("previous"), pins=pins)
+        return pins
+
+
+def select_role(ws, issue, key, current, *, box=None, waiting=False, completed_writers=(), exhausted=(),
+                blocked_logins=(), quota_limited=()):
+    rules = policy(ws)
+    if not rules or key not in rules["priority"]:
+        return {}
+    selected = last_switch(ws, issue).get("current", {})
+    if key in selected:
+        current[key] = selected[key]
+    stats = weekly(ws, box)
+    for kind in exhausted:
+        stats[kind] = dict(stats[kind], remaining=0, limited=True)
+    quota = {k: s.get("remaining") if role_chain.percent(s.get("remaining")) else None for k, s in stats.items()}
+    pins = manual_choices(ws, rules, quota)
+    unknown = set()
+
+    def can_resume(name):
+        return not waiting or (name in blocked_logins and stats[name].get("logged_in") is True
+                               and stats[name].get("approval") is True)
+
+    def options(role):
+        if role in pins:
+            current[role] = pins[role]
+        old = current[role]
+        prior = old if isinstance(old, list) else [old]
+        order = rules["priority"].get(role)
+        if not order:
+            return prior
+        if role in pins:
+            if any(stats[n].get("logged_in") is False or stats[n].get("approval") is False for n in prior):
+                return []
+            if any(quota[n] is None for n in prior):
+                if any(quota[n] is None and not can_resume(n) for n in prior):
+                    return []
+                unknown.add(role)
+            return prior
+        retained = [name for name in prior if can_resume(name) and quota[name] is None
+                    and stats[name].get("logged_in") is not False and stats[name].get("approval") is not False]
+        if retained:
+            unknown.add(role)
+            if role != "test_writers":
+                return retained
+        available = list(retained)
+        for name in order:
+            status = stats[name]
+            if name in retained or status.get("logged_in") is not True or status.get("approval") is not True:
+                continue
+            if quota[name] is None:
+                released = name in quota_limited and not status.get("limited")
+                if name in rules.get("allow_unknown", []) and (can_resume(name) or released):
+                    available.append(name)
+            elif quota[name] > rules["reserve"][name]:
+                available.append(name)
+        return available
+
+    chosen = {}
+    if key in ("coding", "test_writers"):
+        finals = options("final_review")
+        writers = options("test_writers") if key == "test_writers" else current["test_writers"]
+        count = len(current["test_writers"])
+        if completed_writers:
+            writers = [*completed_writers, *(w for w in writers if w not in completed_writers)]
+        for builder in options("coding"):
+            final = next((a for a in finals if a != builder), None)
+            team = [w for w in writers if count > 1 or w != builder][:count]
+            if final and len(team) == count and any(w != builder for w in team):
+                chosen = dict(coding=builder, final_review=final)
+                if key == "test_writers":
+                    chosen[key] = team
+                break
+    else:
+        for name in options(key):
+            if key != "final_review" or name != current["coding"]:
+                chosen[key] = name
+                break
+    if not chosen:
+        raise NoCandidate(key, stats)
+    changes = {k: v for k, v in chosen.items() if current[k] != v or k in unknown}
+    if changes:
+        with locked_journal(ws):
+            reason = "依週額度、優先順序與分工規則選派"
+            if unknown:
+                reason += f"，{', '.join(sorted(unknown))} 額度未知，沿用目前角色"
+            previous = {k: current[k] for k in changes if current[k] != changes[k]}
+            metadata = {}
+            if previous:
+                prior = last_switch(ws, issue).get("current", {})
+                metadata = dict(current=prior | {k: chosen[k] for k in previous}, previous=previous)
+            record_switch(ws, current, changes, reason, quota, issue=issue, **metadata)
+    return chosen
 
 
 def main(argv=None):
@@ -382,6 +820,12 @@ def main(argv=None):
     import sys
     import tomllib
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] in (["switch"], ["restore"]):
+        try:
+            return switch(argv)
+        except (ValueError, OSError) as exc:
+            print(f"請使用者處理：{exc}")
+            return 2
     if argv[:1] in (["-h"], ["--help"]):
         print("用法：roles.py <config.toml> [--ws <ws>]")
         return 0
