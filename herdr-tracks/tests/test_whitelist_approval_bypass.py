@@ -5,6 +5,20 @@ import test_whitelist_approval as base
 from test_whitelist_approval import APPROVAL, BASE, FIRST, POLICY, RELAXED, SECOND, TEST, snapshot
 
 LINK = "https://github.com/o/r/issues/7#issuecomment-123"
+INDIRECT_PATH = "herdr-tracks/tests/test_lead_local_premise.py"
+INDIRECT = """import unittest
+
+import lead_run
+from test_lead_whitelist_flow import CHECKS
+
+
+class PremiseTest(unittest.TestCase):
+    def start(self, weaken):
+        return lead_run.decide(CHECKS, weaken)
+
+    def test_weakened_assertion_stops(self):
+        self.assertEqual(self.start(True), 2)
+"""
 
 
 class WhitelistBypassTest(unittest.TestCase):
@@ -68,6 +82,21 @@ class WhitelistBypassTest(unittest.TestCase):
                                                                "assertIsNotNone(self.start(True))"), True)]:
             with self.subTest(name=name):
                 self.check(snapshot((path, kept + guard, new)), blocked)
+
+    def test_whole_class_skip_of_indirect_whitelist_test_requires_approval(self):
+        declaration = "class PremiseTest(unittest.TestCase):\n"
+        other = "\n\nclass OtherTest(unittest.TestCase):\n    def test_other(self):\n        self.assertTrue(True)\n"
+        old = INDIRECT + other
+        skip = '@unittest.skip("暫停")\n'
+        for name, new, blocked in [
+            ("跳過無關類別", old.replace("class OtherTest", skip + "class OtherTest"), False),
+            ("跳過整類", old.replace(declaration, skip + declaration), True),
+            ("setUp 跳過", old.replace(declaration, declaration + '    def setUp(self):\n        self.skipTest("暫停")\n\n'), True),
+            ("setUpModule 跳過", old.replace(
+                declaration, 'def setUpModule():\n    raise unittest.SkipTest("暫停")\n\n\n' + declaration), True),
+        ]:
+            with self.subTest(name=name):
+                self.check(snapshot((INDIRECT_PATH, old, new)), blocked)
 
     def test_category_moved_to_python_file_requires_approval(self):
         table = ('RULES = {"lead_whitelist": {"stash_builder": '
