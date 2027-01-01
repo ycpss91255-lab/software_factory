@@ -30,6 +30,13 @@ def with_other_workspace(herdr, closes):
     return run
 
 
+def add_foreign_agent(herdr, pane):
+    _, out = herdr(["pane", "split", "--pane", pane, "--direction", "down", "--ratio", "0.5"])
+    foreign = json.loads(out)["result"]["pane"]["pane_id"]
+    herdr.add_agent("sf-i8-tester", foreign)
+    return foreign
+
+
 class WatchUnrecorded(unittest.TestCase):
     poll = test_coordinator_watch.WatchTest.poll
 
@@ -53,6 +60,14 @@ class WatchUnrecorded(unittest.TestCase):
         notice = self.poll(100)
         self.assertNotIn(self.tab, self.herdr.tabs, notice)
         self.assertEqual(self.herdr.agents, [])
+
+    def test_done_closes_only_own_panes_in_shared_tab(self):
+        self.herdr.add_agent("sf-i7-tester-r15", self.pane)
+        foreign = add_foreign_agent(self.herdr, self.pane)
+        notice = self.poll(100)
+        self.assertRegex(notice, rf"殘留.*({foreign}|sf-i8-tester)")
+        self.assertCountEqual(self.herdr.rects(self.tab)[0], [foreign], notice)
+        self.assertEqual([a["name"] for a in self.herdr.agents], ["sf-i8-tester"])
 
     def test_unknown_pane_survives_and_is_reported(self):
         notice = self.poll(100)
