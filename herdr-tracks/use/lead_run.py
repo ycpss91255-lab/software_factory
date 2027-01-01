@@ -3764,6 +3764,23 @@ class Runner:
             reason = "、".join(sorted(rejected)) or f"遠端結果不完整，exit {result['returncode']}"
             raise DriveFailed(f"相關測試執行器重試後仍無法執行：{reason}")
 
+    @staticmethod
+    def _finished_checks(commands, done):
+        if not any((kind, *cmd) in done for kind, cmd in commands):
+            return []
+        records = []
+        for kind, cmd in commands:
+            if kind == "unavailable":
+                name, reason = cmd
+                records.append(dict(kind=kind, path=name, output=f"未執行：{reason}"))
+            elif (kind, *cmd) in done:
+                rc, out = done[kind, *cmd]
+                record = dict(kind=kind, command=cmd, exit_code=rc, output=out)
+                if rc == 5:
+                    record["status"] = "沒有執行案例"
+                records.append(record)
+        return records
+
     def _review_checks(self, data, commands, cached):
         done = {} if cached else self._load_progress()
         empty_files = []
@@ -3801,6 +3818,7 @@ class Runner:
                     continue
                 ran_related = True
             if rc:
+                checks.extend(self._finished_checks(commands[index + 1:], done))
                 return f"{kind} 失敗 (exit {rc})\n{out[-3000:]}"
             if kind == "paths":
                 commands.extend(self._related_commands(out))
