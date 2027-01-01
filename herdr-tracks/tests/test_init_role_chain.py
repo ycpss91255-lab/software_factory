@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import unittest
 from unittest import mock
 
@@ -234,6 +235,24 @@ class OverrideScreenTest(Base):
             r"[^\n]*(?:不同意|拒絕)[^\n]*(?:不會|無法|不能|停止|需|改|取消)",
         )
         self.assertNotRegex(screen, r"final_review|≠|指紋|同廠牌|廠牌分離|角色組|\[roles\]|allow_same_vendor")
+
+    def configure(self, extra="", lang="zh_TW"):
+        with open(self.cfg_path, "w", encoding="utf-8") as f:
+            f.write(f'[init]\nlang = "{lang}"\n' + SAME.replace("codex", "claude") + extra)
+        init.reset_registry()
+        for q in self.item(CHAIN).questions:
+            self.setting(q.key, guided.default_for(q, self.ws))
+
+    def test_situation_names_exactly_the_shared_jobs(self):
+        for extra, writes_tests in (("", False), ('test_writers = ["claude"]\n', True)):
+            with self.subTest(extra=extra):
+                self.configure(extra)
+                _, screen = self.interact("", [OVERRIDE])
+                lines = [ln for ln in screen.splitlines()
+                         if re.search(r"(?i)claude", ln) and re.search(r"寫程式|開發|撰寫程式", ln)]
+                self.assertTrue(lines, screen)
+                self.assertRegex(lines[0], r"審查|把關|審核")
+                self.assertEqual("測試" in lines[0], writes_tests, lines[0])
 
 
 class OverrideItemTest(Base):
