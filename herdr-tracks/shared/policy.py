@@ -1405,9 +1405,13 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
             checked_config(expected, supplied)
         except (IndexError, ValueError, OSError) as exc:
             return "deny", f"重跑設定檔核對失敗：{exc}"
-    probe = re.match(r"^python3\s+-I\s+\S*/tools/probe\.py\s+--worktree\s+(\S+)", canon)
-    if role == "tester" and probe and probe[1] != ctx.get("worktree"):
-        return "deny", "反例須使用派工指定的工作樹"
+    probe = re.match(r"^python[\d.]*\s+(?:-\S+\s+)*(?:\S*/)?tools/probe\.py\s+--worktree\s+(\S+)", canon)
+    if role == "tester" and probe:
+        installed = os.path.join(ctx.get("ws") or "/", ".herdr-tracks", "app", "tools", "probe.py")
+        if ctx.get("shell") or plain.split()[:3] != ["python3", "-I", installed]:
+            return "deny", f"反例只能直接執行安裝在工作區的入口，開頭須為 python3 -I {installed}，不加環境變數或 shell 包裝（#1223）"
+        if probe[1] != ctx.get("worktree"):
+            return "deny", "反例須使用派工指定的工作樹"
     redirected = _redirect(pol, seg, ctx, cwd)
     if redirected:
         return redirected
