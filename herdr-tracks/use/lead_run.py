@@ -106,7 +106,8 @@ def stable_root(root):
 
 
 DECISION_FIELD = {"type": "string", "enum": ["none", "seam", "scope", "acceptance", "permission", "irreversible", "rule"]}
-STOP_CODES = ("format", "branch_behind", "approval_stuck", "denied_stuck", "prompt_changed", "stalled")
+REMOTE_DENIED = "remote_test_denied"
+STOP_CODES = ("format", "branch_behind", "approval_stuck", "denied_stuck", "prompt_changed", REMOTE_DENIED, "stalled")
 BUILD_SCHEMA = {
     "type": "object",
     "properties": {
@@ -1372,6 +1373,8 @@ class Runner:
             blocked = self.autonomous and result.get("status") == "blocked_real"
             if not blocked and result.get("status") != "stalled":
                 return result
+            if result.get("reason_code") == REMOTE_DENIED:
+                return result
             if role == "test_writer" and result["status"] == "stalled" and attempt == 0:
                 attempts = round_restart.read_state(self.box, self.n).get("lead_attempts", {})
                 attempts[task_key] = 1
@@ -1983,6 +1986,9 @@ class Runner:
                 "未提交的修改與新檔會一併送出，忽略的檔案不送。直接在本機執行 unittest 或 pytest 會被政策拒絕，"
                 "任務中要求在本機跑的相關測試都以此入口的結果為準。需要核准時申請在沙箱外執行。"
                 "結束碼 75 表示遠端暫時連不上，請稍後重試，不得改在本機執行，也不算紅燈。"
+                "自動核准拒絕此入口時立即停止，不重試、不換方式，也不改在本機執行。"
+                f"結果檔有 reason_code 的角色填 status 為 stalled、reason_code 為 {REMOTE_DENIED}，blockers 填拒絕原文。"
+                "其他角色在結果與留言寫明未實跑的項目與拒絕原文。"
                 "commit 訊息的測試指令仍寫 python3 -I -m unittest discover -s <測試目錄> -p <檔名> 等原格式。")
 
     def _changed_tests(self):
