@@ -544,7 +544,7 @@ def run_at(clone, tmp, sha, commands, runner, go_runner=None, *, patch=None, tes
     if patch is not None:
         apply_replay_diff(clone, tmp, patch, tests)
     clone_root = Path(clone).resolve()
-    code, outputs = 0, []
+    code, results = 0, []
     for _, (where, env, argv) in commands:
         run_cwd = Path(clone, where).resolve() if where else clone_root
         if not run_cwd.is_relative_to(clone_root):
@@ -571,10 +571,10 @@ def run_at(clone, tmp, sha, commands, runner, go_runner=None, *, patch=None, tes
             if runner:
                 raise ValueError(f"無法執行 {argv[0]}：{exc.strerror or exc}") from exc
             line_code, output = -1, f"無法執行 {argv[0]}：{exc.strerror or exc}"
-        outputs.append(output)
+        results.append((line_code, output))
         if line_code and not code:
             code = line_code
-    return code, "\n".join(outputs)
+    return code, "\n".join(output for _, output in results), results
 
 
 def red_reason(message, output, repo, red, runs):
@@ -618,6 +618,11 @@ def red_reason(message, output, repo, red, runs):
         marker = "not ok" if kind == "bats" else "FAIL／ERROR"
         return False, f"不符（摘要列出的 {'、'.join(names)} 都沒有以 {marker} 出現在紅燈輸出）"
     return True, f"符合（{'、'.join(seen)}）" + (f"；未出現：{'、'.join(missing)}" if missing else "")
+
+
+def files_without_red(message, repo, red, runs, results):
+    return [argv[-1] for (_, (_, _, argv)), (code, output) in zip(runs, results, strict=True)
+            if code == 0 or not red_reason(message, output, repo, red, runs)[0]]
 
 
 def show_side(side, code, output):
@@ -700,14 +705,14 @@ def replay(args):
                     else:
                         cache[key] = run_at(clone, tmp, sha, runs, runner)
                 results.append(cache[key])
-            (red_code, red_out), (green_code, green_out) = results
+            (red_code, red_out, red_results), (green_code, green_out, _) = results
             patches = re.findall(r"^```diff[ \t]*\n(.*?)^```[ \t]*$", message, re.M | re.S)
             if red_code == 0 and patches:
                 head += "（附diff）"
                 try:
                     if not summary_failure_details(message)[1]:
                         raise ValueError("附 diff 的紅燈摘要沒有列出失敗測試")
-                    red_code, red_out = run_at(
+                    red_code, red_out, red_results = run_at(
                         clone, tmp, red, commands if is_go else runs, None if is_go else runner,
                         go_runner if is_go else None, patch="".join(patches), tests=tests,
                     )
@@ -716,6 +721,10 @@ def replay(args):
                     print(f"{head}：不通過\n  無法重跑：{exc}")
                     continue
             matched, reason = red_reason(message, red_out, repo, red, runs)
+            if matched and has_system:
+                without_red = files_without_red(message, repo, red, runs, red_results)
+                if without_red:
+                    matched, reason = False, f"不符（{'、'.join(without_red)} 在紅燈沒有摘要列出的失敗）"
             passed = not empty and red_code != 0 and green_code == 0 and matched
             failed += not passed
             print(f"{head}：{'通過' if passed else '不通過'}")
