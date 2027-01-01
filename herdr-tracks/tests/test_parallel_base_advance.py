@@ -101,3 +101,15 @@ class ParallelBaseTest(unittest.TestCase):
         self.assertEqual(events, ["suite", "final", "enter", "sync", "suite", "final", "merge"], result)
         self.assertEqual([head for head, _ in forge.dispatched], [reviewed, forge.head])
         self.assertEqual(code, 0, result)
+
+    def test_behind_only_with_same_diff_still_needs_passing_review(self):
+        ws = _paths.tmpdir()
+        forge = queue.GitForge(ws)
+        behind = dict(verdict="fixes", summary="僅落後目標分支",
+                      fixes=["分支落後 agent"], return_reasons=["behind_base"])
+        code, result = queue.execute(ws, forge, verdict=(behind, queue.FINAL_PASS), patch_id_fn=lambda: "same")
+        events = [e.partition("-")[0] for e in forge.events if e != "compare"]
+        self.assertEqual(events, ["suite", "final", "sync", "suite", "final", "merge"], result)
+        self.assertEqual(code, 0, result)
+        state = json.loads(Path(ws, ".box/lead-7.state.json").read_text())
+        self.assertEqual(state.get("fix_rounds", 0), 0)
