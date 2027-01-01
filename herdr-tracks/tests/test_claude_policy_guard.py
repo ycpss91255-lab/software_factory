@@ -181,6 +181,24 @@ class ClaudePolicyGuardTest(WsCase):
                     self.assertEqual(result.returncode, 2, result.stderr)
                     self.assertRegex(result.stderr, f"{missing}[^。]{{0,20}}{subject}|{subject}[^。]{{0,20}}{missing}")
 
+    def test_inferred_coordinator_cannot_edit_dispatch_script(self):
+        script = f"{self.ws}/src/herdr-tracks/use/coordinator.py"
+        handoff = f"{self.ws}/.box/coord/HANDOFF.md"
+        base = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_TRACKS_")}
+        for extra in ({}, {"HERDR_TRACKS_ROLE": ""}):
+            for agent in ({}, {"HERDR_TRACKS_AGENT": "1"}):
+                for session, path, code in (({}, script, 2), ({}, handoff, 0),
+                                            ({"HERDR_TRACKS_ISSUE": "1"}, script, 0)):
+                    with self.subTest(extra=extra, agent=agent, session=session, path=path):
+                        data = {"tool_name": "Write", "hook_event_name": "PreToolUse", "cwd": self.ws,
+                                "tool_input": {"file_path": path, "content": "demo"}}
+                        result = subprocess.run(
+                            [sys.executable, "-I", self.guard], cwd=self.ws, env={**base, **extra, **agent, **session},
+                            input=json.dumps(data), text=True, capture_output=True, timeout=10)
+                        self.assertEqual(result.returncode, code, result.stderr)
+                        if code:
+                            self.assertRegex(result.stderr, "builder|lead")
+
     def test_daily_coordinator_commands(self):
         ws = self.ws
         coordinator = f"python3 -I {self.app}/use/coordinator.py"
