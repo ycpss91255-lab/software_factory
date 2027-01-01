@@ -32,3 +32,12 @@ class ParallelBaseTest(unittest.TestCase):
         events = [e for e in forge.events if e != "compare"]
         self.assertEqual(events, ["suite-a", "sync", "suite-b", "final-b", "merge"], result)
         self.assertEqual(code, 0, result)
+
+    def test_behind_only_before_admission_syncs_then_reviews_changed_diff(self):
+        forge = queue.Forge(7, 12, 1)
+        behind = dict(verdict="fixes", summary="僅落後目標分支",
+                      fixes=["分支落後 agent"], return_reasons=["behind_base"])
+        code, result = queue.execute(_paths.tmpdir(), forge, verdict=(behind, queue.FINAL_PASS))
+        events = [e for e in forge.events if e != "compare"]
+        self.assertEqual(events, ["suite-a", "final-a", "sync", "suite-b", "final-b", "merge"], result)
+        self.assertEqual(code, 0, result)
