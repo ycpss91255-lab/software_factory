@@ -1,3 +1,4 @@
+import getopt
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,21 @@ import target
 import tool_paths
 import uncovered
 import ws_harness
+
+SORT_OPTIONS = {
+    "sort": ("bdfgiMhnRrVcCmo:k:sS:t:T:uz", [
+        "ignore-leading-blanks", "dictionary-order", "ignore-case", "general-numeric-sort",
+        "ignore-nonprinting", "month-sort", "human-numeric-sort", "numeric-sort", "random-sort",
+        "random-source=", "reverse", "sort=", "version-sort", "batch-size=", "check",
+        "compress-program=", "debug", "files0-from=", "key=", "merge", "output=", "stable",
+        "buffer-size=", "field-separator=", "temporary-directory=", "parallel=", "unique",
+        "zero-terminated", "help", "version",
+    ]),
+    "uniq": ("cdDf:is:uzw:", [
+        "count", "repeated", "all-repeated", "skip-fields=", "group", "ignore-case", "skip-chars=",
+        "unique", "zero-terminated", "check-chars=", "help", "version",
+    ]),
+}
 
 
 def worker_tests(args, cwd):
@@ -61,9 +77,26 @@ def transfer_allowed(prog, args, sources, destinations, cwd, writable):
     return True
 
 
-def tree_changes(prog, args, redirects):
+def without_redirects(args, redirects):
     skip = redirects | {i + 1 for i in redirects}
-    words = [a for i, a in enumerate(args) if i not in skip]
+    return [a for i, a in enumerate(args) if i not in skip]
+
+
+def sort_allowed(prog, words, cwd, writable):
+    short, long = SORT_OPTIONS[prog]
+    try:
+        options, paths = getopt.gnu_getopt(words, short, long)
+    except getopt.GetoptError:
+        return False
+    if prog == "uniq":
+        return all(writable(path, cwd) for path in paths[1:])
+    return all(name != "--compress-program" and (
+        name not in ("-o", "--output", "-T", "--temporary-directory") or writable(value, cwd))
+        for name, value in options)
+
+
+def tree_changes(prog, args, redirects):
+    words = without_redirects(args, redirects)
     options = [a for a in words if a.startswith("-")]
     targeted = ("-t", "--target-directory")
     paths = [a for before, a in zip(["", *words], words)
@@ -167,6 +200,9 @@ def shell_allowed(command, cwd, writable):
                 return False
         elif prog in ("git", "gh", "herdr", "tree"):
             if not output_allowed(prog, args, cwd, writable):
+                return False
+        elif prog in SORT_OPTIONS:
+            if not sort_allowed(prog, without_redirects(args, redirects), cwd, writable):
                 return False
         elif prog not in uncovered.READ_ONLY | uncovered.LOCAL_WRITE:
             return False
