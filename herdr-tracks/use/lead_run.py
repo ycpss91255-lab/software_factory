@@ -170,6 +170,7 @@ FIND_SCHEMA = {
         "checks": {"type": "array", "items": {"type": "object", "properties": {
             "needs_decision": DECISION_FIELD,
             "id": {"type": "string"}, "pass": {"type": "boolean"}, "reason": {"type": "string"},
+            "severity": {"type": "string", "enum": ["blocker", "major", "minor"]},
             "rerun": {"type": "object", "properties": {side: RERUN_RUN for side in ("red", "green")}}},
             "required": ["id", "pass", "reason", "needs_decision"]}},
     },
@@ -2037,6 +2038,10 @@ class Runner:
                   "sha（執行時的 commit SHA，git rev-parse HEAD，須是本 PR 的 commit）；缺任一項或 SHA 不屬於本 PR 的，程式一律降為建議、不擋 PR。"
                   f"懷疑問題原本就存在時，在 {self.base or 'base'} 上重跑同一指令，重現就填 base（reproduces=true、command、output、sha 為 base 的 commit），"
                   "這類既有問題不擋本 PR，由 lead 列入交接留言待開後續 issue。\n")
+        if axis != "tester":
+            common += ("未通過的檢查項在 checks 該項填 severity，等級定義與 findings 相同。minor 列為建議、不退回，沒填視為 major。"
+                       f"{'、'.join(EVIDENCE_CHECKS)} 不得標為 minor，標了仍會退回。"
+                       "決定已豁免的檢查項照實填 pass 與 severity，由程式依決定列為建議。\n")
         if self.ctx.get("head"):
             common += (f"審查對象：PR head {self.ctx['head']}（patch-id {self.ctx.get('patch_id') or '未知'}）；只審這個 head，"
                        "交接留言的 head_sha 填它；PR head 已不是它就停止並回報，不沿用先前的結果。\n")
