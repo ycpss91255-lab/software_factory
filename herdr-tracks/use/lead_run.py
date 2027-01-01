@@ -1812,6 +1812,8 @@ class Runner:
                         stream.write(json.dumps(record) + "\n")
                 except OSError as exc:
                     print(f"警告：寫入用量派工對應失敗：{type(exc).__name__}", file=sys.stderr)
+            if result.get("reason_code") == REMOTE_DENIED and result.get("status") in ("stalled", "blocked_real"):
+                return result
             path = Path(self.box) / f"{name}.{digest}.comment.md"
             generated = role != "research" and handoff_fields.provided(result)
             if (generated or path.is_file()) and hasattr(self.io, "worker_record"):
