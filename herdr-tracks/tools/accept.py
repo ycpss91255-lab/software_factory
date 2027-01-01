@@ -666,6 +666,9 @@ def replay(args):
                 message = git_in(repo, "log", "-1", "--format=%B", red)
                 commands = replay_commands(message)
                 is_go = commands[0][1][2][0] == "go"
+                has_system = any(argv[0] == "bats" for _, (_, _, argv) in commands)
+                if has_system and not runner:
+                    raise ValueError("系統測試須設定 [test] command 才能重跑測試檔")
                 unmatched = []
                 if is_go:
                     if not go_runner and shutil.which("go") is None:
@@ -716,7 +719,7 @@ def replay(args):
             passed = not empty and red_code != 0 and green_code == 0 and matched
             failed += not passed
             print(f"{head}：{'通過' if passed else '不通過'}")
-            print(f"  指令：{' ; '.join(line for line, _ in commands)}")
+            print(f"  指令：{' ; '.join(dict.fromkeys(line for line, _ in commands))}")
             for line in unmatched:
                 print(f"  沒有選到這筆改到的測試：{line}")
             if empty:
