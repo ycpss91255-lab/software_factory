@@ -77,6 +77,16 @@ class PremiseRed(unittest.TestCase):
     def test_same_failure_after_red_edit_resumes_builder(self):
         self.mixed_round(lambda source: source.replace("calc.add(100, 1)", "calc.add(1, 100)"), True)
 
+    def test_premise_in_new_file_resumes_builder(self):
+        guard = ("\n    def test_zero(self):\n"
+                 "        self.assertEqual(calc.add(0, 3), 3)\n")
+        for name, adjust in (
+            ("guard", lambda source: source + guard),
+            ("edit", lambda source: source.replace("calc.add(100, 1)", "calc.add(1, 100)")),
+        ):
+            with self.subTest(name=name):
+                self.mixed_round(adjust, True, new_file=True)
+
     def test_reports_reduced_assertions_in_new_red(self):
         line = "        self.assertEqual(calc.add(99, 1), 100)\n"
         comments = self.mixed_round(lambda source: source.replace(line, ""), False, new_file=True)
