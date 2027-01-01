@@ -374,6 +374,31 @@ class RealGitTest(unittest.TestCase):
         rc, out = self.commit(message.replace("name C", "name B（本機）"), "red.txt")
         self.assertEqual(rc, 0, out)
 
+    def test_bats_red_refuses_notes_and_any_unknown_name(self):
+        for index, (summary, expected) in enumerate((
+            ("not ok 1 name A（沒有對應的步驟）", 2),
+            ("not ok 1 name A\n  not ok 2 name C", 2),
+            ("not ok 1 name A in 7ms", 0),
+        )):
+            with self.subTest(summary=summary):
+                path = f"test/bats/unit/case{index}_spec.bats"
+                target = os.path.join(self.wt, path)
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with open(target, "w", encoding="utf-8") as f:
+                    f.write('@test "name A" { false; }\n@test "name B（本機）" { false; }\n')
+                self.git(self.wt, "add", path)
+                before = self.git(self.wt, "rev-parse", "HEAD")
+                rc, out = self.commit(
+                    "test(bats): red — 核對名稱（#303）\n\n"
+                    f"指令：\n  just test bats-path {path}\n\n"
+                    f"失敗輸出摘要：\n  {summary}\n\n"
+                    "為何因預期原因失敗：\n  功能尚未實作。\n\n對應 seam：a.sh\n", "red.txt")
+                self.assertEqual(rc, expected, out)
+                if expected:
+                    self.assertEqual(self.git(self.wt, "rev-parse", "HEAD"), before)
+                    self.assertIn("name B（本機）", json.loads(out)["reason"])
+                    self.git(self.wt, "rm", "-q", "-f", path)
+
     def test_refuse_staged_merge_in_linked_worktree(self):
         src = os.path.join(self.ws, "src")
         with open(os.path.join(src, "base.txt"), "w", encoding="utf-8") as f:
