@@ -1,9 +1,12 @@
 from pathlib import Path
 import sys
 
+from delegated_upgrade import checked
 import guided
 import init
 from init_i18n import tr
+import trust
+import ws_harness
 import ws_tools
 
 
@@ -32,6 +35,54 @@ def confirm(prompt):
         raise init.InitError(tr("tools.cancel"))
 
 
+def standard_digests(ws):
+    return set(dict(ws_harness.codex_hook_hashes(ws, ws_harness.codex_hooks(ws)["hooks"])).values())
+
+
+def installed_digests(ws):
+    return dict(ws_harness.codex_hook_hashes(ws)) if (ws / ws_harness.CODEX_HOOKS).is_file() else {}
+
+
+def sync_hooks(ws, home, tools):
+    state = ws_harness.codex_hook_state(home)
+    trusted = {digest for key, digest in installed_digests(ws).items()
+               if state.get(key, {}).get("trusted_hash") == digest}
+    standard = standard_digests(ws)
+    init._atomic_write(ws / ws_tools.REGISTRY, ws_tools.dump(tools))
+    updates, conflicts = ws_harness.tool_hook_updates(ws)
+    if conflicts:
+        raise init.InitError(tr("harness.conflict", paths=", ".join(conflicts)))
+    if updates:
+        if ws_harness.guard_outdated(ws):
+            raise init.InitError(tr("tools.outdated"))
+        for rel, text in updates.items():
+            init._atomic_write(ws / rel, text)
+        init._atomic_write(ws / ws_harness.MANIFEST, ws_harness.tool_hook_manifest(ws, updates))
+        grant = ws_harness.grant_update(str(ws))
+        if grant is not None:
+            init._atomic_write(ws / ws_harness.GRANT, grant)
+    trusted |= standard_digests(ws) - standard
+    changes = {key: digest for key, digest in installed_digests(ws).items()
+               if digest in trusted and state.get(key, {}).get("trusted_hash") != digest}
+    trust.apply_hooks(home, changes, trust.backup_dir(ws))
+
+
+def save(ws, home, tools):
+    paths = [checked(ws, rel) for rel in (ws_tools.REGISTRY, ws_harness.CODEX_HOOKS, ws_harness.AGY_HOOKS,
+                                          ws_harness.MANIFEST, ws_harness.GRANT)]
+    before = {path: (path.read_bytes(), path.stat().st_mode) for path in paths if path.is_file()}
+    try:
+        sync_hooks(ws, home, tools)
+    except BaseException:
+        for path in paths:
+            if path not in before:
+                path.unlink(missing_ok=True)
+            elif path.read_bytes() != before[path][0]:
+                init._atomic_write(path, before[path][0].decode())
+                path.chmod(before[path][1] & 0o777)
+        raise
+
+
 def update(ws, tools, args):
     if guided.is_agent() or not sys.stdin.isatty() or not sys.stdout.isatty():
         raise init.InitError(tr("tools.terminal"))
@@ -46,10 +97,11 @@ def update(ws, tools, args):
     else:
         rel = args.register_tool
         entry = new_entry(ws, rel, args.interpreter, args.role)
-        confirm(describe(rel, entry) + "\n" + tr("tools.confirm_register"))
+        notice = "" if tools else tr("tools.first") + "\n"
+        confirm(describe(rel, entry) + "\n" + notice + tr("tools.confirm_register"))
         tools[rel] = entry
         done = tr("tools.registered", path=rel)
-    init._atomic_write(ws / ws_tools.REGISTRY, ws_tools.dump(tools))
+    save(ws, args.home, tools)
     print(done)
 
 

@@ -10,6 +10,7 @@ import tomllib
 
 import hook_merge
 import tool_paths
+import ws_tools
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP_SRC = os.path.abspath(os.path.join(HERE, ".."))
@@ -28,7 +29,7 @@ HOOK_DEPLOYMENTS = {
     "gh_explicit_account.py": (("claude", "PreToolUse"), ("codex", "PreToolUse"), ("agy", "PreToolUse")),
     "no_edit_guard.py": (("claude", "PreToolUse"), ("codex", "PreToolUse")),
     "coordinator_watch.py": (("claude", "PreToolUse"),),
-    WS_GUARD: (("claude", "PreToolUse"), ("codex", "PreToolUse"), ("agy", "PreToolUse")),
+    WS_GUARD: (("claude", "PreToolUse"),),
     AGY_EDIT_HOOK: (("agy", "PreToolUse"),),
     "policy_guard.py": (("claude", "PreToolUse"), ("codex", "PreToolUse")),
     "rm_guard.py": "由 gh_explicit_account.py 呼叫，無需獨立註冊（#706）",
@@ -89,19 +90,28 @@ def claude_settings(ws):
     return {"hooks": {"PreToolUse": [*bash, watch, guard], "Stop": [{"hooks": [stop]}]}}
 
 
+def tools_registered(ws):
+    try:
+        return bool(ws_tools.load(ws))
+    except (OSError, ValueError):
+        return True
+
+
 def codex_hooks(ws):
     entries = _bash_entries(ws, codex=True)
     entries[0]["hooks"].append({"type": "command", "command": hook_cmd(ws, "policy_guard.py", codex=True),
                                 "timeout": HOOK_TIMEOUT_S})
-    guard = {"type": "command", "command": hook_cmd(ws, WS_GUARD, codex=True), "timeout": HOOK_TIMEOUT_S}
-    entries[0]["hooks"].append(guard)
-    entries.append({"matcher": "apply_patch", "hooks": [dict(guard)]})
+    if tools_registered(ws):
+        guard = {"type": "command", "command": hook_cmd(ws, WS_GUARD, codex=True), "timeout": HOOK_TIMEOUT_S}
+        entries[0]["hooks"].append(guard)
+        entries.append({"matcher": "apply_patch", "hooks": [dict(guard)]})
     return {"hooks": {"PreToolUse": entries}}
 
 
 def agy_hooks(ws):
+    guard = (WS_GUARD,) if tools_registered(ws) else ()
     hooks, edit = ([{"type": "command", "command": hook_cmd(ws, h) + " " + AGY_FLAG, "timeout": HOOK_TIMEOUT_S}
-                    for h in scripts] for scripts in ((*AGY_COMMAND_HOOKS, WS_GUARD), (AGY_EDIT_HOOK, WS_GUARD)))
+                    for h in scripts] for scripts in ((*AGY_COMMAND_HOOKS, *guard), (AGY_EDIT_HOOK, *guard)))
     return {AGY_HOOK_NAME: {"PreToolUse": [{"matcher": "run_command", "hooks": hooks},
                                            *({"matcher": t, "hooks": edit} for t in AGY_EDIT_TOOLS)]}}
 
@@ -462,6 +472,36 @@ def manifest_text(ws, accepted=None):
         if rel in HOOK_FILES:
             files[rel]["hooks"] = sorted(standard_hooks(rel, standard))
     return json_text({"files": files})
+
+
+def tool_hook_updates(ws):
+    accepted, man = accepted_files(ws), load_manifest(ws)
+    updates, conflicts = {}, []
+    settings = hook_settings(ws)
+    for rel in (CODEX_HOOKS, AGY_HOOKS):
+        want, managed = _resolve(ws, rel, json_text(settings[rel]), accepted, man)
+        if state_of(ws, rel, "file", want) == "ok":
+            continue
+        if managed:
+            updates[rel] = want
+        else:
+            conflicts.append(rel)
+    return updates, conflicts
+
+
+def tool_hook_manifest(ws, updates):
+    files, settings = load_manifest(ws), hook_settings(ws)
+    for rel, text in updates.items():
+        standard = json_text(settings[rel])
+        files[rel] = _record(ws, rel) if text == standard else {}
+        files[rel]["hooks"] = sorted(standard_hooks(rel, standard))
+    return json_text({"files": files})
+
+
+def guard_outdated(ws):
+    folders = tuple(os.path.join(APP_REL, part) + os.sep for part in ("hooks", "shared"))
+    return [rel for rel, kind, want in entries(ws)
+            if rel.startswith(folders) and state_of(ws, rel, kind, want) != "ok"]
 
 
 def drift(ws):
