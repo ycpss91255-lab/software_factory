@@ -98,6 +98,22 @@ class Launch(unittest.TestCase):
         self.assertIn("sleep", str(error.exception))
         self.assertNotIn("負載過高", str(error.exception))
 
+    def test_reused_pane_preserved_without_input_on_process_error(self):
+        class UnknownForeground(Pane):
+            def __call__(self, *args, **kwargs):
+                if args[:2] == ("pane", "process-info"):
+                    self.calls.append((self.now, args))
+                    return {"error": "process-info unavailable"}
+                return super().__call__(*args, **kwargs)
+
+        pane = UnknownForeground(self.box, created=False)
+        with self.assertRaises(RuntimeError):
+            self.launch(pane)
+        self.assertTrue(pane.times("pane", "process-info", "--pane", "p0"))
+        self.assertEqual(pane.typed, [])
+        self.assertEqual(pane.closed, {})
+        self.assertEqual(pane.panes, ["p0"])
+
     def test_busy_foreground_before_lock_receives_no_input(self):
         pane = Pane(self.box, created=False, busy=True)
         with self.assertRaises(RuntimeError) as error:
