@@ -249,5 +249,6 @@ herdr 的狀態文字與更新時間不夠：agent 停在核准提示時 herdr �
 - **放棄 issue（#243）：** 使用者決定放棄時，coordinator 以 `lead_run_command(..., abandon="<原因>")` 組出指令（原因經 `shlex.quote`），經 `forward_reply` 交給該 issue 的 lead 在自己的 pane 執行：`lead_run.py ... --abandon "<原因>"`。只允許 PR 已關閉未合併或尚無 PR；PR 開著或已合併時 lead_run 拒絕並說明。lead 記錄原因、整組關閉非 lead 的 agent 與 pane、清理後留最終交接留言，之後走上面同一條 `status --refresh` 的關閉流程（尚無 PR 時交接區塊 `pr` 為 null，issue 未關閉也判定完成）；coordinator 與使用者都不手動下 `gh pr close` 或 `herdr … close`（政策擋下）。
 - `status --refresh`：已是「完成」卻還沒關閉的 issue 一併補關；已記錄 `closed` 的不重複關閉。只有 forge 判定的完成會觸發關閉。
 - `sweep --state <檔> [--done 7,9] [--close]`：孤兒掃描，預設只列出（`{"orphans": [...]}`），`--close` 才關閉並記錄；進行中、被擋、需要決定的 issue 不會被列入。放棄 issue 時先在 issue 記錄，再用 `--done <n> --close` 整組關閉（見 `cleanup.md`）。
+- `watch --all` 會自動掃描已記為關閉的完成隊伍（#1244），發現同隊 agent 就關閉並通知一次。關不掉的列為殘留，之後重試不再通知。有位置表或 lead 正在執行時略過，沒有工作區代號時不自動掃描。
 - 只依命名比對（`i<n>-` 前綴、`i<n>` 標籤），不讀 issue 內文與 PR diff，不動其他 issue 與使用者自己的 tab。
 - `dispatch` 啟動前先過 use 預檢（#251）：`<ws>/.herdr-tracks/init.json` 不存在、損毀、缺項或未完成就回結束碼 6（有別於派工失敗的 5），不開 tab、不呼叫 herdr、不動狀態表；stdout 的 JSON（`status: init-incomplete`）列出缺項與 init 指令範例。沒有略過旗標，細節見 `preflight.md`「use 預檢」。

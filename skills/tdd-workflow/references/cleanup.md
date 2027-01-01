@@ -80,7 +80,13 @@ issue 的 PR 關閉（**合併或關閉未合併，兩者相同**）後，由 le
 3. 清理：`cleanup.py --phase rest` 刪 worktree 與本機分支、移除信任記錄、刪該 issue team 的位置表（`<box>/team-<n>.layout.json` 與 `.layout.log`，#271）。PR 關閉未合併時帶 `--closed-unmerged`，條件見下方 #217；沒有 PR 的放棄（`--pr 0`）條件相同。
 4. 留清理留言（兩階段的結果併成同一則，含關閉後仍存在的 agent 的驗證結果），再留最終交接留言（說明原因與結果）。
 5. lead 留最終交接留言（不回傳 coordinator，#371）；coordinator 以 `status --refresh` 從 forge 判定完成後關閉 lead 與 `i<n>` tab（lead 無法關閉自己），並刪位置表（冪等）。
-6. 驗證：`herdr agent list`、`herdr tab list` 沒有 `i<n>-` 前綴的 agent 與 `i<n>` 標籤的 tab（遠端用 `--machine` 同樣檢查）；仍有殘留就重試一次，仍在的記在狀態表（`closed.residual`）與清理留言「關閉後仍存在的 agent」。
+6. 驗證：`herdr agent list`、`herdr tab list` 沒有 `i<n>-` 前綴的 agent 與 `i<n>` 標籤的 tab（遠端用 `--machine` 同樣檢查）；仍有殘留就重試一次，仍在的記在狀態表（`closed.residual`）與清理留言「關閉後仍存在的 agent 或 pane」。
+
+位置表漏記時（#1244），關閉與殘留檢查會核對隊伍分頁內實際的 pane。
+
+- 同隊名稱的 agent 所在的 pane 一併關閉。
+- 沒有 agent 或名稱不屬於本隊的 pane 保留，列為殘留。分頁內有其他隊伍或未命名的 agent 時，漏記的 pane 都保留並列為殘留。
+- 同工作區其他分頁的同隊 agent 只列為殘留。其他工作區不受影響。
 
 | 時機 | 誰關 | 關什麼 |
 |---|---|---|
@@ -96,7 +102,7 @@ issue 的 PR 關閉（**合併或關閉未合併，兩者相同**）後，由 le
 - `cleanup.py` 單獨使用時仍可手動執行（預設 `--phase all`，等同過去的一次做完），但自動收尾與放棄都經 lead；掛鉤點只在 lead 的路徑上執行。
 
 ### 孤兒掃描
-`coordinator.py sweep --state <狀態檔>` 預設只列出已完成卻還存在的 agent 與 tab，加 `--close` 才關閉並記錄；`--done 7,9` 可補上呼叫端已確認完成（含放棄）的 issue。進行中、被擋、需要決定的 issue 不會被列入。只依命名比對（`i<n>-` 前綴、`i<n>` 標籤；`i3` 不會誤中 `i31`），不動其他 issue 或使用者自己開的 tab（tab 內有別人的 agent 時只關本 issue 的 pane）。
+`coordinator.py sweep --state <狀態檔>` 預設只列出已完成卻還存在的 agent 與 tab，加 `--close` 才關閉並記錄；`watch --all` 會自動關閉已完成隊伍的殘留並通知一次（#1244）。`--done 7,9` 可補上呼叫端已確認完成（含放棄）的 issue。進行中、被擋、需要決定的 issue 不會被列入。只依命名比對（`i<n>-` 前綴、`i<n>` 標籤；`i3` 不會誤中 `i31`），不動其他 issue 或使用者自己開的 tab（tab 內有別人的 agent 時只關本 issue 的 pane）。
 
 ## 與自動清理的分工
 合併後由 `lead.close_team` 自動清理 worktree，流程見 `worktree.md`。
