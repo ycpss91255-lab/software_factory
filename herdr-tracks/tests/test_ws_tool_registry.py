@@ -148,3 +148,14 @@ class RegistryGuard(RegistryCase):
         for tool in ("Write", "Edit"):
             with self.subTest(tool=tool):
                 self.check_hook(tool, "lead", r"\S", file_path=str(self.root / self.script))
+
+    def test_registration_covers_only_the_original_location(self):
+        other = self.root / "other"
+        (other / "tools").mkdir(parents=True)
+        (other / self.script).write_bytes((self.root / self.script).read_bytes())
+        self.register()
+        self.check_hook("Bash", "lead", command=self.command)
+        self.check_hook("Bash", "lead", r"\S", command="cd other && " + self.command)
+        (self.root / "tools").rename(self.root / "moved")
+        (self.root / "tools").symlink_to(self.root / "moved", target_is_directory=True)
+        self.check_hook("Bash", "lead", "連結|symlink", command=self.command)
