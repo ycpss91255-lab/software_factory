@@ -142,13 +142,21 @@ _active_item = ContextVar("init_item", default=None)
 
 
 def _protected_global(path, home):
+    return path in [os.path.join(home, folder) for folder in (".claude", ".codex", ".gemini")] \
+        or _protected_item(path, home)
+
+
+def _protected_item(path, home):
     if path.startswith(home + os.sep):
         rel = os.path.relpath(path, home).split(os.sep)
-        if len(rel) == 1 and rel[0] in (".claude", ".codex", ".gemini"):
-            return True
         if rel == [".claude", "settings.json"] or any(p in ("skills", "hooks", "hooks.json") for p in rel):
             return True
     for folder in (".claude", ".codex", ".gemini", ".agents"):
+        base = os.path.realpath(os.path.join(home, folder))
+        if path.startswith(base + os.sep):
+            rel = os.path.relpath(path, base).split(os.sep)
+            if rel == ["settings.json"] or any(p in ("skills", "hooks", "hooks.json") for p in rel):
+                return True
         for name in ("settings.json", "hooks.json", "hooks", "skills"):
             target = os.path.realpath(os.path.join(home, folder, name))
             if path == target or path.startswith(target + os.sep):
@@ -167,7 +175,7 @@ def _crosses_global_link(path, root, home):
             if os.path.islink(current):
                 directory = os.path.realpath(parent)
                 link = os.path.join(directory, name)
-                if not link.startswith(root + os.sep) and _protected_global(link, home):
+                if not link.startswith(root + os.sep) and _protected_item(link, home):
                     return True
                 pending.append(os.path.join(directory, os.readlink(current)))
             current = parent
