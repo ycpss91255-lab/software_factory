@@ -491,6 +491,10 @@ def decision_value(item):
     return str(item.get("needs_decision", "缺少欄位")) if isinstance(item, dict) else "缺少欄位"
 
 
+def remote_denied(result):
+    return result.get("reason_code") == REMOTE_DENIED and result.get("status") in ("stalled", "blocked_real")
+
+
 def blocked_reason(result):
     reason = "；".join(result["blockers"]) or result["summary"] or result["status"]
     if result.get("reason_code") == REMOTE_DENIED:
@@ -1387,7 +1391,7 @@ class Runner:
             blocked = self.autonomous and result.get("status") == "blocked_real"
             if not blocked and result.get("status") != "stalled":
                 return result
-            if result.get("reason_code") == REMOTE_DENIED:
+            if remote_denied(result):
                 return result
             if role == "test_writer" and result["status"] == "stalled" and attempt == 0:
                 attempts = round_restart.read_state(self.box, self.n).get("lead_attempts", {})
@@ -1812,7 +1816,7 @@ class Runner:
                         stream.write(json.dumps(record) + "\n")
                 except OSError as exc:
                     print(f"警告：寫入用量派工對應失敗：{type(exc).__name__}", file=sys.stderr)
-            if result.get("reason_code") == REMOTE_DENIED and result.get("status") in ("stalled", "blocked_real"):
+            if remote_denied(result):
                 return result
             path = Path(self.box) / f"{name}.{digest}.comment.md"
             generated = role != "research" and handoff_fields.provided(result)
