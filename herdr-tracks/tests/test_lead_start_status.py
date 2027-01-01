@@ -78,3 +78,10 @@ class LeadStartStatusTest(unittest.TestCase):
         self.assertIn("漏查分支名稱", prompt)
         self.assertRegex(prompt, r"(完整測試|full-suite).*(通過|success|exit 0)")
         self.assertIn("資料", prompt)
+
+    def test_failed_status_keeps_reason_and_other_results(self):
+        prompt = self.prompt(error="index940 unreadable")
+        self.assertIn("讀取失敗", prompt)
+        self.assertIn("index940 unreadable", prompt)
+        self.assertIn("OPEN", prompt)
+        self.assertIn(self.head[:8], prompt)
