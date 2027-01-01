@@ -1066,8 +1066,10 @@ def idle_shell(info):
     fg = _foreground(info)
     if not fg:
         return False
-    pi = info["result"]["process_info"]
-    shell = [p for p in fg if p.get("pid") == pi.get("shell_pid")]
+    shell_pid = info["result"]["process_info"].get("shell_pid")
+    if not isinstance(shell_pid, int):
+        return False
+    shell = [p for p in fg if p.get("pid") == shell_pid]
     return bool(shell) and all(p.get("name") == shell[0].get("name") for p in fg)
 
 
