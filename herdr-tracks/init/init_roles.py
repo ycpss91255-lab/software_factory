@@ -115,19 +115,27 @@ def _chain_check(questions):
     return check
 
 
-def _situation(ws):
-    table = _table()
-    waive = role_chain.violation_ids(table, ws)
-    tool = TOOL_NAMES[role_chain.canonical(table.get("coding", "codex"))]
+SHARED = {
+    "review": ("override_item.situation_review", "override_item.gap_review"),
+    "tests": ("override_item.situation_tests", "override_item.gap_tests"),
+    "both": ("override_item.situation_both", "override_item.gap_both"),
+}
+
+
+def _shared_jobs(ws):
+    waive = role_chain.violation_ids(_table(), ws)
     if len(waive) > 1:
-        return tr("override_item.situation_both", tool=tool)
-    if "test_writers≠coding" in waive:
-        return tr("override_item.situation_tests", tool=tool)
-    return tr("override_item.situation_review", tool=tool)
+        return SHARED["both"]
+    return SHARED["tests" if "test_writers≠coding" in waive else "review"]
+
+
+def _situation(ws):
+    tool = TOOL_NAMES[role_chain.canonical(_table().get("coding", "codex"))]
+    return tr(_shared_jobs(ws)[0], tool=tool)
 
 
 def _explain(ws):
-    return tr("override_item.explain", situation=_situation(ws))
+    return tr("override_item.explain", situation=_situation(ws), gap=tr(_shared_jobs(ws)[1]))
 
 
 def _reason_line(value):
