@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "use"))
 
 LABEL_DENIAL = ("deny", "上報標籤請用 coordinator.py decide。一般標籤只允許單一指令，"
                 "例如 gh issue edit 5 --remove-label bug 或 gh pr edit 5 --remove-label docs。"
-                "說明文字請寫進檔案。")
+                "gh api 的方法與路徑請寫固定文字。說明文字請寫進檔案。")
 LABEL_LIST = r"[A-Za-z0-9:/-]+(?:,[A-Za-z0-9:/-]+)*"
 SIMPLE_REMOVAL = re.compile(
     r"(?:GH_TOKEN=(?:[A-Za-z0-9_.-]+|\$\(gh auth token(?: --user [A-Za-z0-9-]+)?\))[ \t]+)?"
@@ -23,6 +23,9 @@ ALLOWED_EDIT_FLAGS = {"-R", "--repo", "--add-label", "--remove-label", "--add-as
                       "--milestone", "--remove-milestone"}
 BASE_FLAGS = {"--base", "-B"}
 SEPARATORS = {";", "&&", "||", "|", "&", "\n", "(", ")", "`", "$(", ";;"}
+UNRESOLVED = re.compile(r"[${}`]")
+SUBSTITUTION = re.compile(r"`[^`]*`|\$\([^()]*\)")
+LABEL_PATH = re.compile(r"(?:^|/)labels(?:/|$)")
 CONTENT_PATH = re.compile(r"(?:^|/)(?:issues|pulls|comments|reviews)(?:/|$)")
 TARGET_PATH = re.compile(r"(?:^|/)(?:issues|pulls)/\d+$|(?:^|/)(?:issues|pulls)/comments/\d+$|(?:^|/)pulls/\d+/reviews/\d+$")
 MUTATION = re.compile(r"\b(?:update|delete)(?:Issue|IssueComment|PullRequest|PullRequestReview|PullRequestReviewComment)\b")
@@ -102,11 +105,44 @@ def _protected(name):
     return name.strip().casefold() in ESCALATION_LABELS + LEGACY_LABELS
 
 
+def _api_method(options):
+    return next((v.upper() for f, v in reversed(options) if f in ("-X", "--method")), None)
+
+
+def _unresolved_removal(args):
+    words, options = _gh_arguments(args)
+    method = _api_method(options)
+    if words[:1] != ["api"] or len(words) < 2 or not method:
+        return False
+    if UNRESOLVED.search(words[1]):
+        return method in ("DELETE", "PUT") or bool(UNRESOLVED.search(method))
+    return bool(UNRESOLVED.search(method) and LABEL_PATH.search(unquote(words[1].split("?")[0])))
+
+
+def _has_unresolved_removal(text):
+    previous = None
+    while text != previous:
+        try:
+            tokens = _tokens(text)
+        except ValueError:
+            return False
+        for i, token in enumerate(tokens):
+            if token == "gh" or token.endswith("/gh"):
+                end = next((j for j in range(i + 1, len(tokens)) if tokens[j] in SEPARATORS), len(tokens))
+                if _unresolved_removal(tokens[i + 1:end]):
+                    return True
+        previous, text = text, SUBSTITUTION.sub("$", text)
+    return False
+
+
 def _label_removal(command):
-    text = command.replace("\\\n", "").translate(str.maketrans("", "", "'\"\\")).lower()
+    plain = command.replace("\\\n", "").translate(str.maketrans("", "", "'\"\\"))
+    text = plain.lower()
     if not re.search(r"\bgh\b", text):
         return False
     if re.search(r"remove-label|removelabels|clearlabels", text):
+        return True
+    if _has_unresolved_removal(command) or _has_unresolved_removal(plain):
         return True
     return bool(re.search(r"\bapi\b", text)
                 and re.search(r"(?:^|[\s/])labels(?=[/?\s;&|)]|$)", unquote(text))
@@ -140,9 +176,9 @@ def _check_gh(args):
         text = " ".join(args)
         if "graphql" in args and MUTATION.search(text):
             return _deny("graphql 的 update／delete mutation")
-        method = next((v.upper() for f, v in reversed(options) if f in ("-X", "--method")), None)
+        method = _api_method(options)
         path = unquote(action.split("?")[0])
-        if method in ("DELETE", "PUT") and re.search(r"(?:^|/)labels(?:/|$)", path):
+        if method in ("DELETE", "PUT") and LABEL_PATH.search(path):
             return LABEL_DENIAL
         if method in ("PATCH", "PUT", "DELETE") and CONTENT_PATH.search(path):
             return _deny(f"gh api {method} {path.split('?')[0]}")
