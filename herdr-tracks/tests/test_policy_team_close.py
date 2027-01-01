@@ -60,6 +60,15 @@ class HerdrCloseTest(unittest.TestCase):
 
 
 class GhCloseHookTest(unittest.TestCase):
+    def test_repo_before_close_preserves_role_restriction(self):
+        for role in (*SCOPED, "test_writer", "coordinator", "admin"):
+            for kind in ("issue", "pr"):
+                with self.subTest(role=role, kind=kind):
+                    rc, err = check(f"GH_TOKEN=$(gh auth token --user a) gh {kind} -R o/r close 5", role)
+                    self.assertEqual(rc, 0 if role == "admin" else 2, err)
+                    if role != "admin":
+                        self.assertIn("關閉", err)
+
     def test_agents_closing_pr_or_issue_exit_2_with_reason_and_abandon_example(self):
         for role in ("lead", "builder", "coordinator"):
             for cmd in ("gh pr close 3", "gh issue close 5", "gh api repos/o/r/pulls/3 -f state=closed"):
