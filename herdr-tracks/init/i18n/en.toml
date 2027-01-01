@@ -52,6 +52,7 @@ interact_not_tty = "Refusing interaction: input is not a TTY. Reason: consent ca
 confirm = "Write these changes? [Y/n] (just press Enter to mean y) "
 once_plan = "Plan: tdd-workflow needs every item below; they are written together after one confirmation:"
 once_risky = " (high risk: confirmed separately below, typed by hand)"
+once_risky_combined = " (high risk: applied with the other items only if you type yes at the final confirmation)"
 once_excluded = "Not included (init does not write these; what you need to do is shown for each):"
 once_done = "Already done: {n} item(s), not listed"
 once_answers = "{hint}; the rest are still applied"

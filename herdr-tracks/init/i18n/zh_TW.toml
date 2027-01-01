@@ -52,6 +52,7 @@ interact_not_tty = "拒絕互動：輸入不是 TTY。原因：同意只能由�
 confirm = "要寫入這些變更嗎？[Y/n]（直接按 Enter 等於 y） "
 once_plan = "計畫：以下每一項都是 tdd-workflow 必要的設定，確認一次後一起寫入："
 once_risky = "（高風險：下面單獨確認，必須親手輸入）"
+once_risky_combined = "（高風險：在最後的確認輸入 yes，才會與其他項目一起套用）"
 once_excluded = "不包含（init 不寫入這些項目；各項列出你要做的事）："
 once_done = "已完成：{n} 項，不列出"
 once_answers = "{hint}；其他項目照樣套用"

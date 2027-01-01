@@ -500,7 +500,11 @@ def _plan_once(out, plan, ws, bulk, values, risky, excluded, done):
     if writes:
         out.write("\n" + tr("init.once_plan") + "\n")
     for it in bulk + risky + values:
-        tag = tr("init.once_risky") if it in risky else ""
+        tag = ""
+        if it in risky:
+            tag = tr("init.once_risky")
+        elif it in bulk and it.explicit_consent:
+            tag = tr("init.once_risky_combined")
         row = by[it.name]
         out.write(f"  {row['plain']}\n" if row["plain"] else f"  [{it.name}] {row['detail']}{tag}\n")
     if writes:
