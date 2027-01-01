@@ -1,3 +1,4 @@
+import difflib
 import unittest
 
 import test_whitelist_approval as base
@@ -15,6 +16,22 @@ class WhitelistBypassTest(unittest.TestCase):
                 data = snapshot((POLICY, BASE, RELAXED))
                 data["comments"] = [dict(author="lead", body=APPROVAL.replace(LINK, record))]
                 self.check(data, blocked)
+
+    def test_incomplete_diff_requires_approval(self):
+        with self.subTest(name="沒有 diff"):
+            data = snapshot((POLICY, BASE, RELAXED))
+            del data["diff"]
+            self.check(data, True)
+        with self.subTest(name="差異片段不含類別名稱"):
+            names = ["scope", "gates", "reversible", "external_writes", "worktree", "restore", "no_push"]
+            old = '[lead_whitelist.stash_builder]\nscript = "lead_decision.py"\nchecks = [\n'
+            old += "".join(f'  "{name}",\n' for name in names) + "]\n"
+            new = old.replace('  "no_push",\n', "")
+            data = snapshot((POLICY, old, new))
+            lines = difflib.unified_diff(old.splitlines(True), new.splitlines(True), "a/" + POLICY, "b/" + POLICY)
+            data["diff"] = f"diff --git a/{POLICY} b/{POLICY}\n" + "".join(lines)
+            self.assertNotIn("lead_whitelist", data["diff"])
+            self.check(data, True)
 
 
 if __name__ == "__main__":
