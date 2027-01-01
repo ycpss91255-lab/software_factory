@@ -21,16 +21,19 @@ while Path('hold').exists():
 
 
 class LocalRoleLimitTest(unittest.TestCase):
-    def launch(self, tree, timeout):
+    def launch(self, tree, timeout, limit=1, cores=None):
         tree.mkdir(exist_ok=True)
         config = tree / "config.toml"
-        config.write_text('[local_test]\nmax_parallel=1\n[test]\ncommand=["python3", "-I"]\n')
+        setting = f"[local_test]\nmax_parallel={limit}\n" if limit else ""
+        config.write_text(setting + '[test]\ncommand=["python3", "-I"]\n')
         (tree / "test_probe.py").write_text(PROBE)
         log = tree / "output"
+        machine = (f"import os; os.cpu_count = os.process_cpu_count = lambda: {cores}; "
+                   f"os.sched_getaffinity = lambda pid: set(range({cores})); ") if cores else ""
         with log.open("w") as stream:
             process = subprocess.Popen(
                 [sys.executable, "-I", "-c",
-                 "import sys; sys.path.insert(0, sys.argv.pop(1)); import role_remote; "
+                 machine + "import sys; sys.path.insert(0, sys.argv.pop(1)); import role_remote; "
                  "role_remote.TIMEOUT = int(sys.argv.pop(1)); sys.exit(role_remote.main())",
                  str(USE), str(timeout), "--file", "test_probe.py"],
                 cwd=tree, start_new_session=True, stdout=stream, stderr=subprocess.STDOUT,
@@ -88,3 +91,34 @@ class LocalRoleLimitTest(unittest.TestCase):
                     self.assertNotEqual(code, 0)
                 self.assertEqual(waiter.wait(timeout=3), 0, log.read_text())
                 self.assertTrue((second / "started").exists())
+
+    def trees(self, *names):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        return [Path(temp.name) / name for name in names]
+
+    def hold(self, tree, **options):
+        tree.mkdir()
+        (tree / "hold").touch()
+        holder = self.launch(tree, 30, **options)
+        pid = tree / "started"
+        self.wait_for(holder, tree, lambda: pid.exists() and pid.read_text())
+        return holder, int(pid.read_text())
+
+    def assert_queued(self, tree, **options):
+        waiter = self.launch(tree, 30, **options)
+        self.wait_for(waiter, tree, lambda: (tree / "output").stat().st_size)
+        time.sleep(0.5)
+        self.assertIsNone(waiter.poll(), (tree / "output").read_text())
+        self.assertFalse((tree / "started").exists())
+        return waiter
+
+    def test_configured_limit_runs_that_many_then_queues(self):
+        first, second, third = self.trees("first", "second", "third")
+        self.hold(first, limit=2)
+        holder, _ = self.hold(second, limit=2)
+        waiter = self.assert_queued(third, limit=2)
+        (second / "hold").unlink()
+        self.assertEqual(holder.wait(timeout=6), 0)
+        self.assertEqual(waiter.wait(timeout=6), 0, (third / "output").read_text())
+        self.assertTrue((third / "started").exists())
