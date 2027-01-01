@@ -9,6 +9,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import policy  # noqa: E402
+import removed_keys  # noqa: E402
 import target  # noqa: E402
 
 try:
@@ -285,9 +286,11 @@ def _auto_settings(cfg_path):
     return bool(t.get("auto_worktrees", False)), [os.path.expanduser(r) for r in roots], list(t.get("kinds") or KINDS)
 
 
-def _cfg_workspace(cfg_path):
+def _cfg_workspace(cfg_path, out=print):
     with open(cfg_path, "rb") as f:
         w = tomllib.load(f).get("workspace") or {}
+    for key, message in removed_keys.removed_workspace_keys(w):
+        out(f"⚠ 警告：設定檔 [workspace] {key} {message}")
     ws = w.get("ws_dir")
     return os.path.expanduser(ws) if ws else None
 
@@ -328,7 +331,7 @@ def main(argv=None, out=print):
             return 2
         try:
             auto, roots, kinds = _auto_settings(a.auto_config)
-            cws = _cfg_workspace(a.auto_config)
+            cws = _cfg_workspace(a.auto_config, out)
         except (OSError, ValueError) as e:
             out(f"✗ 讀不到設定檔 [trust]：{e}")
             return 2
