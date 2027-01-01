@@ -7,6 +7,7 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 import _paths  # noqa: F401
+from fake_herdr import idle_pane
 import herdr_drive as hd  # noqa: E402
 from test_drive_login_screen import COMPOSER  # noqa: E402
 
@@ -66,6 +67,8 @@ class StartBlockedTest(unittest.TestCase):
 
         def fake_herdr(*a, **k):
             calls.append(a)
+            if a[:2] == ("pane", "process-info"):
+                return idle_pane()
             if a[:2] == ("agent", "start"):
                 raise RuntimeError(start_error)
             if a[:2] == ("pane", "read"):

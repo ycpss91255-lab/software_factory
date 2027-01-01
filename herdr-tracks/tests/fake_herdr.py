@@ -1,6 +1,17 @@
 import json
 
 
+def idle_pane():
+    return {"result": {"process_info": {"shell_pid": 42, "foreground_processes": [{"pid": 42, "name": "fish"}]}}}
+
+
+def recording_herdr(calls):
+    def call(*args, **kwargs):
+        calls.append(args)
+        return idle_pane() if args[:2] == ("pane", "process-info") else {}
+    return call
+
+
 class Leaf:
     def __init__(self, pid):
         self.id = pid
@@ -160,6 +171,8 @@ class FakeHerdr:
                 return 1, "no such pane"
             self.texts.append((argv[2], argv[3]))
             return ok({"type": "ok"})
+        if key == "pane process-info":
+            return 0, json.dumps(idle_pane())
         if key in ("pane run", "pane wait-output"):
             return ok({"type": "ok"})
         if key == "pane list":

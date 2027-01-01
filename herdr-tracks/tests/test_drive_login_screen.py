@@ -9,6 +9,7 @@ from textwrap import indent
 from unittest import mock
 
 import _paths  # noqa: F401
+from fake_herdr import idle_pane
 import herdr_drive as drive
 from idle_screens import COMPOSER, RULE
 from test_claude_add_dir_prompt import DIALOG, NARROW_DIALOG
@@ -122,6 +123,8 @@ class LoginScreenTest(unittest.TestCase):
             if op == ["agent", "start"]:
                 started = True
                 flags = args[args.index("--") + 1:]
+            if op == ["pane", "process-info"] and not started:
+                return subprocess.CompletedProcess(args, 0, json.dumps(idle_pane()), "")
             if op == ["pane", "process-info"] and worker:
                 info = {"foreground_processes": [{"pid": worker.pid, "name": kind}]}
                 return subprocess.CompletedProcess(args, 0, json.dumps({"result": {"process_info": info}}), "")
