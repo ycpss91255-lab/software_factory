@@ -164,6 +164,15 @@ class ClaudePolicyGuardTest(WsCase):
                     self.assertEqual(result.returncode, 2, result.stderr)
                     self.assertRegex(result.stderr, "coordinator|主控")
 
+    def test_dispatch_subagent_of_main_session_is_allowed(self):
+        prefix = f"HERDR_TRACKS_ROLE=dispatcher python3 -I {self.app}/use/coordinator.py"
+        for action in ("watch --all --stuck --once --state .box/coord/state.json --ws .",
+                       "topic --config sf.toml --ws . --issue 1 --single yes --reason demo",
+                       "dispatch --config sf.toml --issues 1:demo --ws . --cwd src --state .box/coord/state.json"):
+            with self.subTest(action=action):
+                result = self.check_command(None, f"{prefix} {action}", agent=False)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_missing_role_never_grants_dispatch_to_others(self):
         dispatch = (f"python3 -I {self.app}/use/coordinator.py dispatch --config sf.toml "
                     "--issues 1:demo --ws . --cwd src --state .box/coord/state.json")

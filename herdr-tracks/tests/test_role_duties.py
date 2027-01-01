@@ -134,6 +134,14 @@ class RoleDuties(unittest.TestCase):
                 self.assertEqual(hook.returncode, 2, hook.stderr)
                 self.assertRegex(hook.stderr, OWNER)
 
+    def test_watch_without_dispatcher_role_stays_allowed(self):
+        for role in ("lead", "supervisor", "builder", "tester", "reviewer", "researcher", "test_writer"):
+            with self.subTest(role=role, interface="policy"):
+                self.policy(role, WATCH, True)
+            with self.subTest(role=role, interface="hook"):
+                result = self.hook(role, WATCH)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_only_coordinator_dispatches(self):
         for role in ("lead", "supervisor", "admin"):
             for command in (DISPATCH, f"{USE}/coordinator.py dispatch --issues 1:a,2:b",
