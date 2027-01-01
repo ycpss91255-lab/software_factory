@@ -368,19 +368,51 @@ def slot_name(code, n, key):
     return herdr_space.agent_name(code, n, role, instance)
 
 
+def pane_labels(h):
+    return {p["pane_id"]: p.get("label") for p in h.call("pane", "list", *h._ws()).get("panes", [])
+            if not h.workspace or p.get("workspace_id", h.workspace) == h.workspace}
+
+
+def occupant(name, label):
+    return f"{name or '無名稱的 agent'}（pane 標籤：{label or '無'}）"
+
+
+def label_fits(label, code, n, key, requested=None):
+    default = slot_name(code, n, key)
+    if label and label in (default, requested):
+        return True
+    role, instance = split_key(key)
+    rounds = instance == 1 and (role == "tester" or role.startswith("reviewer-"))
+    return rounds and re.fullmatch(re.escape(default) + r"-r\d+", label or "") is not None
+
+
+def restore_names(h, t, box, requested=None):
+    code = herdr_space.box_code(box)
+    n = t["issue"]
+    agents = {a["pane_id"]: a.get("name") for a in h.agents(t["tab_id"])}
+    labels = pane_labels(h)
+    unnamed = [(key, pane) for key, pane in t["slots"].items() if pane in agents and not agents[pane]]
+    for key, pane in unnamed:
+        if not label_fits(labels.get(pane), code, n, key, (requested or {}).get(key)):
+            raise TeamLayoutError(f"i{n} 的 {key} 位 {pane} 已由 {occupant(None, labels.get(pane))} 使用")
+    for key, pane in unnamed:
+        h.call("agent", "rename", pane, labels[pane])
+        record(box, n, f"pane {pane} 的 agent 名稱補回 {labels[pane]}")
+        agents[pane] = labels[pane]
+    return agents, labels
+
+
 def repair_labels(h, t, box, requested=None):
     code = herdr_space.box_code(box)
     if not code:
         return False
     n = t["issue"]
-    agents = {a["pane_id"]: a.get("name") for a in h.agents(t["tab_id"])}
-    labels = {p["pane_id"]: p.get("label") for p in h.call("pane", "list", *h._ws()).get("panes", [])
-              if not h.workspace or p.get("workspace_id", h.workspace) == h.workspace}
+    agents, labels = restore_names(h, t, box, requested)
     changed = False
     for key, pane in t["slots"].items():
         name = agents.get(pane) or (requested or {}).get(key) or slot_name(code, n, key)
         if not name.startswith(herdr_space.prefix(code, n)):
-            raise TeamLayoutError(f"{pane} 已由 {name} 使用")
+            raise TeamLayoutError(f"{pane} 已由 {occupant(name, labels.get(pane))} 使用")
         if any(label == name and other != pane for other, label in labels.items()):
             raise TeamLayoutError(f"{name} @ {h.workspace} 已有同名標籤")
         if labels.get(pane) != name:
@@ -603,6 +635,8 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
     target = role_columns(order)
     lead = t["slots"].get(LEAD)
     code = herdr_space.box_code(box)
+    if code:
+        restore_names(h, t, box, {key: agent_name})
     agents = h.agents(tab_id) if key == LEAD and lead else []
     if code and any(
             a.get("pane_id") == lead and a.get("workspace_id") == workspace
@@ -616,7 +650,7 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
         if agent.get("pane_id") == lead:
             name = agent.get("name") or ""
             if not name.startswith(herdr_space.prefix(code, n)) or role_of_agent(name) != LEAD:
-                raise TeamLayoutError(f"i{n} 的 lead 位 {lead} 已由 {name} 使用")
+                raise TeamLayoutError(f"i{n} 的 lead 位 {lead} 已由 {occupant(name, pane_labels(h).get(lead))} 使用")
     anchor = lead or next(iter(live))
     if not os.path.exists(table_path(box, n)):
         save_table(box, n, t)

@@ -24,6 +24,7 @@ import re
 import shlex
 import fcntl
 import shutil
+import signal
 import socket
 import subprocess
 import tarfile
@@ -67,6 +68,7 @@ import tool_paths  # noqa: E402
 import pr_gates  # noqa: E402
 import full_suite  # noqa: E402
 import roles  # noqa: E402
+import remote_suite  # noqa: E402
 import resources  # noqa: E402
 import round_restart  # noqa: E402
 import final_queue  # noqa: E402
@@ -227,6 +229,10 @@ class DriveFailed(RuntimeError):
         super().__init__(*(herdr_drive.redact(a) if isinstance(a, str) else a for a in args))
 
 
+class HandoffRejected(RuntimeError):
+    pass
+
+
 REVIEW_SETTINGS = {"tester": "acceptance", "reviewer-spec": "code_review",
                    "reviewer-standards": "code_review", "reviewer-final": "final_review"}
 
@@ -238,7 +244,9 @@ class StartFailed(DriveFailed):
 HUMAN_SCREEN_REASONS = tuple(r for r, _, _ in herdr_drive.BLOCK_RULES)
 UNRECOGNISED_GRACE_S = 90
 MAX_CONSECUTIVE_APPROVALS = 3
+MAX_HANDOFF_FIXES = 3
 ROUND_POLL_S = 480
+RELATED_EXITS = (0, 1, 2, 5)
 ROUND_SLICE_S = 10
 WINDOW_RETRY_S = 10
 
@@ -430,6 +438,10 @@ def classify_finding(f, pr_shas):
     if not _in_pr(p[2], pr_shas):
         return "suggestion", f"證據 SHA {p[2][:7]} 不屬於本 PR"
     return "blocking", ""
+
+
+def task_digest(task, schema):
+    return hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
 
 
 def decision_value(item):
@@ -1076,7 +1088,7 @@ class Runner:
                 self.task_started = False
                 if merge_writer and kind != original_kind:
                     request = task.replace(self.commit_approval(role, original_kind), self.commit_approval(role, kind), 1)
-                result = self._drive_step(name, kind, gh_user, role, request + retry, schema, poll_s, instance)
+                result = self._drive_corrected(name, kind, gh_user, role, request + retry, schema, poll_s, instance)
             except QuotaStopped:
                 if kind in exhausted:
                     raise
@@ -1119,6 +1131,26 @@ class Runner:
                 cause = "紅燈衝突或測試交接：" + cause
             if not self._judgment(name, cause, task_key, code, decision_value(result)):
                 return result
+
+    def _drive_corrected(self, name, kind, gh_user, role, task, schema, poll_s, instance):
+        original = f"{name}.{task_digest(task, schema)}"
+        while True:
+            fixes = round_restart.read_state(self.box, self.n).get("handoff_fixes", {})
+            count, used = fixes.get(original, (0, 0))
+            request = task
+            if count:
+                request += (f"\n\n【第 {count} 次修正交接】\n你剛完成的交接留言未送出：{handoff.NO_DECISIONS}。\n"
+                            "不重做已完成的工作，不重複提交或推送。"
+                            f"參考同一暫存目錄的 {original}.comment.md 與 {original}.result.json，"
+                            "把改正後的完整留言寫到本次指定的留言檔，結果檔沿用原本的內容寫到本次指定的路徑。")
+            try:
+                return self._drive_step(name, kind, gh_user, role, request, schema, poll_s, instance, corrected=bool(count))
+            except HandoffRejected as exc:
+                exhausted = used == MAX_HANDOFF_FIXES
+                fixes[original] = (count + 1, 1 if exhausted else used + 1)
+                round_restart.update_state(self.box, self.n, handoff_fixes=fixes)
+                if exhausted:
+                    raise DriveFailed(f"{name} 的交接留言修正 {used} 次仍不合格：{exc}") from exc
 
     def _prompt_agent(self, name):
         agents = self._approval_herdr("agent", "list").get("result", {}).get("agents", [])
@@ -1277,7 +1309,7 @@ class Runner:
         time.sleep(WINDOW_RETRY_S)
         raise Waiting("running", error)
 
-    def _drive_step(self, name, kind, gh_user, role, task, schema, poll_s, instance):
+    def _drive_step(self, name, kind, gh_user, role, task, schema, poll_s, instance, corrected=False):
         if kind == "claude" and role not in CLAUDE_GUARD_ROLES:
             raise DriveFailed(f"claude 角色 {role} 沒有指定寫檔與指令檢查，拒絕啟動（#1151）")
         if self.code:
@@ -1341,7 +1373,7 @@ class Runner:
             argv += ["--model", st["model"]]
         if st.get("effort"):
             argv += ["--effort", st["effort"]]
-        digest = hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
+        digest = task_digest(task, schema)
         if role == "test_writer":
             self.ctx.setdefault("writer_results", {})[name] = Path(self.box, f"{name}.{digest}.result.json")
         slot = f"test_writer-{instance}" if role == "test_writer" else role_slot or role
@@ -1510,7 +1542,12 @@ class Runner:
                 head = self.ctx.get("head")
                 if review and not head:
                     head = (handoff.parse(body) or {}).get("head_sha")
-                self.io.worker_record(self.n, pr, body, head if review else None, author=gh_user, source=path.name)
+                head = head if review else None
+                errors = handoff.decision_errors(handoff.parse(body))
+                if errors and (corrected or not data.get("cached")
+                               or not self.io.worker_published(self.n, pr, head, gh_user, path.name)):
+                    raise HandoffRejected("；".join(errors))
+                self.io.worker_record(self.n, pr, body, head, author=gh_user, source=path.name)
             return result
         if rc == 3:
             scr = data.get("screen", "")
@@ -1750,7 +1787,7 @@ class Runner:
 - 受操作邊界約束（references/boundaries.md）：只寫入自己的 worktree 與任務暫存目錄；政策未涵蓋的指令視為禁止，遇到就停下並回報。
 - 不使用 fork：分支一律在本 repo（origin），不 fork、不從 fork 開 PR。
 - 溝通層級（#380）：你只透過自己的 lead 溝通（交接留言與結果檔）；不得傳 session message（SendMessage）或以 herdr 傳訊給 coordinator、其他 issue 的 lead 或使用者，也不得請使用者操作你的 pane。需要人介入（信任、登入、核准以外的提示）就在結果檔回報 blocked，由 lead 以 needs-coordinator 上報。
-- 決策記錄：影響結果的決定（批准、拒絕、退回、跳過、範圍或 seam 變更）都要留決策留言（寫決定、理由、依據），並列入交接留言的 decisions；只在 pane 或對話裡做的決定視為沒發生；builder、tester、reviewer 只能提出，不能自行放行（格式見 references/decisions.md）。"""
+- 決策記錄：builder、tester、reviewer、researcher 沒有決定權，只能提出，不能自行放行。交接留言的 decisions 一律填 []，測試說明寫在摘要或留言內文。需要別人決定的事（例如跳過、範圍或 seam 變更）連同理由與依據寫在 blockers，由有決定權的角色留決策留言。只在 pane 或對話裡做的決定視為沒發生（格式見 references/decisions.md）。"""
 
     def _tdd_line(self):
         if self.writes_red():
@@ -1863,7 +1900,7 @@ class Runner:
         if identity and identity.startswith("final-"):
             stage = "final"
         scope = [self.repo, self.branch, self.n, sorted(self.trusted_authors())]
-        key = [stage, pr, head, self.ctx["round"], self.ctx.get("writer_cycle", 1), self.fix_rounds() + self.sync_rounds()]
+        key = [stage, pr, head, self.ctx["round"], self.ctx.get("writer_cycle", 1), self.fix_rounds() + self.sync_total()]
         folder = Path(self.box) / "task-context" / hashlib.sha256(json.dumps(scope).encode()).hexdigest()
         path = folder / hashlib.sha256(json.dumps(key).encode()).hexdigest()
         if path.exists():
@@ -1923,7 +1960,7 @@ class Runner:
         head =(f"你是 issue #{self.n}（repo {self.repo}）的 builder。需求與驗收標準在 issue 內文與 lead、admin 的補充留言，請讀取本機附錄。\n"
                 f"worktree：{self.wt_path}（已建立；分支 {self.branch}；只在這裡修改與 commit，不動 src）。\n"
                 f"開一個 PR 到 {self.base}，描述含 Closes #{self.n}。{self._open_pr()}")
-        body = (f"\n\n第 {self.fix_rounds() + self.sync_rounds() + int(new_sync)} 次退回修正。本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在留言檔回覆理由；修正完 push 新 commit）：\n{feedback}\n"
+        body = (f"\n\n第 {self.fix_rounds() + self.sync_total() + int(new_sync)} 次退回修正。本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在留言檔回覆理由；修正完 push 新 commit）：\n{feedback}\n"
                 "回饋中要求重跑的完整測試由最後把關負責。builder 只跑相關測試，按失敗檔名逐檔執行，沒有完整測試結果不算未完成。\n"
                 "修正一律以新增 commit 完成：不得改寫、重排、刪除或合併既有 commit（含既有的紅綠 commit 對），不 force push；"
                 "新的行為仍各自先紅後綠；新增的 commit 對照以留言補充，不編輯 PR 描述。"
@@ -3001,6 +3038,8 @@ class Runner:
             cap = None
         if key and (not cap or key != cap["decision"]):
             if not changed and kinds in (["return"], ["approve"]) and self._resume_review(state, pr, key):
+                if cap and cap.get("sync"):
+                    self._reset_syncs()
                 return
             if not cap:
                 if kinds != ["return"]:
@@ -3008,9 +3047,10 @@ class Runner:
                 cap = {"pr": pr["number"], "feedback": latest}
             if kinds == ["approve"]:
                 approved = {"pr": cap["pr"], "feedback": cap["feedback"], "decision": key}
-                changes = {"sync_rounds": 0} if cap.get("sync") else {}
+                if cap.get("sync"):
+                    self._reset_syncs()
                 round_restart.update_state(self.box, self.n, remove=("premise_pending", "premise_base"),
-                                           cap=approved, tests_wrong_hold=None, **changes,
+                                           cap=approved, tests_wrong_hold=None,
                                            writer_feedback=None, writers_done=None, writer_base=state.get("writer_cycle", 1))
                 return
             if kinds != ["return"]:
@@ -3025,7 +3065,7 @@ class Runner:
             cap.update(decision=key, head=head, done=False)
             cap.pop("sync_start", None)
             cap.pop("sync_cycle", None)
-            changes = {"sync_rounds": 1} if cap.get("sync") else {}
+            changes = dict(sync_rounds=0, sync_total=self.sync_total()) if cap.get("sync") else {}
             if self.writes_red():
                 cycle = state.get("writer_cycle", 1) + 1
                 if self._sync_request(latest) and self._worktree_head() == head:
@@ -3702,7 +3742,7 @@ class Runner:
         for attempt in range(2):
             try:
                 rc, out = self.sh(cmd, timeout=1800, cwd=self.wt_path)
-                if rc in (0, 1, 2, 5):
+                if rc in RELATED_EXITS:
                     return rc, out
                 reason = f"exit {rc}"
             except (OSError, subprocess.TimeoutExpired) as exc:
@@ -3712,21 +3752,127 @@ class Runner:
             time.sleep(1)
             self._check_review_head(self.ctx["head"])
 
+    def _progress_path(self):
+        packet = self.ctx["packet"]
+        return packet.with_name(f"lead-{packet.stem}.progress")
+
+    def _load_progress(self):
+        done = {}
+        try:
+            lines = self._progress_path().read_bytes().splitlines()
+        except FileNotFoundError:
+            return done
+        for line in lines:
+            try:
+                kind, cmd, rc, out = json.loads(line)
+            except (TypeError, ValueError):
+                continue
+            done[kind, *cmd] = rc, out
+        return done
+
+    def _save_progress(self, done, kind, cmd, rc, out):
+        done[kind, *cmd] = rc, out
+        with open(self._progress_path(), "a", encoding="utf-8") as stream:
+            stream.write("\n" + json.dumps([kind, cmd, rc, out]) + "\n")
+
+    @staticmethod
+    def _unfinished(commands, done):
+        pending = []
+        for cmd in commands:
+            rc, _ = done.get(("related", *cmd), (None, ""))
+            if rc is None:
+                pending.append(cmd)
+            elif rc not in (0, 5):
+                break
+        return pending
+
+    def _remote_failed(self, retry, detail):
+        rnd, head = self.ctx["round"], self.ctx["head"]
+        if retry:
+            now = self.clock()
+            wait = round_restart.read_state(self.box, self.n).get("remote_wait") or {}
+            if wait.get("round") != rnd or wait.get("head") != head:
+                wait = dict(round=rnd, head=head, start=now)
+                round_restart.update_state(self.box, self.n, remote_wait=wait)
+            if now - wait["start"] < ROUND_POLL_S:
+                raise Waiting("running", f"等待遠端測試機恢復：{detail}")
+            detail = f"等待遠端測試機逾時：{detail}"
+        else:
+            detail = f"遠端測試環境異常：{detail}"
+        round_restart.update_state(self.box, self.n, remove=("remote_wait",))
+        raise DriveFailed(detail)
+
+    def _remote_related(self, commands, done):
+        if not self._unfinished(commands, done):
+            return
+        root = str(self.wt_path)
+        try:
+            rcfg = remote_suite.load_config(self.config)
+        except (OSError, ValueError) as exc:
+            self._remote_failed(False, str(exc))
+        if rcfg is None:
+            return
+        for attempt in range(2):
+            pending = self._unfinished(commands, done)
+            if not pending:
+                break
+            if attempt:
+                time.sleep(1)
+                self._check_review_head(self.ctx["head"])
+            rejected = set()
+
+            def receive(index, rc, out):
+                if rc in RELATED_EXITS:
+                    self._save_progress(done, "related", pending[index], rc, out)
+                else:
+                    rejected.add(f"exit {rc}")
+
+            batch = [[os.path.relpath(arg, root) if arg == root or arg.startswith(root + os.sep) else arg
+                      for arg in cmd] for cmd in pending]
+            try:
+                result = remote_suite.run_batch(root, batch, rcfg, receive)
+            except remote_suite.RemoteTestError as exc:
+                if exc.signum:
+                    signal.raise_signal(exc.signum)
+                self._remote_failed(isinstance(exc, remote_suite.RemoteUnavailableError), str(exc)[-1500:])
+        if round_restart.read_state(self.box, self.n).get("remote_wait"):
+            round_restart.update_state(self.box, self.n, remove=("remote_wait",))
+        if self._unfinished(commands, done):
+            reason = "、".join(sorted(rejected)) or f"遠端結果不完整，exit {result['returncode']}"
+            raise DriveFailed(f"相關測試執行器重試後仍無法執行：{reason}")
+
+    @staticmethod
+    def _finished_checks(commands, done):
+        if not any((kind, *cmd) in done for kind, cmd in commands):
+            return []
+        records = []
+        for kind, cmd in commands:
+            if kind == "unavailable":
+                name, reason = cmd
+                records.append(dict(kind=kind, path=name, output=f"未執行：{reason}"))
+            elif (kind, *cmd) in done:
+                rc, out = done[kind, *cmd]
+                record = dict(kind=kind, command=cmd, exit_code=rc, output=out)
+                if rc == 5:
+                    record["status"] = "沒有執行案例"
+                records.append(record)
+        return records
+
     def _review_checks(self, data, commands, cached):
+        done = {} if cached else self._load_progress()
         empty_files = []
         ran_related = False
         checks = data["checks"]
         for index, (kind, cmd) in enumerate(commands):
-            reuse = cached or index < len(checks)
             if kind == "unavailable":
                 name, reason = cmd
                 record = dict(kind=kind, path=name, output=f"未執行：{reason}")
-                if not reuse:
+                if not cached:
                     checks.append(record)
                 elif index >= len(checks) or checks[index] != record:
                     raise DriveFailed("既有資料與未執行的測試檔不符")
                 continue
-            if reuse:
+            if cached:
                 if index >= len(checks):
                     raise DriveFailed("既有審查資料缺少檢查結果")
                 check = checks[index]
@@ -3735,14 +3881,12 @@ class Runner:
                         or type(rc) is not int or not isinstance(out, str)):
                     raise DriveFailed("既有審查資料的指令或結果不符")
             else:
-                if kind == "related":
-                    try:
-                        rc, out = self._run_related(cmd)
-                    except DriveFailed:
-                        self._save_packet(data, f"related_prefix_{index}")
-                        raise
+                if (kind, *cmd) in done:
+                    rc, out = done[kind, *cmd]
                 else:
-                    rc, out = self.sh(cmd, timeout=1800)
+                    rc, out = self._run_related(cmd) if kind == "related" else self.sh(cmd, timeout=1800)
+                    if kind in ("replay", "related"):
+                        self._save_progress(done, kind, cmd, rc, out)
                 checks.append(dict(kind=kind, command=cmd, exit_code=rc, output=out))
             if kind == "related":
                 if rc == 5:
@@ -3751,9 +3895,12 @@ class Runner:
                     continue
                 ran_related = True
             if rc:
+                checks.extend(self._finished_checks(commands[index + 1:], done))
                 return f"{kind} 失敗 (exit {rc})\n{out[-3000:]}"
             if kind == "paths":
                 commands.extend(self._related_commands(out))
+                if not cached:
+                    self._remote_related([c for k, c in commands if k == "related"], done)
         if len(checks) != len(commands):
             raise DriveFailed("既有審查資料的檢查數量不符")
         if empty_files and not ran_related:
@@ -3772,10 +3919,6 @@ class Runner:
         stages = round_restart.round_record(state, rnd).get("stages", {})
         digest = stages.get("suite_digest") or stages.get("review_digest")
         completed = bool(digest)
-        if not completed:
-            prefixes = [int(key.split("_")[-1]) for key in stages if re.fullmatch(r"related_prefix_\d+", key)]
-            if prefixes:
-                digest = stages[f"related_prefix_{max(prefixes)}"]
         previous = round_restart.round_record(state, rnd - 1)
         prior = previous.get("head")
         if digest:
@@ -3809,6 +3952,7 @@ class Runner:
                 data["failure"] = failure
                 round_restart.record_stage(self.box, self.n, rnd, "check_failure", failure)
             self._save_packet(data, "review_digest")
+            self._progress_path().unlink(missing_ok=True)
         return failure
 
     def _verify_suite(self, head, account, rnd):
@@ -3832,20 +3976,7 @@ class Runner:
             self._check_review_head(head)
             row = self._suite_result(head, account)
             if row.get("state") == "error" and rc in (full_suite.REMOTE_RETRY, full_suite.REMOTE_ERROR):
-                detail = out.strip()[-1500:]
-                if rc == full_suite.REMOTE_RETRY:
-                    now = self.clock()
-                    wait = round_restart.read_state(self.box, self.n).get("remote_wait") or {}
-                    if wait.get("round") != rnd or wait.get("head") != head:
-                        wait = dict(round=rnd, head=head, start=now)
-                        round_restart.update_state(self.box, self.n, remote_wait=wait)
-                    if now - wait["start"] < ROUND_POLL_S:
-                        raise Waiting("running", f"等待遠端測試機恢復：{detail}")
-                    detail = f"等待遠端測試機逾時：{detail}"
-                else:
-                    detail = f"遠端測試環境異常：{detail}"
-                round_restart.update_state(self.box, self.n, remove=("remote_wait",))
-                raise DriveFailed(detail)
+                self._remote_failed(rc == full_suite.REMOTE_RETRY, out.strip()[-1500:])
         if (row.get("state") == "pending" and rc in (0, 124)) or (ci and not row):
             raise Waiting("running", "等待完整測試狀態")
         if "suite" not in data:
@@ -4524,8 +4655,36 @@ class Runner:
     def _state_path(self):
         return os.path.join(self.box, f"lead-{self.n}.state.json")
 
-    def sync_rounds(self, issue=None):
-        return self._round_count("sync_rounds")
+    def sync_total(self):
+        return self._round_count("sync_total") or self._round_count("sync_rounds")
+
+    def _base_head(self):
+        if not Path(self.wt_path).exists():
+            return ""
+        git = ["git", "-C", self.wt_path, "--git-dir=.git"]
+        ref = f"refs/remotes/origin/{self.base}"
+        try:
+            if self._fetch(git, f"refs/heads/{self.base}:{ref}"):
+                return ""
+        except FetchFailed:
+            return ""
+        rc, out = self.sh(git + ["rev-parse", "--verify", ref])
+        return out.strip() if not rc and re.fullmatch(r"[0-9a-f]{40,64}", out.strip()) else ""
+
+    def sync_failures(self, issue=None):
+        target = self._base_head()
+        state = round_restart.read_state(self.box, self.n)
+        count = self._round_count("sync_rounds")
+        if "sync_target" in state:
+            count = 0 if target and target != state["sync_target"] else count + 1
+        elif target:
+            count = 0
+        self.ctx["sync_attempt"] = dict(sync_rounds=count, sync_target=target or state.get("sync_target", ""))
+        return count
+
+    def _reset_syncs(self):
+        round_restart.update_state(self.box, self.n, remove=("sync_target",), sync_rounds=0,
+                                   sync_total=self.sync_total())
 
     def fix_rounds(self, issue=None):
         return self._round_count("fix_rounds")
@@ -4638,7 +4797,7 @@ class Runner:
             return {"stage": "wrapup", "pr": n, "head_sha": (pr.get("headRefOid") or "")[:12], "reported": reported}
         if not built and not self.ctx.get("cap") and (state.get("cap") or {}).get("pr") != n:
             return {"stage": "start"}
-        self.ctx.update(pr=n, built=True, round=self.fix_rounds() + self.sync_rounds())
+        self.ctx.update(pr=n, built=True, round=self.fix_rounds() + self.sync_total())
         return {"stage": "verify"}
 
     def sync_base(self, issue, feedback):
@@ -4653,9 +4812,16 @@ class Runner:
                         writer_cycle=self.ctx.get("writer_cycle", 1),
                         decision=round_restart.decision_key(self.dispatch_decisions(found)),
                         task=self.build_task(feedback, new_sync=True, found=found))
+            if "sync_attempt" not in self.ctx:
+                self.sync_failures()
+            changes = self.ctx.pop("sync_attempt")
+            cap = round_restart.read_state(self.box, self.n).get("cap") or {}
+            resumed = self.ctx.get("resume_review")
+            if resumed and cap.get("sync") and cap["pr"] == self.ctx["pr"]:
+                changes["cap"] = {"pr": cap["pr"], "feedback": cap["feedback"], "decision": resumed[1]}
             round_restart.update_state(self.box, self.n, sync_patch=self.ctx.get("patch_id"),
                                        sync_head=self.ctx.get("head"), pending_sync=sync,
-                                       sync_rounds=self.sync_rounds() + 1)
+                                       sync_total=self.sync_total() + 1, **changes)
         if not sync.get("reported"):
             try:
                 self._run_sync(sync)
@@ -4826,7 +4992,7 @@ class Runner:
         io.record_cap = self.record_cap
         io.local_fix = self.local_fix
         io.remember_return = self.remember_return
-        io.sync_rounds, io.sync_base = self.sync_rounds, self.sync_base
+        io.sync_failures, io.sync_base = self.sync_failures, self.sync_base
         io.begin_close, io.close_agents = self.begin_close, self.close_agents
         io.clear_escalation = self.clear_escalation
         io.audit_section = lambda issue: approvals.audit_section(self.audit_file)

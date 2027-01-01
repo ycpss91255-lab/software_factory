@@ -581,10 +581,25 @@ class LeadIO:
     def _comment(self, kind, n, body):
         return self._record(kind, n, body)
 
-    def worker_record(self, issue, pr, body, head, author=None, source=None):
+    @staticmethod
+    def _worker_key(issue, pr, head, author, source):
         action = "review" if head else "pr" if pr else "issue"
         key = hashlib.sha256(json.dumps([issue, pr, action, author, source]).encode()).hexdigest() if source else None
+        return action, key
+
+    def worker_record(self, issue, pr, body, head, author=None, source=None):
+        action, key = self._worker_key(issue, pr, head, author, source)
         return self._record(action, pr or issue, body, head, issue, author, key)
+
+    def worker_published(self, issue, pr, head, author, source):
+        action, key = self._worker_key(issue, pr, head, author, source)
+        marker = f"<!-- outbox:{key} -->"
+        target = pr or issue
+        bodies = [self._review_bodies(target)] if action == "review" else self.issue_comments(target, fresh=True)
+        return any(marker in body for body in bodies)
+
+    def _review_bodies(self, pr):
+        return self._gh("api", f"repos/{self.repo}/pulls/{pr}/reviews", "--paginate", "--jq", ".[].body")[1]
 
     def _record(self, action, n, body, head=None, issue=None, author=None, key=None):
         item = dict(action=action, target=n, issue=issue or n, body=body, head=head,
@@ -711,8 +726,7 @@ class LeadIO:
         marker = f"<!-- outbox:{row['key']} -->"
         if replay:
             if kind == "review":
-                existing = self._gh("api", f"repos/{self.repo}/pulls/{n}/reviews", "--paginate",
-                                    "--jq", ".[].body")[1]
+                existing = self._review_bodies(n)
             elif kind == "issue" and (block := handoff.parse(body)) and not handoff.validate(block) and (
                     block["phase"] == "report" and block["status"] == "blocked" and block["issue"] == n):
                 records = self.issue_comment_records(n, fresh=True)
