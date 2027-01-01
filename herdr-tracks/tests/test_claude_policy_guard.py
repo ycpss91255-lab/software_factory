@@ -73,6 +73,20 @@ class ClaudePolicyGuardTest(WsCase):
                     self.assertEqual(result.returncode, 2, result.stderr)
                     self.assertRegex(result.stderr, reason)
 
+    def test_wrappers_preserve_management_restrictions(self):
+        for wrapper in ("env -u LANG", "env -i", "setsid"):
+            for role in ("lead", "coordinator", "admin"):
+                with self.subTest(wrapper=wrapper, role=role, action="reset"):
+                    result = self.check_command(role, f"{wrapper} git -C src reset --hard")
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertRegex(result.stderr, "reset|src|工作樹")
+                with self.subTest(wrapper=wrapper, role=role, action="close"):
+                    command = f"GH_TOKEN=$(gh auth token --user example) {wrapper} gh issue close 1"
+                    result = self.check_command(role, command)
+                    self.assertEqual(result.returncode, 0 if role == "admin" else 2, result.stderr)
+                    if role != "admin":
+                        self.assertIn("lead_run.py", result.stderr)
+
     def test_uncovered_commands_are_allowed(self):
         for role in ("lead", "coordinator", "admin"):
             with self.subTest(role=role):
