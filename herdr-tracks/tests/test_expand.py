@@ -191,6 +191,26 @@ class BatchDispatchTest(Env):
         self.assertEqual(self.launched, [7])
         self.assert_resumed_lead_report()
 
+    def test_dispatcher_resumes_live_lead_before_lock(self):
+        from test_coordinator_stuck import FakeHerdr, WORK
+
+        class Killed(BaseException):
+            pass
+
+        self.herdr = FakeHerdr({})
+        start = self.launcher
+
+        def interrupted(n, *args, **kwargs):
+            name = start(n, *args, **kwargs)
+            self.herdr.screens[name] = WORK
+            raise Killed
+
+        self.gh = FakeGh({7: issue(7)})
+        with mock.patch.object(self, "launcher", interrupted), self.assertRaises(Killed):
+            self.batch("7:a")
+        self.assertEqual(self.launched, [7])
+        self.assert_resumed_lead_report()
+
     def assert_resumed_lead_report(self):
         self.dispatcher_watch(101)
         self.assertEqual(self.launched, [7])
