@@ -186,6 +186,22 @@ class PremiseRed(unittest.TestCase):
         self.assertNotIn("超出測試檔範圍", body)
         self.assertRegex(body, r"斷言.{0,12}(減|少|不足)|刪除.{0,8}斷言")
 
+    def test_reduced_helper_or_row_assertions_in_new_red_stop_before_builder(self):
+        helper = ("\n    def check(self, a):\n"
+                  "        self.assertEqual(calc.add(a, 1), 100)\n"
+                  "\n    def test_limit(self):\n"
+                  "        self.check(99)\n"
+                  "        self.check(100)\n")
+        rows = ("\n    def test_limit(self):\n"
+                "        for a, want in ((99, 100), (100, 100)):\n"
+                "            self.assertEqual(calc.add(a, 1), want)\n")
+        for name, red, before, after in (
+            ("helper", helper, "        self.check(99)\n", ""),
+            ("rows", rows, "((99, 100), (100, 100))", "((100, 100),)"),
+        ):
+            with self.subTest(name=name):
+                self.mixed_round(lambda source: source.replace(before, after), False, red_source=red)
+
     def test_stop_message_states_actual_reason(self):
         line = "        self.assertEqual(calc.add(99, 1), 100)\n"
         green = r"(?<!未)通過|轉綠|(未|不再|沒有)失敗"
