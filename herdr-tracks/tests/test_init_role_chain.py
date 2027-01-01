@@ -127,6 +127,21 @@ class RoleChainItemTest(Base):
                     self.assertRegex(explanation, "(?i)" + job)
                 self.assertNotRegex(screen, r"role_(?:test_writers|acceptance|code_review|final_review)|\[roles\]")
 
+    def test_automatic_role_change_explains_its_consequences_in_three_lines(self):
+        for lang in ("zh_TW", "en"):
+            with self.subTest(lang=lang):
+                with open(self.cfg_path, "w", encoding="utf-8") as f:
+                    f.write(f'[init]\nlang = "{lang}"\n[roles]\n')
+                os.environ["HERDR_TRACKS_CONFIG"] = self.cfg_path
+                init.reset_registry()
+                self.addCleanup(init.reset_registry)
+                _, screen = self.interact("", ["role-switch"])
+                self.assertRegex(
+                    screen,
+                    r"(?im)^.*(?:現在的情況|目前|now:|currently).*\n"
+                    r"(?=.*(?:自動|automatic))(?=.*(?:切換|更換|改由|switch|change)).*(?:同意後|若同意|if you agree|if accepted).*\n"
+                    r".*(?:不同意|拒絕|if you (?:do not|don't) agree|if declined).*")
+
     def test_single_confirmation_shows_and_accepts_the_suggested_roles(self):
         cfg = self.config("[roles]\n")
         res, out = self.interact("\n\n\n\ny\n", [CHAIN])
