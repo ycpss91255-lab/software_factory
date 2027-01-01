@@ -25,14 +25,14 @@ class ClaudePolicyGuardTest(WsCase):
         ]
         self.assertIn(str(self.guard), scripts)
 
-    def check_command(self, role, command, agent=True):
+    def check_command(self, role, command, agent=True, cwd=None):
         env = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_TRACKS_")}
         if agent:
             env["HERDR_TRACKS_AGENT"] = "1"
         if role:
             env["HERDR_TRACKS_ROLE"] = role
         data = {"tool_name": "Bash", "hook_event_name": "PreToolUse",
-                "cwd": self.ws, "tool_input": {"command": command}}
+                "cwd": cwd or self.ws, "tool_input": {"command": command}}
         return subprocess.run([sys.executable, "-I", self.guard], cwd=self.ws, env=env,
                               input=json.dumps(data), text=True, capture_output=True, timeout=10)
 
@@ -59,3 +59,19 @@ class ClaudePolicyGuardTest(WsCase):
             with self.subTest(role=role):
                 result = self.check_command(role, "demo-report --summary")
                 self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_daily_coordinator_commands(self):
+        ws = "/work/demo_ws"
+        coordinator = f"python3 -I {ws}/.herdr-tracks/app/use/coordinator.py"
+        for command in (
+            f"{coordinator} dispatch --config sf.toml --issues 1:demo --ws . --cwd src --state .box/coord/state.json",
+            f"{coordinator} watch --all --stuck --state .box/coord/state.json --ws .",
+            f"{coordinator} decide --config sf.toml --issue 1 --kind return --basis AGENTS.md 補測試",
+            f"python3 -I {ws}/src/herdr-tracks/init/init.py --ws {ws}",
+            "git -C src status --short",
+            "GH_TOKEN=$(gh auth token --user example) gh issue list",
+        ):
+            for role in ("coordinator", None):
+                with self.subTest(role=role, command=command):
+                    result = self.check_command(role, command, agent=role is not None, cwd=ws)
+                    self.assertEqual(result.returncode, 0, result.stderr)
