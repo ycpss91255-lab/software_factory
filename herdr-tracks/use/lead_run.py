@@ -227,6 +227,10 @@ class DriverRunning(Waiting):
     pass
 
 
+class PauseRequested(Waiting):
+    pass
+
+
 class DriveFailed(RuntimeError):
     reason = "coordinator_decision"
 
@@ -326,7 +330,7 @@ PATTERN_RETURN_CHECK = "同一個比對樣式因漏字第二次被退回時，�
 
 
 def exit_code(status):
-    return {"done": 0, "blocked": 2, "needs-decision": 3, "waiting": 4}[status]
+    return {"done": 0, "blocked": 2, "needs-decision": 3, "waiting": 4, "paused": 4}[status]
 
 
 def read_escalations(audit_file):
@@ -864,6 +868,18 @@ class Runner:
         self.review_unsent = False
         self._apply_selection(self.selected)
 
+    def check_pause(self):
+        if any(os.path.exists(round_restart.pause_path(self.box, self.n, state)) for state in ("requested", "stopped")):
+            raise PauseRequested("paused", "已依暫停要求停下，以 coordinator.py resume 接續")
+
+    def confirm_pause(self):
+        stopped = round_restart.pause_path(self.box, self.n, "stopped")
+        try:
+            os.replace(round_restart.pause_path(self.box, self.n), stopped)
+        except FileNotFoundError:
+            return os.path.exists(stopped)
+        return True
+
     def role_waits(self):
         return round_restart.read_state(self.box, self.n).get("role_waits", {})
 
@@ -1217,7 +1233,7 @@ class Runner:
             add(slot, f"{slot} 最新回報", functools.partial(self._report_text, saved["report"], cause), commit, saved["time"])
         return "\n".join(lines)
 
-    def _judgment(self, name, cause, task_key=None, category=None, classification="none"):
+    def _judgment(self, name, cause, task_key=None, category=None, classification="none", *, mid_role=False):
         if classification not in ("none", "seam"):
             return False
         baseline = self._baseline()
@@ -1230,6 +1246,8 @@ class Runner:
         counts = state.get("lead_step_counts", {})
         if key in seen or counts.get(step, 0) >= 3:
             return False
+        if not mid_role:
+            self.check_pause()
         counts[step] = counts.get(step, 0) + 1
         attempts = state.get("lead_attempts", {})
         if task_key is not None:
@@ -1461,6 +1479,7 @@ class Runner:
             expired = None
             record = None
             if not self.task_started:
+                self.check_pause()
                 expired = record_id()
                 try:
                     record = json.loads(path.read_text(encoding="utf-8"))
@@ -1487,6 +1506,8 @@ class Runner:
                         self.set_quota_until(None)
                     continue
             self._wait_for_swap(name, role, digest)
+            if not self.task_started:
+                self.check_pause()
             rc, data = self.parse_drive(*self.drive(argv))
             login = Path(self.box) / f"login-required-{kind}"
             if rc == 3 and data.get("reason") == "login_required":
@@ -1726,7 +1747,7 @@ class Runner:
                 continue
             title = f"{name}（{code}，已等待 {waited} 秒）"
             cause = lead.WorkerReport(f"{title}：{herdr_drive.redact(scr)}", title)
-            if code != "unknown" and self._judgment(name, cause, category=code):
+            if code != "unknown" and self._judgment(name, cause, category=code, mid_role=True):
                 continue
             self.expired_prompts.add(name)
             raise Waiting("blocked", cause)
@@ -2707,6 +2728,11 @@ class Runner:
                                completed_writers=completed)
             except WritersShort:
                 break
+            except PauseRequested:
+                if completed and not progress:
+                    round_restart.update_state(self.box, self.n,
+                                               writer_progress=dict(cycle=cycle, kinds=completed, last=prev))
+                raise
             except Waiting as wait:
                 if wait.reason == "running" and "test_writers" in self.selected:
                     progress = dict(cycle=cycle, kinds=completed, last=prev, active=st)
@@ -3915,6 +3941,8 @@ class Runner:
                 blocked[s["name"]] = Waiting("policy", exc.args[0])
                 if poll_s:
                     break
+            except PauseRequested as paused:
+                blocked[s["name"]] = paused
             except Waiting as w:
                 if w.reason != "running":
                     blocked[s["name"]] = w
@@ -3924,14 +3952,18 @@ class Runner:
 
     def _collect_round(self, steps, tasks, rnd):
         done, pending, left = {}, list(steps), ROUND_POLL_S
+
+        def unreported():
+            reported = self.role_waits()
+            return any(not isinstance(w, PauseRequested) and w.quota not in reported for w in blocked.values())
+
         blocked = self._poll_steps(pending, tasks, done, 0, rnd)
         while True:
             pending = [s for s in pending if s["name"] not in done]
             if not pending:
                 return [done[s["name"]] for s in steps]
-            reported = self.role_waits()
             running = [s for s in pending if s["name"] not in blocked]
-            if not running or any(w.quota not in reported for w in blocked.values()):
+            if not running or unreported():
                 break
             poll_s = ROUND_SLICE_S if len(pending) > 1 else left
             if left < max(1, poll_s * len(pending)):
@@ -3942,11 +3974,15 @@ class Runner:
                 raise Waiting("running", "、".join(s["name"] for s in running) + " 仍在工作")
             left -= poll_s * len(pending)
             blocked = self._poll_steps(pending, tasks, done, poll_s, rnd)
-            if any(w.quota not in self.role_waits() for w in blocked.values()):
+            if unreported():
                 others = [s for s in pending if s["name"] not in done and s["name"] not in blocked]
                 blocked.update(self._poll_steps(others, tasks, done, 0, rnd))
         self.still_running = bool(running)
-        blocked = [blocked[s["name"]] for s in pending if s["name"] in blocked]
+        paused = next((w for w in blocked.values() if isinstance(w, PauseRequested)), None)
+        if paused and not running and not unreported():
+            raise paused
+        blocked = [blocked[s["name"]] for s in pending if s["name"] in blocked
+                   and not isinstance(blocked[s["name"]], PauseRequested)]
         detail = "\n\n".join(w.detail for w in blocked)
         if any(isinstance(w.detail, lead.WorkerReport) for w in blocked):
             narrative = "\n\n".join(getattr(w.detail, "narrative", w.detail) for w in blocked)
@@ -4159,6 +4195,11 @@ class Runner:
                     rc, out = done[kind, *cmd]
                 else:
                     rc, out = self._run_related(cmd) if kind == "related" else self.sh(cmd, timeout=1800)
+                    if kind == "replay":
+                        if rc in (full_suite.REMOTE_RETRY, full_suite.REMOTE_ERROR):
+                            self._remote_failed(rc == full_suite.REMOTE_RETRY, out.strip()[-1500:])
+                        if round_restart.read_state(self.box, self.n).get("remote_wait"):
+                            round_restart.update_state(self.box, self.n, remove=("remote_wait",))
                     if kind in ("replay", "related"):
                         self._save_progress(done, kind, cmd, rc, out)
                 checks.append(dict(kind=kind, command=cmd, exit_code=rc, output=out))
@@ -4553,6 +4594,7 @@ class Runner:
     def merge_guard(self, issue, binding=None):
         problem = self._merge_problem(binding)
         if not problem:
+            self.check_pause()
             self._claim_merge()
         return problem
 
@@ -5283,7 +5325,7 @@ class Runner:
             round_restart.update_state(self.box, self.n, pending_sync=dict(sync, blocked=True, reported=False))
             raise
         except Waiting as wait:
-            if wait.reason != "running":
+            if wait.reason not in ("running", "paused"):
                 round_restart.update_state(self.box, self.n, pending_sync=dict(sync, blocked=True, reported=False))
             raise
         blocked = bool(self.ctx["blocker"])
@@ -5518,6 +5560,9 @@ class ReviewOnlyRunner(Runner):
 
     def _judgment(self, *args, **kwargs):
         return False
+
+    def check_pause(self):
+        return None
 
     def clear_escalation(self, label=None):
         return []
@@ -6051,6 +6096,12 @@ def main(argv=None, run=None, home=None, *, wait_for_quota=False):
                 return rc
             try:
                 while not runner.quota_ready():
+                    if not runner.still_running:
+                        try:
+                            runner.check_pause()
+                        except PauseRequested as paused:
+                            if runner.confirm_pause():
+                                return stop_for_pause(paused.detail)
                     runner.set_quota_until(time.time() + 60)
                     time.sleep(30)
                     if runner.still_running:
@@ -6078,6 +6129,11 @@ def startup_records(io, a, resolved, lint_since, skip_reason):
         err = apply_decision(io, a.issue, a.decision, by=a.decided_by)
         if err:
             return f"--decision 記錄失敗：{err}"
+
+
+def stop_for_pause(detail):
+    emit_result({"status": "paused", "detail": detail})
+    return exit_code("paused")
 
 
 def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reason, repo):
@@ -6144,6 +6200,10 @@ def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reas
                 detail = res["detail"]
             except GitHubWaiting as wait:
                 detail = wait.detail
+            except PauseRequested as paused:
+                if not runner.confirm_pause():
+                    continue
+                return stop_for_pause(paused.detail)
             except Waiting as wait:
                 if wait.reason != "running":
                     raise

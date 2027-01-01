@@ -58,6 +58,10 @@ def state_path(box, issue):
     return os.path.join(box, f"lead-{issue}.state.json")
 
 
+def pause_path(box, issue, state="requested"):
+    return os.path.join(box, f"lead-{issue}.pause-{state}")
+
+
 def builder_resume_name(issue, branch):
     digest = hashlib.sha256(branch.encode("utf-8")).hexdigest()
     return f"builder-{issue}-{digest}.resume.txt"
