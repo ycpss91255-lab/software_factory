@@ -113,18 +113,20 @@ class CodexTurnStartFailureTest(unittest.TestCase):
         self.assertEqual(len(d.prompts), 1)
 
     def test_stalled_prompt_without_codex_turn_error_keeps_the_generic_report(self):
-        d = TurnFailDrive("› ", reply=STALLED)
+        d = TurnFailDrive("› ", reply=STALLED, status="idle")
         code, data = d.run()
         self.assertEqual(code, 4, data)
-        self.assertEqual(data["error"], "交派後 agent 沒有開始動作")
+        self.assertNotEqual(data.get("reason"), "codex_turn_start_failed")
+        self.assertIn("沒有開始動作", data["error"])
 
     def test_error_text_inside_the_input_box_is_not_a_turn_failure(self):
         rule = "─" * 40
         screen = f"{rule}\n> Failed to start turn: 這是使用者打的字\n{rule}\n"
-        d = TurnFailDrive(screen, reply=STALLED)
+        d = TurnFailDrive(screen, reply=STALLED, status="idle")
         code, data = d.run()
         self.assertEqual(code, 4, data)
-        self.assertEqual(data["error"], "交派後 agent 沒有開始動作")
+        self.assertNotEqual(data.get("reason"), "codex_turn_start_failed")
+        self.assertIn("沒有開始動作", data["error"])
 
 
 if __name__ == "__main__":
