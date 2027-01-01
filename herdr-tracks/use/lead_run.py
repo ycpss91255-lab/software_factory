@@ -2846,7 +2846,8 @@ class Runner:
         if state.get("local_counts_decision") == key:
             return
         self.ctx.pop("local_dispatched", None)
-        round_restart.update_state(self.box, self.n, local_counts={}, local_events={}, local_counts_decision=key)
+        round_restart.update_state(self.box, self.n, local_counts={}, local_events={}, handoff_failures=[],
+                                   local_counts_decision=key)
 
     def _local_decision(self, category, feedback, source, event):
         limit = self.LOCAL_LIMITS.get(source, 0)
@@ -2895,6 +2896,8 @@ class Runner:
             return self._local_decision("分支落後", f"patch-id {pid} 相同。{feedback.splitlines()[0]}", "sync",
                                         f"sync:{self.ctx.get('head') or ''}:{pid}")
         if self.ctx.get("gate_redo"):
+            if self.ctx.get("gate_key") in self._handoff_redos():
+                return True
             return self._local_decision("交接格式", feedback, "handoff", self.ctx.get("gate_key"))
         rnd = self.ctx.get("verdict_round")
         if not rnd:
@@ -4863,15 +4866,13 @@ class Runner:
         if "final_arrival" in state or "final_ticket" in state:
             state = round_restart.update_state(self.box, self.n, remove=("final_arrival", "final_ticket"))
         rec = round_restart.round_record(state, vr) if vr else {}
-        if gk:
-            counted = state.get("handoff_failures") if isinstance(state.get("handoff_failures"), list) else []
-            if gk not in counted:
-                round_restart.update_state(self.box, self.n, handoff_failures=counted + [gk])
-                self._save_rounds(self.fix_rounds() + 1)
-        elif not isinstance(rec.get("fix"), dict):
-            self._save_rounds(self.fix_rounds() + 1)
         redo = self.ctx.pop("gate_redo", None)
+        if not redo and not isinstance(rec.get("fix"), dict):
+            self._save_rounds(self.fix_rounds() + 1)
         if redo:
+            sent = self._handoff_redos()
+            if gk and gk not in sent:
+                round_restart.update_state(self.box, self.n, handoff_failures=[*sent, gk])
             try:
                 for t in redo:
                     if t["axis"] is None:
