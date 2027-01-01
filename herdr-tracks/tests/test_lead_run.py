@@ -96,6 +96,16 @@ class FakeIO:
         return "https://example.test/c/1"
 
 
+def unknown_quota(ws):
+    snapshot = os.path.join(ws, ".herdr-tracks", "weekly-quota.json")
+    if os.path.exists(snapshot):
+        return
+    os.makedirs(os.path.dirname(snapshot), exist_ok=True)
+    with open(snapshot, "w", encoding="utf-8") as f:
+        json.dump({kind: {"remaining": None, "logged_in": True, "approval": True}
+                   for kind in ("codex", "claude", "agy")}, f)
+
+
 def make(tmp, **kw):
     drive = kw.pop("drive", FakeDrive())
     cmds = []
@@ -120,6 +130,7 @@ def make(tmp, **kw):
                box=os.path.join(tmp, "box"), driver="/t/herdr_drive.py", workspace="w1", base="agent",
                prune="/t/worktree-prune.sh", add="/t/worktree-add.sh")
     cfg.update(kw)
+    unknown_quota(cfg["ws"])
     cfg.setdefault("herdr_run", FakeHerdr())
     io = cfg.pop("io", None) or FakeIO()
     r = lead_run.Runner(io=io, drive=drive, sh=sh, snapshot=io.pr_snapshot, **cfg)

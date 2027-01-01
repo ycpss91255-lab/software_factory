@@ -88,7 +88,7 @@ org 的 #82 規則 4 要求測試與實作合在同一個 commit，並在 PR 附
 - 理由：監督者（另一個 agent）能直接用紅 commit 驗證「測試在修正前確實失敗」，不必信任自述。
 - 這已是決議規則（#226）：紅綠分開 commit 取代 #82 規則 4，與 repo 根目錄 `AGENTS.md` 一致。
 - 新鏈路（#426、#428、#720）：紅燈與測試調整由寫測試的 tester 以必填的 `[forge.accounts] test_writer` 帳號提交，只能改測試檔。只有它能評估後修改或刪除既有測試。builder、reviewer 等其他角色不得修改、刪除或弱化測試。builder 從綠燈開始，認為測試有誤就回報 `tests_wrong`。流程見 `lead.md`「寫測試的 tester 與 builder 從綠燈開始（#426）」。
-- 兩段審查（#429，設定了 `final_reviewer` 帳號時）：第一段 code reviewer（Spec、Standards）通過後才由最後把關（`final_review`，全新 agent、與 builder 不同廠牌，除非 init 記錄豁免）看整個 PR 給 pass 或 fixes；fixes 退回 builder 後從第一段重跑；合併閘門要求本 head 兩段都有 pass 紀錄。流程見 `lead.md`「兩段審查（#429）」。
+- 兩段審查（#429，設定了 `final_reviewer` 帳號時）：第一段 code reviewer（Spec、Standards）通過後才由最後把關（`final_review`，全新 agent、與 builder 不同廠牌，除非 init 記錄豁免或依額度換人時沒有不同家可用）看整個 PR 給 pass 或 fixes；fixes 退回 builder 後從第一段重跑；合併閘門要求本 head 兩段都有 pass 紀錄。流程見 `lead.md`「兩段審查（#429）」。
 
 ### 紅綠、整理與測試調整 commit（#120、#720）
 
@@ -160,7 +160,7 @@ reviewer 分成兩個面向，各用**全新的 context**（各自獨立的 agen
 
 - 驗收 tester 的必答檢查項是 `probe`，附 `probes` 逐次列出反例的 `command`、`exit_code`、`output`。反例經 `tools/probe.py` 執行，沒有執行結果的驗收不得通過（#1223，見 `verify.md`）。
 - **每一輪都是全新 agent（#247）：** reviewer（Spec、Standards 各一）與 tester 在每一輪 review（含退回修正後的下一輪）都由 lead 先關閉上一輪的、再啟動全新 agent（新 session，不帶上一輪對話），builder 沿用同一個 agent。由 `lead_run` 的 `round_restart` 程式強制，輪次與 agent 識別不得與上一輪相同；細節見 `lead.md`「每輪重啟（#247）」。
-- 未通過的檢查項由 workflow 轉成 major 意見，進入 Fix 由 builder 修正；缺必填檢查項時 workflow 回傳 `reviewIncomplete`，不進入 Fix。
+- 未通過的檢查項由 workflow 依 `severity` 轉成意見（沒填視為 major），`blocker`、`major` 進入 Fix 由 builder 修正，`minor` 與已豁免的項目列為建議（#803，見 `gates.md`）；缺必填檢查項時 workflow 回傳 `reviewIncomplete`，不進入 Fix。
 - refactor 需求只提出，不由 reviewer 自己改。
 
 ## 命名與 herdr 配置

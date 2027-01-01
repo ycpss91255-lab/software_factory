@@ -15,7 +15,7 @@ from test_lead import FakeIO as LeadFakeIO
 from test_lead_exit_codes import exit_rows, read
 from test_lead_human_stop import LoginScreens
 from test_lead_local_decisions import FormatIO
-from test_lead_run import GOOD_BUILD, SNAP, finding, make, ok
+from test_lead_run import GOOD_BUILD, SNAP, finding, make, ok, unknown_quota
 from test_lead_run_sync_limit import BehindIO
 from test_review_handoff_gate import GOOD
 from test_round_restart_runner import Setup
@@ -386,6 +386,7 @@ class LeadCommandStartFailureTest(ApprovalCase):
         self.screen.repo = "o/r"
         ws, home = Path(self.tmp, "p_ws"), str(Path(self.tmp, "home"))
         complete_marker(str(ws), home=home)
+        unknown_quota(str(ws))
         record = ws / ".herdr-tracks/settings/role_test_writers.json"
         record.parent.mkdir(parents=True, exist_ok=True)
         original = json.dumps(dict(key="role_test_writers", value="claude"))
