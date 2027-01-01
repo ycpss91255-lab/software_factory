@@ -262,6 +262,20 @@ class BatchDispatchTest(Env):
         self.interrupt_real_launch(lambda: None)
         self.assert_resumed_lead_report()
 
+    def test_dispatcher_resumes_lead_finished_before_restart(self):
+        import round_restart
+
+        box = os.path.join(self.ws, ".box")
+
+        def finished():
+            round_restart.update_state(box, 7, issue_contract=["目標", "標準", "介面"])
+            round_restart.update_state(box, 7, created_branch="feat/7-a")
+            open(os.path.join(box, "lead-7.lock"), "a", encoding="utf-8").close()
+            self.herdr.commands.clear()
+
+        self.interrupt_real_launch(finished)
+        self.assert_resumed_lead_report()
+
     def assert_resumed_lead_report(self):
         self.dispatcher_watch(101)
         self.assertEqual(self.launched, [7])
