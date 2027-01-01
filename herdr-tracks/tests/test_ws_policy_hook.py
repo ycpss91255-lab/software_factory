@@ -63,6 +63,13 @@ class WorkspacePolicyTest(WsCase):
                 self.assertIsNotNone(self.denial("Bash", command=command))
         self.assertIsNone(self.denial("Bash", command="sed -n 1,5p src/README.md"))
 
+    def test_status_queries_allow_only_unprotected_output(self):
+        for command in ("uptime", "pgrep -af worker"):
+            with self.subTest(command=command):
+                redirected = f"{command} > .herdr-tracks/settings/out"
+                self.assertIsNotNone(self.denial("Bash", command=redirected))
+                self.assertIsNone(self.denial("Bash", command=command))
+
     def test_registered_hooks_block_protected_writes(self):
         target = ".herdr-tracks/identity/i762-builder.json"
         for tool, args in (
