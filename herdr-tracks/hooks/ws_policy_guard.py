@@ -138,6 +138,8 @@ def output_allowed(prog, args, cwd, writable):
             if not all(writable(arg, cwd) for arg in args[1:] if not arg.startswith("-")):
                 return False
     short = ("-o", "-D", "-O") if prog == "gh" and "download" in args else ("-o",)
+    if prog == "git" and args[:1] == ["ls-files"]:
+        short = ()
     for i, arg in enumerate(args):
         if arg in (*short, "--output", "--output-directory", "--dest", "--dir"):
             if i + 1 == len(args) or not writable(args[i + 1], cwd):
@@ -210,7 +212,13 @@ def shell_allowed(command, cwd, writable):
             if any(arg.partition("=")[0] in ("--pre", "--hostname-bin") for arg in args):
                 return False
         elif prog == "xxd":
-            if len(reads) > 1 and not writable(reads[-1], cwd):
+            words, paths = iter(without_redirects(args, redirects)), []
+            for arg in words:
+                if arg in ("-c", "-g", "-l", "-n", "-o", "-s", "-R"):
+                    next(words, None)
+                elif arg == "-" or not arg.startswith("-"):
+                    paths.append(arg)
+            if not all(writable(path, cwd) for path in paths[1:]):
                 return False
         elif prog in ("cp", "ln"):
             if not transfer_allowed(prog, args, reads, writes, cwd, writable):
