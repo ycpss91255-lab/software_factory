@@ -880,7 +880,7 @@ class Runner:
                 self.io.record_role_switch(self.n, rows)
                 round_restart.update_state(self.box, self.n, switch_reported=rows[0]["time"])
         except (lead_io.GhError, ValueError, KeyError, OSError) as exc:
-            print(f"警告：換人紀錄尚未寫入 issue，下次選派時重試：{exc}", file=sys.stderr)
+            print(f"警告：換人紀錄尚未寫入 issue，下次選派或流程結束時重試：{exc}", file=sys.stderr)
 
     def builder_name(self):
         if self.code:
@@ -5426,6 +5426,7 @@ def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reas
                     passthrough=(Waiting, name_conflicts.Conflict, PolicyEscalation, MajorDeliveryFailed),
                 )
                 if res["status"] != "waiting":
+                    runner._report_switches()
                     break
                 detail = res["detail"]
             except GitHubWaiting as wait:
