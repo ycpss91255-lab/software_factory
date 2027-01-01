@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import traceback
 import unittest
 
 
@@ -23,6 +24,58 @@ def identifiers(suite):
             yield test.id()
 
 
+class Reasons(unittest.TestResult):
+    def __init__(self, path):
+        super().__init__()
+        self.path = os.path.realpath(path)
+        self.reasons = {}
+        self.module = []
+        self.places = {}
+
+    def locate(self, test, err):
+        self.places.setdefault(test.id(), []).append(
+            [line for frame, line in traceback.walk_tb(err[2])
+             if os.path.realpath(frame.f_code.co_filename) == self.path])
+
+    def note(self, test, *reasons):
+        if isinstance(test, unittest.TestCase) and type(test).__name__ != "_FailedTest":
+            self.reasons.setdefault(test.id(), []).extend(reasons)
+        else:
+            self.module.extend(reason.rstrip().splitlines()[-1] for reason in reasons)
+
+    def addSuccess(self, test):
+        self.note(test)
+
+    def addFailure(self, test, err):
+        self.locate(test, err)
+        self.note(test, f"{err[0].__name__}: {err[1]}")
+
+    addError = addFailure
+
+    def addSubTest(self, test, subtest, err):
+        if err is not None:
+            self.locate(test, err)
+            self.note(test, f"{subtest.id()} {err[0].__name__}: {err[1]}")
+
+    def addSkip(self, test, reason):
+        self.note(test, f"skip: {reason}")
+
+    def addExpectedFailure(self, test, err):
+        self.note(test, "expectedFailure")
+
+    def addUnexpectedSuccess(self, test):
+        self.note(test, "unexpectedSuccess")
+
+
+def report_reasons(path):
+    result = Reasons(path)
+    with os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8") as report:
+        os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+        unittest.TestLoader().discover(str(path.parent), pattern=path.name).run(result)
+        json.dump(dict(tests=result.reasons, module=result.module, places=result.places), report)
+    return 0
+
+
 def main(path):
     result = Outcomes()
     with os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8") as report:
@@ -38,4 +91,4 @@ def main(path):
 
 
 if __name__ == "__main__":
-    sys.exit(main(Path(sys.argv[1])))
+    sys.exit((report_reasons if sys.argv[2:] == ["--reasons"] else main)(Path(sys.argv[1])))
