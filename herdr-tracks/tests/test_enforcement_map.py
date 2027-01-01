@@ -14,6 +14,12 @@ LINE_MARKERS = ("強制", "政策 deny")
 TABLE_MARKERS = ("強制", "禁止")
 NONE = ("", "—", "-")
 LAST_SERIAL = 140
+RESERVED_SERIALS = {
+    "R141": "init 不修改全域設定、全域 hook 與其他 skill（#1053）",
+    "R142": "未設定 model 與 effort 時，init 互動模式主動詢問並提供建議（#1053）",
+    "R143": "項目內容改變而未升版時 init 失敗，`ws-harness` 除外（#1053）",
+    "R144": "項目寫入工作區檔案須用 `ctx.write_text`（#1053）",
+}
 ID_FORMAT = "R<issue 編號>-<序號>"
 
 
@@ -109,8 +115,9 @@ def check_rows(rows, root, docs):
         where = f"{r['id'] or '?'}（第 {r['line']} 行）"
         serial = re.fullmatch(r"R([1-9][0-9]*)", r["id"])
         by_issue = re.fullmatch(r"R[1-9][0-9]*-[1-9][0-9]*", r["id"])
-        if not by_issue and not (serial and int(serial[1]) <= LAST_SERIAL):
-            errors.append(f"{where}：新增規則的 ID 應為 {ID_FORMAT}，例如 R1050-1；流水號只到 R{LAST_SERIAL}")
+        reserved = RESERVED_SERIALS.get(r["id"]) == r["rule"]
+        if not by_issue and not reserved and not (serial and int(serial[1]) <= LAST_SERIAL):
+            errors.append(f"{where}：新增規則的 ID 應為 {ID_FORMAT}，例如 R1050-1")
         if r["id"] in seen:
             errors.append(f"{where}：ID 重複")
         seen.add(r["id"])
