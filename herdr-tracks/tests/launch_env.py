@@ -83,7 +83,12 @@ def commands(run, base="main", repo="o/r"):
 def prepare(test, text, ws, home=None):
     root = isolation.tmpdir()
     tools(root)
-    test.enterContext(patch.dict(os.environ, PATH=root + os.pathsep + os.environ["PATH"]))
+    fallback = isolation.tmpdir()
+    gh = Path(fallback, "gh")
+    gh.write_text("#!/bin/sh\nexit 0\n")
+    gh.chmod(0o755)
+    path = os.pathsep.join((root, os.environ["PATH"], fallback))
+    test.enterContext(patch.dict(os.environ, PATH=path))
     cfg = tomllib.loads(text)
     base = cfg.get("workspace", {}).get("default_branch", "main")
     test.enterContext(patch("subprocess.run", commands(subprocess.run, base, cfg["forge"]["repo"])))
