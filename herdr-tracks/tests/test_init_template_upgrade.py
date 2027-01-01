@@ -3,14 +3,54 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
-from init_helpers import WsCase
+from init_helpers import WsCase, init
+import use_check
 
 ROOT = Path(__file__).resolve().parents[2]
 TEMPLATES = Path("skills/tdd-workflow-init/templates/github")
 FEATURE = "ISSUE_TEMPLATE/01-feature.yml"
 PR = "pull_request_template.md"
 ITEM = "issue-pr-templates"
+
+
+def interrupted_update(case, name, action):
+    write = init.Context.write_text
+
+    def fail_write(ctx, path, *args, **kwargs):
+        if Path(path) != Path(init.marker_path(case.ws)):
+            raise PermissionError("update denied")
+        return write(ctx, path, *args, **kwargs)
+
+    with patch.object(init.Context, "write_text", fail_write):
+        plan = init.run(case.ws, home=case.home, only=[name], consent=True,
+                        dry_run=False, apply_only=[] if action == "declined" else [name])
+    row = plan["items"][0]
+    case.assertEqual(row["action"], action, row)
+    if action == "failed":
+        case.assertIn("update denied", row["detail"])
+
+
+class UpdateMarkerTest(WsCase):
+    def test_incomplete_update_blocks_use_until_retry(self):
+        for name, target in (("ws-harness", "AGENTS.md"), (ITEM, ".github/" + PR)):
+            for action in ("declined", "failed"):
+                with self.subTest(name=name, action=action):
+                    args = dict(home=self.home, only=[name], dry_run=False, consent=True)
+                    self.assertEqual(init.run(self.ws, **args)["items"][0]["state"], "done")
+                    self.assertNotIn(name, use_check.check(self.ws)["missing"])
+                    (Path(self.ws) / target).unlink()
+                    interrupted_update(self, name, action)
+                    state = init.load_marker(self.ws)["items"][name]["state"]
+                    missing = use_check.check(self.ws)["missing"]
+                    with self.subTest(stage="marker"):
+                        self.assertNotEqual(state, "done")
+                    with self.subTest(stage="preflight"):
+                        self.assertIn(name, missing)
+                    self.assertEqual(init.run(self.ws, **args)["items"][0]["action"], "applied")
+                    self.assertEqual(init.load_marker(self.ws)["items"][name]["state"], "done")
+                    self.assertNotIn(name, use_check.check(self.ws)["missing"])
 
 
 class TemplateUpgradeTest(WsCase):
