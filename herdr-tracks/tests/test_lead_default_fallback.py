@@ -1,6 +1,7 @@
 import json
 import re
 from pathlib import Path
+from unittest.mock import patch
 
 from test_lead_auto_roles import AutoCase
 from test_lead_restart import ScriptedCase
@@ -151,6 +152,28 @@ class DefaultFallbackTest(ScriptedCase):
 
         self.answer = recover
         self.cli(self.tmp)
+        self.assertEqual([kind for role, kind in self.calls if role == "builder"], ["agy", "codex"])
+
+    def test_next_builder_returns_to_configured_vendor_after_limits_expire(self):
+        now = 1800000000
+        self.unknown_agy("codex", "claude")
+        for kind in ("codex", "claude"):
+            Path(self.tmp, "box", f"quota-{kind}.json").write_text(json.dumps(dict(kind=kind, reset_at=now + 600)))
+        answer = self.answer
+        item = dict(file="x.py", issue="漏報", fix="補上", severity="major", role="builder", needs_decision="none",
+                    repro=dict(command="python3 -I x.py", output="AssertionError", sha="a" * 7))
+
+        def expire(argv):
+            nonlocal now
+            if not argv[argv.index("--name") + 1].endswith("-review-spec"):
+                return answer(argv)
+            self.answer = answer
+            now += 601
+            return 0, json.dumps(ok(finding("spec", [item]))[1])
+
+        self.answer = expire
+        with patch("time.time", lambda: now):
+            self.cli(self.tmp)
         self.assertEqual([kind for role, kind in self.calls if role == "builder"], ["agy", "codex"])
 
     def test_default_switch_and_return_report_quota_on_issue(self):
