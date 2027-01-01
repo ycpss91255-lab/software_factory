@@ -11,11 +11,15 @@ import herdr_drive
 import test_approve_in_process as approval
 from idle_screens import COMPOSER
 from test_lead_restart import ScriptedCase, ScriptedScreens
+from test_lead_run import GOOD_BUILD, ok
+from test_red_by_tester_chain import WROTE
 from test_remote_suite import REMOTE
 
 RECORD = ".herdr-tracks/settings/remote_test_consent.json"
 DECISION = "https://github.com/o/r/issues/5#issuecomment-5"
 CONSENT = dict(date="2027-01-01", ssh_target=REMOTE["ssh_target"], scope="worktree-v1", source=DECISION)
+DENIAL = ("此命令會將工作樹內容送往設定的遠端測試機，可能造成私有程式碼外洩；"
+          "使用者只授權執行任務檔，未明確授權將該 payload 傳至特定遠端目的地。")
 ROLES = ("test-writer", "builder", "tester", "review-spec", "review-standards", "review-final")
 
 
@@ -122,16 +126,33 @@ class DispatchConsent(unittest.TestCase):
 
 
 class ConsentScreens(ScriptedScreens):
-    def __init__(self):
+    def __init__(self, role=None, status="stalled"):
         super().__init__([])
+        self.role, self.status = role, status
         self.timeline = []
         self.tasks = {}
+        self.schemas = []
 
     def drive(self, argv):
         name = argv[argv.index("--name") + 1]
         self.timeline.append("dispatch")
         self.tasks.setdefault(name, []).append(Path(argv[argv.index("--task-file") + 1]).read_text())
+        if self.role and self.role in name:
+            self.schemas.append(json.loads(Path(argv[argv.index("--schema-file") + 1]).read_text()))
+            return 0, json.dumps(ok(self.denied())[1])
+        if "test-writer" in name:
+            return 0, json.dumps(ok(dict(WROTE, needs_decision="none"))[1])
         return super().drive(argv)
+
+    def denied(self):
+        base = GOOD_BUILD if self.role == "builder" else WROTE
+        result = dict(base, status=self.status, reason_code="remote_test_denied", summary=DENIAL,
+                      blockers=[DENIAL], needs_decision="none")
+        if self.role == "builder":
+            result["pr"] = ""
+        else:
+            result["red_commits"] = []
+        return result
 
     def run(self, argv, **kwargs):
         if argv[:3] == ["gh", "issue", "comment"] and RECORD in kwargs["input"]:
@@ -180,3 +201,31 @@ class LeadConsent(ScriptedCase):
         self.assertEqual(self.asked(tmp, "--issue", "9"), 0)
         self.assertEqual(self.asked(tmp, "--issue", "10", ssh_target="replacement"), 1)
         self.assertEqual(self.asked(tmp, "--issue", "11", ssh_target="replacement"), 0)
+
+    def denied(self, role, status):
+        tmp = _paths.tmpdir()
+        save_consent(Path(tmp, "p_ws"), CONSENT)
+        self.screen = ConsentScreens(role, status)
+        flags = ("--no-behavior",) if role == "builder" else ()
+        for _ in range(2):
+            rc, result = self.lead(tmp, *flags)
+            self.assertIn(rc, (2, 3), result)
+        return result
+
+    def test_denial_has_a_reportable_code(self):
+        for role in ("test-writer", "builder"):
+            with self.subTest(role=role):
+                self.denied(role, "stalled")
+                name, = [name for name in self.screen.tasks if role in name]
+                self.assertEqual(herdr_drive.validate(self.screen.denied(), self.screen.schemas[0]), [])
+                self.assertIn("remote_test_denied", self.screen.tasks[name][0])
+
+    def test_denial_stops_without_retry_or_replacement(self):
+        for role in ("test-writer", "builder"):
+            for status in ("stalled", "blocked_real"):
+                with self.subTest(role=role, status=status):
+                    result = self.denied(role, status)
+                    self.assertEqual(self.screen.events, [], result)
+                    (name, tasks), = self.screen.tasks.items()
+                    self.assertIn(role, name)
+                    self.assertEqual(len(set(tasks)), 1)
