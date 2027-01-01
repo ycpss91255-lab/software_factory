@@ -123,7 +123,7 @@ init 的入口是 `python3 -I <clone>/herdr-tracks/init/init.py --ws <ws>`：逐
 | 欄位 | 內容 |
 |---|---|
 | `name` | 小寫英數、`-`、`_`，以字母開頭；全註冊表唯一（重複拒絕） |
-| `version` | 項目版本號，>= 1 的整數；寫入標記，項目內容改版時遞增 |
+| `version` | 項目版本號，>= 1 的整數；寫入標記，項目內容改版時遞增，內容改變而未升版時 init 會失敗。`ws-harness` 不適用，版本維持 1（#1053） |
 | `check(ctx)` | 只讀，回傳 `init.Status(state, detail, diff)`；`state` 是 `done`／`missing`／`conflict`。丟例外或回傳不認得的狀態一律視為 conflict，絕不當作 done |
 | `question` | 引導問題文字（逐項確認流程的單行提問；dry-run 不再逐項列出，#456） |
 | `apply(ctx)` | 寫入動作，只在 `missing` 且使用者同意後被呼叫。寫 `<ws>` 下的檔案一律用 `ctx.write_text(path, text)`（預設不覆蓋，自帶同意與位置檢查）；`ctx` 有 `ws`、`home`、`options` |
