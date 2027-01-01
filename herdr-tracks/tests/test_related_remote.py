@@ -336,6 +336,28 @@ fi
         self.assertIn(f"broken {self.names[1]}", result["feedback"])
         self.assertNotIn(f"broken {self.names[3]}", result["feedback"])
 
+    def test_remote_failure_packet_keeps_all_file_results(self):
+        self.remote(fail=self.names[1])
+        (Path(self.runner.wt_path) / self.names[3]).write_text(
+            "import unittest\nclass Example(unittest.TestCase):\n"
+            "    def test_case(self):\n"
+            f"        print('ran {self.names[3]}')\n"
+            "        self.fail()\n")
+        result = self.review.verify_with_restarts()
+        self.assertNotIn("related", self.review.events)
+        self.assertEqual(result.get("review"), "return", result)
+        self.assertIn("related 失敗 (exit 1)", result["feedback"])
+        self.assertIn(f"ran {self.names[1]}", result["feedback"])
+        self.assertNotIn(Path(self.names[3]).stem, result["feedback"])
+        path, = Path(self.review.s.box).rglob(f"i*-pr*-r*-{self.review.head}.json")
+        packet = json.loads(path.read_text())
+        related = [c for c in packet["checks"] if c["kind"] == "related"]
+        self.assertEqual([c["exit_code"] for c in related], [0, 1, 0, 1])
+        for check, name in zip(related, self.names):
+            self.assertEqual(check["command"][-1], Path(name).name)
+            self.assertIn(f"ran {name}", check["output"])
+            self.assertEqual(check["output"].count("ran tests/"), 1)
+
     def test_remote_unavailable_escalates_without_builder_return(self):
         for code, waits in ((255, True), (127, False)):
             with self.subTest(code=code):
