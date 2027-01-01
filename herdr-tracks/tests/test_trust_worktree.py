@@ -112,6 +112,25 @@ class AutoWorktreeTest(unittest.TestCase):
                     else:
                         self.assertNotIn(marker, out)
 
+    def test_worktree_dir_warning_does_not_depend_on_other_settings(self):
+        ws_dir = f'ws_dir = "{WS}"\n'
+        auto = "[trust]\nauto_worktrees = true\n"
+        for name, before, after, trusted in (("auto_on", ws_dir, auto, "trusted"),
+                                             ("no_ws_dir", "", "", "untrusted")):
+            for setting in ("", 'worktree_dir = ".worktree"\n'):
+                with self.subTest(name=name, setting=setting):
+                    h = mkhome()
+                    c = self.cfg(f"[workspace]\n{before}{setting}{after}")
+                    rc, out = self.run_main(["--role", "lead", "--path", WT,
+                                             "--home", h, "--auto-config", c])
+                    self.assertEqual(rc, 0)
+                    self.assertEqual(trust.state("agy", h, WT, strict=True), trusted)
+                    for marker in ("worktree_dir", "已不再生效", "worktree-tools/README.md"):
+                        if setting:
+                            self.assertIn(marker, out)
+                        else:
+                            self.assertNotIn(marker, out)
+
     def test_default_off_writes_nothing_and_hints(self):
         h = mkhome()
         c = self.cfg(f'[workspace]\nws_dir = "{WS}"\n')
