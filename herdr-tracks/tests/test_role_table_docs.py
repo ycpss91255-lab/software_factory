@@ -8,6 +8,10 @@ ROLES = (
     "coordinator", "派工 sub agent", "lead", "寫測試的 tester", "builder",
     "驗收 tester", "Spec reviewer", "Standards reviewer", "最後把關", "researcher",
 )
+DISPATCH_READ = re.compile(
+    r"(?<!不)(?<!不得)(?<!不可)(?<!不可以)(?<!不能)(?<!不會)(?<!禁止)"
+    r"讀(?:取)?[^。；]*內文[^。；]*留言"
+)
 
 
 def cells(line):
@@ -51,5 +55,6 @@ class RoleTableTest(unittest.TestCase):
         self.assertEqual(len(coordinator), 1)
         for policy in (rules[0], coordinator[0][header.index("可以做什麼")]
                        if "可以做什麼" in header else ""):
-            self.assertIn("派工", policy)
-            self.assertRegex(policy, r"(?<!不)(?<!禁)(?<!不得)讀(?:取)?[^。；]*內文[^。；]*留言")
+            allowed = [part for part in re.split(r"[。；]", policy)
+                       if "派工" in part and DISPATCH_READ.search(part)]
+            self.assertTrue(allowed, f"未列明派工時可讀取內文與留言：{policy}")
