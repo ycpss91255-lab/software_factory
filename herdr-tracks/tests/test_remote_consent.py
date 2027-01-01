@@ -2,6 +2,7 @@ import io
 import json
 from contextlib import redirect_stdout
 from pathlib import Path
+import subprocess
 import sys
 import unittest
 from unittest.mock import patch
@@ -9,6 +10,7 @@ from unittest.mock import patch
 import _paths
 import herdr_drive
 import test_approve_in_process as approval
+from fake_herdr import FakeHerdr
 from idle_screens import COMPOSER
 from test_lead_restart import ScriptedCase, ScriptedScreens
 from test_lead_run import GOOD_BUILD, ok
@@ -42,6 +44,36 @@ def without(key):
     return {name: value for name, value in CONSENT.items() if name != key}
 
 
+class Terminal(FakeHerdr):
+    def __init__(self):
+        super().__init__()
+        self.sent = []
+
+    def run(self, argv, **kwargs):
+        if argv[0] == "git":
+            return subprocess.CompletedProcess(argv, 128, "", "not a git repository")
+        if argv[0] != "herdr":
+            raise AssertionError(argv)
+        rc, out = self(argv[1:])
+        return subprocess.CompletedProcess(argv, rc, out if rc == 0 else "", "" if rc == 0 else out)
+
+    def __call__(self, argv):
+        command = argv[:2]
+        if command == ["agent", "start"]:
+            self.add_agent(argv[2], argv[argv.index("--pane") + 1])
+            return 0, "{}"
+        if command in (["agent", "get"], ["agent", "read"], ["agent", "prompt"]):
+            agent = next((agent for agent in self.agents if agent["name"] == argv[2]), None)
+            if agent is None:
+                return 1, "agent not found"
+            if command[1] == "read":
+                return 0, COMPOSER["codex"]
+            if command[1] == "prompt":
+                self.sent.append(argv[3])
+            return 0, json.dumps({"result": {"agent": dict(agent, agent_status="working")}})
+        return super().__call__(argv)
+
+
 class DispatchConsent(unittest.TestCase):
     def setUp(self):
         self.ws = Path(_paths.tmpdir())
@@ -54,26 +86,20 @@ class DispatchConsent(unittest.TestCase):
         task, schema = self.box / f"{name}.task.md", self.box / f"{name}.schema.json"
         task.write_text("執行測試")
         schema.write_text('{"type": "object"}')
-        sent = []
-
-        def herdr(*args, **kwargs):
-            if args[:2] == ("agent", "read"):
-                return {"raw": COMPOSER["claude"]}
-            if args[:2] == ("agent", "prompt"):
-                sent.append(next(arg for arg in args if ".result.json" in arg))
-            return {}
-
+        terminal = Terminal()
         argv = ["herdr_drive.py", "--name", name, "--task-file", str(task), "--schema-file", str(schema),
                 "--tab", "i7", "--box", str(self.box), "--ws", str(self.ws), "--config", str(self.config),
-                "--cwd", str(self.ws), "--gh-user", "tester", "--poll-s", "0"]
-        with patch.object(sys, "argv", argv), patch.object(herdr_drive, "ensure_agent"), \
-                patch.object(herdr_drive, "herdr", side_effect=herdr), \
-                patch.object(herdr_drive, "agent_status", return_value="working"), \
-                patch.object(herdr_drive, "screen", return_value=""), \
-                patch.object(herdr_drive.time, "sleep"), redirect_stdout(io.StringIO()), \
-                self.assertRaises(SystemExit):
+                "--cwd", str(self.ws), "--gh-user", "tester", "--poll-s", "0",
+                "--kind", "codex", "--repo", "o/r", "--worktree", str(self.ws)]
+        if name.endswith("-test-writer"):
+            argv += ["--role", "tester", "--instance", "2"]
+        out = io.StringIO()
+        with patch.object(sys, "argv", argv), patch("subprocess.run", terminal.run), patch("time.sleep"), \
+                redirect_stdout(out), self.assertRaises(SystemExit) as stopped:
             herdr_drive.main()
-        message, = sent
+        self.assertEqual(stopped.exception.code, 5, out.getvalue())
+        self.assertEqual([agent["name"] for agent in terminal.agents], [name])
+        message, = terminal.sent
         for path in self.box.glob("*.state.json"):
             path.unlink()
         return message
