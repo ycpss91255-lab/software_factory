@@ -229,3 +229,12 @@ class LeadConsent(ScriptedCase):
                     (name, tasks), = self.screen.tasks.items()
                     self.assertIn(role, name)
                     self.assertEqual(len(set(tasks)), 1)
+
+    def test_denial_is_reported_once_with_original_text(self):
+        for role in ("test-writer", "builder"):
+            for status in ("stalled", "blocked_real"):
+                with self.subTest(role=role, status=status):
+                    self.denied(role, status)
+                    reports = [body for body in self.screen.comments if '"status": "blocked"' in body]
+                    self.assertEqual(len(reports), 1, self.screen.comments)
+                    self.assertIn(DENIAL, reports[0])
