@@ -129,6 +129,28 @@ class RegistryGuard(RegistryCase):
                                     denied = True
                     self.assertEqual(denied, path == self.script)
 
+    def test_installed_guards_keep_other_commands_without_registration(self):
+        command = "make build"
+        env = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_TRACKS_")}
+        env.update(HERDR_TRACKS_AGENT="1", HERDR_TRACKS_WS=self.ws,
+                   HERDR_TRACKS_ROLE="builder", HERDR_TRACKS_AGENT_NAME="sf-i1225-builder")
+        for config, section, tool, event in (
+            (".codex/hooks.json", "hooks", "Bash",
+             dict(hook_event_name="PreToolUse", tool_name="Bash", tool_input=dict(command=command))),
+            (".agents/hooks.json", "herdr-tracks", "run_command",
+             dict(hookEventName="PreToolUse", toolCall=dict(name="run_command", args=dict(CommandLine=command)))),
+        ):
+            with self.subTest(tool=tool):
+                entries = json.loads((self.root / config).read_text())[section]["PreToolUse"]
+                guard = str(self.root / ".herdr-tracks/app/hooks/ws_policy_guard.py")
+                guards = [shlex.split(hook["command"]) for entry in entries if entry["matcher"] == tool
+                          for hook in entry["hooks"] if guard in shlex.split(hook["command"])]
+                self.assertTrue(guards)
+                for argv in guards:
+                    result = subprocess.run(argv, cwd=self.ws, env=env, input=json.dumps(dict(event, cwd=self.ws)),
+                                            capture_output=True, text=True)
+                    self.assertEqual((result.returncode, result.stdout.strip()), (0, ""), result.stderr)
+
     def test_codex_patch_cannot_change_registered_tool(self):
         self.register()
         env = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_TRACKS_")}
