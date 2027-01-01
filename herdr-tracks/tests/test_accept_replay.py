@@ -268,6 +268,106 @@ class BatsReplayTest(unittest.TestCase):
 
 
 class ReplayPassTest(unittest.TestCase):
+    def test_green_uses_reviewed_head_only_when_premise_fails(self):
+        stricter = TEST_CALC.format(a=1, b=2, want=4)
+        for revision, result, expected in (
+            (stricter, "4", 0),
+            (stricter, "5", 1),
+            (TEST_CALC.format(a=2, b=1, want=3), "0", 0),
+            (None, "0", 0),
+        ):
+            with self.subTest(revision=revision, result=result):
+                r = ReplayRepo(self)
+                red = r.red()
+                green = r.green(red, body="def add(a, b):\n    return 3\n")
+                if revision:
+                    r.write("tests/test_calc.py", revision, r.wt)
+                    premise = r.commit("test(calc): premise — 調整相加案例（#1）\n\n原因：驗證其他輸入。", r.wt)
+                r.write("calc.py", f"def add(a, b):\n    return {result}\n", r.wt)
+                head = r.commit("fix(calc): 調整相加結果（#1）", r.wt)
+
+                status, out = r.replay("--head", head)
+
+                self.assertEqual(status, expected, out)
+                self.assertIn(f"綠 退出碼 {expected}", out)
+                if revision == stricter:
+                    self.assertRegex(out, rf"(?im)^.*(?:綠|head|改用|採用).*{head[:7]}")
+                    self.assertIn(premise[:7], out)
+                    self.assertRegex(out, r"premise.*(?:未通過|不通過|失敗|退出碼 1)")
+                    if expected:
+                        self.assertIn("AssertionError: 5 != 4", out)
+                else:
+                    self.assertRegex(out, rf"(?m)^.*採用.*{(premise if revision else green)[:7]}.*premise")
+
+    def test_reviewed_head_boundaries_after_a_failing_premise(self):
+        path = "tests/test_calc.py"
+        stricter = TEST_CALC.format(a=2, b=2, want=4)
+        solved = "def add(a, b):\n    return a + b\n"
+        for name, revisions, final, expected, reason in (
+            ("two_failing_premises", (stricter, TEST_CALC.format(a=3, b=2, want=5)), None, 0, None),
+            ("premise_is_head", (stricter,), None, 1, "審查對象"),
+            ("unparsable_head", (stricter,), stricter + "(\n", 1, "無法解析"),
+            ("red_case_renamed", (stricter,), stricter.replace("test_add", "test_sum"), 1, "test_add"),
+        ):
+            with self.subTest(name=name):
+                r = ReplayRepo(self)
+                r.green(r.red(), body="def add(a, b):\n    return 3\n")
+                for revision in revisions:
+                    r.write(path, revision, r.wt)
+                    premise = r.commit("test(calc): premise — 調整相加案例（#1）\n\n原因：驗證其他輸入。", r.wt)
+                head = premise
+                if name != "premise_is_head":
+                    r.write("calc.py", solved, r.wt)
+                    r.write(path, final or revisions[-1], r.wt)
+                    head = r.commit("fix(calc): 支援其他輸入（#1）", r.wt)
+
+                status, out = r.replay("--head", head)
+
+                self.assertEqual(status, expected, out)
+                adopted = premise if expected else head
+                self.assertRegex(out, rf"(?m)^.*採用.*{adopted[:7]}.*premise {premise[:7]}.*未通過")
+                if reason:
+                    self.assertRegex(out, rf"(?m)^.*採用.*未通過.*{reason}")
+
+    def test_added_premise_case_is_judged_by_the_same_cases_at_reviewed_head(self):
+        path = "test/bats/unit/a_spec.bats"
+        first, added = '@test "opens" { false; }\n', '@test "closes" { false; }\n'
+        for name, fixed, spec, expected in (
+            ("fixed", True, first + added, 0),
+            ("still_failing", False, first + added, 1),
+            ("red_case_removed", True, added, 1),
+            ("added_case_removed", False, first, 1),
+        ):
+            with self.subTest(name=name):
+                r = ReplayRepo(self)
+                r.write(path, first, r.wt)
+                red = r.commit(red_message(f"just test bats-path {path}", "not ok 1 opens"), r.wt)
+                r.green(red, rel="opens", body="done\n")
+                r.write(path, first + added, r.wt)
+                premise = r.commit("test(calc): premise — 補上關閉案例（#1）\n\n原因：補足關閉情境。", r.wt)
+                r.write("closes" if fixed else "README.md", "done\n", r.wt)
+                r.write(path, spec, r.wt)
+                head = r.commit("fix(calc): 補齊關閉行為（#1）", r.wt)
+                r.write("just", (
+                    "#!/bin/sh\n"
+                    f'[ "$*" = "test bats-path {path}" ] || exit 2\n'
+                    "code=0\n"
+                    "for name in opens closes; do\n"
+                    f'  grep -q "\\"$name\\"" {path} || continue\n'
+                    '  if [ -f "$name" ]; then echo "ok 1 $name"; else echo "not ok 1 $name"; code=1; fi\n'
+                    "done\nexit $code\n"
+                ), r.root)
+                Path(r.root, "just").chmod(0o755)
+                with mock.patch.dict(os.environ, {"PATH": r.root + os.pathsep + os.environ["PATH"]}):
+                    status, out = r.replay("--head", head)
+
+                self.assertEqual(status, expected, out)
+                if spec == first + added:
+                    self.assertIn(premise[:7], out)
+                    self.assertIn(f"綠 退出碼 {expected}", out)
+                    self.assertRegex(out, rf"(?im)^.*(?:綠|head|改用|採用).*{head[:7]}")
+                    self.assertRegex(out, r"premise.*(?:未通過|不通過|失敗|退出碼 1)")
+
     def test_unittest_green_replays_the_corrected_premise(self):
         r = ReplayRepo(self)
         red = r.red(want=4)
