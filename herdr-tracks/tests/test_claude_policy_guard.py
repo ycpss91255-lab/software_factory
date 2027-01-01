@@ -25,16 +25,35 @@ class ClaudePolicyGuardTest(WsCase):
         ]
         self.assertIn(str(self.guard), scripts)
 
-    def check_command(self, role, command, agent=True):
+    def check_command(self, role, command, agent=True, *, issue=None, name=None):
         env = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_TRACKS_")}
         if agent:
             env["HERDR_TRACKS_AGENT"] = "1"
         if role:
             env["HERDR_TRACKS_ROLE"] = role
+        if issue:
+            env["HERDR_TRACKS_ISSUE"] = issue
+        if name:
+            env["HERDR_TRACKS_AGENT_NAME"] = name
         data = {"tool_name": "Bash", "hook_event_name": "PreToolUse",
                 "cwd": self.ws, "tool_input": {"command": command}}
         return subprocess.run([sys.executable, "-I", self.guard], cwd=self.ws, env=env,
                               input=json.dumps(data), text=True, capture_output=True, timeout=10)
+
+    def test_issue_without_role_identifies_lead(self):
+        send = (f"python3 -I {self.app}/use/session_message.py --config sf.toml --issue 1 "
+                "--type question --to i2-claude-lead --text demo")
+        result = self.check_command(None, send, issue="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        close = "GH_TOKEN=$(gh auth token --user example) gh issue close 1"
+        result = self.check_command(None, close, issue="1")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("lead_run.py", result.stderr)
+
+    def test_named_worker_without_role_skips_management_policy(self):
+        close = "GH_TOKEN=$(gh auth token --user example) gh issue close 1"
+        result = self.check_command(None, close, issue="1", name="i1-builder")
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_forbidden_commands_by_launch_role(self):
         close = "GH_TOKEN=$(gh auth token --user example) gh issue close 1"
