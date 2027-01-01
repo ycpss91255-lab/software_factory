@@ -54,3 +54,12 @@ class RemoteReplayReview(unittest.TestCase):
         self.assertIn("逾時", result.get("blocker", ""))
         self.assertEqual(len(self.attempts), 2)
         self.assertEqual(self.review.tasks(), [])
+
+    def test_environment_error_reports_reason_and_replays_on_resume(self):
+        self.code = 78
+        result = self.review.s.r.verify(7)
+        self.assertIsNone(result.get("review"), result)
+        self.assertIn("遠端", result.get("blocker", ""))
+        self.assertIn("remote_probe_error", result["blocker"])
+        self.assertEqual(len(self.attempts), 1)
+        self.recover()
