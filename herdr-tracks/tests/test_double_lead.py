@@ -115,6 +115,26 @@ class Launch(unittest.TestCase):
             return lead.launch(7, "cfg.toml", "ws1", str(self.ws), "acct", coordinator="coord-main",
                                herdr=pane, sleep=pane.sleep, box=str(self.box), cmd="lead_run.py")
 
+    def test_unknown_foreground_receives_no_input(self):
+        missing = {"result": {"process_info": {"shell_pid": 4242}}}
+        for created, response in ((True, {"error": "unavailable"}), (True, missing), (False, missing)):
+            with self.subTest(created=created, response=response):
+                class UnknownPane(Pane):
+                    def __call__(self, *args, **kwargs):
+                        if args[:2] == ("pane", "process-info"):
+                            return response
+                        return super().__call__(*args, **kwargs)
+
+                pane = UnknownPane(self.box, created=created, ready_on=1)
+                pane.executes = True
+                try:
+                    self.launch(pane)
+                except hd.ShellNotReady:
+                    pass
+                if not created:
+                    self.assertEqual(pane.closed, {})
+                self.assertEqual(pane.typed, [])
+
     def test_new_pane_with_sleep_receives_no_input_or_retry(self):
         pane = Pane(self.box, busy=True)
         with self.assertRaises(RuntimeError) as error:
