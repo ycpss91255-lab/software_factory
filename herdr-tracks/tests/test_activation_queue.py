@@ -104,6 +104,14 @@ class ActivationQueue(Env):
     def test_closed_with_tested_claim_but_no_result_still_waits(self):
         self.assert_closed_without_result_waits("部署後由 coordinator 實測完成。")
 
+    def test_closed_with_quoted_template_still_waits(self):
+        self.assert_closed_without_result_waits(
+            "> 部署後由 coordinator 實測結果：執行 `<指令>`，輸出 <結果>。")
+
+    def test_closed_with_pending_output_still_waits(self):
+        self.assert_closed_without_result_waits(
+            "部署後由 coordinator 實測結果：`grep -c policy_guard.py .codex/hooks.json` 尚未執行，輸出待補。")
+
     def test_closed_blocker_does_not_complete_untested_feature(self):
         data = self.after_final_handoff()
         data["blockedBy"]["nodes"][0]["state"] = "CLOSED"
