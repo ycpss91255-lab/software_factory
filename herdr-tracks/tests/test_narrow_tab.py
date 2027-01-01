@@ -97,13 +97,18 @@ class LocalHerdr(FakeHerdr):
 
 
 class WorkerDrive(LayoutDrive):
+    working = None
+
     def __call__(self, argv):
         try:
-            return super().__call__(argv)
+            result = super().__call__(argv)
         except Exception as exc:
             if "欄寬不足" not in str(exc) and "每欄最多" not in str(exc):
                 raise
             return 4, json.dumps({"status": "failed", "error": str(exc)})
+        if argv[argv.index("--name") + 1] == self.working:
+            return 5, json.dumps({"status": "running", "agent_status": "working"})
+        return result
 
 
 class NarrowTabTest(unittest.TestCase):
@@ -155,6 +160,10 @@ class NarrowTabTest(unittest.TestCase):
         self.local.clients = [(203, 60)]
         self.drive.after_start = resize
 
+    def resume(self, runner):
+        if "i7-codex-builder" in self.drive.started:
+            runner.ctx.update(pr=12, built=True, round=runner.fix_rounds())
+
     def verify_waiting(self, runner, action):
         waits = 0
         sleep = time.sleep
@@ -175,6 +184,7 @@ class NarrowTabTest(unittest.TestCase):
                 except lead_run.Waiting as exc:
                     self.assertEqual(exc.reason, "running")
                     wait()
+                    self.resume(runner)
 
     def restore_window(self):
         self.local.clients = [(203, 60)]
@@ -182,9 +192,17 @@ class NarrowTabTest(unittest.TestCase):
     def size_reports(self, needed):
         return [body for body in self.io.posted if needed in body]
 
+    def hold_spec_review(self):
+        self.drive.working = "i7-claude-review-spec"
+
+    def finish_spec_review(self):
+        self.drive.working = None
+
     def test_unattended_dispatch_supports_both_reviewers(self):
+        self.hold_spec_review()
+        self.drive.after_start = lambda name: name == "i7-claude-review-standards" and self.finish_spec_review()
         self.dispatch()
-        result = self.runner.verify(7)
+        result = self.verify_waiting(self.runner, lambda: None)
         self.assertEqual(result.get("review"), "pass", result)
         self.assertIn("i7-claude-review-spec", self.drive.started)
         self.assertIn("i7-claude-review-standards", self.drive.started)
