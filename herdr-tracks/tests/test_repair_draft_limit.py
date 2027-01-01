@@ -44,3 +44,11 @@ class RepairDraftLimitTest(unittest.TestCase):
         self.assertIn("i7-claude-builder", error)
         self.assertRegex(error, r"(?<!\d)2\s*次")
         self.assertRegex(error, r"\d+(?:\.\d+)?\s*秒")
+
+    def test_report_distinguishes_first_task_from_repair(self):
+        first_drive, first = self.exhaust(repair=False)
+        _, repair = self.exhaust(repair=True)
+        self.assertEqual(len(first_drive.messages), 1)
+        for error in (first, repair):
+            self.assertIn("交派後 agent 沒有開始動作", error)
+        self.assertNotEqual(first, repair)
