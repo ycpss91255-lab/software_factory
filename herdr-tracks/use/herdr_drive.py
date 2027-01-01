@@ -1596,7 +1596,7 @@ def run():
                 scr = screen(a.name)
             check_screen(scr)
             explanation = herdr("agent", "explain", a.name, "--json", check=False) if a.kind == "agy" else {}
-            if explanation.get("fallback_reason") == "default_known_agent_idle_fallback":
+            if not rejected and explanation.get("fallback_reason") == "default_known_agent_idle_fallback":
                 progress = worktree_progress(a.worktree or a.cwd)
                 now = time.time()
                 if "fallback_since" not in state:
