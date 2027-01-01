@@ -107,7 +107,7 @@ class GeneratedHandoff(unittest.TestCase):
     def test_only_corrected_fields_publish_with_one_failure_budget(self):
         for label, field, value in (
             ("模型", "conclusion", "使用 Codex 核對"),
-            ("個資", "conclusion", "聯絡 person@example.org"),
+            ("個資", "conclusion", "聯絡 person" + "@example.org"),
             ("無依據", "notes", ["已核對"]),
             ("圍欄", "conclusion", "核對\n```python\npass\n```"),
             ("物件", "conclusion", '{"role":"builder"}'),

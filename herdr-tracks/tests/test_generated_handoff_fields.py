@@ -105,13 +105,14 @@ class GeneratedHandoffFields(unittest.TestCase):
                 self.assertEqual(run.code, 0, run.io.records[-1:])
 
     def test_each_role_corrects_only_the_rejected_field(self):
+        email = "person" + "@example.org"
         fields = ("conclusion", "notes", "findings")
         for slot, field, value, leaked in (
-            ("test-writer", "notes", [f"{SOURCE} 聯絡 person@example.org"], "person@example.org"),
+            ("test-writer", "notes", [f"{SOURCE} 聯絡 {email}"], email),
             ("builder", "conclusion", "使用 Codex 完成", "使用 Codex 完成"),
             ("tester", "notes", [f"{SOURCE}\n```python\npass\n```"], "```python"),
             ("review-spec", "notes", [SOURCE + "長" * 70000], "長" * 1000),
-            ("review-standards", "findings", problems("聯絡 person@example.org"), "person@example.org"),
+            ("review-standards", "findings", problems(f"聯絡 {email}"), email),
             ("review-standards", "findings", problems('```json\n{"phase":"build"}\n```'), '{"phase":"build"}'),
             ("review-final", "conclusion", '{"role":"builder"}', '{"role":"builder"}'),
         ):
