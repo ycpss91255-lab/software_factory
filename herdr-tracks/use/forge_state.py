@@ -5,6 +5,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import expand  # noqa: E402
 import handoff  # noqa: E402
 import report  # noqa: E402
 
@@ -35,11 +36,17 @@ def classify(snapshot, issue, trusted, pr_state=None, pr_head=None, current_bran
     final, url = None, None
     text = ""
     candidates = ()
+    notice, tested = None, False
     for c in snapshot.get("comments") or []:
         author = ((c.get("author") or {}).get("login")) if isinstance(c, dict) else None
         if author not in trusted:
             continue
         body = c.get("body") or ""
+        held = report.activation_blockers(body)
+        if held is not None:
+            notice, tested = (held, c.get("url")), False
+            continue
+        tested = tested or report.has_activation_result(body)
         message = LEAD_MESSAGE.match(body)
         if message:
             if message[1] in report.ESCALATION_LABELS and report.comment_issue(c.get("url")) == issue:
@@ -57,7 +64,12 @@ def classify(snapshot, issue, trusted, pr_state=None, pr_head=None, current_bran
         if _final_handoff(b, issue):
             final = (b, c.get("url"), _posted_at(c))
     out = {"kind": None, "handoff_url": url, "pr": None, "pr_state": None, "final_at": final[2] if final else None}
-    if final and current_branch and final[0]["pr"] is not None and str(snapshot.get("state") or "").upper() != "CLOSED":
+    names = [report.canonical_label(str((x or {}).get("name") or "")) for x in snapshot.get("labels") or []]
+    closed = str(snapshot.get("state") or "").upper() == "CLOSED"
+    waiting = None
+    if (notice or report.ACTIVATION_LABEL in names) and not (closed and tested):
+        waiting = {"kind": "waiting", "blockers": notice[0] if notice else [], "closed_untested": closed}
+    if final and current_branch and final[0]["pr"] is not None and not closed:
         try:
             head = pr_head(final[0]["pr"]) if pr_head else None
         except Exception:  # noqa: BLE001
@@ -67,7 +79,7 @@ def classify(snapshot, issue, trusted, pr_state=None, pr_head=None, current_bran
     if final:
         block, furl, _ = final
         out.update(handoff_url=furl or url, pr=block["pr"])
-        if str(snapshot.get("state") or "").upper() == "CLOSED" or block["pr"] is None:
+        if (closed and not waiting) or block["pr"] is None:
             out["kind"] = "done"
             return out
         try:
@@ -75,17 +87,22 @@ def classify(snapshot, issue, trusted, pr_state=None, pr_head=None, current_bran
         except Exception:  # noqa: BLE001
             ps = None
         out["pr_state"] = ps
+        if ps == "MERGED" and waiting:
+            out.update(waiting, released=True)
+            return out
         if ps in FINISHED_PR:
             out["kind"] = "done"
             return out
-    if not candidates:
-        return out
-    out["handoff_url"] = url
-    names = [report.canonical_label(str((x or {}).get("name") or "")) for x in snapshot.get("labels") or []]
+    if candidates:
+        out["handoff_url"] = url
     for label in candidates:
         if label in names:
             out.update(kind=label, text=text)
-            break
+            return out
+    if waiting:
+        out.update(waiting, handoff_url=notice[1] if notice else url, released=False)
+    elif notice:
+        out.update(kind="done", handoff_url=notice[1], released=False)
     return out
 
 
@@ -121,9 +138,17 @@ class GitHubForge:
         out = self._read("pr", "view", str(pr), "-R", self.repo, "--json", "headRefName")
         return str((json.loads(out or "{}") or {}).get("headRefName") or "") or None
 
+    def with_blockers(self, status, issue):
+        if status["kind"] == "waiting":
+            try:
+                status["blockers"] = expand.open_blockers(self._read, self.repo, int(issue))
+            except Exception as exc:  # noqa: BLE001
+                print(f"警告：讀不到 #{issue} 目前的阻擋項，沿用留言記錄（{type(exc).__name__}）", file=sys.stderr)
+        return status
+
     def status(self, issue, current_branch=None):
-        return classify(self.snapshot(issue), int(issue), self.trusted, pr_state=self.pr_state, pr_head=self.pr_head,
-                        current_branch=current_branch)
+        return self.with_blockers(classify(self.snapshot(issue), int(issue), self.trusted, pr_state=self.pr_state,
+                                           pr_head=self.pr_head, current_branch=current_branch), issue)
 
     __call__ = status
 

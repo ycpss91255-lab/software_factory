@@ -134,8 +134,8 @@ python3 -I .herdr-tracks/app/use/coordinator.py status --refresh --state .box/co
 ## 狀態表
 | issue | 狀態 | 最後交接留言 | 更新 | 資源 |
 |---|---|---|---|---|
-「資源」欄（#233）：被擋、需要決定、疑似卡住、疑似卡住（核准提示）、疑似異常標示「保留（<狀態>）：agent 與 tab 不關閉」；完成顯示「待關閉」「已關閉」或「殘留 n 項」；進行中為「-」。
-狀態有：完成、進行中、被擋、需要決定、需 coordinator 決定、需要人處理、疑似卡住（心跳逾時或副作用判定，見下）、疑似卡住（核准提示）（#309，見「以副作用判斷卡住」）、疑似異常（lead 已不在、forge 上也沒有結論，見「狀態隨 forge 更新」）。結論（完成與各種上報）只來自 forge（#371，見「狀態來源：forge」）；herdr agent 狀態只用來判斷進行中、被擋（agent blocked）與異常，不覆蓋 forge 的結論。
+「資源」欄（#233）：被擋、需要決定、疑似卡住、疑似卡住（核准提示）、疑似異常標示「保留（<狀態>）：agent 與 tab 不關閉」；完成顯示「待關閉」「已關閉」或「殘留 n 項」；等待啟用列出未關閉的阻擋項；進行中為「-」。
+狀態有：完成、等待啟用（PR 已合併、尚未實測，見「等待啟用」）、進行中、被擋、需要決定、需 coordinator 決定、需要人處理、疑似卡住（心跳逾時或副作用判定，見下）、疑似卡住（核准提示）（#309，見「以副作用判斷卡住」）、疑似異常（lead 已不在、forge 上也沒有結論，見「狀態隨 forge 更新」）。結論（完成與各種上報）只來自 forge（#371，見「狀態來源：forge」）；herdr agent 狀態只用來判斷進行中、被擋（agent blocked）與異常，不覆蓋 forge 的結論。
 
 ## 通知規則
 只在狀態變為完成、被擋、需要決定時通知使用者；進行中不通知。
@@ -233,7 +233,7 @@ herdr 的狀態文字與更新時間不夠：agent 停在核准提示時 herdr �
 ## 狀態隨 forge 更新（#187、#371）
 狀態表不能在 lead 結束後永遠停在「進行中」，也不依賴 lead 的畫面或回報檔（#371 起 coordinator 不讀 pane 上的回報行；`lead_run.py` 也不再寫 `lead-<n>.report`，`--report-file` 只剩警告）。
 
-`refresh`（`status --refresh`、`watch`、看板）只用 forge 讀取器與 `herdr agent list`，不讀 issue 內文與 PR diff：
+`refresh`（`status --refresh`、`watch`、看板）只用 forge 讀取器與 `herdr agent list`，不讀 PR diff。issue 內文只在等待啟用時由程式取「Blocked by」行（#868）：
 1. 已是「完成」的 issue 不刷新。
 2. 讀 forge：完成或上報標籤就以它為準更新狀態與交接連結（herdr 狀態不覆蓋）。上報過的列每次都重讀（沒有推送）：標籤已移除（決定後 lead 重跑）就回到「進行中」再看 herdr。
 3. forge 讀取失敗（網路、權限、速率限制）：回 `unknown`，不更新任何狀態（不判完成、不判異常、不關閉），下次再查。
@@ -241,6 +241,23 @@ herdr 的狀態文字與更新時間不夠：agent 停在核准提示時 herdr �
 5. herdr 讀不到（連線失敗等）：不更新，狀態維持原樣。
 
 先讀後關：`status --refresh` 先從 forge 取得結論再關閉 lead 與 tab（見「完成即關閉」）。`status` 預設仍只讀存檔，不呼叫 herdr 與 forge；要刷新必須加 `--refresh`，遠端用 `--machine`（forge 在 coordinator 本機讀取）。與心跳（`--stale-timeout`）可同時使用。
+
+## 等待啟用（#868）
+驗收標準寫有「部署後由 coordinator 實測」的 issue，PR 合併後由 lead 保持開啟、加上「等待啟用」標籤並留言記錄阻擋的 issue。
+
+1. `status --refresh` 將它記為「等待啟用」，「資源」欄列出未關閉的阻擋項。阻擋項取 GitHub 相依關係與內文「Blocked by」行，後來才發現的阻擋項也要補在這兩處。
+2. 以 `dispatch --issues` 排入阻擋的 issue。`expand` 會先派它們，再依編號派其他 issue。
+3. 阻擋項都關閉後狀態仍是等待啟用。部署後由 coordinator 實測，以 lead 帳號在 issue 留言「實測結果：執行 `<指令>`，輸出 `<結果>`」，再關閉 issue。下一次 `status --refresh` 才會記為完成。
+
+lead 留下最終交接後照「完成即關閉」關閉 lead 與 tab，狀態表仍保留這個 issue。等待啟用的 issue 不佔派工名額，重新排入時以 `waiting_activation` 跳過。監看對同一則留言只通知一次。
+
+issue 關閉時若在最後一則合併留言之後沒有上述格式的實測結果，狀態仍是等待啟用，「資源」欄會提示誤關。程式只接受以下句型，其他寫法都不算結果：
+
+- 從行首寫起，指令與輸出在同一行，前面只能加「結論：」或「部署後由 coordinator」。
+- 指令用反引號包住，不能是角括號佔位。
+- 輸出以數字開頭，或用反引號包住且含英文字母或數字，不能是角括號佔位。輸出只有中文時，附上結束碼，例如 `rc=0，檢查通過`。
+
+缺少結果時請重新開啟 issue，或補上實測結果留言。程式不判斷指令與輸出的內容是否真實、充分。
 
 ## 完成即關閉（#188、#233）
 審查、驗收與寫測試的角色完成並保存結果後即回收位置。每輪取代關閉（#247）仍會檢查殘留位置。等待與退回修正時沿用同一個 builder，PR 合併或關閉後整組收尾，由 coordinator 關閉 lead 與 `i<n>` tab。暫停單一 issue 是例外（#939）。`pause` 遇到工作中的 agent 或 lead 鎖會延後關閉，監看與 `sweep --close` 會重試。位置記入 layout log，保留 worktree、分支、狀態與結果檔。`resume` 在 lead 執行鎖釋放後沿用或重建位置，以原命令接續。位置表無法判讀或啟動失敗時保留暫停，修復後可重試。

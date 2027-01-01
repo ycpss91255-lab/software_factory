@@ -216,6 +216,37 @@ def global_skill_hint(bad):
             "(the preflight never deletes it)")
 
 
+def pending_hooks(cfg):
+    import ws_harness
+    pending = []
+    for name, note in ws_harness.HOOK_DEPLOYMENTS.items():
+        match = ws_harness.PENDING_HOOK.match(note) if isinstance(note, str) else None
+        if match:
+            pending.append((name, int(match[1])))
+    if not pending:
+        return [], []
+    import lead_io
+    import roles
+    repo = ((cfg or {}).get("forge") or {}).get("repo")
+    lead = roles.resolve_accounts(cfg).get("lead")
+    io = lead_io.LeadIO(repo, lead) if repo and lead else None
+    problems, warnings, states = [], [], {}
+    for name, issue in pending:
+        if issue not in states:
+            try:
+                out = io._try_once(io.gh, "issue", "view", str(issue), "-R", repo, "--json", "state") if io else "{}"
+                states[issue] = json.loads(out).get("state")
+            except (lead_io.GhError, ValueError, AttributeError):
+                states[issue] = None
+        if states[issue] == "CLOSED":
+            problems.append(f"Hook {name} is still not enabled although #{issue}, which it waits for, is closed (#868)")
+        elif states[issue] == "OPEN":
+            warnings.append(f"Hook {name} is not enabled yet; it waits for #{issue} (#868)")
+        else:
+            warnings.append(f"Hook {name} is not enabled yet; could not read whether #{issue}, which it waits for, is closed (#868)")
+    return problems, warnings
+
+
 def gate(ws, cfg, err=None, home=None, env=None, logged_in=None, config=None):
     ws = os.path.expanduser(ws)
     workspace = (cfg or {}).get("workspace", {})
@@ -282,6 +313,13 @@ def gate(ws, cfg, err=None, home=None, env=None, logged_in=None, config=None):
         res["problems"] += accounts
         hints.append(accounts_hint(cfg, config))
         res["blocked"], res["ok"] = True, False
+    inactive, waiting = pending_hooks(cfg)
+    res["warnings"] += waiting
+    if inactive:
+        res["activation_problems"] = inactive
+        res["problems"] += inactive
+        hints.append("Enable the hook in the product's HOOK_DEPLOYMENTS and upgrade the workspace, or reopen the issue it waits for.")
+        res["blocked"], res["ok"] = True, False
     if res["blocked"]:
         res["hint"] = " ".join(hints)
     for w in res["warnings"]:
@@ -319,8 +357,10 @@ def blocked_payload(res):
     wprobs = res.get("workspace_problems") or []
     hook = bool(res.get("hook_problem"))
     has_init = (len(res["problems"]) > len(gprobs) + len(aprobs) + len(hprobs) + len(wprobs)
-                + len(res.get("path_problems", [])) + hook)
+                + len(res.get("path_problems", [])) + len(res.get("activation_problems", [])) + hook)
     parts = []
+    if res.get("activation_problems"):
+        parts.append("a hook is still not enabled")
     if hook:
         parts.append("codex hooks need trust")
     if has_init:

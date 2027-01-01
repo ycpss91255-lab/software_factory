@@ -23,12 +23,34 @@ ESCALATION_LABELS = ("needs-decision", "needs-info", "ready-for-human", "needs-c
 TRIAGE_LABEL = "needs-triage"
 LEGACY_LABELS = ("needs-owner",)
 STATUS_LABELS = (TRIAGE_LABEL, *ESCALATION_LABELS, *LEGACY_LABELS)
+ACTIVATION_LABEL = "等待啟用"
+ACTIVATION_CHECK = re.compile(r"部署後由\s*coordinator\s*實測")
+_ACTIVATION = re.compile(
+    rf"^(?:結論[:：][ \t]*)?PR #\d+ 已合併，{ACTIVATION_LABEL}(?:，受 (#\d+(?:、#\d+)*) 阻擋)?。", re.M)
+_ACTIVATION_RESULT = re.compile(
+    r"^(?:結論[:：][ \t]*)?(?:部署後由[ \t]*coordinator[ \t]*)?實測結果[:：][ \t]*"
+    r"執行[ \t]*`(?!<[^`\n]*>[ \t]*`)[^`\s][^`\n]*`[，,][ \t]*"
+    r"輸出[:： \t][ \t]*(?:[0-9]|`(?![ \t]*<[^`\n]*>[ \t]*`)[^`\n]*[0-9A-Za-z][^`\n]*`)", re.M)
 _URL = re.compile(r"^https?://\S+$")
 _LINE = re.compile(r"^(\S+) #(\d+) (\S+)$")
 
 
 def canonical_label(name):
     return "needs-decision" if name in LEGACY_LABELS else name
+
+
+def activation_notice(pr, blockers):
+    held = f"，受 {'、'.join(f'#{n}' for n in blockers)} 阻擋" if blockers else ""
+    return f"PR #{pr} 已合併，{ACTIVATION_LABEL}{held}。"
+
+
+def activation_blockers(body):
+    m = _ACTIVATION.search(body or "")
+    return [int(n) for n in re.findall(r"#(\d+)", m[1] or "")] if m else None
+
+
+def has_activation_result(body):
+    return bool(_ACTIVATION_RESULT.search(body or ""))
 
 
 def _major_misrouted(e):

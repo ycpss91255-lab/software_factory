@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -23,6 +24,7 @@ SKIP_HINTS = {
     "in_progress": "已在進行中，不重複啟動 lead",
     "kept": "issue team 整組保留中（被擋、需要決定、疑似卡住或異常）；處理後再重新排入",
     "done": "狀態表已記為完成，不再派工",
+    "waiting_activation": "PR 已合併，等待部署後實測；請先處理阻擋啟用的 issue，實測並留言後關閉",
 }
 
 PATH_RE = re.compile(r"(?<![\w/.:-])((?:[\w.-]+/)*[\w-][\w.-]*\.(?:py|md|toml|sh|json|txt|ya?ml|cfg|ini))(?![\w/-])", re.A)
@@ -125,6 +127,15 @@ def blockers(issue, state_of=None):
     if subs:
         return "sub_issues_open", sorted(subs)
     return None, []
+
+
+def open_blockers(gh, repo, n):
+    def read(number, fields):
+        return json.loads(gh("issue", "view", str(number), "-R", repo, "--json", fields))
+
+    data = read(n, "body,blockedBy")
+    return blockers({"number": n, "body": data.get("body"), "blockedBy": data.get("blockedBy")},
+                    lambda m: read(m, "state")["state"])[1]
 
 
 def find_cycles(edges):
@@ -237,7 +248,22 @@ def capacity(cfg=None, running=0, machine=None, collect=None, admit=None, mod=_A
     return {"slots": total, "source": "resources", "hosts": out}
 
 
-def plan(q, live, fetch, cap, held=None):
+def activation_blockers(waiting, fetch):
+    out = set()
+    for n, recorded in waiting.items():
+        out.update(recorded)
+        try:
+            issue = fetch(n)
+            reason, ids = blockers(issue, lambda m: fetch(m)["state"])
+        except Exception as exc:  # noqa: BLE001
+            print(f"警告：讀不到 #{n} 目前的阻擋項，沿用狀態表記錄（{type(exc).__name__}）", file=sys.stderr)
+            continue
+        if reason == "blocked_by":
+            out.update(ids)
+    return out
+
+
+def plan(q, live, fetch, cap, held=None, waiting=None):
     queued = sorted(n for n, e in q["issues"].items() if e.get("status") == "queued" and not paused(e))
     deferred, skipped, info, edges = [], [], {}, {}
     held = held or {}
@@ -273,7 +299,8 @@ def plan(q, live, fetch, cap, held=None):
     busy = [(m, (q["issues"].get(m) or {}).get("files") or []) for m in sorted(live)]
     slots = int(cap["slots"]) if "slots" in cap else max(0, int(cap.get("recommended_parallel") or 0) - len(live))
     ready = []
-    for n in sorted(edges):
+    first = activation_blockers(waiting or {}, fetch) if edges else set()
+    for n in sorted(edges, key=lambda n: (n not in first, n)):
         reason, blk = edges[n]
         if n in cyc:
             defer(n, "cycle", sorted(m for m in blk if m in cyc))

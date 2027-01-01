@@ -33,6 +33,7 @@ HOOK_DEPLOYMENTS = {
     "rm_guard.py": "由 gh_explicit_account.py 呼叫，無需獨立註冊（#706）",
     "coordinator_stop.py": (("claude", "Stop"),),
 }
+PENDING_HOOK = re.compile(r"待 #(\d+)")
 HOOK_IMPACTS = {
     "coordinator_stop.py": "the coordinator will not be reminded before stopping while issues can still be dispatched",
 }

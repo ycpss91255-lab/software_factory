@@ -50,6 +50,51 @@ class NoticeScreens(OpenIssueScreens):
 
 
 class CloseWaitTest(ApprovalCase):
+    def test_deployment_requires_result_before_close(self):
+        class Deployment(OpenIssueScreens):
+            def gh(self, args, env):
+                out = super().gh(args, env)
+                if args[:2] == ["issue", "view"]:
+                    data = json.loads(out)
+                    data["body"] = data["body"].replace("demo 可用", "部署後由 coordinator 實測")
+                    if self.merged and notice:
+                        data["comments"].append(dict(author=dict(login="adm"), body=notice))
+                    return json.dumps(data)
+                return out
+
+        for notice in ("", "完成"):
+            with self.subTest(notice=notice):
+                self.screen = Deployment({})
+                rc, result = self.cli(_paths.tmpdir())
+                self.assertTrue(self.screen.merged, result)
+                self.assertFalse(self.screen.closed)
+                self.assertIn("等待啟用", json.dumps(result, ensure_ascii=False) + "".join(self.screen.comments))
+
+    def test_deployment_stays_open_after_merge_closes_issue(self):
+        class AutoClosed(OpenIssueScreens):
+            def gh(self, args, env):
+                if args[:2] == ["issue", "reopen"]:
+                    self.closed = False
+                    return ""
+                out = super().gh(args, env)
+                if args[:2] == ["issue", "view"]:
+                    data = json.loads(out)
+                    data["body"] = data["body"].replace("demo 可用", "部署後由 coordinator 實測")
+                    return json.dumps(data)
+                return out
+
+            def run(self, argv, **kw):
+                result = super().run(argv, **kw)
+                if argv[:3] == ["gh", "pr", "merge"] and result.returncode == 0:
+                    self.closed = True
+                return result
+
+        self.screen = AutoClosed({})
+        rc, result = self.cli(_paths.tmpdir())
+        self.assertTrue(self.screen.merged, result)
+        self.assertFalse(self.screen.closed)
+        self.assertIn("等待啟用", json.dumps(result, ensure_ascii=False) + "".join(self.screen.comments))
+
     def test_merge_notice_retries_before_close(self):
         self.screen = NoticeScreens()
         self.completed(_paths.tmpdir())

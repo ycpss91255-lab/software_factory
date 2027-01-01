@@ -33,7 +33,8 @@ NEEDS_COORDINATOR = "需 coordinator 決定"
 NEEDS_HUMAN = "需要人處理"
 STATE_BY_LABEL = {"needs-coordinator": NEEDS_COORDINATOR, "ready-for-human": NEEDS_HUMAN}
 STUCK_APPROVAL = "疑似卡住（核准提示）"
-NOTIFY_STATES = ("完成", "被擋", "需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN, "疑似卡住", STUCK_APPROVAL, "疑似異常")
+WAITING = report.ACTIVATION_LABEL
+NOTIFY_STATES = ("完成", "被擋", "需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN, "疑似卡住", STUCK_APPROVAL, "疑似異常", WAITING)
 KEEP_STATES = ("被擋", "需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN, "疑似卡住", STUCK_APPROVAL, "疑似異常")
 QUOTA_WAIT = "等待額度"
 LIVE_STATES = ("進行中", "疑似卡住", STUCK_APPROVAL, QUOTA_WAIT)
@@ -41,7 +42,7 @@ ESCALATED_STATES = ("需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN)
 BLOCKED = "被擋"
 BLOCKED_CONFIRM_SAMPLES = 2
 BLOCKED_FIELDS = ("blocked_samples", "blocked_confirmed", "blocked_without_lead", "report_settled")
-STATE_BY_FORGE = {"done": "完成", "needs-decision": "需要決定", "needs-info": "需要決定", **STATE_BY_LABEL}
+STATE_BY_FORGE = {"done": "完成", "waiting": WAITING, "needs-decision": "需要決定", "needs-info": "需要決定", **STATE_BY_LABEL}
 STATE_BY_AGENT = {"blocked": "被擋", "working": "進行中", "idle": "進行中", "unknown": "進行中"}
 
 
@@ -143,12 +144,20 @@ def parse_escalation(line):
     return label, int(parts[1][1:]), parts[2]
 
 
+CLOSED_UNTESTED = "issue 已關閉但沒有實測結果，請重新開啟或補上實測結果留言"
+
+
+def _closed_untested(row):
+    return bool((row.get("activation") or {}).get("closed_untested"))
+
+
 def _notification(n, row):
-    return f"#{n} {row['state']}" + (f" {row['handoff_url']}" if row.get("handoff_url") else "")
+    return (f"#{n} {row['state']}" + (f" {row['handoff_url']}" if row.get("handoff_url") else "")
+            + (f"（{CLOSED_UNTESTED}）" if _closed_untested(row) else ""))
 
 
 def _new_watch_report(row, message):
-    key = row.get("handoff_url") or message
+    key = message if _closed_untested(row) else row.get("handoff_url") or message
     if row.get("watch_report") == key:
         return False
     row["watch_report"] = key
@@ -183,6 +192,8 @@ class StatusTable:
         row = self.rows.setdefault(n, {"state": None, "handoff_url": None, "updated": None})
         changed = row["state"] != state
         row["state"], row["updated"] = state, now
+        if state != WAITING:
+            row.pop("activation", None)
         if url:
             if state in ESCALATED_STATES and url != row.get("handoff_url"):
                 changed = True
@@ -192,7 +203,7 @@ class StatusTable:
 
     def dispatched(self, n, now, config=None, box=None):
         prev = self.rows.get(n) or {}
-        finished = prev.get("state") == "完成" or "closed" in prev
+        finished = prev.get("state") in ("完成", WAITING) or "closed" in prev
         self._set(n, "進行中", now)
         for field in BLOCKED_FIELDS:
             self.rows[n].pop(field, None)
@@ -215,6 +226,9 @@ class StatusTable:
             row["pr"] = fs["pr"]
         if fs.get("pr_state"):
             row["pr_state"] = fs["pr_state"]
+        if state == WAITING:
+            row["activation"] = {"blockers": list(fs.get("blockers") or ()), "released": bool(fs.get("released")),
+                                 "closed_untested": bool(fs.get("closed_untested"))}
         return True
 
     def blocked(self, n, now):
@@ -225,7 +239,7 @@ class StatusTable:
         row = self.rows.get(n)
         if row:
             row.pop("blocked_without_lead", None)
-        if row and row["state"] in ("完成", "需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN) and agent_status != "blocked":
+        if row and row["state"] in ("完成", "需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN, WAITING) and agent_status != "blocked":
             return
         state = STATE_BY_AGENT.get(agent_status, "進行中")
         if row and row["state"] == "進行中" and state == "進行中" and agent_status != "working":
@@ -235,7 +249,7 @@ class StatusTable:
     def on_closed(self, n, now, items, residual, done=False):
         row = self.rows.setdefault(n, {"state": None, "handoff_url": None, "updated": None})
         row["closed"] = {"at": now, "items": list(items), "residual": list(residual)}
-        if done and not residual and row["state"] != "完成":
+        if done and not residual and row["state"] not in ("完成", WAITING):
             row["state"], row["updated"] = "完成", now
 
     def lead_gone(self, n, now):
@@ -312,6 +326,10 @@ class StatusTable:
         state = row["state"]
         if state in KEEP_STATES:
             return f"保留（{state}）：agent 與 tab 不關閉"
+        if state == WAITING:
+            held = "、".join(f"#{n}" for n in (row.get("activation") or {}).get("blockers", ()))
+            text = f"受 {held} 阻擋" if held else "沒有未關閉的阻擋項，待部署後實測"
+            return text + (f"；{CLOSED_UNTESTED}" if _closed_untested(row) else "")
         if state == "完成":
             closed = row.get("closed")
             if not closed:
@@ -371,7 +389,9 @@ def refresh(n, run, machine, table, now, forge=None, box=None, show_pending=Fals
             fs = forge(n, current_branch=branch) if branch else forge(n)
         except Exception:  # noqa: BLE001
             return "unknown"
-    if fs is not None and fs.get("kind") == "done" and stale_final(row, fs):
+    if fs is not None and fs.get("kind") in ("done", "waiting") and stale_final(row, fs):
+        fs = dict(fs, kind=None)
+    if fs is not None and fs.get("released") is False and lead_running(box, n):
         fs = dict(fs, kind=None)
     if fs is not None:
         if table.on_forge(n, fs, now):
@@ -630,9 +650,15 @@ def close_verified(n, run, machine=None, box=None, *, preserve_log=False):
     return {"closed": closed, "residual": residual}
 
 
+def _team_finished(row):
+    if not row:
+        return False
+    return row["state"] == "完成" or (row["state"] == WAITING and bool((row.get("activation") or {}).get("released")))
+
+
 def close_and_record(n, run, machine, table, now, box=None):
     row = table.rows.get(n)
-    if not row or row["state"] != "完成" or _cleanly_closed(row):
+    if not _team_finished(row) or _cleanly_closed(row):
         return None
     res = close_verified(n, run, machine, box)
     table.on_closed(n, now, res["closed"], res["residual"])
@@ -1196,8 +1222,10 @@ def expand_plan(state, gh=None, resources=None, run=None):
     held = {n: "done" if r.get("state") == "完成" or _cleanly_closed(r)
             else "in_progress" if r.get("state") in LIVE_STATES else "kept"
             for n, r in rows.items() if r.get("state") in LIVE_STATES + KEEP_STATES + ("完成",)}
+    waiting = {n: (r.get("activation") or {}).get("blockers", ()) for n, r in rows.items() if r.get("state") == WAITING}
+    held.update(dict.fromkeys(waiting, "waiting_activation"))
     held.update(dict.fromkeys(started, "in_progress"))
-    return expand.plan(q, live, lambda n: expand.relations(gh, cfg["forge"]["repo"], n), cap, held), q
+    return expand.plan(q, live, lambda n: expand.relations(gh, cfg["forge"]["repo"], n), cap, held, waiting), q
 
 
 def run_expand(a, run, launcher, ts, gh, resources):
@@ -1475,7 +1503,7 @@ def watch_all(a, run, now, git, forge, readers, launcher=None, gh=None, resource
             for n, row in table.rows.items():
                 if row["state"] != "完成":
                     release_idle(n, row, run, expand.paused(issues.get(n, {})), a.machine)
-        active = {n: row for n, row in table.rows.items() if not row.get("closed")
+        active = {n: row for n, row in table.rows.items() if (not row.get("closed") or row["state"] == WAITING)
                   and row["state"] != "完成" and not _watch_suppressed(issues.get(n, {}), _team_box(a, row), n)}
         if forge is None:
             import watch_remote
@@ -1532,7 +1560,7 @@ def watch_all(a, run, now, git, forge, readers, launcher=None, gh=None, resource
                 continue
             message = _notification(n, row) if waiting is None else f"#{n} 等待完整測試"
             last = row.get("watch_alert", {})
-            if row["state"] in ESCALATED_STATES:
+            if row["state"] in ESCALATED_STATES + (WAITING,):
                 if not _new_watch_report(row, message):
                     continue
             elif row["state"] == BLOCKED:
@@ -1547,7 +1575,7 @@ def watch_all(a, run, now, git, forge, readers, launcher=None, gh=None, resource
                 alerts[n] = _dispatcher_alert(a, row, message, seen.get("text"))
             row["watch_alert"] = {"message": message, "at": ts}
         for n, row in table.rows.items():
-            if row["state"] != "完成" or _cleanly_closed(row) or expand.paused(issues.get(n, {})):
+            if not _team_finished(row) or _cleanly_closed(row) or expand.paused(issues.get(n, {})):
                 continue
             box = _team_box(a, row)
             if n not in active and unresolved_team(n, run, a.machine, box):
@@ -1568,7 +1596,7 @@ def watch_all(a, run, now, git, forge, readers, launcher=None, gh=None, resource
         current.save(a.state)
         for n in notices:
             print(alerts[n], flush=True)
-        if notices and all(row["state"] == "完成" for row in current.rows.values()):
+        if notices and all(row["state"] in ("完成", WAITING) for row in current.rows.values()):
             print("目前沒有進行中的派工", flush=True)
         if _is_dispatcher() and (notices or ts >= expand_at):
             expand_error = _expand_ready(a, run, launcher, ts, gh, resources, expand_error)
@@ -1977,7 +2005,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         run = run or _herdr_run
         issues = expand.load_queue(a.state)["issues"]
         for n in sorted(t.rows):
-            if t.rows[n].get("closed") or expand.paused(issues.get(n, {})):
+            if (t.rows[n].get("closed") and t.rows[n]["state"] != WAITING) or expand.paused(issues.get(n, {})):
                 continue
             box = _team_box(a, t.rows[n])
             if unresolved_team(n, run, a.machine, box):

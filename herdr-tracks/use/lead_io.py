@@ -20,6 +20,7 @@ import body_lint  # noqa: E402
 import bounded_run  # noqa: E402
 import decisions  # noqa: E402
 import evidence  # noqa: E402
+import expand  # noqa: E402
 import handoff  # noqa: E402
 import herdr_drive  # noqa: E402
 import report  # noqa: E402
@@ -464,7 +465,7 @@ class LeadIO:
             token = token.strip()
         else:
             token = self._auth_env()["GH_TOKEN"]
-        if args[:2] in (("issue", "edit"), ("issue", "comment"), ("issue", "close"), ("pr", "comment")):
+        if args[:2] in (("issue", "edit"), ("issue", "comment"), ("issue", "close"), ("issue", "reopen"), ("pr", "comment")):
             self.invalidate_issue(args[2])
         role = getattr(self, "account_roles", {}).get(author, "交接角色") if author else "lead"
         return self._request(["gh", *args], {"GH_TOKEN": token}, role=role, check=check, **kw)
@@ -1107,25 +1108,62 @@ class LeadIO:
                 del self.github_waits[operation]
         resume_call(self, self._close_issue, issue, pr)
 
+    def _merge_noticed(self, issue, marker):
+        self.flush()
+        records = self.issue_comment_records(issue, fresh=True)
+        return any(r["author"] == self.gh_user and marker in r["body"] for r in records)
+
+    def _send_merge_notice(self, issue, pr, text, marker):
+        body = f"結論：{text}\n\n依據：https://github.com/{self.repo}/pull/{pr}\n\n{marker}\n"
+        previous = self.require_delivery
+        self.require_delivery = True
+        try:
+            delivered = send_generated(self, issue, body)
+        finally:
+            self.require_delivery = previous
+        if not delivered and self.box:
+            raise RequestError(f"PR #{pr} 已合併，尚未確認 issue #{issue} 的合併通知已送出")
+
+    def _activation_blockers(self, issue):
+        try:
+            return expand.open_blockers(self.gh, self.repo, issue)
+        except (GhError, ValueError, KeyError, TypeError) as exc:
+            if isinstance(exc, GhError) and transient(exc):
+                raise
+            print(f"警告：讀不到 #{issue} 的相依關係，只依內文記錄阻擋項：{self._brief(str(exc))}", file=sys.stderr)
+            return expand.body_blockers({"number": issue, "body": self.issue_body(issue)})
+
+    def _await_activation(self, issue, pr):
+        marker = f"<!-- herdr-tracks:activation:{pr} -->"
+        if self._merge_noticed(issue, marker):
+            return
+        self._add_label(issue, report.ACTIVATION_LABEL)
+        st = self._issue_state(issue)
+        if st == "OPEN":
+            self._sleep(self.poll_s)
+            st = self._issue_state(issue)
+        if st == "CLOSED":
+            self._gh("issue", "reopen", str(issue), "-R", self.repo)
+            st = self._issue_state(issue)
+        if st != "OPEN":
+            raise RequestError(f"PR #{pr} 已合併，但無法確認 issue #{issue} 保持開啟等待實測（狀態 {st or '讀不到'}）")
+        text = report.activation_notice(pr, self._activation_blockers(issue))
+        self._send_merge_notice(issue, pr, f"{text}\n\n驗收標準含部署後實測，本 issue 保持開啟。"
+                                           "請 coordinator 部署後實測，以「實測結果：執行 `<指令>`，輸出 `<結果>`」"
+                                           "留言後再關閉。", marker)
+
     def _close_issue(self, issue, pr):
+        needs_activation = getattr(self, "needs_activation", None)
+        if needs_activation and needs_activation(issue):
+            self._await_activation(issue, pr)
+            return
         st = self._issue_state(issue)
         if st == "CLOSED":
             return
         if st == "OPEN":
             marker = f"<!-- herdr-tracks:merged-pr:{pr} -->"
-            self.flush()
-            records = self.issue_comment_records(issue, fresh=True)
-            if not any(r["author"] == self.gh_user and marker in r["body"] for r in records):
-                body = (f"結論：PR #{pr} 已以 merge commit 合併，lead 將關閉本 issue。\n\n"
-                        f"依據：https://github.com/{self.repo}/pull/{pr}\n\n{marker}\n")
-                previous = self.require_delivery
-                self.require_delivery = True
-                try:
-                    delivered = send_generated(self, issue, body)
-                finally:
-                    self.require_delivery = previous
-                if not delivered and self.box:
-                    raise RequestError(f"PR #{pr} 已合併，尚未確認 issue #{issue} 的合併通知已送出")
+            if not self._merge_noticed(issue, marker):
+                self._send_merge_notice(issue, pr, f"PR #{pr} 已以 merge commit 合併，lead 將關閉本 issue。", marker)
             self._gh("issue", "close", str(issue), "-R", self.repo, check=False)
             st = self._issue_state(issue)
             if st == "CLOSED":
