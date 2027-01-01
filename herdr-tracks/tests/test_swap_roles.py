@@ -214,7 +214,7 @@ class SwapRolesTest(ApprovalCase):
 
         self.screen.drive = exhaust
         tmp = _paths.tmpdir()
-        self.disable_role_switch(tmp)
+        self.enterContext(patch.object(self, "cli", partial(self.cli, wait_for_quota=True)))
         with patch("time.time", lambda: now), patch.object(self, "wait", reset):
             self.completed(tmp)
 
