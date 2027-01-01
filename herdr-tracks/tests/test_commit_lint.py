@@ -256,6 +256,28 @@ class ReplayableRedTest(unittest.TestCase):
 
 
 class CliTest(unittest.TestCase):
+    def test_closing_text_in_red_evidence(self):
+        message = RED.replace("（#7）", "（#1166）")
+        for text, allowed in (("Closes #1166", True), ("提到 #7", True),
+                              ("Closes #7", False), ("Fixes org/repo#7", False),
+                              ("Resolved: https://github.com/org/repo/issues/7", False)):
+            with self.subTest(text=text):
+                line = f"FAIL: test_unbalanced  AssertionError: '{text}'"
+                result = self.run_cli(message.replace("FAIL: test_unbalanced  'approve' != 'escalate'", line))
+                output = result.stdout + result.stderr
+                if allowed:
+                    self.assertEqual(result.returncode, 0, output)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(line, output)
+                    self.assertRegex(output, "移除|拿掉|去掉|刪除|改寫|改成|改為|去除|避免|不要|省略|替換")
+
+    def test_subject_closes_other_issue(self):
+        message = RED.replace("引號不平衡要上報", "引用 Closes #8")
+        result = self.run_cli(message)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(message.splitlines()[0], result.stdout + result.stderr)
+
     def run_cli(self, text):
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as f:
             f.write(text)
