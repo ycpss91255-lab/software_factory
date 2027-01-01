@@ -42,8 +42,18 @@ class PremiseRed(unittest.TestCase):
         self.assertTrue(flow.adjusted)
         self.assertEqual(names(flow.drive).count(premise.BUILDER), 3 if resume else 2, result)
         self.assertEqual(lead_run.exit_code(result["status"]), 0 if resume else 2, result)
-        state = round_restart.read_state(os.path.join(flow.tmp, "box"), 7)
-        self.assertEqual(bool(state.get("premise_pending")), not resume)
+        if resume:
+            self.assertNotIn("needs-coordinator", flow.io.held)
+        else:
+            self.assertEqual(flow.io.merge_guard(7), "測試前提尚未完成驗證")
+            before = list(names(flow.drive))
+            runner, _, _ = premise.make(flow.tmp, drive=flow.dispatch, io=flow.io,
+                                        resolved=premise.CHAIN, patch_id_fn=lambda: flow.io.head)
+            runner.sh = flow.shell
+            runner.bind(flow.io)
+            retry = runner.verify(7)
+            self.assertEqual(retry.get("reason"), "coordinator_decision", retry)
+            self.assertEqual(names(flow.drive), before)
 
     def test_red_extending_existing_import_resumes_builder(self):
         self.import_round("from os.path import join as combine, basename, split", True)
