@@ -149,6 +149,25 @@ class BatchDispatchTest(Env):
         self.assertNotIn(url, self.dispatcher_watch(102, forge))
         self.assertEqual(self.launched, [7, 8])
 
+    def test_dispatcher_continues_interrupted_batch_without_duplicates(self):
+        class Killed(BaseException):
+            pass
+
+        start = self.launcher
+
+        def interrupted(n, *args, **kwargs):
+            if n == 8:
+                raise Killed
+            return start(n, *args, **kwargs)
+
+        self.gh = FakeGh({7: issue(7), 8: issue(8)})
+        with mock.patch.object(self, "launcher", interrupted), self.assertRaises(Killed):
+            self.batch("7:a,8:b")
+        self.assertEqual(self.launched, [7])
+        for now in (101, 102):
+            self.dispatcher_watch(now)
+            self.assertEqual(self.launched, [7, 8])
+
     def test_independent_issues_all_start_at_once(self):
         self.gh = FakeGh({1: issue(1), 2: issue(2), 3: issue(3)})
         rc, out, err = self.batch("1:a,2:b,3:c")
