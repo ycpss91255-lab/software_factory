@@ -154,6 +154,11 @@ class PremiseRed(unittest.TestCase):
         self.assertEqual(names(flow.drive).count(premise.BUILDER), 3, result)
         self.assertEqual(lead_run.exit_code(result["status"]), 0, result)
 
+    def test_passing_assertion_inserted_before_same_failure_resumes_builder(self):
+        failure = "        self.assertEqual(calc.add(100, 1), 100)\n"
+        passing = "        self.assertEqual(calc.add(98, 1), 99)\n"
+        self.mixed_round(lambda source: source.replace(failure, passing + failure), True)
+
     def test_same_failure_after_red_edit_resumes_builder(self):
         self.mixed_round(lambda source: source.replace("calc.add(100, 1)", "calc.add(1, 100)"), True)
 
