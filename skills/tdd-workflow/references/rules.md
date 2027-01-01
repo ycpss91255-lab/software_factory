@@ -158,7 +158,7 @@ reviewer 分成兩個面向，各用**全新的 context**（各自獨立的 agen
 | Spec（issue 的每個視角各一個） | 實作是否符合 issue 需求與驗收標準 | `requirements_met`、`evidence_verified`（自己重跑紅 commit 確認它會失敗，不看自述；改到行為的 PR 在此項附 `rerun`，`red`、`green` 各填 `command`、`exit_code`（紅非 0、綠為 0）、`output` 輸出摘要，缺則由 `lead_run` 轉為 major，#315）、`single_event` |
 | Standards（固定一個） | repo 規範與慣例、測試與程式碼品質；以 code smell 清單當判斷題，repo 規範優先 | `seam_only`（只透過約定的公開介面）、`no_internal_mock`（不 mock 自己的模組，只在系統邊界 mock）、`independent_expected`（期望值來自獨立來源、非同義反覆）、`red_reason_match`（紅燈原因吻合）、`slice_pairs`（一個行為一組紅綠 commit；新鏈路可一個綠 commit 帶多行 `Red:`，#555） |
 
-- tester 面向沿用既有流程，`checks` 為空陣列。
+- 驗收 tester 的必答檢查項是 `probe`，附 `probes` 逐次列出反例的 `command`、`exit_code`、`output`。反例經 `tools/probe.py` 執行，沒有執行結果的驗收不得通過（#1223，見 `verify.md`）。
 - **每一輪都是全新 agent（#247）：** reviewer（Spec、Standards 各一）與 tester 在每一輪 review（含退回修正後的下一輪）都由 lead 先關閉上一輪的、再啟動全新 agent（新 session，不帶上一輪對話），builder 沿用同一個 agent。由 `lead_run` 的 `round_restart` 程式強制，輪次與 agent 識別不得與上一輪相同；細節見 `lead.md`「每輪重啟（#247）」。
 - 未通過的檢查項由 workflow 轉成 major 意見，進入 Fix 由 builder 修正；缺必填檢查項時 workflow 回傳 `reviewIncomplete`，不進入 Fix。
 - refactor 需求只提出，不由 reviewer 自己改。
@@ -183,7 +183,7 @@ lead 派出的各角色都不自行發布留言與 review，只寫入派工訊�
 | lead | 單一 issue 從開工到合併與收尾 | 驅動 issue team、核對閘門、批准或拒絕單次指令、退回修正、經 `lead_run` 將各角色的交接與 review 排入佇列送出並合併 | 不自己下 `gh pr merge`；不開 PR、不撰寫 review、不開關 issue；不修改測試；不決定範圍或 seam 變更、跳過與破壞性操作 | 實作交給 builder；測試交給寫測試的 tester；拆分 issue、需要使用者決定或無法排除的阻礙以既有標籤上報，由派工 sub agent 處理 |
 | 寫測試的 tester | 確認失敗原因、提交紅燈 | 修改測試檔、評估後修改或刪除既有測試、以 `commit_tdd.py` 提交紅燈與測試調整 | 不修改測試以外的檔案；不推送、不開 PR、不合併、不開關 issue | 實作交給 builder；seam 或需求有疑問交給 lead |
 | builder | 實作綠燈、整理、開 PR、依退回修正 | 在自己的 worktree 修改產品檔案、提交綠燈與整理、合併 base、推送自己的 feature 分支、開 PR | 不修改、刪除或弱化測試；不送 review、不合併 PR、不開關 issue、不 force push | 測試有誤回報 `tests_wrong`，由 lead 交給寫測試的 tester；其他交給 lead |
-| 驗收 tester | 重播紅綠、驗證結果 | 以 `accept.py --replay` 重跑紅綠、以錯誤輸入驗證程式、寫入本機留言檔與結果檔；無 CI 且單階段審查時執行完整測試 | 不修改程式與測試、不 commit；不自行發布留言與 review；不開 PR、不合併、不開關 issue | 留言由 lead 排入佇列送出；發現的問題與其他事項交給 lead |
+| 驗收 tester | 重播紅綠、驗證結果 | 以 `accept.py --replay` 重跑紅綠、以 `probe.py` 執行反例、寫入本機留言檔與結果檔；無 CI 且單階段審查時執行完整測試 | 不修改程式與測試、不 commit；不自行發布留言與 review；不開 PR、不合併、不開關 issue | 留言由 lead 排入佇列送出；發現的問題與其他事項交給 lead |
 | Spec reviewer | 核對需求、驗收標準與紅綠證據 | 讀取 issue 與 PR、以 `accept.py --replay` 重跑紅綠、將審查內容寫入本機留言檔與結果檔 | 不修改程式與測試、不 commit；不自行發布留言與 review；不開 PR、不合併、不開關 issue；不自行放行 | review 由 lead 排入佇列送出；發現的問題與其他事項交給 lead |
 | Standards reviewer | 檢查規範、提交歷史、測試與程式碼品質 | 讀取 issue 與 PR、以 `accept.py --replay` 重跑紅綠、將審查內容寫入本機留言檔與結果檔 | 不修改程式與測試、不 commit；不自行發布留言與 review；不開 PR、不合併、不開關 issue；不自行整理程式 | review 由 lead 排入佇列送出；整理需求、發現的問題與其他事項交給 lead |
 | 最後把關 | 第一階段通過後審查整份 PR | 讀取第一階段與驗收結果、以 `accept.py --replay` 重跑紅綠、判定 `pass` 或 `fixes`、將審查內容寫入本機留言檔與結果檔；無 CI 時執行完整測試 | 不修改程式與測試、不 commit；不自行發布留言與 review；不開 PR、不合併、不開關 issue | review 由 lead 排入佇列送出；需修正的項目與其他事項交給 lead |

@@ -163,7 +163,7 @@ init 產生的 `<ws>/.claude/settings.json` 包含下列設定，重跑時沿用
 | researcher（`--role researcher`，#1151）寫入自己這一輪的結果檔與留言檔以外的路徑 | 擋下 |
 | Bash 的寫檔目標（重新導向、`tee`、`rm`、`mv` 的來源與目的、`cp`、`touch`、`sed -i`、`perl -i`、`truncate`、`dd of=`，含 `cd`、`sh -c`、`env` 前綴）是測試檔或 `<box>` 的非控制檔（#433，`approvals.test_writer_shell`） | 放行 |
 | Bash 的寫檔目標是實作檔、範圍外或 `<box>` 控制檔；含 `$( )`、反引號、子 shell、`xargs` 交給寫檔程式、`find -exec／-delete` 看不出目標 | 擋下（#433） |
-| 驗收 tester、reviewer（spec、standards、最後把關）與 researcher 的 Bash（`--role tester`／`reviewer`／`researcher`，#609、#1151）：以 `approvals.decide` 判定，與 codex 指令核准提示同一條路徑；只有放行（approve）通過，拒絕與上報都擋下（hook 沒有可上報的對象）。`accept.py --replay` 對驗收 tester 與 reviewer 放行，`post_review.py` 只對 reviewer 放行；`gh pr comment --body-file`、唯讀 `git`／`gh` 放行；`git` 寫入、檔案寫入、`commit_tdd.py`、環境變數前綴、絕對路徑與複合指令擋下；帶 `--repo` 時指向其他 repo 的 `gh` 指令擋下 | 依判定 |
+| 驗收 tester、reviewer（spec、standards、最後把關）與 researcher 的 Bash（`--role tester`／`reviewer`／`researcher`，#609、#1151）：以 `approvals.decide` 判定，與 codex 指令核准提示同一條路徑；只有放行（approve）通過，拒絕與上報都擋下（hook 沒有可上報的對象）。`accept.py --replay` 對驗收 tester 與 reviewer 放行，`probe.py` 的固定寫法只對驗收 tester 放行（#1223），`post_review.py` 只對 reviewer 放行；`gh pr comment --body-file`、唯讀 `git`／`gh` 放行；`git` 寫入、檔案寫入、`commit_tdd.py`、環境變數前綴、絕對路徑與複合指令擋下；帶 `--repo` 時指向其他 repo 的 `gh` 指令擋下 | 依判定 |
 | 其他工具（Read 等） | 放行 |
 | 輸入不是 JSON、格式不符、沒有寫入路徑或指令 | 擋下（fail-closed） |
 
