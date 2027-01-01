@@ -119,6 +119,15 @@ class PremiseRed(unittest.TestCase):
                  "        self.assertEqual(calc.add(0, 3), 3)\n")
         self.mixed_round(lambda source: source + guard, True, red_source=red)
 
+    def test_passing_guard_after_red_reporting_temp_directory_resumes_builder(self):
+        red = ("\n    def test_limit(self):\n"
+               "        import tempfile\n"
+               "        with tempfile.TemporaryDirectory(prefix='calc-') as path:\n"
+               "            self.assertEqual(calc.add(100, 1), 100, msg=f'workdir {path}')\n")
+        guard = ("\n    def test_zero(self):\n"
+                 "        self.assertEqual(calc.add(0, 3), 3)\n")
+        self.mixed_round(lambda source: source + guard, True, red_source=red)
+
     def test_passing_guard_before_red_resumes_builder(self):
         flow = premise.LocalPremiseTest()
         self.addCleanup(flow.doCleanups)
