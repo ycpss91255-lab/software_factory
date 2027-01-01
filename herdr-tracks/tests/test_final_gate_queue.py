@@ -123,7 +123,7 @@ class GitForge(Forge):
 
 
 def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="agent", patch_id_fn=None,
-            real_patch_id=False, repo_ws=None, run_issue=lead.run_issue, locked=False):
+            real_patch_id=False, repo_ws=None, run_issue=lead.run_issue, locked=False, run_suite=None):
     n = forge.issue
     io, _ = mk(forge)
     io.repo = forge.repo = f"org/repo-{Path(repo_ws or ws).name}"
@@ -170,6 +170,8 @@ def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="
 
     def shell(argv, **kw):
         if any(str(arg).endswith("full_suite.py") for arg in argv):
+            if run_suite:
+                return run_suite(argv)
             record_suite(argv)
             return 0, "test --all (exit 0) tests=42"
         if isinstance(forge, GitForge) and argv[0] == "git":
