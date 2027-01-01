@@ -1007,7 +1007,8 @@ def run_pause(a, run=None, launcher=None):
             _emit({"error": problem})
             return 1
     else:
-        rebuild = bool(row) and not row.get("lead_command") and bool(a.slug or a.branch_type)
+        open_team = row.get("box") and not row.get("closed") and not expand.paused(target)
+        rebuild = bool(row) and not row.get("lead_command") and bool(a.slug or a.branch_type or open_team)
         try:
             if rebuild:
                 row["lead_command"] = resume_command(a.issue, row, a.slug, a.branch_type)
