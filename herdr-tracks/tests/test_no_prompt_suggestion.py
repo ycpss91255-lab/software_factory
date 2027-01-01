@@ -70,8 +70,6 @@ class LaunchPathsTest(unittest.TestCase):
             if argv[:2] == ("agent", "read"):
                 return {"raw": COMPOSER["claude"]}
             j = " ".join(argv)
-            if "pane process-info" in j:
-                return 0, json.dumps(idle_pane())
             if "tab list" in j:
                 return {"result": {"tabs": []}}
             if "tab create" in j:
@@ -112,6 +110,8 @@ class LaunchPathsTest(unittest.TestCase):
         def run(argv):
             calls.append(list(argv))
             j = " ".join(argv)
+            if "pane process-info" in j:
+                return 0, json.dumps(idle_pane())
             if "tab list" in j:
                 return 0, '{"result":{"tabs":[]}}'
             if "tab create" in j:
