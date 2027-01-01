@@ -100,6 +100,18 @@ class CoordinatorIssueCreate(unittest.TestCase):
                     result = self.guard(prefix + command, role)
                     self.assertEqual(result.returncode, 2, result.stderr)
 
+    def test_alternate_forms_still_checked(self):
+        self.write_body(["驗收標準"])
+        for form in ("gh issue new -R o/r --title t {}", "gh -R o/r issue create --title t {}",
+                     "env X=1 gh issue create -R o/r --title t {}",
+                     "bash -c 'gh issue create -R o/r --title t {}'"):
+            for args, missing in (("--label bug " + self.file_arg, "驗收標準"),
+                                  (self.file_arg, "--label"), ("--label bug", "--body-file")):
+                with self.subTest(form=form, missing=missing):
+                    result = self.guard(form.format(args))
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn(missing, result.stderr)
+
     def test_required_sections_follow_label(self):
         repair = ["Root cause", "最小範例"]
         for label, missing in (("enhancement", repair), ("research", repair + ["Test seams"])):
