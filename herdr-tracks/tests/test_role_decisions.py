@@ -24,3 +24,20 @@ class RoleDecisions(unittest.TestCase):
                     self.assertIn("[]", message)
                     self.assertRegex(message, "摘要|內文")
                     self.assertIn("blockers", message)
+
+    def test_task_routes_explanations_and_blockers(self):
+        import test_lead_run as fixture
+        import test_team_fills_sections as sections
+
+        runner, _, _ = fixture.make(_paths.tmpdir())
+        runner.ctx.update(round=1, pr=12, head="a" * 40)
+        _, drive, _ = sections.verify(fixture.GOOD_ISSUE + sections.EXAMPLE, sections.ROOT)
+        research = next(tasks[0] for name, tasks in drive.tasks.items() if "research" in name)
+        for role, task in (("researcher", research), ("builder", runner.build_task()),
+                           ("reviewer", runner.review_task("spec", 12)), ("tester", runner.review_task("tester", 12))):
+            with self.subTest(role=role):
+                guidance = "\n".join(line for line in task.splitlines() if "decisions" in line and not line.strip().startswith('"'))
+                self.assertFalse("並列入交接留言的 decisions" in guidance)
+                self.assertRegex(guidance, r"decisions[^\n]{0,40}\[\]")
+                self.assertRegex(guidance, "摘要|內文")
+                self.assertIn("blockers", guidance)
