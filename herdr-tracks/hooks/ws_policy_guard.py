@@ -278,6 +278,9 @@ def restored_paths(verb, words, cwd):
 
 
 def pathspec_tree(spec, cwd):
+    exact = spec.removeprefix(":(literal)")
+    if cwd and exact != spec and not PATHSPEC_GLOB.search(exact):
+        return os.path.normpath(cwd.resolve() / exact)
     literal, *pattern = PATHSPEC_GLOB.split(spec, maxsplit=1)
     if cwd and (spec.startswith(":") or pattern and ".." in pattern[0]):
         base = cwd.resolve()
