@@ -123,6 +123,17 @@ class RoleDuties(unittest.TestCase):
                         self.assertEqual(result.returncode, 2, result.stderr)
                         self.assertRegex(result.stderr, OWNER)
 
+    def test_lead_cannot_change_environment_to_dispatch(self):
+        for command in (f"env {DISPATCHER} {WATCH}", f"export {DISPATCHER} && {WATCH}",
+                        f"export {DISPATCHER}; {WATCH}", f"bash -c 'export {DISPATCHER}; {WATCH}'",
+                        f"env {DISPATCHER} {TOPIC}", f"env -u HERDR_TRACKS_AGENT {TOPIC}",
+                        f"export {DISPATCHER}; {TOPIC}"):
+            with self.subTest(command=command), tempfile.TemporaryDirectory() as ws:
+                Path(ws, ".box").mkdir()
+                hook, _ = self.decisions("lead", command.replace("/w", ws), ws)
+                self.assertEqual(hook.returncode, 2, hook.stderr)
+                self.assertRegex(hook.stderr, OWNER)
+
     def test_only_coordinator_dispatches(self):
         for role in ("lead", "supervisor", "admin"):
             for command in (DISPATCH, f"{USE}/coordinator.py dispatch --issues 1:a,2:b",
