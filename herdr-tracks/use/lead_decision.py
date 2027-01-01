@@ -456,6 +456,12 @@ def weakened(before, after):
     return ""
 
 
+def same_reasons(first, current, again):
+    runs = [re.findall(r"\w+|\W", "\n".join(reasons)) for reasons in (first, current, again)]
+    return len(set(map(len, runs))) == 1 and all(
+        now == before or before != after for before, now, after in zip(*runs))
+
+
 def changed_outcome(root, head, introduced, box):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
     import accept
@@ -466,10 +472,14 @@ def changed_outcome(root, head, introduced, box):
         tmp.mkdir()
         accept.git_in(root, "clone", "--shared", "--no-checkout", "-q", str(Path(root).resolve()), str(clone))
         cache = {}
+        history = accept.git_in(root, "rev-list", head).splitlines()
 
-        def reasons(sha, key):
+        def masked(match):
+            return "*" if any(sha.startswith(match[0]) for sha in history) else match[0]
+
+        def reasons(sha, key, attempt=1):
             path, owner, name = key
-            if (sha, path) not in cache:
+            if (sha, path, attempt) not in cache:
                 accept.git_in(clone, "checkout", "-q", "--detach", "-f", sha)
                 accept.git_in(clone, "clean", "-qfdx")
                 result = accept.run_command([sys.executable, "-I", "-B", runner, path, "--reasons"], cwd=clone,
@@ -477,20 +487,21 @@ def changed_outcome(root, head, introduced, box):
                                             timeout=accept.REPLAY_TIMEOUT)
                 if result.returncode:
                     raise ValueError
-                cache[sha, path] = json.loads(result.stdout)
-            report = cache[sha, path]
+                cache[sha, path, attempt] = json.loads(result.stdout)
+            report = cache[sha, path, attempt]
             found = report["tests"].get(f"{Path(path).stem}.{owner}.{name}", report["module"] or ["未執行"])
-            return [re.sub(r"\btmp[a-z0-9_]{8}\b|\b0x[0-9a-f]+", "*", reason) for reason in found]
+            return [re.sub(r"\b[0-9a-f]{7,64}\b", masked, reason) for reason in found]
 
+        before = {key: reasons(sha, key) if sha else [] for key, sha in introduced.items()}
         for key, sha in introduced.items():
-            expected = reasons(sha, key) if sha else []
-            actual = reasons(head, key)
+            expected, actual = before[key], reasons(head, key)
             if expected != actual:
                 if not expected:
                     return f"新增的守門測試沒有通過（{key[2]}）"
                 if not actual:
                     return f"新測試改成通過（{key[2]}）"
-                return f"新測試的失敗原因改變（{key[2]}）"
+                if not same_reasons(expected, actual, reasons(sha, key, 2)):
+                    return f"新測試的失敗原因改變（{key[2]}）"
     return ""
 
 
