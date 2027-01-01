@@ -1,4 +1,5 @@
 import io
+from unittest.mock import patch as patch_environment
 import json
 import os
 import subprocess
@@ -138,6 +139,7 @@ class PidsCapacity(test_expand.Env):
         path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
         path.chmod(0o700)
 
+    @patch_environment.dict("os.environ", HERDR_TRACKS_ROLE="dispatcher")
     def test_stop_allows_low_pids_with_queued_issue(self):
         event = json.dumps({"hook_event_name": "Stop", "session_name": "coord-main", "stop_hook_active": False})
         queue = {"options": {"config": self.cfg}, "issues": {"7": {"status": "queued", "slug": "demo"}}}
@@ -162,6 +164,7 @@ class PidsCapacity(test_expand.Env):
                     self.assertEqual(response["decision"], "block")
                     self.assertIn("#7", response["reason"])
 
+    @patch_environment.dict("os.environ", HERDR_TRACKS_ROLE="dispatcher")
     def test_stop_rechecks_low_pids_with_cached_ready_issue(self):
         event = json.dumps({"hook_event_name": "Stop", "session_name": "coord-main", "stop_hook_active": False})
         queue = {"options": {"config": self.cfg}, "issues": {"7": {"status": "queued", "slug": "demo"}}}
