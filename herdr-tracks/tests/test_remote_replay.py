@@ -10,7 +10,6 @@ from test_accept_replay import DISCOVER, ReplayRepo, red_message
 
 
 SSH = r"""#!/usr/bin/env python3
-import io
 import os
 from pathlib import Path
 import shlex
@@ -40,7 +39,6 @@ elif "unshare " in cmd and "tar " in cmd and "sh -c " in cmd:
     run = Path(args[5])
     assert run.parent == root / "remote"
     (root / "started" / run.name).touch()
-    data = sys.stdin.buffer.read()
     if (root / "residue").exists():
         run.mkdir()
     if (root / "disconnect").exists():
@@ -49,7 +47,7 @@ elif "unshare " in cmd and "tar " in cmd and "sh -c " in cmd:
         (root / "offline").touch()
         sys.exit(255)
     with tempfile.TemporaryDirectory(dir=run.parent) as cwd:
-        with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as archive:
             archive.extractall(cwd, filter="data")
         os.environ["HERDR_REMOTE_PARALLEL"] = args[9]
         sys.exit(subprocess.call(args[12:], cwd=cwd))
