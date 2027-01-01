@@ -56,6 +56,25 @@ class SecretReads(unittest.TestCase):
                 with self.subTest(command=command):
                     self.assertDenied(command)
 
+    def test_git_literal_dollar(self):
+        for command in (
+            'git grep "return$ x" -- notes',
+            'git grep -E "return$|x" -- notes',
+            'git grep -E "(return$)" -- notes',
+            'git grep "return$/" -- notes',
+            "git grep -E return$\\|x -- notes",
+            'git grep "$" -- notes',
+            'git grep -e"return$" -- notes',
+            'git diff -G"return$" HEAD',
+        ):
+            with self.subTest(command=command):
+                result = self.check_command(command)
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+        for expansion in ("$1", "$_x", "$?", "$$", "$@", "$*", "$#", "$!", "$-", "$ $UNKNOWN", "$|${X}"):
+            for command in (f'git grep "return{expansion}" -- notes', f'git grep -e"return{expansion}" -- notes'):
+                with self.subTest(command=command):
+                    self.assertDenied(command)
+
     def test_grep_glob_dollar(self):
         for command in ("grep x.*$ notes", "grep -n x.*$ AGENTS.md"):
             with self.subTest(command=command):
