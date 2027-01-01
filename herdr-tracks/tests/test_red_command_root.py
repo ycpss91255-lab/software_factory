@@ -68,6 +68,10 @@ class RedCommandRoot(unittest.TestCase):
         self.git(self.wt, "commit", "-qm", message(LOCAL))
         self.assertEqual(self.lint(), 1)
 
+    def test_range_rejects_existing_directory_without_changed_test(self):
+        self.git(self.wt, "commit", "-qm", message("cd other && " + LOCAL))
+        self.assertEqual(self.lint(), 1)
+
     def test_range_accepts_directory_removed_after_red(self):
         self.git(self.wt, "commit", "-qm", message(PREFIXED))
         self.git(self.wt, "rm", "-qr", "pkg")
