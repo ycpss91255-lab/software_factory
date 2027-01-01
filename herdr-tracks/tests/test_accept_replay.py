@@ -297,7 +297,37 @@ class ReplayPassTest(unittest.TestCase):
                     if expected:
                         self.assertIn("AssertionError: 5 != 4", out)
                 else:
-                    self.assertIn((premise if revision else green)[:7], out)
+                    self.assertRegex(out, rf"(?m)^.*採用.*{(premise if revision else green)[:7]}.*premise")
+
+    def test_reviewed_head_boundaries_after_a_failing_premise(self):
+        path = "tests/test_calc.py"
+        stricter = TEST_CALC.format(a=2, b=2, want=4)
+        solved = "def add(a, b):\n    return a + b\n"
+        for name, revisions, final, expected, reason in (
+            ("two_failing_premises", (stricter, TEST_CALC.format(a=3, b=2, want=5)), None, 0, None),
+            ("premise_is_head", (stricter,), None, 1, "審查對象"),
+            ("unparsable_head", (stricter,), stricter + "(\n", 1, "無法解析"),
+            ("red_case_renamed", (stricter,), stricter.replace("test_add", "test_sum"), 1, "test_add"),
+        ):
+            with self.subTest(name=name):
+                r = ReplayRepo(self)
+                r.green(r.red(), body="def add(a, b):\n    return 3\n")
+                for revision in revisions:
+                    r.write(path, revision, r.wt)
+                    premise = r.commit("test(calc): premise — 調整相加案例（#1）\n\n原因：驗證其他輸入。", r.wt)
+                head = premise
+                if name != "premise_is_head":
+                    r.write("calc.py", solved, r.wt)
+                    r.write(path, final or revisions[-1], r.wt)
+                    head = r.commit("fix(calc): 支援其他輸入（#1）", r.wt)
+
+                status, out = r.replay("--head", head)
+
+                self.assertEqual(status, expected, out)
+                adopted = premise if expected else head
+                self.assertRegex(out, rf"(?m)^.*採用.*{adopted[:7]}.*premise {premise[:7]}.*未通過")
+                if reason:
+                    self.assertRegex(out, rf"(?m)^.*採用.*未通過.*{reason}")
 
     def test_added_premise_case_is_judged_by_the_same_cases_at_reviewed_head(self):
         path = "test/bats/unit/a_spec.bats"
