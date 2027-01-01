@@ -67,11 +67,12 @@ python3 -I <clone>/herdr-tracks/init/init.py --ws <ws> --list-tools
 python3 -I <clone>/herdr-tracks/init/init.py --ws <ws> --remove-tool tools/remote_test.sh
 ```
 
-1. 路徑以 `<ws>` 為準，只接受相對路徑，不可含 `..`、空白、shell 字元或符號連結。
+1. 路徑以 `<ws>` 為準，只接受相對路徑，不可含 `..`、空白、shell 字元或符號連結。工具檔有其他硬連結時不能登錄，也不能執行。
 2. `--interpreter` 只接受 `bash` 或 `"python3 -I"`。`--role` 只接受 `coordinator` 或 `lead`，可重複指定。
 3. agent 從 `<ws>` 以固定寫法執行，例如 `bash tools/remote_test.sh status`。串接的其他指令與重新導向仍依原規則檢查。
 4. 未登錄、角色不符、檔案內容改變或路徑經符號連結改變時會拒絕，訊息寫明原因。修改工具後，請使用者確認內容並重新登錄。
-5. Claude 的 agent 不能修改、搬移或刪除已登錄的工具檔。這項檢查由 `ws_policy_guard.py` 執行，init 目前只把它註冊給 Claude。
+5. agent 不能修改、搬移或刪除已登錄的工具檔。init 把 `ws_policy_guard.py` 註冊給 Claude、Codex（`Bash`、`apply_patch`）與 agy（`run_command`、`write_file`、`edit_file`）。
+6. Codex 與 agy 只在有登錄工具時套用這支保護程式，套用後的指令規則與 Claude 相同。從舊版升級時 Codex 的 hook 設定會改變，請使用者重跑 init 並確認信任。
 
 登錄記錄存放在 `<ws>/.herdr-tracks/tools.json`，升級後保留。沒有登錄任何工具時，init 不會詢問。
 
