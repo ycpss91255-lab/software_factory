@@ -90,7 +90,7 @@ class RedirectTest(unittest.TestCase):
         self.assertIn("金鑰", why)
 
     def test_quoted_gt_in_commit_message_not_a_redirect(self):
-        self.assertEqual(self.d('git commit -m "docs: a > b（#303）"', "lead"), ("allow", ""))
+        self.assertEqual(self.d('git commit -m "docs: a > b（#303）"', "admin"), ("allow", ""))
 
     def test_approvals_rejects_tmp_log_with_esc(self):
         h = FakeHerdr(CODEX_SCREEN.format(cmd=TO_TMP[0]))
