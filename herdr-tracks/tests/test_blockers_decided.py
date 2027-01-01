@@ -1,8 +1,12 @@
 import json
+import re
 import unittest
 
 from test_gates import G, pr
 from test_policy_record import NEW, check, decision
+from test_pr_read_all import Pull
+import lead_io
+import lead_run
 
 
 ISSUE = "https://github.com/example/project/issues/7"
@@ -29,7 +33,31 @@ def ruling(basis=HANDOFF, minute=3, author="lead", role="coordinator", kind="app
                    f"類型：{kind}\n依據：{basis}\n驗收條件：不變\n\n[decision:{role}-0123456789]", author)
 
 
+class SnapshotPull(Pull):
+    def gh(self, *args):
+        if "graphql" in args and "comments" in str(args):
+            if not re.search(r"\burl\b", " ".join(args)):
+                self.rows["comments"][0].pop("url", None)
+        return super().gh(*args)
+
+
 class BlockersDecidedTest(unittest.TestCase):
+    def test_later_decision_from_github_snapshots(self):
+        link = "https://github.com/o/r/pull/8#issuecomment-101"
+        pull = SnapshotPull(1)
+        pull.rows["comments"] = [dict(handoff(link), author={"login": "lead"})]
+        pull.totals["comments"] = 1
+        comments = lead_run.fetch_snapshot(pull, "o/r", 8)["comments"]
+        record = dict(ruling(link), author={"login": "lead"})
+        data = json.dumps(dict(body="", comments=[record]))
+        io = lead_io.LeadIO("o/r", "lead", run=lambda cmd, env: (0, data if "issue" in cmd else "lead"))
+        records = io.issue_comment_records(7, fresh=True)
+        with self.subTest(field="url"):
+            self.assertEqual(comments[0].get("url"), link)
+        with self.subTest(field="createdAt"):
+            self.assertEqual(records[0].get("createdAt"), record["createdAt"])
+        check(self.snapshot(*records, comments=comments), 0)
+
     def snapshot(self, *records, comments=None):
         return dict(pr(comments=comments or [handoff()]), createdAt=NEW, number=8, head_sha=G,
                     issue_decisions=list(records))
