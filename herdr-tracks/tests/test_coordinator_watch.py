@@ -498,6 +498,17 @@ class WatchTest(unittest.TestCase):
         forge = forge_state.GitHubForge("o/r", lambda *args: json.dumps(snapshot), ["lead"])
         return forge, handoff_comment, message
 
+    def test_dispatcher_relays_one_complete_question_to_main(self):
+        from unittest.mock import patch
+
+        forge, _, message = self.lead_thread()
+        url = message(90, "needs-decision", "sf-coordinator", "問題：保留舊格式嗎？選項：保留兩版、只留新版")
+        with patch.dict(os.environ, HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ROLE="dispatcher"):
+            first = self.poll(100, forge=forge)
+            self.assertEqual(self.poll(101, forge=forge), "")
+        for part in ("sf-coordinator", "保留舊格式嗎", "保留兩版", "只留新版", url):
+            self.assertEqual(first.count(part), 1, first)
+
     def test_same_escalation_after_retry_without_decision(self):
         forge, handoff_comment, message = self.lead_thread()
         for number in (80, 82):
