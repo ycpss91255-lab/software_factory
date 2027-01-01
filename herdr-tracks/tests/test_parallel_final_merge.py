@@ -63,3 +63,16 @@ class ParallelMergeTest(unittest.TestCase):
         self.assertEqual(self.finish(first), ["suite-a", "final-a", "merge"])
         self.reach(second, "merging")
         self.assertEqual(self.finish(second), ["suite-a", "final-a", "sync", "suite-b", "merge"])
+
+    def test_rejection_after_sync_releases_queue(self):
+        first = self.start(8, behind=1, verdict=(queue.FINAL_PASS, queue.FINAL_FIXES, queue.FINAL_PASS))
+        self.reach(first, "final")
+        first.send("continue")
+        self.reach(first, "final", "同步後差異改變，沒有重新審查")
+        first.send("continue")
+        self.reach(first, "builder")
+        second = self.start(7)
+        self.reach(second, "final")
+        second.send("continue")
+        self.reach(second, "merging", "退回的 PR 仍占用順位")
+        self.assertEqual(self.finish(second), ["suite-a", "final-a", "merge"])
