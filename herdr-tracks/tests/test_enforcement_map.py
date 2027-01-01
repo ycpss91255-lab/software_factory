@@ -15,10 +15,15 @@ TABLE_MARKERS = ("強制", "禁止")
 NONE = ("", "—", "-")
 LAST_SERIAL = 140
 RESERVED_SERIALS = {
-    "R141": ("init 不修改全域設定、全域 hook 與其他 skill（#1053）", "cmd 拒絕分號（#1049）"),
-    "R142": ("未設定 model 與 effort 時，init 互動模式主動詢問並提供建議（#1053）", "遠端暫存須在 cwd 下層（#1049）"),
-    "R143": ("項目內容改變而未升版時 init 失敗，`ws-harness` 除外（#1053）", "遠端暫存須在 Git 工作樹外（#1049）"),
-    "R144": ("項目寫入工作區檔案須用 `ctx.write_text`（#1053）",),
+    "R141": ("cmd 拒絕分號（#1049）",),
+    "R142": ("遠端暫存須在 cwd 下層（#1049）",),
+    "R143": ("遠端暫存須在 Git 工作樹外（#1049）",),
+    "R160": ("目標 repo 含 harness 的 hook 時 init 預檢提出警告（#1053）",),
+    "R161": ("init 只把模板寫進工作區，目標 repo 含隨附模板時預檢提出警告（#1053）",),
+    "R162": ("init 不修改全域設定、全域 hook 與其他 skill（#1053）",),
+    "R163": ("未設定 model 與 effort 時，init 互動模式主動詢問並提供建議（#1053）",),
+    "R164": ("項目內容改變而未升版時 init 失敗，`ws-harness` 除外（#1053）",),
+    "R165": ("項目寫入工作區檔案須用 `ctx.write_text`（#1053）",),
     "R104801": ("派工與重跑須通過預檢（#1048）",),
     "R104802": ("新團隊只能由 dispatch 啟動（#1048）",),
     "R104803": ("先顯示同參數計畫（#1048）",),
@@ -525,13 +530,15 @@ class CheckerBypassTest(unittest.TestCase):
 
     def test_in_progress_serial_is_reserved_for_its_original_rule(self):
         rules = (
+            "目標 repo 含 harness 的 hook 時 init 預檢提出警告（#1053）",
+            "init 只把模板寫進工作區，目標 repo 含隨附模板時預檢提出警告（#1053）",
             "init 不修改全域設定、全域 hook 與其他 skill（#1053）",
             "未設定 model 與 effort 時，init 互動模式主動詢問並提供建議（#1053）",
             "項目內容改變而未升版時 init 失敗，`ws-harness` 除外（#1053）",
             "項目寫入工作區檔案須用 `ctx.write_text`（#1053）",
         )
         row = FIXTURE_MAP.splitlines()[-1] + "\n"
-        for number, rule in enumerate(rules, 141):
+        for number, rule in enumerate(rules, 160):
             with self.subTest(number=number):
                 reserved = row.replace("| R2 | 禁止 force push |", f"| R{number} | {rule} |")
                 self.write(MAP_REL, FIXTURE_MAP + reserved)
@@ -539,6 +546,11 @@ class CheckerBypassTest(unittest.TestCase):
                 self.write(MAP_REL, FIXTURE_MAP + reserved * 2)
                 self.assertFails("ID 重複")
                 self.write(MAP_REL, FIXTURE_MAP + reserved.replace(rule, "另一條規則（#1053）"))
+                self.assertFails(f"R{number}")
+        for number, rule in enumerate(rules[2:], 141):
+            with self.subTest(retired=number):
+                retired = row.replace("| R2 | 禁止 force push |", f"| R{number} | {rule} |")
+                self.write(MAP_REL, FIXTURE_MAP + retired)
                 self.assertFails(f"R{number}")
 
     def test_serials_taken_by_other_open_branches_are_kept(self):
