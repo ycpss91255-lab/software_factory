@@ -431,7 +431,8 @@ def pr_denial(command, cwd=None, depth=0):
     return None
 
 
-def _decide(command, depth, role=None, *, space_only=False):
+def _decide(command, depth, role=None, *, space_only=False, dispatcher=False):
+    dispatcher = dispatcher or policy.claims_dispatcher(command)
     if mentions_space_creation(command):
         return "deny", SPACE_CONSENT
     if depth > MAX_SHELL_DEPTH:
@@ -441,7 +442,7 @@ def _decide(command, depth, role=None, *, space_only=False):
     except ValueError as error:
         return "deny", str(error)
     for body in nested:
-        verdict, reason = _decide(body, depth + 1, role, space_only=space_only)
+        verdict, reason = _decide(body, depth + 1, role, space_only=space_only, dispatcher=dispatcher)
         if verdict == "deny" and (not space_only or reason == SPACE_CONSENT):
             return verdict, reason
     for segment in _split(outer):
@@ -457,12 +458,12 @@ def _decide(command, depth, role=None, *, space_only=False):
             return "deny", SPACE_CONSENT
         inner = " ".join(words[1:]) if words[0] == "eval" else shell_command(words)
         if inner:
-            verdict, reason = _decide(inner, depth + 1, role, space_only=space_only)
+            verdict, reason = _decide(inner, depth + 1, role, space_only=space_only, dispatcher=dispatcher)
             if verdict == "deny" and (not space_only or reason == SPACE_CONSENT):
                 return verdict, reason
         if space_only:
             continue
-        if role != "coordinator" and policy.dispatches(words):
+        if role != "coordinator" and policy.dispatches(words, dispatcher):
             return "deny", policy.DISPATCH_DUTY if role else ROLE_MISSING + policy.DISPATCH_DUTY
         if words[0] == "gh" and words[1:2] == ["pr"]:
             args = _pr_args(words[2:])
