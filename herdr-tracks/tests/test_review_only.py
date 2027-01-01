@@ -245,6 +245,15 @@ class ReviewOnlyTest(unittest.TestCase):
             self.assertIn(self.head, call["task"])
             self.assertIn(self.base, call["task"])
 
+    def test_standards_review_flags_free_text_routing(self):
+        self.summary(self.review(self.head), 0)
+        task = {call["role"]: call["task"] for call in self.dispatched()}["reviewer-standards"]
+        guidance = "\n".join(line for line in task.splitlines() if "自由文字" in line)
+        self.assertRegex(guidance, "(不得|禁止|不可|不能).*自由文字")
+        self.assertRegex(guidance, "指出|提出|回報")
+        self.assertRegex(guidance, "固定欄位|固定值")
+        self.assertIn("嚴格", guidance)
+
     def test_moving_branch_keeps_original_sha(self):
         summary = self.summary(self.review("candidate", "move"), 0)
         self.assertIs(summary["branch_moved"], True)
