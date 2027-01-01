@@ -903,6 +903,9 @@ def resume_command(n, row, slug=None, branch_type=None):
     missing = [flag for flag, value in (("--slug", slug), ("--branch-type", branch_type)) if not value]
     if missing:
         raise RuntimeError(f"#{n} 派工紀錄缺少 lead_command，請在 resume 補上 {'、'.join(missing)}")
+    import lead_run
+    if not lead_run._SLUG.match(slug):
+        raise RuntimeError(f"slug 只能是小寫英數與 -：{slug!r}")
     for field in ("config", "box"):
         if not row.get(field):
             raise RuntimeError(f"#{n} 派工紀錄缺少 {field}")
