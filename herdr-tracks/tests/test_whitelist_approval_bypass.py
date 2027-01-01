@@ -56,6 +56,19 @@ class WhitelistBypassTest(unittest.TestCase):
             del data[key]
         self.check(data, True)
 
+    def test_whitelist_test_without_category_name_is_protected(self):
+        path = "herdr-tracks/tests/test_lead_local_premise.py"
+        kept = ("import unittest\n\nimport lead_run\nfrom test_lead_whitelist_flow import CHECKS\n\n\n"
+                "class PremiseTest(unittest.TestCase):\n"
+                "    def start(self, weaken):\n        return lead_run.decide(CHECKS, weaken)\n")
+        guard = "\n    def test_weakened_assertion_stops(self):\n        self.assertEqual(self.start(True), 2)\n"
+        extra = "\n    def test_plain_change_continues(self):\n        self.assertEqual(self.start(False), 0)\n"
+        for name, new, blocked in [("新增", kept + guard + extra, False), ("刪除", kept, True),
+                                   ("弱化", kept + guard.replace("assertEqual(self.start(True), 2)",
+                                                               "assertIsNotNone(self.start(True))"), True)]:
+            with self.subTest(name=name):
+                self.check(snapshot((path, kept + guard, new)), blocked)
+
     def test_new_whitelist_test_does_not_hide_removed_one(self):
         script = ("herdr-tracks/use/lead_decision.py", "limit = 0\n", "limit = 1\n")
         old = "def test_policy():\n    assert allowed('stash_builder') is False\n"
