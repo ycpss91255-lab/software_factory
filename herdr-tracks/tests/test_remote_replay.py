@@ -211,3 +211,58 @@ class Case(unittest.TestCase):
                     running += 1 if line.startswith("start ") else -1
                     peak = max(peak, running)
                 self.assertEqual(peak, limit)
+
+    def test_remote_keeps_diff_premise_and_retraction_rules(self):
+        def source(name, want):
+            return f"""from pathlib import Path
+import sys
+import unittest
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import {name}
+
+
+class Case(unittest.TestCase):
+    def test_{name}(self):
+        with open({str(self.trace)!r}, 'a') as log:
+            print({name!r}, Path.cwd(), file=log)
+        self.assertEqual({name}.value(), {want})
+"""
+
+        def red(name, folder="", hunk=""):
+            self.r.write(f"{folder}tests/test_{name}.py", source(name, 1), self.r.wt)
+            command = DISCOVER.replace("test_calc", f"test_{name}")
+            message = red_message(f"cd {folder} && {command}" if folder else command, f"FAIL: test_{name}")
+            if hunk:
+                path = f"{folder}{name}.py"
+                message += f"\n```diff\n--- a/{path}\n+++ b/{path}\n@@ -2 +2 @@\n-    return 1\n+{hunk}\n```\n"
+            return self.r.commit(message, self.r.wt)
+
+        def premise(name, text):
+            self.r.write(f"tests/test_{name}.py", text, self.r.wt)
+            return self.r.commit("test(calc): premise — 調整案例（#1）\n\n原因：修正前提。", self.r.wt)
+
+        for path, value in (("pkg/patched", 1), ("harmless", 1), ("adopted", 0), ("withdrawn", 0)):
+            self.r.write(f"{path}.py", f"def value():\n    return {value}\n", self.r.wt)
+        self.r.commit("chore: 準備既有程式（#1）", self.r.wt)
+        self.r.green(red("patched", "pkg/", "    return 0"), rel="patched.txt")
+        self.r.green(red("harmless", hunk="    return 0 + 1"), rel="harmless.txt")
+        self.r.green(red("adopted"), rel="adopted.py", body="def value():\n    return 2\n")
+        revised = premise("adopted", source("adopted", 2))
+        withdrawn = red("withdrawn")
+        retracted = premise("withdrawn", "import unittest\n")
+        self.r.green(withdrawn, rel="withdrawn.txt")
+        for limit in (None, 2):
+            with self.subTest(limit=limit):
+                self.trace.write_text("")
+                code, report = self.replay(limit)
+                self.assertEqual(code, 1, report)
+                self.assertEqual(re.findall(r"紅 \w+ 綠 \w+(（附diff）)?：(不?通過|已由 premise 撤回)", report), [
+                    ("（附diff）", "通過"), ("（附diff）", "不通過"), ("", "通過"), ("", "已由 premise 撤回"),
+                ], report)
+                self.assertEqual(re.findall(r"FAIL: \w+", report), ["FAIL: test_patched", "FAIL: test_adopted"])
+                self.assertIn(f"綠燈採用的提交：{revised}", report)
+                self.assertIn(f"已由 premise 撤回（{retracted}）", report)
+                runs = [line.split(maxsplit=1) for line in self.trace.read_text().splitlines()]
+                self.assertEqual({name for name, _ in runs}, {"patched", "harmless", "adopted"})
+                for _, cwd in runs:
+                    self.assertEqual(self.root / "remote" in Path(cwd).parents, limit is not None)
