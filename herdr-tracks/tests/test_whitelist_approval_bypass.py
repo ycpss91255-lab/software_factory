@@ -50,6 +50,12 @@ class WhitelistBypassTest(unittest.TestCase):
                             f"rename from {POLICY}\nrename to {other}\n")
             self.check(data, True)
 
+    def test_whitelist_test_removed_without_snapshot_evidence_requires_approval(self):
+        data = snapshot((TEST, "def test_policy():\n    assert allowed('stash_builder') is False\n", ""))
+        for key in ("head_sha", "diff", "sources"):
+            del data[key]
+        self.check(data, True)
+
     def test_new_whitelist_test_does_not_hide_removed_one(self):
         script = ("herdr-tracks/use/lead_decision.py", "limit = 0\n", "limit = 1\n")
         old = "def test_policy():\n    assert allowed('stash_builder') is False\n"
