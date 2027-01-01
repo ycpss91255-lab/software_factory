@@ -1775,6 +1775,16 @@ def _local_suite(words, body, pytest_addopts):
 _SHELL_COMMAND = re.compile(r"^(?:\S*/)?(?P<shell>(?:ba|da|z)?sh)\s+-\w*c\w*\s+(\S.*)$", re.S)
 
 
+_CD_FIXED = re.compile(r"""(?:~(?=/|$))?(?![-~#])[^\s'"\\$\x60{*?\[;&|<>()]*|(['"])(?![-~])[^\s'"\\$\x60]+\1""")
+
+
+def _cd_target(body):
+    match = re.match(r"^cd\s+(\S+)$", body)
+    if not match:
+        return None, False
+    return os.path.expanduser(match[1].strip("'\"")), _CD_FIXED.fullmatch(match[1]) is not None
+
+
 def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
     if "pending_reads" not in ctx:
         ctx = dict(ctx, pending_reads=[])
@@ -1845,13 +1855,11 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
         return "uncovered", "環境變數請使用固定文字或完整單引號"
     if _GH_RESOURCE.match(body) and not has_token:
         return "deny", "gh 指令必須明確帶帳號：GH_TOKEN=$(gh auth token --user <帳號>) gh …，不依賴 active 帳號"
-    cd = re.match(r"^cd\s+(\S+)$", body)
-    if cd:
-        tgt = os.path.expanduser(cd.group(1).strip("'\""))
-        tgt = tgt if os.path.isabs(tgt) else os.path.join(cwd or "", tgt)
-        if cwd and any(_under(_real(tgt), r) for r in _roots(pol["paths"]["write"], ctx)):
+    tgt, _ = _cd_target(body)
+    if tgt is not None:
+        if cwd and any(_under(_real(os.path.join(cwd, tgt)), r) for r in _roots(pol["paths"]["write"], ctx)):
             return "allow", ""
-        return "uncovered", f"cd 只允許切到可寫範圍內的路徑：{cd.group(1)[:80]}；請上報"
+        return "uncovered", f"cd 只允許切到可寫範圍內的路徑：{body.split(None, 1)[1][:80]}；請上報"
     wrapped = _SHELL_COMMAND.match(body)
     if wrapped:
         ctx = dict(ctx, shell=wrapped["shell"])
@@ -2178,8 +2186,9 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
             target = re.fullmatch(r"""cd\s+(['"]?)([\w./-]+)\1""", seg)
             chained = v == "allow" and seps[i:i+1] == ["&&"] and all(s == "&&" for s in seps[:i])
             previous = ctx.get("read_dirs", (cwd,))
-            if target and target[2] != "-" and all(previous):
-                moved = {_real(os.path.join(base, target[2])) for base in previous}
+            read_target, fixed = _cd_target(seg)
+            if fixed and all(previous):
+                moved = {_real(os.path.join(base, read_target)) for base in previous}
                 if not chained:
                     moved.update(previous)
                 ctx = dict(ctx, read_dirs=moved if len(moved) <= 64 else (None,))
