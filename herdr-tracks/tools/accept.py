@@ -642,7 +642,8 @@ def remote_results(clone, plan, rcfg):
 
 
 def run_remote_at(clone, tmp, rcfg, sha, commands, runner, go_runner=None, *, patch=None, tests=()):
-    clone_root = prepare_snapshot(clone, tmp, sha, patch, tests)
+    with rcfg["prepare"]:
+        clone_root = prepare_snapshot(clone, tmp, sha, patch, tests)
     plan = []
     for _, (where, env, argv) in commands:
         run_cwd, argv = snapshot_command(clone_root, where, argv, runner, go_runner)
@@ -758,7 +759,9 @@ def judge_remote(pairs, repo, snapshot, judge, rcfg):
 
     def work(pair, report, shared):
         with tempfile.TemporaryDirectory(dir=snapshot, ignore_cleanup_errors=True) as directory:
-            return judge(pair, partial(run_remote_at, *create_clone(repo, directory), shared), report.append)
+            with shared["prepare"]:
+                clone, tmp = create_clone(repo, directory)
+            return judge(pair, partial(run_remote_at, clone, tmp, shared), report.append)
 
     try:
         with remote_suite.shared_connections(rcfg, REPLAY_TIMEOUT + 60) as shared:

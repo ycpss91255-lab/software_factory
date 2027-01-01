@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import resources  # noqa: E402
 
 REQUIRED_KEYS = ("ssh_target", "tmp_dir", "max_parallel", "tmpfs_mb", "memory_mb")
-POSITIVE_INT_KEYS = ("min_parallel", "max_parallel", "tmpfs_mb", "memory_mb", "max_connections")
+POSITIVE_INT_KEYS = ("min_parallel", "max_parallel", "tmpfs_mb", "memory_mb", "max_connections", "max_prepare")
 REQUIRED_TOOLS = ("sh", "unshare", "mount", "tar", "timeout", "python3", "git", "cat",
                   "mkdir", "rmdir", "sleep", "id", "awk", "cut", "nice")
 RUN_PREFIX = "ht-remote-"
@@ -378,6 +378,7 @@ def parse_config(cfg, run=_local_ssh_config):
         "tmpfs_mb": raw["tmpfs_mb"],
         "memory_mb": raw["memory_mb"],
         "max_connections": raw.get("max_connections", 4),
+        "max_prepare": raw.get("max_prepare", 4),
     }
     if ssh_key and ssh_key.strip():
         parsed["ssh_key"] = ssh_key.strip()
@@ -543,6 +544,7 @@ def run_ssh(rcfg, remote_cmd, timeout, **stdin):
 def shared_connections(rcfg, max_age):
     shared = rcfg.copy()
     pool = shared["connections"] = ConnectionPool(rcfg)
+    shared["prepare"] = threading.BoundedSemaphore(rcfg["max_prepare"])
     try:
         check_tools(shared)
         shared["parallel"], _ = probe_remote(shared)
@@ -835,11 +837,13 @@ def _run_remote(worktree, command, rcfg, timeout, run_dir, on_line=None, untrack
         raise RemoteTestError("測試指令不得為空")
     if "connections" in rcfg:
         parallel = rcfg["parallel"]
+        with rcfg["prepare"]:
+            archive = pack_worktree(worktree, untracked)
     else:
         check_tools(rcfg)
         parallel, _ = probe_remote(rcfg)
         cleanup_stale_empty(rcfg, max_age=timeout)
-    archive = pack_worktree(worktree, untracked)
+        archive = pack_worktree(worktree, untracked)
     mem_kb = rcfg["memory_mb"] * 1024
     remote_cmd = " ".join([
         "sh", "-c", shlex.quote(REMOTE_EXEC_SCRIPT), "_",
