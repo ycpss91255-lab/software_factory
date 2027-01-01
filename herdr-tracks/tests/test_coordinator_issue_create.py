@@ -82,3 +82,11 @@ class CoordinatorIssueCreate(unittest.TestCase):
     def test_valid_coordinator_create(self):
         result = self.guard(self.command)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_required_sections_follow_label(self):
+        repair = ["Root cause", "最小範例"]
+        for label, missing in (("enhancement", repair), ("research", repair + ["Test seams"])):
+            with self.subTest(label=label):
+                self.write_body(missing)
+                result = self.guard(f"{self.create} --label {label} {self.file_arg}")
+                self.assertEqual(result.returncode, 0, result.stderr)
