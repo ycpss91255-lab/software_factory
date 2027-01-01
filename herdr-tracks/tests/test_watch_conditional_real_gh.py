@@ -126,6 +126,7 @@ class RealGhWatch(unittest.TestCase):
     def track(self, *numbers, stamp=OLD):
         for n in numbers:
             self.table.dispatched(n, 0, config=str(self.cfg))
+            self.table.rows[n]["lead_command"] = f"python3 -I lead_run.py --issue {n} --slug demo"
             self.herdr.screens[f"i{n}-claude-lead"] = WORK
             self.remote_issue(n, stamp)
         self.table.save(self.state)

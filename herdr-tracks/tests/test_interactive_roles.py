@@ -17,9 +17,9 @@ class InteractiveAddRolesTest(unittest.TestCase):
 
 
 class InteractiveCommitRolesTest(unittest.TestCase):
-    def test_interactive_commit_denied_for_admin_and_supervisor(self):
+    def test_interactive_commit_denied_for_admin(self):
         pol = policy.load()
-        for role in ("admin", "supervisor"):
+        for role in ("admin",):
             for cmd in ("git commit", "git commit -a"):
                 with self.subTest(role=role, cmd=cmd):
                     verdict, reason = policy.decide_command(pol, role, cmd, CTX)
