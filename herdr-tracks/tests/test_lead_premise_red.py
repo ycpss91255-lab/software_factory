@@ -10,7 +10,7 @@ from test_red_by_tester_chain import names, val
 
 
 class PremiseRed(unittest.TestCase):
-    def mixed_round(self, adjust, resume):
+    def mixed_round(self, adjust, resume, new_file=False):
         flow = premise.LocalPremiseTest()
         self.addCleanup(flow.doCleanups)
         dispatch = flow.dispatch
@@ -20,10 +20,14 @@ class PremiseRed(unittest.TestCase):
                 flow.adjusted = True
                 path = flow.root / "tests/test_calc.py"
                 original = path.read_text(encoding="utf-8")
+                if new_file:
+                    path = path.with_name("test_limit.py")
+                    original = original.split("    def test_add")[0]
                 red = ("\n    def test_limit(self):\n"
                        "        self.assertEqual(calc.add(99, 1), 100)\n"
                        "        self.assertEqual(calc.add(100, 1), 100)\n")
                 path.write_text(original + red, encoding="utf-8")
+                flow.git("add", str(path))
                 flow.git("commit", "-qam", red_message(DISCOVER, "FAIL: test_limit"))
                 updated = adjust(original + red)
                 self.assertNotEqual(updated, original + red)
@@ -45,6 +49,13 @@ class PremiseRed(unittest.TestCase):
 
     def test_same_failure_after_red_edit_resumes_builder(self):
         self.mixed_round(lambda source: source.replace("calc.add(100, 1)", "calc.add(1, 100)"), True)
+
+    def test_reports_reduced_assertions_in_new_red(self):
+        line = "        self.assertEqual(calc.add(99, 1), 100)\n"
+        comments = self.mixed_round(lambda source: source.replace(line, ""), False, new_file=True)
+        body = list(comments)[-1]
+        self.assertNotIn("超出測試檔範圍", body)
+        self.assertRegex(body, r"斷言.{0,12}(減|少|不足)|刪除.{0,8}斷言")
 
     def test_only_new_reds_resume_builder_but_existing_test_edits_stop(self):
         for edit in (False, True):
