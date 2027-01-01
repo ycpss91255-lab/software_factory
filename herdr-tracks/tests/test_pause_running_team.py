@@ -66,3 +66,12 @@ class PauseRunningTeam(ApprovalCase):
         with self.subTest(stage="resume"):
             self.assertEqual(self.screen.roles.count("test-writer"), 2)
             self.assertEqual(self.screen.roles[before_resume:before_resume + 2], ["test-writer-r2", "builder"])
+
+    def test_builder_finishes_before_stop_and_resume_starts_review(self):
+        tmp = self.start("builder")
+        self.cli(tmp)
+        self.assertEqual(self.screen.roles, ["builder", "builder"])
+        self.resume()
+        self.completed(tmp)
+        self.assertEqual(self.screen.roles.count("builder"), 2)
+        self.assertIn("review-spec", self.screen.roles)
