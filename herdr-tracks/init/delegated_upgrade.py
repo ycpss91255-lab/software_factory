@@ -1,4 +1,6 @@
 import datetime
+import difflib
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,6 +14,7 @@ import uuid
 import guided
 import init
 import init_contract
+import init_harness
 from init_i18n import tr
 import tool_paths
 import ws_harness as harness
@@ -20,7 +23,7 @@ import ws_harness as harness
 ALLOWED = ("app", "skills", "hooks", "docs")
 MARKER = ".herdr-tracks/init.json"
 LOG = ".herdr-tracks/upgrades.jsonl"
-GRANT = ".herdr-tracks/upgrade-delegation.json"
+GRANT = harness.GRANT
 
 
 def checked(ws, rel):
@@ -48,13 +51,23 @@ def category(rel):
     raise init.InitError(tr("upgrade.scope", rel=rel))
 
 
-def source_check(ws, config):
+def config_path(config):
+    path = Path(config).absolute()
+    return path.parent.resolve() / path.name
+
+
+def source_check(ws, config, grant):
     root = Path(harness.APP_SRC)
     if tool_paths.source_root(str(ws / harness.APP_REL)) != str(root):
         raise init.InitError(tr("upgrade.source"))
-    cfg = checked(ws, "sf.toml")
-    if config and Path(config).resolve() != cfg:
-        raise init.InitError(tr("upgrade.config"))
+    granted = grant.get("config", "sf.toml")
+    cfg = checked(ws, granted)
+    if "config" not in grant:
+        mismatch = config and Path(config).resolve() != cfg
+    else:
+        mismatch = config is not None and config_path(config) != cfg
+    if mismatch:
+        raise init.InitError(tr("upgrade.config", name=granted))
     with cfg.open("rb") as stream:
         branch = tomllib.load(stream).get("workspace", {}).get("default_branch", "")
 
@@ -82,6 +95,44 @@ def source_check(ws, config):
     return git("rev-parse", "HEAD")
 
 
+def preview(ws):
+    conflicts, _ = harness.inspect(str(ws))
+    previous = harness.accepted_files(ws)
+    accepted = {}
+    for rel, kind, want in harness.entries(str(ws)):
+        if kind != "file":
+            continue
+        if rel not in conflicts:
+            if rel in previous:
+                accepted[rel] = previous[rel]
+            continue
+        data = harness.file_bytes(ws, rel)
+        if data is None:
+            raise init.InitError(tr("upgrade.stop", items=rel))
+        have = data.decode("utf-8")
+        if have == want:
+            continue
+        if rel in harness.HOOK_FILES:
+            section = harness.AGY_HOOK_NAME if rel == harness.AGY_HOOKS else "hooks"
+            required = json.loads(want)[section]["PreToolUse"]
+            try:
+                settings = json.loads(have)
+                actual = settings[section]["PreToolUse"]
+                valid = (isinstance(actual, list) and all(group in actual for group in required)
+                         and not settings.get("disableAllHooks"))
+            except (ValueError, KeyError, TypeError):
+                valid = False
+            if not valid:
+                raise init.InitError(tr("upgrade.stop", items=rel + " PreToolUse"))
+        checked(ws, rel)
+        print(rel)
+        print("".join(difflib.unified_diff(want.splitlines(True), have.splitlines(True),
+                                           "standard/" + rel, "local/" + rel)))
+        accepted[rel] = dict(sha256=hashlib.sha256(data).hexdigest(),
+                             hooks=sorted(harness.standard_hooks(rel, want)))
+    return accepted
+
+
 def plan(ws, home, allowed):
     marker = init.load_marker(str(ws))
     if marker["status"] != "ok":
@@ -96,7 +147,8 @@ def plan(ws, home, allowed):
     before = (ws / harness.APP_REL / "VERSION").read_text().strip()
     if before != marker["skill_version"] or init.compare_versions(init.skill_version(), before) not in (0, 1):
         raise init.InitError(tr("upgrade.version"))
-    conflicts, todo = harness.inspect(str(ws))
+    skipped = {}
+    conflicts, todo = harness.inspect(str(ws), skipped=skipped)
     if not harness.codex_hook_trusted(home, str(ws)) or any(
             rel == harness.CODEX_HOOKS and kind != "record" for rel, kind, _ in todo):
         pending.append(tr("upgrade.trust"))
@@ -115,7 +167,7 @@ def plan(ws, home, allowed):
         changes.append((rel, kind, want))
     if pending:
         raise init.InitError(tr("upgrade.stop", items=", ".join(pending)))
-    return before, changes
+    return before, changes, skipped
 
 
 def snapshot(ws, paths):
@@ -184,8 +236,10 @@ def upgrade(ws, args, record):
     allowed = grant["allowed"]
     if not isinstance(allowed, list) or not set(allowed) <= set(ALLOWED):
         raise init.InitError(tr("upgrade.invalid"))
-    revision = source_check(ws, args.config)
-    before, todo = plan(ws, args.home, allowed)
+    revision = source_check(ws, args.config, grant)
+    before, todo, skipped = plan(ws, args.home, allowed)
+    if skipped:
+        print(init_harness.skip_report(skipped))
     paths = [rel for rel, kind, _ in todo if kind != "record"] + [harness.MANIFEST, MARKER]
     data = snapshot(ws, paths)
     log = checked(ws, LOG)
@@ -195,7 +249,7 @@ def upgrade(ws, args, record):
     print(tr("upgrade.command"), shlex.join(["python3", "-I", str(Path(init.__file__).resolve()),
                                 "--ws", str(ws), "--restore-upgrade", key]))
     event = dict(before=before, after=before, actor="coordinator", mode=tr("upgrade.mode", _lang="zh_TW"),
-                 date=init._now(), commit=revision, backup=key, files=[])
+                 date=init._now(), commit=revision, backup=key, files=[], skipped=list(skipped))
     try:
         install(ws, todo)
         current = snapshot(ws, paths)["files"]
@@ -225,11 +279,17 @@ def run(args):
         action = tr("upgrade.grant") if args.grant_upgrade else (
             tr("upgrade.revoke") if args.revoke_upgrade else tr("upgrade.restore"))
         prompt = tr("upgrade.confirm", ws=ws, action=action)
+        if args.grant_upgrade:
+            path = config_path(args.config) if args.config is not None else ws / "sf.toml"
+            config = str(checked(ws, path).relative_to(ws))
+            accepted = preview(ws)
+            if accepted:
+                prompt = tr("harness.keep") + "\n" + "\n".join(accepted) + "\n" + prompt
         if args.apply:
             prompt = tr("upgrade.combined", record=record, allowed=", ".join(ALLOWED)) + "\n" + prompt
             try:
                 init.interact_all(str(ws), sys.stdin, sys.stdout, home=args.home, config=args.config,
-                                  grant_prompt=prompt)
+                                  grant_prompt=prompt, options={"accepted": accepted})
             except OSError as error:
                 raise init.InitError(tr("upgrade.install_failed", error=error)) from error
         elif input(prompt).strip() != "yes":
@@ -238,7 +298,12 @@ def run(args):
             if init.load_marker(str(ws))["status"] != "ok":
                 raise init.InitError(tr("upgrade.init"))
             try:
-                init._atomic_write(record, json.dumps(dict(workspace=str(ws), date=init._now(), allowed=ALLOWED)))
+                for rel, item in accepted.items():
+                    if not harness.matches(ws, rel, item):
+                        raise init.InitError(tr("upgrade.stop", items=rel))
+                grant = dict(workspace=str(ws), date=init._now(), allowed=ALLOWED, config=config,
+                             accepted=accepted)
+                init._atomic_write(record, json.dumps(grant))
             except OSError as error:
                 if args.apply:
                     raise init.InitError(tr("upgrade.grant_failed", error=error)) from error
