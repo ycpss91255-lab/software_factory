@@ -69,6 +69,7 @@ class MergeInbox(Inbox):
         self.snap = dict(self.snap, comments=[dict(author="rev", body=handoff.render("spec-r1", block))])
 
     def worker_record(self, issue, pr, body, head, **kwargs):
+        self.before_supplement = self.issue_comments(issue)
         super().worker_record(issue, pr, body, head, **kwargs)
         if "補交" in body:
             self.snap["comments"].append(dict(author=kwargs["author"], body=body))
@@ -130,3 +131,32 @@ class MergePrecheck(unittest.TestCase):
         self.assertEqual(len(io.sent), 1, io.records[-1:])
         self.assertEqual(code, 0, io.records[-1:])
         self.assertFalse([body for body in io.issue_comments(7) if "類別：程式檢查" in body])
+
+    def test_approve_at_limit_repairs_handoff_before_review_cap(self):
+        import decisions
+        from test_cap_decision import BUILDER
+        from test_lead_run import finding, ok
+        from test_stale_verdict import SPEC_FAIL, SPEC_FAIL2
+
+        io, drive = MergeInbox(), chain_drive()
+        heads = iter("bcdef")
+        drive.on("review-spec", ok(SPEC_FAIL), ok(SPEC_FAIL2), ok(SPEC_FAIL), ok(finding("spec")))
+
+        def dispatch(argv):
+            reply = drive(argv)
+            name = val(argv, "--name")
+            task = drive.tasks[name][-1]
+            if name == BUILDER:
+                io.head = next(heads) * 40
+                if io.head == "e" * 40:
+                    io.comment(7, decisions.coordinator_comment("approve", "#819", "核准繼續驗收。", "2026-12-30"))
+                    io.publish_bad()
+            if "review-spec" in name and "不重做審查" in task:
+                body = handoff.render("結論：spec-r1 補交 https://example.org/issues/7", handoff.parse(task))
+                reply_file(argv, task, reply, body)
+            return reply
+
+        code = LeadPrecheck.run_flow(self, io, dispatch)
+        self.assertEqual(len(io.sent), 1, io.records[-1:])
+        self.assertEqual(code, 0, io.records[-1:])
+        self.assertFalse([body for body in io.before_supplement if "類別：交接格式" in body])
