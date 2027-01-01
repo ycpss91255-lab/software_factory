@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import test_gate_fail_count as gates
 from test_lead import FakeIO
-from test_round_restart_runner import LayoutDrive
+from test_round_restart_runner import LayoutDrive, finding, ok
 import test_shared_review_data as shared
 import policy
 
@@ -280,6 +280,19 @@ class PacketUpgradeTest(unittest.TestCase):
         self.assertTrue(issues)
         for issue in issues:
             self.assertIn("新增一項需求。", issue)
+
+    def test_upgrade_records_new_minor_and_finishes(self):
+        s = self.review.s
+        s.io.body += "\n新增一項需求。\n"
+        minor = dict(file="a.py", issue="新需求的用詞不一致", fix="統一用詞",
+                     severity="minor", needs_decision="none")
+        s.drive.on("review-spec", ok(finding("spec", [minor])))
+        self.cli()
+        rounds = json.loads(self.state.read_text())["rounds"]
+        latest = rounds[max(rounds, key=int)]
+        self.assertEqual(latest["verdict"]["review"], "pass")
+        spec, = [r for r in latest["stages"]["review_results"] if r["axis"] == "spec"]
+        self.assertIn(minor, spec["findings"])
 
     def test_upgrade_with_changed_issue_reviews_again(self):
         self.review.s.io.body += "\n新增一項需求。\n"
