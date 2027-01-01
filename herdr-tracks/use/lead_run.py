@@ -288,6 +288,10 @@ class QuotaHeld(WorkerNeedsHuman):
     pass
 
 
+class WritersShort(Exception):
+    pass
+
+
 class MajorDeliveryFailed(Exception):
     def __init__(self, records, offset, reason):
         super().__init__(reason)
@@ -805,6 +809,7 @@ class Runner:
 
     autonomous = False
     test_host = None
+    preferred = {}
     final_guard = threading.Lock()
     final_deadline = final_manual = None
     final_expired = final_merging = False
@@ -843,7 +848,8 @@ class Runner:
         self.audit_file = os.path.join(box, f"approvals-{issue}.jsonl")
         self.closed_unmerged, self.agents_closed = False, False
         self._research = None
-        self.selected = roles.last_switch(ws, issue).get("current", {})
+        self.preferred = {**self.roles, **(resolved.get("chain") or {})}
+        self.selected = roles.last_switch(ws, issue).get("current", {}) if roles.switching(ws) else {}
         self.quota_waits = {}
         self.quota_only = False
         self.wait_for_quota = False
@@ -907,7 +913,7 @@ class Runner:
             chosen = roles.select_role(self.ws, self.n, key, {**self.roles, **self.R.get("chain", {})},
                                        box=self.box, waiting=wait is not None, completed_writers=completed_writers,
                                        exhausted=exhausted, blocked_logins=(wait or {}).get("blocked_logins", ()),
-                                       quota_limited=(wait or {}).get("quota_limited", ()))
+                                       quota_limited=(wait or {}).get("quota_limited", ()), preferred=self.preferred)
         except roles.NoCandidate as exc:
             raise self._quota_wait(key, str(exc), exc.stats) from exc
         except (ValueError, OSError) as exc:
@@ -919,6 +925,18 @@ class Runner:
         if key == "code_review":
             for warning in roles.review_warning(self.roles["coding"], chosen[key]):
                 print(f"警告：{warning}", file=sys.stderr)
+        self._report_switches()
+
+    def _report_switches(self):
+        if not hasattr(self.io, "record_role_switch"):
+            return
+        try:
+            reported = round_restart.read_state(self.box, self.n).get("switch_reported")
+            for rows in roles.switches_since(self.ws, self.n, reported):
+                self.io.record_role_switch(self.n, rows)
+                round_restart.update_state(self.box, self.n, switch_reported=rows[0]["time"])
+        except (lead_io.GhError, ValueError, KeyError, OSError) as exc:
+            print(f"警告：換人紀錄尚未寫入 issue，下次選派或流程結束時重試：{exc}", file=sys.stderr)
 
     def builder_name(self):
         if self.code:
@@ -970,13 +988,17 @@ class Runner:
     def writes_red(self):
         return self.chain_on() and not self.no_red()
 
+    def writer_slots(self):
+        return max(len(self.preferred.get("test_writers") or ()), len(self.R["chain"]["test_writers"]))
+
     def writer_steps(self, cycle=1):
         if not self.writes_red():
             return []
         writers = list(self.R["chain"]["test_writers"])
+        stride = self.writer_slots()
         out = []
         for k, cli in enumerate(writers, 1):
-            seq = (cycle - 1) * len(writers) + k
+            seq = (cycle - 1) * stride + k
             saved = self.review_kinds.get(f"test_writer-{seq + 1}")
             if saved:
                 cli = saved["kind"]
@@ -1304,12 +1326,12 @@ class Runner:
                     name, kind, task = rebuild()
                     task_key = hashlib.sha256(f"{name}\n{task}".encode()).hexdigest()
                 else:
-                    kind = self.selected[key][0] if merge_writer else self.selected[key]
+                    kind = self.selected.get(key, [kind])[0] if merge_writer else self.selected.get(key, kind)
                 if kind in exhausted:
                     raise
                 continue
             except QuotaHeld as exc:
-                stats = roles.weekly(self.ws, self.box) if roles.policy(self.ws) else {}
+                stats = roles.weekly(self.ws, self.box) if roles.can_switch(self.ws, box=self.box) else {}
                 if not stats.get(kind, {}).get("limited"):
                     raise
                 raise self._quota_wait(key, str(exc), stats, kind) from exc
@@ -1419,7 +1441,9 @@ class Runner:
         deadline = time.time() + lead_io.RATE_LIMIT_TIMEOUT
         task_id = f"{name}:{kind}:{digest}"
         key = QUOTA_ROLES.get(role, role)
-        switchable = key in (roles.policy(self.ws) or {}).get("priority", {})
+
+        def switchable():
+            return roles.can_switch(self.ws, key, box=self.box, preferred=self.preferred)
 
         def record_id():
             try:
@@ -1443,7 +1467,7 @@ class Runner:
                 limited = roles.weekly(self.ws, self.box)[kind].get("limited")
                 if limited:
                     expired = None
-                    if switchable:
+                    if switchable():
                         raise QuotaStopped(f"{kind} 額度用完，恢復時間 {record['reset_at']}")
                 reset = record["reset_at"]
                 if limited and reset is None and key in self.role_waits():
@@ -1497,7 +1521,7 @@ class Runner:
                 with tempfile.NamedTemporaryFile("w", dir=self.box, delete=False) as stream:
                     json.dump(dict(kind=kind, reset_at=reset, screen_hash=shown), stream)
                 os.replace(stream.name, path)
-            if switchable:
+            if switchable():
                 raise QuotaStopped(f"{kind} 額度用完，恢復時間 {reset}")
             if reset is None:
                 raise QuotaHeld(f"{kind} 額度用完，恢復時間 未知，請確認後再接續")
@@ -1721,6 +1745,12 @@ class Runner:
             if state.get("stalled_worker") == name and not state.get("role_waits"):
                 if "needs-coordinator" in self.clear_escalation("needs-coordinator"):
                     round_restart.update_state(self.box, self.n, remove=("stalled_worker",))
+        if rc == 0 and writes:
+            try:
+                round_restart.record_author(self.n, f"i{self.n}", self.box, "builder" if role == "coding" else role,
+                                            name, self.herdr_run, workspace=self.workspace)
+            except team_layout.TeamLayoutError as exc:
+                print(f"警告：無法記錄 {name} 的 session，最後把關無法與它比對：{exc}", file=sys.stderr)
         if rc == 0:
             result = data["result"]
             session_id = data.get("session_id")
@@ -1806,8 +1836,8 @@ class Runner:
         index = None
         if slot.startswith("test_writer-"):
             original = writers
-            index = (instance - 2) % len(writers)
-            cycle = (instance - 2) // len(writers) + 1
+            index = (instance - 2) % self.writer_slots()
+            cycle = (instance - 2) // self.writer_slots() + 1
             others = {s["kind"] for s in self.writer_steps(cycle) if s["instance"] != instance}
             candidates -= others
             if others <= {self.roles["coding"]} and self.R.get("same_vendor_override") is None:
@@ -2332,7 +2362,9 @@ class Runner:
         if not done:
             return
         try:
-            team_layout.retire_finished(f"i{self.n}", self.box, [team_layout.slot_key("tester", st["instance"]) for st in done],
+            instances = ({st["instance"] for st in done} if require_result
+                         else range(2, upto * self.writer_slots() + 2))
+            team_layout.retire_finished(f"i{self.n}", self.box, [team_layout.slot_key("tester", i) for i in instances],
                                         names=[st["name"] for st in done], workspace=self.workspace, run=self.herdr_run,
                                         idle_only=require_result)
         except team_layout.TeamLayoutError as e:
@@ -2620,7 +2652,7 @@ class Runner:
         progress = round_restart.read_state(self.box, self.n).get("writer_progress", {})
         completed = progress.get("kinds", []) if progress.get("cycle") == cycle else []
         prev = progress.get("last") if completed else None
-        count = len(self.writer_steps(cycle))
+        count = self.writer_slots() if self.writes_red() else 0
         cap = self.ctx.get("cap") or {}
         sync_start = cap.get("sync_start") if cap.get("sync_cycle") == cycle and not feedback else None
         for index in range(len(completed), count):
@@ -2629,10 +2661,16 @@ class Runner:
             st = progress.get("active") if progress.get("cycle") == cycle else None
             if not st:
                 self._select("test_writers", completed_writers=completed)
-                st = self.writer_steps(cycle)[index]
+                steps = self.writer_steps(cycle)
+                if index >= len(steps):
+                    break
+                st = steps[index]
             def rebuild_writer():
                 nonlocal st
-                st = self.writer_steps(cycle)[index]
+                steps = self.writer_steps(cycle)
+                if index >= len(steps):
+                    raise WritersShort
+                st = steps[index]
                 return st["name"], st["kind"], self.writer_task(st, prev, feedback if prev is None else None)
 
             request = self.writer_task(st, prev, feedback if prev is None else None)
@@ -2640,6 +2678,8 @@ class Runner:
                 r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
                                request, TESTW_SCHEMA, instance=st["instance"], rebuild=rebuild_writer,
                                completed_writers=completed)
+            except WritersShort:
+                break
             except Waiting as wait:
                 if wait.reason == "running" and "test_writers" in self.selected:
                     progress = dict(cycle=cycle, kinds=completed, last=prev, active=st)
@@ -2654,7 +2694,7 @@ class Runner:
                 break
             prev = st["name"]
             completed.append(st["kind"])
-            if "test_writers" in self.selected:
+            if progress or "test_writers" in self.selected:
                 progress = dict(cycle=cycle, kinds=completed, last=prev)
                 round_restart.update_state(self.box, self.n, writer_progress=progress)
         if self._merge_blocks_writer():
@@ -4685,6 +4725,9 @@ class Runner:
         kind, builder = self.kind_of(round_restart.FINAL), self.roles["coding"]
         if roles.VENDOR[kind] != roles.VENDOR[builder]:
             return None
+        fixed = (self.preferred.get("final_review"), self.preferred.get("coding"))
+        if roles.switching(self.ws) and (kind, builder) != fixed:
+            return None
         return (f"final_review（{kind}）與 builder（{builder}）同廠牌，且沒有使用者經 init 確認的同廠牌記錄；"
                 f"不派最後把關、不合併。請在設定檔 [roles] final_review 改成不同廠牌，或請使用者在終端機執行 {roles.INIT_COMMAND}")
 
@@ -5862,6 +5905,7 @@ def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reas
                     passthrough=(Waiting, name_conflicts.Conflict, PolicyEscalation, MajorDeliveryFailed),
                 )
                 if res["status"] != "waiting":
+                    runner._report_switches()
                     break
                 detail = res["detail"]
             except GitHubWaiting as wait:

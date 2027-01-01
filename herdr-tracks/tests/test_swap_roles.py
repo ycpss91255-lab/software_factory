@@ -11,7 +11,7 @@ import lead_run
 import resources
 from init_helpers import complete_marker
 from test_approve_in_process import ApprovalCase, Screens
-from test_lead_run import ok
+from test_lead_run import ok, unknown_quota
 from test_red_by_tester_chain import WROTE
 from test_session_message import BASE_CFG
 from test_swap_admission import sample
@@ -97,17 +97,31 @@ class SwapRolesTest(ApprovalCase):
         config.write_text(settings.replace('repo="o/r"', f'repo="{self.screen.repo}"')
                           + resources_config)
         complete_marker(str(ws), home=str(home))
+        unknown_quota(str(ws))
         out = io.StringIO()
         with patch("subprocess.run", self.screen.run), patch("time.sleep", self.wait), redirect_stdout(out):
             rc = lead_run.main(["--config", str(config), "--issue", "7", "--slug", "demo",
                                 "--ws", str(ws), "--cwd", str(tmp), "--box", str(tmp / "box")], home=str(home))
         return rc, out.getvalue() + "\n".join(self.screen.comments)
 
+    def disable_role_switch(self, tmp):
+        settings = Path(tmp, "p_ws", ".herdr-tracks", "settings")
+        settings.mkdir(parents=True, exist_ok=True)
+        (settings / "role_switch.json").write_text(json.dumps(
+            dict(key="role_switch", value=dict(enabled=False))))
+
+    def exhaust_alternatives(self, tmp, now, current):
+        for kind in {"codex", "claude", "agy"} - {current}:
+            Path(tmp, "box", f"quota-{kind}.json").write_text(
+                json.dumps(dict(kind=kind, reset_at=now + 37)))
+
     def writer_after_quota(self):
         tmp = Path(_paths.tmpdir())
+        self.disable_role_switch(tmp)
         box = tmp / "box"
         box.mkdir()
         now = 1800000000
+        self.exhaust_alternatives(tmp, now, "codex")
         (box / "quota-codex.json").write_text(json.dumps(dict(reset_at=now + 37)))
         self.free = 820
 
@@ -182,6 +196,7 @@ class SwapRolesTest(ApprovalCase):
             if not name.endswith("-tester") or "quota" in self.events:
                 return drive(argv)
             self.screen.add_agent(name, self.screen.add_tab(name)[1])
+            self.exhaust_alternatives(tmp, now, argv[argv.index("--kind") + 1])
             self.events.append("quota")
             return 3, json.dumps(dict(status="blocked", reason="quota", reset_at=now + 37,
                                       screen="You've hit your usage limit."))
@@ -198,8 +213,10 @@ class SwapRolesTest(ApprovalCase):
                     self.screen.agents.remove(tester)
 
         self.screen.drive = exhaust
+        tmp = _paths.tmpdir()
+        self.enterContext(patch.object(self, "cli", partial(self.cli, wait_for_quota=True)))
         with patch("time.time", lambda: now), patch.object(self, "wait", reset):
-            self.completed(_paths.tmpdir())
+            self.completed(tmp)
 
     def test_live_tester_resumes_after_quota_without_waiting_for_swap(self):
         self.run_tester_quota()
@@ -209,6 +226,115 @@ class SwapRolesTest(ApprovalCase):
     def test_missing_tester_waits_for_swap_recovery_after_quota(self):
         self.run_tester_quota(lost=True)
         start = self.events.index("reset")
+        self.assertEqual(self.events[start + 1:start + 5], [173, "wait", 820, "tester"], self.events)
+
+    def record_kinds(self, prefix):
+        drive, kinds = self.screen.drive, []
+
+        def record(argv):
+            if argv[argv.index("--name") + 1].split("-", 2)[2].startswith(prefix):
+                kinds.append(argv[argv.index("--kind") + 1])
+            return drive(argv)
+
+        self.screen.drive = record
+        return kinds
+
+    def test_enabled_switch_timeout_after_recovery_reports_swap_without_start(self):
+        tmp = Path(_paths.tmpdir())
+        (tmp / "box").mkdir()
+        start = now = 1800000000
+        for kind in ("codex", "claude", "agy"):
+            (tmp / "box" / f"quota-{kind}.json").write_text(json.dumps(dict(kind=kind, reset_at=start + 37)))
+        self.free = 820
+        self.recovered = 211
+
+        def wait(seconds):
+            nonlocal now
+            if now < start + 37:
+                self.events.append("quota")
+                self.free = 173
+            now += seconds
+
+        main = partial(lead_run.main, wait_for_quota=True)
+        with patch("time.time", lambda: now), patch.object(self, "wait", wait), patch("lead_run.main", main):
+            rc, detail = self.run_writer(tmp=tmp)
+        self.assertIn("quota", self.events)
+        self.assertFalse(any(str(e).startswith("test-writer") for e in self.events), self.events)
+        self.assertNotEqual(rc, 0)
+        self.assertGreater(self.elapsed, 0)
+        self.assertIn("211", detail)
+        self.assertIn("512", detail)
+
+    def test_enabled_switch_waits_while_every_vendor_is_exhausted(self):
+        tmp = Path(_paths.tmpdir())
+        (tmp / "box").mkdir()
+        start = now = 1800000000
+        for kind in ("codex", "claude", "agy"):
+            (tmp / "box" / f"quota-{kind}.json").write_text(json.dumps(dict(kind=kind, reset_at=start + 37)))
+        self.free = 820
+        kinds = self.record_kinds("test-writer")
+        early = []
+
+        def wait(seconds):
+            nonlocal now
+            if now < start + 37:
+                early.extend(kinds)
+                self.events.append("quota")
+                self.free = 173
+            now += seconds
+
+        main = partial(lead_run.main, wait_for_quota=True)
+        with patch("time.time", lambda: now), patch.object(self, "wait", wait), patch("lead_run.main", main):
+            self.run_writer(tmp=tmp)
+        self.assertIn("quota", self.events)
+        self.assertEqual(early, [])
+        last = len(self.events) - self.events[::-1].index("quota")
+        self.assertEqual(self.events[last:last + 4], [173, "wait", 820, "test-writer"], self.events)
+
+    def test_available_vendor_takes_over_writer_after_swap_recovers(self):
+        tmp = Path(_paths.tmpdir())
+        (tmp / "box").mkdir()
+        now = 1800000000
+        for kind in ("codex", "claude"):
+            (tmp / "box" / f"quota-{kind}.json").write_text(json.dumps(dict(kind=kind, reset_at=now + 37)))
+        kinds = self.record_kinds("test-writer")
+
+        def wait(seconds):
+            nonlocal now
+            now += seconds
+
+        with patch("time.time", lambda: now), patch.object(self, "wait", wait):
+            self.run_writer(tmp=tmp)
+        self.assertEqual(set(kinds), {"agy"})
+        self.assertEqual(self.events[:4], [173, "wait", 820, "test-writer"], self.events)
+
+    def test_available_vendor_takes_over_tester_after_swap_recovers(self):
+        self.free = self.after = 820
+        now = 1800000000
+        drive = self.screen.drive
+
+        def exhaust(argv):
+            if argv[argv.index("--name") + 1].endswith("-tester") and "quota" not in self.events:
+                self.events.append("quota")
+                self.free = 173
+                return 3, json.dumps(dict(status="blocked", reason="quota", reset_at=now + 37,
+                                          screen="You've hit your usage limit."))
+            return drive(argv)
+
+        self.screen.drive = exhaust
+        kinds = self.record_kinds("tester")
+        poll = self.wait
+
+        def wait(seconds):
+            nonlocal now
+            poll(seconds)
+            now += seconds
+
+        with patch("time.time", lambda: now), patch.object(self, "wait", wait):
+            self.completed(_paths.tmpdir())
+        self.assertEqual(kinds[-1], "agy", kinds)
+        self.assertNotIn(kinds[0], kinds[1:])
+        start = self.events.index("quota")
         self.assertEqual(self.events[start + 1:start + 5], [173, "wait", 820, "tester"], self.events)
 
     def test_missing_submitted_tester_waits_for_swap_before_restart(self):

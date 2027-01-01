@@ -127,6 +127,7 @@ class Screens(tlr.FakeHerdr):
 
 class ApprovalCase(unittest.TestCase):
     repo = None
+    provide_weekly = True
 
     def scenario(self, prompts, changed=None):
         self.screen = Screens(prompts, changed)
@@ -145,6 +146,11 @@ class ApprovalCase(unittest.TestCase):
         self.screen.repo = self.repo or f"o/r-{Path(tmp).name}"
         cfg.write_text(config.replace('repo="o/r"', f'repo="{self.screen.repo}"'))
         tlr.complete_marker(ws, home=home)
+        snapshot = Path(ws, ".herdr-tracks", "weekly-quota.json")
+        if self.provide_weekly and not snapshot.exists():
+            stats = {kind: dict(remaining=None, logged_in=True, approval=True)
+                     for kind in ("codex", "claude", "agy")}
+            snapshot.write_text(json.dumps(stats))
         out = io.StringIO()
         with mock.patch("subprocess.run", self.screen.run), mock.patch("time.sleep", side_effect=self.wait), redirect_stdout(out):
             rc = lead_run.main(["--config", str(cfg), "--issue", "7", "--slug", "demo",

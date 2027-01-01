@@ -181,9 +181,6 @@ def _override_check(ctx):
                            plain=tr("override_item.undecided"))
     if state == "bad":
         return init.Status("conflict", tr("override_item.bad_record", path=rec))
-    if rec["roles"] != role_chain.roles_fingerprint(table) or any(v not in rec["waive"] for v in waive):
-        return init.Status("conflict", tr("override_item.stale_record", waive=", ".join(waive),
-                                          recorded=", ".join(rec["waive"]), path=role_chain.override_path(ctx.ws)))
     return init.Status("done", tr("override_item.confirmed", reason=rec["reason"], waive=", ".join(rec["waive"])),
                        plain=tr("override_item.allowed", situation=_situation(ctx.ws), reason=rec["reason"]))
 
