@@ -1,0 +1,62 @@
+import json
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+GUARD = Path(__file__).resolve().parents[1] / "hooks" / "policy_guard.py"
+TOKEN = "GH_TOKEN=$(gh auth token --user a) "
+SECTIONS = {
+    "任務目標": "允許建立 issue",
+    "內容": "調整建立 issue 的角色限制",
+    "Root cause": "角色受限於 `herdr-tracks/policy.default.toml:165`",
+    "最小範例": "執行 gh issue create 被拒，見 `herdr-tracks/policy.default.toml:165`",
+    "Test seams": "- 介面：herdr-tracks/hooks/policy_guard.py｜抓得到：開單遭拒｜抓不到：標題正確性",
+    "驗收標準": "- [ ] 允許建立 issue",
+    "相關": "上層：#1148",
+}
+
+
+class CoordinatorIssueCreate(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.ws = Path(temp.name)
+        self.box = self.ws / ".box"
+        self.box.mkdir()
+        self.body = self.box / "issue.md"
+        self.write_body()
+        self.create = "gh issue create -R o/r --title t"
+        self.file_arg = "--body-file " + shlex.quote(str(self.body))
+        self.command = f"{self.create} --label bug {self.file_arg}"
+
+    def write_body(self, missing=()):
+        self.body.write_text("\n\n".join(
+            f"## {title}\n\n{body}" for title, body in SECTIONS.items() if title not in missing
+        ), encoding="utf-8")
+
+    def guard(self, command, role="coordinator"):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_TRACKS_")}
+        env.update(HERDR_TRACKS_ROLE=role, HERDR_TRACKS_AGENT="1", HERDR_TRACKS_WS=str(self.ws),
+                   HERDR_TRACKS_BOX=str(self.box), HERDR_TRACKS_REPO="o/r")
+        event = {"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                 "cwd": str(self.ws), "tool_input": {"command": TOKEN + command}}
+        return subprocess.run([sys.executable, "-I", str(GUARD)], cwd=self.ws, env=env,
+                              input=json.dumps(event), capture_output=True, text=True)
+
+    def test_subordinate_roles_cannot_create_or_override_role(self):
+        for role in ("lead", "supervisor", "builder", "tester", "test_writer", "reviewer", "researcher"):
+            for prefix in ("", "HERDR_TRACKS_ROLE=coordinator ", "HERDR_TRACKS_ROLE=admin "):
+                with self.subTest(role=role, prefix=prefix):
+                    result = self.guard(prefix + self.command, role)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+
+    def test_coordinator_cannot_close_or_merge(self):
+        for command in ("gh issue close 5", "gh pr close 5", "gh pr merge 5 --merge"):
+            with self.subTest(command=command):
+                result = self.guard(command)
+                self.assertEqual(result.returncode, 2, result.stderr)
