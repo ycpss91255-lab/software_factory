@@ -50,6 +50,26 @@ class ReviewChecks(unittest.TestCase):
         standards["checks"] = [{**c, **failed} if c["id"] == "seam_only" else c for c in standards["checks"]]
         self.check_only_seam_returned(lead_run.review_outcome([spec, standards]))
 
+    def test_waiver_beside_return(self):
+        head = "a" * 40
+        spec, standards = reviews("no_internal_mock", severity="major")
+        failed = {"pass": False, "reason": "測試改用內部函式"}
+        standards["checks"] = [{**c, **failed} if c["id"] == "seam_only" else c for c in standards["checks"]]
+        decision = {"id": "coordinator-7ae330d2bf", "kind": "approve", "by": "coordinator",
+                    "summary": "本輪不修 no_internal_mock", "pr": 797, "head": head}
+        params = inspect.signature(lead_run.review_outcome).parameters
+
+        def outcome(**named):
+            context = {"pr": 797, "head": head, "decisions": [{**decision, **named}]}
+            return lead_run.review_outcome([spec, standards],
+                                           **{k: v for k, v in context.items() if k in params})
+
+        for named in ({}, {"checks": []}):
+            with self.subTest(named=named):
+                self.assertEqual([check for _, check, _ in outcome(**named)["problems"]],
+                                 ["seam_only", "no_internal_mock"])
+        self.check_only_seam_returned(outcome(checks=["no_internal_mock"]))
+
     def test_approve_waiver(self):
         head = "a" * 40
         decision = {"id": "coordinator-7ae330d2bf", "kind": "approve", "by": "coordinator",
