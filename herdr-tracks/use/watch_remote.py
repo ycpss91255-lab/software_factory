@@ -65,6 +65,7 @@ def read_issue(io, key, item, old, branch):
                                   lambda pr: lookup(reader.pr_head, pr), branch)
     if errors:
         raise errors[0]
+    report = reader.with_blockers(report, key)
     return dict(history=history, report=report, branch=branch, updated_at=item["updated_at"])
 
 
