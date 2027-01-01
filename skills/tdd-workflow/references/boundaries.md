@@ -46,7 +46,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | 推送 feature branch | `python3 -I <ws>/.herdr-tracks/app/use/push_branch.py --config <設定檔> --worktree <worktree>`：只收這兩個參數，分支取自 HEAD、帳號取自設定檔的 builder、行程內 credential（#295） | 只有 builder（其他角色 deny：會以 builder 帳號推送）；builder 直接 `git push` deny 並指向這支腳本 |
 | gh 唯讀 | `gh pr／issue view／list／diff／checks`、`gh api`（GET） | 全部 |
 | gh 寫入 | `gh pr create`、`gh pr／issue comment／review`；`gh pr／issue edit` 只限標籤、指派、審查者、專案、里程碑旗標，另允許 `gh pr edit --base`／`-B`（基底不算內容，#231） | lead、builder、tester、reviewer、researcher、admin（coordinator 除外） |
-| 開 issue | `gh issue create`（#254） | 只有 admin；builder 等其他角色 deny，改在自己的 issue 留言上報（triage 角色與政策角色的對應待確認，確認前不放行） |
+| 開 issue | `gh issue create`（別名 `gh issue new` 相同，#254、#1210）。coordinator 必須帶 `--label` 與 `--body-file`，由 `hooks/policy_guard.py` 以 `body_lint` 檢查內文，不合格就 deny 並列出缺少的選項或段落。內文檔先寫好，開單指令單獨執行，不可串接其他指令、命令替換或重新導向（`2>&1` 除外）。以 `env`、`bash -c` 等包裝執行時，`--body-file` 用絕對路徑 | coordinator、admin；builder 等其他角色 deny，改在自己的 issue 留言上報（triage 角色與政策角色的對應待確認，確認前不放行） |
 | 關閉 | `gh pr close`、`gh issue close`（#254） | 只有 admin；其他角色 deny（含 `gh api` 以 `state=closed`、graphql `closeIssue`／`closePullRequest`） |
 | 合併 | `gh pr merge <n> --merge`（#254） | **只有 admin**；agent 角色（含 lead）一律 deny，由 `lead_run` 內部呼叫（程式呼叫 gh，不經 agent 的 Bash）合併 |
 | 測試與 lint | `python3 -m unittest／pytest`、`shellcheck`、`ruff`、`node`。相關測試用 `python3 -I -m unittest discover -s <測試目錄> -p <檔名> [-q]`，可接 `2>&1 \| tail -n <行數>`（`2>&1`、`&>` 等重新導向不算串接，#295） | 全部 |
@@ -59,18 +59,18 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 
 | 指令 | 理由 |
 |---|---|
-| `git push` 到 `agent` 或 `main` | 一律經 PR 與 merge queue |
+| `git push` 到 `agent` 或 `main` | 一律經 PR 與 merge queue。沒有 merge queue 時由 `lead_run.py` 自動排隊合併（#1153） |
 | `gh issue edit`／`gh pr edit` 改內文或標題（`--title`、`--body`、`--body-file`）、`gh issue／pr comment` 的 `--edit-last`／`--delete-last`、`gh api` 以 PATCH／PUT／DELETE 改 issues／pulls／comments 的內容（含 graphql 的 update／delete mutation）、編輯或刪除任何留言 | 建立後不編輯（#224）：寫錯就關閉另開，補充用新的留言；標籤、狀態、指派不在此限 |
 | `git push --force`、`-f`、`+ref` | 禁止 force push |
 | `gh issue／pr comment`、`gh pr review`、`gh issue／pr create` 帶行內 `--body`、`--body=`、`-b`（含 `-cb` 這類短旗標組合），或 `--body-file -`／`-F -`（stdin）；admin 以外的角色 | 送出文字一律帶檔（#530）：多行文字會讓 codex 核准提示收合到讀不到；先存成派工訊息指定的留言檔 `<box>/<agent>.<hash>.comment.md`，再 `--body-file <字面路徑>`。收合提示的可見前綴看得到這些旗標時（含 `--body="…`、`-b"…` 引號緊貼旗標），approvals 依此拒絕送 esc，不上報 |
-| `gh pr merge --admin／--squash／--rebase`，或沒有 `--merge` | 只允許 merge commit 經 merge queue |
+| `gh pr merge --admin／--squash／--rebase`，或沒有 `--merge` | 只允許 merge commit 經 merge queue。沒有 merge queue 時由 `lead_run.py` 自動排隊合併（#1153） |
 | `gh auth switch／token／login／logout／refresh`（單獨出現） | 會影響其他 agent，或把 token 印出來；取 token 只准寫成 `GH_TOKEN=$(gh auth token --user <帳號>) gh …` |
 | 沒有明確帳號的 `gh` 資源指令 | 不依賴 active 帳號（#99、#101） |
 | `gh api` 的 `-X PATCH／PUT／DELETE／POST`、`-f／-F／--input`，或存取 `rulesets`、分支保護、`/settings` | 設定與 ruleset 由 owner 處理 |
 | `echo／printf／cat` 含 `$GH_TOKEN`、`printenv GH_TOKEN`、單獨的 `env`／`set` | 不得讀取或印出 token |
 | 把 `git config user.email` 改成非 noreply 信箱、`git remote set-url／add` | 不洩露身分、不改 remote |
 | `git reset --hard`、`git clean -fd…`，且目前目錄不在可寫範圍 | 只允許在該 issue 的 worktree 內，不得動 `src` |
-| builder 等非 admin 角色的 `gh issue create`（#254） | 只有 admin 開 issue；其他角色在 issue 留言上報 |
+| coordinator、admin 以外角色的 `gh issue create`／`gh issue new`，以及 coordinator 缺少 `--label`、`--body-file` 或必要段落的開單指令（#254、#1210） | 只有 coordinator 與 admin 開 issue；其他角色在 issue 留言上報 |
 | 非 admin 角色的 `gh pr close`、`gh issue close`，或以 `gh api` 設 `state=closed`、graphql `closeIssue`／`closePullRequest`（#254） | 關閉只由 admin 執行 |
 | 非 admin 角色的 `gh pr merge`、`gh api` 的 `/merge`、graphql `mergePullRequest`／`enablePullRequestAutoMerge`（#254） | 合併只允許 `lead_run` 內部呼叫與 admin |
 | scoped 角色（除 coordinator、admin 外）自己 issue 的 `herdr tab close`、`herdr pane close`（#243） | 關閉由 lead 的狀態機在 PR 關閉後自動整組執行，放棄用 `lead_run.py --abandon "<原因>"`；deny 訊息附指令範例 |
@@ -102,7 +102,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | `git commit`、`commit_tdd.py` | 見下方「commit 的方式」 | builder |
 | 讀已開工 issue 的內文、讀 PR 改動（`gh pr diff`、`pulls/<n>/files`） | coordinator 以外的角色 | lead。`<box>/lead-<n>.state.json` 存在即視為已開工，讀狀態、標籤、留言與未開工 issue 的內文不受影響 |
 | 改 `herdr-tracks/use/` 或 `.herdr-tracks/app/use/` 的檔案（編輯工具、重新導向、`tee`） | 依各角色的寫入範圍，coordinator 不得改 | lead，由 lead 派 builder |
-| `merge_pretest.py --queue` | coordinator 以外的角色 | lead。不帶 `--queue` 時沿用現有的等待順序 |
+| `merge_pretest.py --queue` | coordinator 以外的角色 | lead。不帶 `--queue` 時沿用現有的等待順序。沒有 merge queue 時由 `lead_run.py` 自動執行 |
 
 coordinator 查已開工 issue 的進度時，`gh issue view` 帶 `--comments`、`-c` 或不含 body 的 `--json` 放行。`gh api repos/<owner>/<repo>/issues/<n>` 須以 `--jq` 或 `-q` 指定進度欄位，例如 `.state`、`.labels[].name`、`.sub_issues_summary`，多個欄位以逗號分隔。物件、管線與其他運算式無法確認不含內文，一律擋下。
 
