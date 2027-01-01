@@ -54,6 +54,25 @@ class LabelLayout(WsCase):
                 self.assertEqual(result["pane_id"], pane)
                 self.assertEqual(agent["name"], expected)
 
+    def test_reject_unidentified_occupant_and_report_label(self):
+        roles = ("lead", "builder", "tester", "reviewer-spec")
+        slots = {role: self.ensure(role) for role in roles}
+        for role, pane in slots.items():
+            expected = self.labels[pane]
+            for name, label in ((None, expected.replace("i680", "i681")),
+                                ("", expected + "-other")):
+                with self.subTest(role=role, label=label):
+                    self.labels[pane] = label
+                    self.herdr.add_agent(name, pane)
+                    try:
+                        with self.assertRaises(team_layout.TeamLayoutError) as caught:
+                            self.ensure(role)
+                        self.assertIn(label, str(caught.exception))
+                        self.assertEqual(self.labels[pane], label)
+                    finally:
+                        self.herdr.agents.pop()
+                        self.labels[pane] = expected
+
     def test_created_panes_get_role_labels(self):
         lead = self.ensure("lead")
         builder = self.ensure("builder")
