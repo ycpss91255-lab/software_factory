@@ -157,7 +157,7 @@ class ConsentScreens(ScriptedScreens):
     def denied(self):
         base = GOOD_BUILD if self.role == "builder" else WROTE
         result = dict(base, status=self.status, reason_code="remote_test_denied", summary=DENIAL,
-                      blockers=[DENIAL], needs_decision="none")
+                      blockers=[DENIAL], needs_decision="none", **HANDOFF)
         if self.role == "builder":
             result["pr"] = ""
         else:
@@ -227,8 +227,7 @@ class LeadConsent(ScriptedCase):
             with self.subTest(role=role):
                 self.denied(role, "stalled")
                 name, = [name for name in self.screen.tasks if role in name]
-                result = dict(self.screen.denied(), **HANDOFF)
-                self.assertEqual(herdr_drive.validate(result, self.screen.schemas[0]), [])
+                self.assertEqual(herdr_drive.validate(self.screen.denied(), self.screen.schemas[0]), [])
                 self.assertIn("remote_test_denied", self.screen.tasks[name][0])
 
     def test_denial_stops_without_retry_or_replacement(self):
