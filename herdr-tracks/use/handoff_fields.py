@@ -7,6 +7,7 @@ import body_lint
 import commit_lint
 import evidence
 import handoff
+import herdr_drive
 import lead_io
 
 REQUIRED = ("conclusion", "notes")
@@ -16,6 +17,7 @@ NEXT = {"test_writer": "builder 依紅燈提交實作", "coding": "reviewer 與�
 IDENTITY = re.compile(r"本輪識別 ([a-z]+-r\d+)")
 SECTION = "【交接 JSON 區塊"
 AGENT_NAME = re.compile(handoff._AGENT_NAME.pattern, re.I | re.ASCII)
+TOKEN = re.compile(r"(?<![A-Za-z0-9])" + herdr_drive._SECRET.pattern)
 SUBSCRIPT = re.compile(r"(?<=[A-Za-z0-9_)\]])\[(?:-?\d+|\"[^\"\[\]]*\")\]")
 
 
@@ -79,6 +81,8 @@ def _row_errors(text, source, prose):
         errors.append("含程式碼圍欄")
     if _has_json(text):
         errors.append("含 JSON")
+    if TOKEN.search(text):
+        errors.append("含 token，請移除")
     words = evidence.FILE_LINE.sub("", re.sub(r"https?://\S+", "", prose))
     if AGENT_NAME.search(words):
         errors.append("含模型或工具名稱，請只寫角色")
