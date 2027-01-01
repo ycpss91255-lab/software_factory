@@ -424,6 +424,11 @@ class RealGitTest(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertEqual(json.loads(out.splitlines()[0])["status"], "committed")
 
+    def test_bats_red_accepts_timing_like_full_name(self):
+        rc, out = self.commit_bats_timing_name("finish in 7ms")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(json.loads(out.splitlines()[0])["status"], "committed")
+
     def test_refuse_staged_merge_in_linked_worktree(self):
         src = os.path.join(self.ws, "src")
         with open(os.path.join(src, "base.txt"), "w", encoding="utf-8") as f:
