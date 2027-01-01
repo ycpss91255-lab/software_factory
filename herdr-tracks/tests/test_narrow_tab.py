@@ -266,3 +266,20 @@ class NarrowTabTest(unittest.TestCase):
         self.assertEqual(self.drive.started.count("i7-claude-review-standards"), 1)
         self.assertEqual(len(self.size_reports("48")), 1, self.io.posted)
         self.assertEqual(list(self.local.records.iterdir()), [])
+
+    def test_restarted_lead_does_not_repeat_size_report(self):
+        def interrupt():
+            raise Interrupted
+
+        self.resize_after_builder((110, 60))
+        self.dispatch()
+        try:
+            self.verify_waiting(self.runner, interrupt)
+        except Interrupted:
+            pass
+        self.assertEqual(len(self.size_reports("124")), 1, self.io.posted)
+        restarted = self.new_runner()
+        self.resume(restarted)
+        result = self.verify_waiting(restarted, self.restore_window)
+        self.assertEqual(result.get("review"), "pass", result)
+        self.assertEqual(len(self.size_reports("124")), 1, self.io.posted)
