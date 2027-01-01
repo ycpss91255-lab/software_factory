@@ -473,6 +473,7 @@ def decide(io, target, n, kind, basis, text, date=None, by="coordinator", accept
 
 
 BLOCKED_EXIT = 5
+STOP_WAIT_S = 10
 BLOCK_REASONS = (
     ("agent_not_ready", ("agent_not_ready", "blocked during startup"),
      "agent 啟動時被擋（常見：信任資料夾、登入或授權提示）；用 herdr pane read 看畫面，處理後重新 dispatch"),
@@ -983,6 +984,35 @@ def pause_commands(state, rows, run):
     return commands
 
 
+def request_stop(n, row):
+    import round_restart
+    box = row.get("box")
+    if not box or row.get("closed"):
+        return
+    request = Path(round_restart.pause_path(box, n))
+    if lead_running(box, n):
+        request.touch()
+    else:
+        request.unlink(missing_ok=True)
+
+
+def withdraw_stop(n, row):
+    import round_restart
+    box = row.get("box")
+    if not box:
+        return
+    Path(round_restart.pause_path(box, n)).unlink(missing_ok=True)
+    try:
+        os.unlink(round_restart.pause_path(box, n, "stopped"))
+    except FileNotFoundError:
+        return
+    deadline = time.monotonic() + STOP_WAIT_S
+    while lead_running(box, n):
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"#{n} 的流程正在停下，請稍後再執行 resume")
+        time.sleep(0.1)
+
+
 def run_pause(a, run=None, launcher=None):
     import expand
     queue = expand.load_queue(a.state)
@@ -1016,12 +1046,14 @@ def run_pause(a, run=None, launcher=None):
         if problem:
             _emit({"error": problem})
             return 1
+        request_stop(a.issue, row)
     else:
         open_team = row.get("box") and not row.get("closed") and not expand.paused(target)
         rebuild = bool(row) and not row.get("lead_command") and bool(a.slug or a.branch_type or open_team)
         try:
             if rebuild:
                 row["lead_command"] = resume_command(a.issue, row, a.slug, a.branch_type)
+            withdraw_stop(a.issue, row)
             if row and expand.paused(target):
                 resume_lead(a.issue, row, launcher)
         except (team_layout.TeamLayoutError, OSError, RuntimeError, ValueError, KeyError) as exc:
