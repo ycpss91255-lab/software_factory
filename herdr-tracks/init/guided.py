@@ -130,7 +130,8 @@ def _load(ws, q):
     try:
         with open(path, encoding="utf-8") as f:
             d = json.load(f)
-        if not isinstance(d, dict) or d.get("key") != q.key or not isinstance(d.get("value"), str):
+        expected = dict if q.key == "role_switch" else str
+        if not isinstance(d, dict) or d.get("key") != q.key or not isinstance(d.get("value"), expected):
             raise ValueError(tr("guided.not_key_value"))
         return "ok", _check(q, d["value"], ws)
     except (OSError, ValueError) as e:
@@ -152,7 +153,9 @@ def status(ctx, questions):
     return init.Status("done", tr("guided.settings_complete", keys=", ".join(q.key for q in questions)))
 
 
-def write_answers(ctx, pairs):
+def write_answers(ctx, pairs, *, edit_roles=False):
+    import role_chain
+    editable = {*role_chain.SETTING_KEYS.values(), "role_switch"} if edit_roles else set()
     init.require_consent(ctx.consent)
     todo = []
     for q, raw in pairs:
@@ -160,7 +163,7 @@ def write_answers(ctx, pairs):
         if q.key == herdr_space.CODE_KEY:
             herdr_space.check_available(ctx.ws, value)
         path = settings_path(ctx.ws, q.key)
-        if os.path.exists(path):
+        if os.path.exists(path) and q.key not in editable:
             raise init.InitError(tr("init.exists_no_overwrite", path=path))
         todo.append((q, path, value))
     for q, path, value in todo:
@@ -176,7 +179,8 @@ def write_answers(ctx, pairs):
                     raise ValueError(tr("items.space_help"))
             except ValueError as exc:
                 raise init.InitError(str(exc)) from exc
-        ctx.write_text(path, json.dumps({"key": q.key, "value": value}, ensure_ascii=False, indent=2) + "\n")
+        ctx.write_text(path, json.dumps({"key": q.key, "value": value}, ensure_ascii=False, indent=2) + "\n",
+                       overwrite=q.key in editable)
     return [p for _, p, _ in todo]
 
 
