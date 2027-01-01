@@ -250,3 +250,19 @@ class NarrowTabTest(unittest.TestCase):
         touched = [c for c in self.local.calls if c[1:2] in (["focus"], ["send-keys"], ["send-text"])
                    or c[0] in ("machine", "config", "server") and c[1:2] not in (["list"], ["status"])]
         self.assertEqual(touched, [])
+
+    def test_short_window_reports_once_and_resumes_review(self):
+        self.resize_after_builder((203, 40))
+        self.hold_spec_review()
+        self.dispatch()
+
+        def restore():
+            self.restore_window()
+            self.finish_spec_review()
+
+        result = self.verify_waiting(self.runner, restore)
+        self.assertEqual(result.get("review"), "pass", result)
+        self.assertEqual(self.drive.started.count("i7-claude-review-spec"), 1)
+        self.assertEqual(self.drive.started.count("i7-claude-review-standards"), 1)
+        self.assertEqual(len(self.size_reports("48")), 1, self.io.posted)
+        self.assertEqual(list(self.local.records.iterdir()), [])
