@@ -92,6 +92,17 @@ class Launch(unittest.TestCase):
         self.assertIn("screen-trace", saved)
         self.assertIn("fish", saved)
         self.assertNotIn("fixtureSensitiveValue123", saved)
+
+    def test_retry_runs_lead_once_on_second_ready_pane(self):
+        pane = Pane(self.box, ready_on=2)
+        try:
+            self.launch(pane)
+        except hd.ShellNotReady as exc:
+            self.fail(str(exc))
+        self.assertEqual(pane.panes, ["p0", "p1"])
+        self.assertEqual(list(pane.closed), ["p0"])
+        jobs = [args for _, args in pane.calls if args[:2] == ("pane", "run") and args[3] == "lead_run.py"]
+        self.assertEqual(jobs, [("pane", "run", "p1", "lead_run.py")])
         self.assertEqual(pane.panes, ["p0"])
         self.assertIn("sleep", str(error.exception))
         self.assertNotIn("負載過高", str(error.exception))
