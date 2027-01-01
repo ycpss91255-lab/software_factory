@@ -120,6 +120,22 @@ class Case(unittest.TestCase):
                            for folder in ("started", "verified")))
         return code, report
 
+    def test_session_checks_once(self):
+        self.pair(1)
+        self.pair(2)
+        record = r"""
+kind = ("probe" if cmd == "sh -s" else
+        "tools" if 'command -v "$t"' in cmd else
+        "cleanup" if cmd.startswith("python3 -I -c ") and "RESIDUE_DIR=" not in cmd else None)
+if kind:
+    with (root / "checks").open("a") as log:
+        print(kind, file=log)
+"""
+        (self.root / "ssh").write_text(SSH.replace('if cmd == "sh -s":', record + 'if cmd == "sh -s":'))
+        code, report = self.replay(2)
+        self.assertEqual(code, 0, report)
+        self.assertCountEqual((self.root / "checks").read_text().splitlines(), ["tools", "probe", "cleanup"])
+
     def test_remote_matches_local_verdict_and_failure_names(self):
         self.pair(1)
         self.pair(2, "test_other")
