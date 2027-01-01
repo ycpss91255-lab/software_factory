@@ -184,6 +184,24 @@ class Launch(unittest.TestCase):
         self.assertIn("sleep", str(error.exception))
         self.assertNotIn("負載過高", str(error.exception))
 
+    def test_program_found_at_timeout_is_named_without_retry(self):
+        class LateProgram(Pane):
+            def __call__(self, *args, **kwargs):
+                self.busy = bool(self.typed)
+                return super().__call__(*args, **kwargs)
+
+        for created in (True, False):
+            with self.subTest(created=created):
+                self.setUp()
+                pane = LateProgram(self.box, created=created)
+                with self.assertRaises(hd.ShellNotReady) as error:
+                    self.launch(pane)
+                self.assertEqual(len(pane.typed), 1)
+                self.assertEqual(pane.panes, ["p0"])
+                self.assertEqual(list(pane.closed), ["p0"] if created else [])
+                self.assertIn("sleep", str(error.exception))
+                self.assertNotIn("負載過高", str(error.exception))
+
     def test_timeout_saves_redacted_screen_and_process_before_close(self):
         pane = Pane(self.box)
         with self.assertRaises(hd.ShellNotReady):
