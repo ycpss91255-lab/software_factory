@@ -78,6 +78,16 @@ class CoordinatorIssueCreate(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertIn("驗收標準", result.stderr)
 
+    def test_repo_before_action_preserves_content_restrictions(self):
+        for kind in ("issue", "pr"):
+            for option in ("", "-R o/r ", "--repo o/r ", "--repo=o/r "):
+                for action in ("edit 5 --title changed", f"comment 5 --edit-last {self.file_arg}",
+                               "comment 5 --delete-last --yes"):
+                    with self.subTest(kind=kind, option=option, action=action):
+                        result = self.guard(f"gh {kind} {option}{action}")
+                        self.assertEqual(result.returncode, 2, result.stderr)
+                        self.assertIn("不得編輯", result.stderr)
+
     def test_coordinator_cannot_close_or_merge(self):
         for command in ("gh issue close 5", "gh pr close 5", "gh pr merge 5 --merge"):
             with self.subTest(command=command):
