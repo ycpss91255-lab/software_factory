@@ -1,6 +1,8 @@
 import fcntl
+import io
 import os
 import sys
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -76,6 +78,30 @@ class IdleTeam(Base):
         table = tl.load_table(self.box, 7)[0] or {}
         self.assertFalse(table.get("slots"))
         self.assertFalse(table.get("column"))
+
+    def remove_command(self):
+        table = coordinator.StatusTable.load(self.state)
+        del table.rows[7]["lead_command"]
+        table.save(self.state)
+
+    def capture_action(self, action, *options):
+        output = io.StringIO()
+        args = [action, "--state", self.state, "--issue", "7", *options]
+        with redirect_stdout(output), redirect_stderr(output):
+            try:
+                result = coordinator.main(args, run=self.fh, launcher=self.launch)
+            except SystemExit as exc:
+                result = exc.code
+        return result, output.getvalue()
+
+    def test_pause_keeps_team_without_command(self):
+        self.start_team()
+        self.remove_command()
+        _, message = self.capture_action("pause", "--reason", "等待決定")
+        self.assertCountEqual([a["pane_id"] for a in self.fh.agents], self.slots.values())
+        self.assertEqual(self.table()["slots"], self.slots)
+        self.assertRegex(message, "lead_command|啟動指令|接回|--slug")
+        self.preserved()
 
     def test_pause_releases_entire_team_and_preserves_work(self):
         self.start_team()
