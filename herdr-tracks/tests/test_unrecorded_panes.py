@@ -94,3 +94,20 @@ class CleanupUnrecorded(unittest.TestCase):
         rc, out = self.env.main("--closed-unmerged", "--phase", "agents")
         self.assertEqual(rc, 0, out)
         self.assertEqual(self.env.names(), ["sf-i7-lead"])
+
+    def check_residual(self, identity):
+        comment = Path(self.env.ws, "cleanup.md")
+        _, out = self.env.main("--closed-unmerged", "--comment-out", str(comment))
+        body = comment.read_text(encoding="utf-8")
+        self.assertNotIn("無殘留", body)
+        self.assertRegex(body, identity)
+        self.assertRegex(str(json.loads(out)["residual"]), identity)
+        self.assertIn(self.env.builder, self.env.h.rects("t1")[0])
+
+    def test_cleanup_reports_failed_tester_close(self):
+        self.env.h.fail.add("pane close")
+        self.check_residual(r"sf-i7-tester-r15|p2")
+
+    def test_cleanup_reports_unidentified_pane(self):
+        self.env.h.agents.pop()
+        self.check_residual(self.env.builder)
