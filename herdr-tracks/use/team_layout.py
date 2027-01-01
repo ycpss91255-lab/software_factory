@@ -143,6 +143,29 @@ def registered(box, n, row, slot=None):
     return bool(pane) and (pane == table["slots"].get(slot) if slot else pane in table["slots"].values())
 
 
+def survey(own, table, agents, panes=None, *, keep_shared=False):
+    workspace, tab = table.get("workspace"), table.get("tab_id")
+
+    def local(row):
+        return not workspace or (row.get("workspace_id") or workspace) == workspace
+
+    agents = [a for a in agents if a.get("pane_id") and local(a)]
+    rows = agents if panes is None else [p for p in panes if local(p)]
+    live = {r["pane_id"] for r in rows if tab and r.get("tab_id") == tab}
+    names = {a["pane_id"]: a.get("name") or "" for a in agents if a["pane_id"] in live}
+    recorded = live & set(table["slots"].values())
+    unrecorded = live - recorded
+    team = {p for p in unrecorded if names.get(p, "").startswith(own)}
+    if keep_shared and any(p in names for p in unrecorded - team):
+        team = set()
+    stray = [a for a in agents if workspace and a["pane_id"] not in live and (a.get("name") or "").startswith(own)]
+    return {"names": names, "recorded": recorded, "team": team, "unknown": unrecorded - team, "stray": stray}
+
+
+def describe_unconfirmed(pane, name=None):
+    return f"pane {pane}（{name or '沒有 agent'}，無法確認歸屬）"
+
+
 def save_table(box, n, t):
     os.makedirs(box, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=box, prefix=f".team-{n}.", suffix=".tmp")
