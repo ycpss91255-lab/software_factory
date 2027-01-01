@@ -106,3 +106,14 @@ class StandardHooks(unittest.TestCase):
             self.assertIn("coordinator_stop.py", report)
             self.assertRegex(report, r"(?i)停用|disabled")
             self.assertRegex(report, r"(?i)影響|impact|不再|無法|will not|won't")
+
+    def test_command_guard_cannot_be_disabled_by_name(self):
+        expected = self.legacy(self.claude, "hooks",
+                               lambda events: events["PreToolUse"][0]["hooks"].pop(0))
+        self.disable("gh_explicit_account.py")
+        before = self.case.state()
+        output = self.cli("--delegated-upgrade", success=None)
+        if self.case.state() == before:
+            self.assertIn("gh_explicit_account.py", output)
+        else:
+            self.assertEqual(json.loads(self.settings.read_text()), expected)
