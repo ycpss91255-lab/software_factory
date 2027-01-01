@@ -69,3 +69,20 @@ class ClaudeScopeTest(unittest.TestCase):
         cmd = self.guard("--shell-guard", "researcher", name)
         self.check(cmd, "Bash", "git status", 0)
         self.check(cmd, "Bash", "touch calc.py", 2)
+
+    def test_builder_write_and_edit_scope(self):
+        name = "i7-claude-builder"
+        self.start("coding", name)
+        cmd = self.guard("--edit-guard", "builder", name)
+        red = self.wt / "tests" / "test_calc.py"
+        red.parent.mkdir(exist_ok=True)
+        red.write_text("def test_calc(): assert calc() == 1\n")
+        for tool in ("Write", "Edit"):
+            for path, rc in (
+                (self.wt / "calc.py", 0),
+                (self.box / "tmp" / "7" / name / "notes.md", 0),
+                (Path(self.runner.ws) / "src" / "calc.py", 2),
+                (red, 2),
+            ):
+                with self.subTest(tool=tool, path=path.relative_to(path.parents[1])):
+                    self.check(cmd, tool, path, rc)
