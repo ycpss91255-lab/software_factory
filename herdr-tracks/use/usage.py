@@ -24,7 +24,8 @@ def role_name(value):
 
 
 CWD = re.compile(rb'"(?:c|\\u0063)(?:w|\\u0077)(?:d|\\u0064)"\s*:\s*("[^"\\\n]*(?:\\.[^"\\\n]*)*")')
-CODEX_FIELDS = (b'"cwd"', b'"total_token_usage"', b'.task.md', b'"session_meta"', b'\\u')
+CODEX_FIELDS = (b'"cwd"', b'"total_token_usage"', b'.task.md', b'"session_meta"', b'\\u',
+                b'"output_text"', b'"reasoning"', b'_call"')
 CLAUDE_FIELDS = (b'"cwd"', b'"usage"', b'"custom-title"', b'"sessionId"', b'.task.md', b'\\u')
 
 
@@ -97,11 +98,52 @@ def counts(data, codex):
     return (inputs - reads if codex else inputs + writes, reads, outputs)
 
 
+def size(value):
+    if not value:
+        return 0
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    return len(text.encode("utf-8", "surrogatepass"))
+
+
+def output_sizes(blocks):
+    if isinstance(blocks, str):
+        blocks = [dict(type="text", text=blocks)]
+    sizes = {}
+    for block in blocks if isinstance(blocks, list) else []:
+        block = obj(block)
+        name = str(block.get("type"))
+        if name in ("text", "output_text"):
+            entry = ("chat", size(block.get("text")))
+        elif name in ("thinking", "reasoning"):
+            entry = ("thinking", size(block.get("thinking") or block.get("summary")))
+        elif name.endswith(("_call", "tool_use")):
+            body = block.get("arguments") or block.get("input") or block.get("action")
+            entry = ("tools", size(block.get("name")) + size(body))
+        else:
+            continue
+        sizes[hash(json.dumps(block, sort_keys=True))] = entry
+    return sizes
+
+
+def chat_tokens(sizes, output, thinking):
+    totals = dict(chat=0, thinking=0, tools=0)
+    for name, amount in sizes.values():
+        totals[name] += amount
+    if type(thinking) is int and thinking >= 0:
+        output = max(0, output - thinking)
+        totals["thinking"] = 0
+    written = sum(totals.values())
+    return output * totals["chat"] / written if written else 0
+
+
 def read_session(path, ws, kind):
     codex = kind == "codex"
     sid = cwd = inferred = named = None
     first_workspace_cwd = None
     previous = (0, 0, 0)
+    reasoned = 0
+    pending = {}
+    messages = defaultdict(dict)
     calls = []
     for row in records(path, ws, codex):
         event = row.get("type")
@@ -131,6 +173,11 @@ def read_session(path, ws, kind):
             if (not inferred and event == "response_item" and payload.get("type") == "message"
                     and payload.get("role") == "user"):
                 inferred = task(payload.get("content"))
+            if event == "response_item":
+                if payload.get("type") != "message":
+                    pending.update(output_sizes([payload]))
+                elif payload.get("role") == "assistant":
+                    pending.update(output_sizes(payload.get("content")))
             if event != "event_msg":
                 continue
             if not inferred and payload.get("type") == "user_message":
@@ -143,6 +190,10 @@ def read_session(path, ws, kind):
                 inferred = task(message.get("content"))
             if event != "assistant":
                 continue
+            mid = message.get("id")
+            if not isinstance(mid, str) or not mid:
+                continue
+            messages[mid].update(output_sizes(message.get("content")))
             data = obj(message.get("usage"))
         value = counts(data, codex)
         if not value:
@@ -157,17 +208,22 @@ def read_session(path, ws, kind):
                 continue
             previous = value
             key = (sid, value)
+            sizes, pending = pending, {}
+            total = data.get("reasoning_output_tokens")
+            thinking = total - reasoned if type(total) is int else None
+            reasoned = total if type(total) is int else reasoned
         else:
-            mid = message.get("id")
-            if not isinstance(mid, str) or not mid:
-                continue
             key = (kind, mid)
             delta = value
+            sizes = messages[mid]
+            thinking = obj(data.get("output_tokens_details")).get("thinking_tokens")
         if cwd is None or not cwd.is_relative_to(ws):
             continue
-        calls.append((key, when, delta))
+        calls.append((key, when, delta, sizes, thinking))
     if not calls:
         return
+    calls = [(key, when, (*delta, chat_tokens(sizes, delta[2], thinking)))
+             for key, when, delta, sizes, thinking in calls]
     if named == (None, "coordinator"):
         inferred = named
     inferred = inferred or named
@@ -194,15 +250,18 @@ def summarize(calls):
     if not calls:
         return {"status": "沒有資料"}
     openings = {}
-    fresh = cached = output = 0
-    for sid, when, a, b, c in calls:
+    fresh = cached = output = chat = 0
+    for sid, when, a, b, c, d in calls:
         if sid not in openings or when < openings[sid][0]:
             openings[sid] = (when, a + b)
         fresh += a
         cached += b
         output += c
+        chat += d
     return dict(sessions=len(openings), calls=len(calls), uncached_input=fresh,
                 cached_input=cached, output=output, tokens=fresh + cached + output,
+                chat_output=round(chat), other_output=output - round(chat),
+                chat_share=100 * chat / output if output else 0,
                 avg_input=(fresh + cached) / len(calls),
                 avg_opening_input=sum(size for _, size in openings.values()) / len(openings))
 
@@ -264,17 +323,17 @@ def report(ws, issue, since=None, until=None):
 
 
 def table(data):
-    lines = ["## Token 用量", "|角色|Session|呼叫|非快取輸入|讀快取|輸出|平均輸入|平均開場|總量|",
-             "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    lines = ["## Token 用量", "|角色|Session|呼叫|非快取輸入|讀快取|輸出|對話占比（%）|平均輸入|平均開場|總量|",
+             "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     rows = {**data["roles"], "issue 合計": data["total"], "coordinator（另計）": data["coordinator"],
             "未歸類（無 issue，另計）": data["unassigned"]}
     for role, row in rows.items():
         if "status" in row:
-            lines.append(f"|{role}|沒有資料|" + "—|" * 7)
+            lines.append(f"|{role}|沒有資料|" + "—|" * 8)
         else:
             lines.append(f"|{role}|" + "|".join(str(round(row[key], 2)) for key in
                          ("sessions", "calls", "uncached_input", "cached_input", "output",
-                          "avg_input", "avg_opening_input", "tokens")) + "|")
+                          "chat_share", "avg_input", "avg_opening_input", "tokens")) + "|")
     return "\n".join(lines)
 
 
