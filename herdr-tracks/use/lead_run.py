@@ -450,6 +450,8 @@ def probe_gaps(check):
             gaps.append(f"第 {number} 個反例的 command 不是 tools/probe.py")
         if type(run.get("exit_code")) is not int:
             gaps.append(f"第 {number} 個反例缺整數 exit_code")
+        elif run["exit_code"] in (124, 125):
+            gaps.append(f"第 {number} 個反例逾時或沒有執行（exit_code {run['exit_code']}）")
         if not str(run.get("output") or "").strip():
             gaps.append(f"第 {number} 個反例缺 output")
     return gaps
