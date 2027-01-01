@@ -40,7 +40,8 @@ class ReviewChecks(unittest.TestCase):
 
     def test_approve_waiver(self):
         head = "a" * 40
-        decision = {"id": "coordinator-7ae330d2bf", "type": "approve", "pr": 797,
+        decision = {"id": "coordinator-7ae330d2bf", "kind": "approve", "by": "coordinator",
+                    "summary": "本輪不修 no_internal_mock", "pr": 797,
                     "head": head, "checks": ["no_internal_mock"]}
 
         def outcome(check="no_internal_mock", pr=797, sha=head, **changes):
@@ -54,7 +55,7 @@ class ReviewChecks(unittest.TestCase):
                 self.assertFalse(outcome(check, checks=[check])["ok"])
         self.assertFalse(outcome(pr=798)["ok"])
         self.assertFalse(outcome(sha="b" * 40)["ok"])
-        self.assertFalse(outcome(type="return")["ok"])
+        self.assertFalse(outcome(kind="return")["ok"])
         self.assertFalse(outcome("seam_only")["ok"])
 
         result = outcome()
