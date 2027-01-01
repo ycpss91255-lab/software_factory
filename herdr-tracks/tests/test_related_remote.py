@@ -225,3 +225,21 @@ fi
                 self.assertEqual(packet["head"], review.head)
                 self.assertEqual([c["command"][-1] for c in packet["checks"] if c["kind"] == "related"],
                                  self.names)
+
+    def test_local_progress_is_saved_before_next_batch(self):
+        self.review.related_files(self.names)
+        shell = self.runner.sh
+        seen = []
+
+        def run(argv, **kwargs):
+            result = shell(argv, **kwargs)
+            if argv[0] != "remote-test":
+                return result
+            if argv[-1] == self.names[2]:
+                seen.extend(self.saved())
+            return 0, f"ran {argv[-1]}"
+
+        self.runner.sh = run
+        result = self.review.verify_with_restarts()
+        self.assertEqual(result.get("review"), "pass", result)
+        self.assertEqual(seen, self.names[:2])
