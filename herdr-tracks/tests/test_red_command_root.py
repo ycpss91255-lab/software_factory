@@ -79,6 +79,26 @@ class RedCommandRoot(unittest.TestCase):
         rc, out = self.commit(message(PREFIXED), "red.txt")
         self.assertEqual(rc, 0, out)
 
+    def test_pytest_paths_are_valid(self):
+        rc, out = self.commit(message(
+            "python3 -m pytest pkg/tests/test_x.py",
+            "python3 -m pytest pkg/tests/test_x.py::X::test_x",
+            "cd pkg && python3 -m pytest tests",
+        ), "red.txt")
+        self.assertEqual(rc, 0, out)
+
+    def test_go_root_package_is_valid(self):
+        rc, out = self.commit_go("go test ./pkg/tests")
+        self.assertEqual(rc, 0, out)
+
+    def test_go_recursive_package_is_valid(self):
+        rc, out = self.commit_go("go test ./...")
+        self.assertEqual(rc, 0, out)
+
+    def test_go_cd_package_is_valid(self):
+        rc, out = self.commit_go("cd pkg && go test ./tests")
+        self.assertEqual(rc, 0, out)
+
     def lint(self):
         return subprocess.run(
             [sys.executable, "-I", str(LINT), "--range", "origin/agent..HEAD"],
