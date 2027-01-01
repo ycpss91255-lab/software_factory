@@ -234,11 +234,18 @@ def _run_issue(issue, io, max_failures):
     if rs["stage"] == "blocked":
         return _escalate(issue, io, {"kind": "unrecoverable", "question": rs.get("reason") or "PR 狀態無法續跑"})
     if rs["stage"] == "wrapup":
+        try:
+            _hook(io, "_ensure_issue_closed", None, issue, rs.get("pr"))
+        except lead_io.GhError as exc:
+            if lead_io.transient(exc):
+                raise
+            res = _escalate(issue, io, {"kind": "unrecoverable", "question": f"收尾前確認 issue 關閉失敗，未回報完成：{exc}"})
+            return dict(res, detail=str(exc))
         return close_team(issue, io, "merged", rs.get("pr"), rs.get("head_sha"), bool(rs.get("reported")), resumed=True)
     if rs["stage"] == "closed":
         return close_team(issue, io, "closed", rs.get("pr"), rs.get("head_sha"), bool(rs.get("reported")))
     failures = None
-    syncs = _hook(io, "sync_rounds", 0, issue)
+    syncs = 0
     recorded = False
     stale_head = None
     while True:
@@ -247,11 +254,14 @@ def _run_issue(issue, io, max_failures):
         except lead_io.MergeConflictError as exc:
             _hook(io, "release_final", None)
             feedback = merge_base_feedback(exc, _hook(io, "merge_base_command", None, issue))
+            syncs = _hook(io, "sync_failures", syncs, issue)
             if syncs >= max_failures and not _hook(io, "local_fix", False, feedback, True):
                 _hook(io, "record_cap", None, feedback, True)
-                return _escalate(issue, io, {"kind": "coordinator_decision", "question": feedback}, cause="sync_cap")
+                question = (f"目標分支沒有前進，builder 連續 {syncs} 次同步後仍衝突或落後，"
+                            f"達上限 {max_failures}。\n{feedback}")
+                return _escalate(issue, io, {"kind": "coordinator_decision", "question": question}, cause="sync_cap")
             getattr(io, "sync_base", io.fix)(issue, feedback)
-            syncs = _hook(io, "sync_rounds", syncs + 1, issue)
+            syncs += 1
             continue
         except lead_io.GhError as exc:
             if lead_io.transient(exc):
@@ -302,13 +312,14 @@ def _run_issue(issue, io, max_failures):
             if isinstance(e, lead_io.StaleBaseError):
                 stale_head = act["binding"]["head_sha"]
             feedback = merge_base_feedback(e, _hook(io, "merge_base_command", None, issue))
+            syncs = _hook(io, "sync_failures", syncs, issue)
             if syncs >= max_failures and not _hook(io, "local_fix", False, feedback, True):
                 _hook(io, "record_cap", None, feedback, True)
-                question = (f"PR 與 base 衝突或落後，已退回 builder 合併 base 後累計 {syncs} 次未通過，"
+                question = (f"PR 與 base 衝突或落後，目標分支沒有前進，builder 連續 {syncs} 次同步後仍未通過，"
                             f"達上限 {max_failures}，未合併：{e}")
                 return _escalate(issue, io, {"kind": "coordinator_decision", "question": question}, cause="sync_cap")
             getattr(io, "sync_base", io.fix)(issue, feedback)
-            syncs = _hook(io, "sync_rounds", syncs + 1, issue)
+            syncs += 1
             continue
         except lead_io.ChecksPendingError as e:
             act = {"action": "escalate", "escalation": {"kind": "coordinator_decision", "question": f"必要 CI 未跑完，未合併：{e}"}}
