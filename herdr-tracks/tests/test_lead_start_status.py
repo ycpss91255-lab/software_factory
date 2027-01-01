@@ -15,12 +15,13 @@ from test_red_by_tester_chain import CHAIN, chain_drive
 
 OLD_HEAD = "bca98417d5e26f3a0b91c7684e2fd5a9603b18ce"
 NEW_HEAD = "dcaf321097b6e4f15a8c02d3e9674b1f20d85ac7"
+WORKTREE_HEAD = "5e71c0a94d8b36f2079ae1c5b4d3820f96ba7e1d"
 RELATED_PASSED = r"test_related940\.py.{0,20}(結束碼 0|exit 0|通過|成功)"
 
 
 class LeadStartStatusTest(unittest.TestCase):
     def prompt(self, error=None, extra="", stale=False, offline=None, changes=" M draft940.py",
-               reason_code=None):
+               reason_code=None, worktree_head=None):
         io = CapIO()
         io.head = OLD_HEAD
         statuses = io.gh
@@ -77,6 +78,8 @@ class LeadStartStatusTest(unittest.TestCase):
         def query(argv, *args, **kwargs):
             if argv[0] == "git" and argv[-2:] == ["branch", "--show-current"] and stopped():
                 return 0, "fix/940-current-worktree"
+            if worktree_head and argv[0] == "git" and argv[-2:] == ["rev-parse", "HEAD"] and stopped():
+                return 0, worktree_head
             if argv[0] == "git" and "rev-list" in argv and "--count" in argv:
                 return 0, "37"
             if argv[0] == "git" and "status" in argv and any("tester" in k for k in drive.tasks):
@@ -118,6 +121,10 @@ class LeadStartStatusTest(unittest.TestCase):
                 self.assertIn("OPEN", prompt)
                 self.assertEqual(("8421" in prompt, "漏查分支名稱" in prompt),
                                  (suite, findings))
+
+    def test_format_stop_includes_worktree_head(self):
+        prompt = self.prompt(reason_code="format", worktree_head=WORKTREE_HEAD)
+        self.assertIn(WORKTREE_HEAD[:7], prompt)
 
     def test_review_stop_includes_current_status(self):
         prompt = self.prompt()
