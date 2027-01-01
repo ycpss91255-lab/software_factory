@@ -232,7 +232,7 @@ class BatchDispatchTest(Env):
         self.assertEqual(self.launched, [7])
         self.assert_resumed_lead_report()
 
-    def interrupt_real_launch(self, after_command):
+    def interrupt_real_launch(self, after_command=None):
         import lead
 
         class Killed(BaseException):
@@ -241,6 +241,8 @@ class BatchDispatchTest(Env):
         self.herdr = LeadHerdr()
 
         def call(*argv):
+            if "lead_run.py" in argv[-1] and after_command is None:
+                raise Killed
             rc, out = self.herdr(list(argv))
             if rc:
                 raise RuntimeError(out)
@@ -256,7 +258,12 @@ class BatchDispatchTest(Env):
         self.gh = FakeGh({7: issue(7)})
         with mock.patch.object(self, "launcher", interrupted), self.assertRaises(Killed):
             self.batch("7:a")
-        self.assertEqual(self.launched, [7])
+        self.assertEqual(self.launched, [7] if after_command else [])
+
+    def test_dispatcher_launches_lead_when_pane_has_no_command(self):
+        self.interrupt_real_launch()
+        self.assertEqual(len(self.herdr.tabs), 1)
+        self.assert_resumed_lead_report()
 
     def test_dispatcher_resumes_lead_command_before_lock(self):
         self.interrupt_real_launch(lambda: None)
