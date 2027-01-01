@@ -3,13 +3,17 @@ import hashlib
 import json
 import os
 import re
+import sys
 import tomllib
 from collections import Counter
 
-import evidence
-from no_comment_lint import git_path
-from path_rules import is_test_path
-from policy import LEAD_CHECKS
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "use"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+import evidence  # noqa: E402
+from no_comment_lint import git_path  # noqa: E402
+from path_rules import is_test_path  # noqa: E402
+from policy import LEAD_CHECKS  # noqa: E402
 
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 POLICY_NAME = re.compile(r"policy(?:\.[^.]+)*\.toml")
