@@ -14,6 +14,14 @@ class ProbeRuns(unittest.TestCase):
         check = {"id": "probe", "pass": True, "reason": "已核對", "needs_decision": "none", **fields}
         return lead_run.review_outcome([finding("spec"), finding("standards"), finding("tester", checks=[check])])
 
+    def test_probe_exit_two_can_be_a_test_result(self):
+        result = self.outcome(probes=[dict(RUN, exit_code=2)])
+        self.assertTrue(result["ok"], result["feedback"])
+
+    def test_minor_failed_probe_blocks_acceptance(self):
+        result = self.outcome(**{"pass": False, "severity": "minor", "probes": [RUN]})
+        self.assertFalse(result["ok"])
+
     def test_claim_without_probe_run_is_rejected(self):
         for code in (0, 1):
             with self.subTest(exit_code=code):
