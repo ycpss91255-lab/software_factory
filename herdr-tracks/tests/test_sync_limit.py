@@ -7,6 +7,8 @@ from test_final_gate_queue import GitForge, execute, git, lead
 
 
 class ConflictForge(GitForge):
+    clean_syncs = 99
+
     def __init__(self, ws):
         super().__init__(ws)
         self.conflict = True
@@ -20,7 +22,7 @@ class ConflictForge(GitForge):
 
     def advance(self):
         self.targets.append(git(self.remote, "rev-parse", "agent"))
-        if self.target_count:
+        if self.target_count and len(self.targets) <= self.clean_syncs:
             super().advance()
         else:
             git(self.remote, "switch", "feat/7-demo")
@@ -79,3 +81,13 @@ class SyncLimitTest(unittest.TestCase):
         state = json.loads(self.state.read_text())
         self.assertEqual(state.get("sync_rounds", 0), 0)
         self.assertEqual(state.get("fix_rounds", 0), 0)
+
+    def test_limit_restarts_after_clean_syncs_then_stops_on_stuck_target(self):
+        self.forge.target_count = 3
+        self.forge.clean_syncs = 2
+        code, result = self.execute()
+        self.assertEqual(code, 2, result)
+        targets = self.forge.targets
+        self.assertEqual([targets.count(target) for target in dict.fromkeys(targets)], [1, 1, 3], self.forge.message)
+        self.assertIn('"cause": "sync_cap"', self.forge.message)
+        self.assertFalse(self.forge.merged)
