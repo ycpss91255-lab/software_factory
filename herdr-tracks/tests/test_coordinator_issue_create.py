@@ -119,6 +119,18 @@ class CoordinatorIssueCreate(unittest.TestCase):
                 result = self.guard(command)
                 self.assertEqual(result.returncode, 2, result.stderr)
 
+    def test_body_in_changed_directory_is_checked(self):
+        other = self.ws / "other"
+        other.mkdir()
+        (other / "issue.md").write_text("bad", encoding="utf-8")
+        directory = shlex.quote(str(other))
+        (self.ws / "issue.md").write_text(self.body.read_text(encoding="utf-8"), encoding="utf-8")
+        create = f"{self.create} --label bug --body-file issue.md"
+        for option in (f"-C {directory}", f"--chdir={directory}"):
+            with self.subTest(option=option):
+                result = self.guard(f"env {option} {create}")
+                self.assertEqual(result.returncode, 2, result.stderr)
+
     def test_required_sections_follow_label(self):
         repair = ["Root cause", "最小範例"]
         for label, missing in (("enhancement", repair), ("research", repair + ["Test seams"])):
