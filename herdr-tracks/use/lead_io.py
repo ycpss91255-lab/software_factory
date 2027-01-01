@@ -1201,6 +1201,13 @@ class LeadIO:
             return True, 1
         return False, 0
 
+    @staticmethod
+    def _release_when_queued(st, release):
+        if release and st and st["state"] == "OPEN" and st["entry"] and st["entry"] != "UNMERGEABLE":
+            release()
+            return None
+        return release
+
     def _watch_queue(self, n, base, st, queued, grace, sha):
         if not st or st["state"] != "OPEN":
             return queued, grace, None
@@ -1294,6 +1301,8 @@ class LeadIO:
                 raise conflict
             raise MergeError(f"PR #{n} 合併指令被拒：{self._brief(out)}")
         queued, grace = self._confirm_queued(n, binding["base"], sha, st)
+        release = getattr(self, "release_final", None) if queue_runs_tests else None
+        release = self._release_when_queued(st, release)
         deadline = self._clock() + self.merge_timeout
         while True:
             info = self._pr_view(n, check=False)
@@ -1322,6 +1331,7 @@ class LeadIO:
                 if merged:
                     self._ensure_issue_closed(issue, n)
                     return {"pr": n, "head_sha": sha[:12], "merge_sha": merged}
+                release = self._release_when_queued(st, release)
             if self._clock() >= deadline:
                 raise MergeError(f"PR #{n} 等待合併逾時（{self.merge_timeout} 秒仍為 {state or '未知'}）")
             self._sleep(self.poll_s)

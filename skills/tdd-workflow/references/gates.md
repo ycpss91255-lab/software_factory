@@ -14,7 +14,7 @@
 
 | 名稱 | 判準 | 備註 |
 |---|---|---|
-| `closes_exactly_one` | PR 描述恰好 `Closes` 一個 issue（同一個重複出現算一個） | 「單一事件」的客觀代理，不等於真的單一事件 |
+| `closes_exactly_one` | PR 描述恰好 `Closes` 一個 issue（同一個重複出現算一個），提交訊息不得關閉其他 issue。因提交訊息拒絕時，列出違規提交的編號與該行文字（#1166） | 「單一事件」的客觀代理，不等於真的單一事件。`commit_lint.py` 與 `commit_tdd.py` 在提交時用同一套判斷先擋下，本題編號取自主旨的「（#n）」，帶 `owner/repo` 或網址的關閉寫法一律拒絕 |
 | `pr_description_format` | 描述有 `## 事件`、`## Commit 對照表`、`## Test seams`、`## 未涵蓋`、`## 檢查結果` 五段且非空 | 範本見 `.agents/skills/tdd-workflow/templates/pr.md`；描述建立後不編輯 |
 | `commit_chain` | 改到行為的 PR：每個紅 commit 都有綠 commit 以 `Red: <SHA>` 引用、引用的 SHA 存在於此 PR 歷史且是紅 commit、順序是先紅後綠；一個綠 commit 可帶多行 `Red:`，每一行都照此核對（#555）；REFACTOR 以 `Green: <SHA>` 引用存在且在前的綠 commit | 證據在 commit 訊息（#226）；只改白名單文件的 PR 略過：`README.md`、`LICENSE`、`.gitignore`、`skills/<名稱>/SKILL.md`、`skills/<名稱>/references/*.md`（#315）。其他路徑一律要紅綠鏈，包括 `docs/` 下的檔案、`.txt`、模板、i18n、政策檔，因為執行期可能讀取 |
 | `description_shas` | 描述中的 SHA（7 到 40 位十六進位，含 commit 連結）都存在於此 PR 歷史 | 只看描述；純數字的短字串不當成 SHA |
