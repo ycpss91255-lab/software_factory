@@ -8,7 +8,7 @@ import shlex
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-READONLY_ROLES = ("tester", "reviewer")
+READONLY_ROLES = ("tester", "reviewer", "researcher")
 EDIT_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 AGY_FLAG = "--agy"
 AGY_TOOLS = ("write_file", "edit_file")
@@ -69,6 +69,12 @@ def shell(a, data):
     return block(why) if why else 0
 
 
+def _is_worktree_test(policy, worktree, path):
+    from path_rules import configured_paths, is_test_path
+    root, real = policy._real(worktree), policy._real(path)
+    return policy._under(real, root) and is_test_path(os.path.relpath(real, root).replace(os.sep, "/"), configured_paths())
+
+
 def decide(a, data):
     if not isinstance(data, dict):
         return block("hook 輸入格式不符（硬規則 hook 為 fail-closed，#428）")
@@ -90,6 +96,8 @@ def decide(a, data):
     verdict, why, _, _ = approvals._classify_edit(policy.load(a.policy), a.role, [path], _ctx(a, uncovered), cwd)
     if verdict != "approve":
         return block(why)
+    if a.role == "builder" and _is_worktree_test(policy, a.worktree, os.path.join(cwd, os.path.expanduser(path))):
+        return block(f"builder 不可修改測試檔（#1151）：{path[:80]}；測試有誤或需要新測試時回報 tests_wrong，由寫測試的 tester 處理")
     return 0
 
 
