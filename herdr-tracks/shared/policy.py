@@ -1365,10 +1365,11 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
         ctx = dict(ctx, add_prefix={"blocked": False})
     worst = ("allow", "")
     rank = {"allow": 0, "uncovered": 1, "deny": 2}
-    starts = _hash_continuations(cmd)
+    visible = _mask_heredoc(cmd) if "<<" in cmd else cmd
+    starts = _hash_continuations(visible)
     if starts:
         worst = ("uncovered", "井字號續行與展開符號使切段有歧義")
-        lines = cmd.split("\n")
+        lines = visible.split("\n")
         for start, end in zip(starts, starts[1:] + [len(lines)]):
             tail = _join_shell_lines("\n".join(lines[start:end]))
             if ctx.get("shell") in ("sh", "dash"):
@@ -1377,7 +1378,7 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
                 result = _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error)
                 if result[0] == "deny":
                     return result
-    masked = _mask_data(cmd)
+    masked = _TOKEN_SUBST.sub("<tok>", visible)
     parts, seps, balanced = _scan_seps(masked, ctx.get("shell"))
     segs = [s.strip() for s in parts if s.strip()]
     if not balanced:
