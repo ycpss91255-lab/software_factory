@@ -236,6 +236,7 @@ UNRECOGNISED_GRACE_S = 90
 MAX_CONSECUTIVE_APPROVALS = 3
 ROUND_POLL_S = 480
 ROUND_SLICE_S = 10
+WINDOW_RETRY_S = 10
 
 
 def screen_key(screen):
@@ -1024,6 +1025,18 @@ class Runner:
             if reset <= time.time():
                 raise WorkerNeedsHuman(f"{kind} 額度仍未恢復，畫面恢復時間 {reset}")
 
+    def _wait_for_window(self, name, error):
+        waits = round_restart.read_state(self.box, self.n).get("window_waits", [])
+        if not waits:
+            reason = handoff._AGENT_NAME.sub("agent", herdr_drive.redact(error))
+            lead_io.send_generated(self.io, self.n, f"結論：{team_layout.WINDOW_SMALL}，流程等待中，視窗恢復後會自動接續。\n\n"
+                                                    f"原因：{reason}\n"
+                                                    f"依據：https://github.com/{self.repo}/issues/{self.n}")
+        if name not in waits:
+            round_restart.update_state(self.box, self.n, window_waits=[*waits, name])
+        time.sleep(WINDOW_RETRY_S)
+        raise Waiting("running", error)
+
     def _drive_step(self, name, kind, gh_user, role, task, schema, poll_s, instance):
         if self.code:
             rnd = self.ctx.get("round") or 1
@@ -1126,6 +1139,10 @@ class Runner:
         while True:
             rc, data = self._drive_with_quota(argv, kind, name, role, digest)
             error = data.get("error") or ""
+            if rc == 4 and team_layout.WINDOW_SMALL in error:
+                self._wait_for_window(name, error)
+            if rc != 4 and name in round_restart.read_state(self.box, self.n).get("window_waits", []):
+                round_restart.update_state(self.box, self.n, remove=("window_waits",))
             if rc == 4 and re.search(r"每欄最多 \d+ 個 \d+ 行的 pane；.+ 未建立", error):
                 if not reclaimed:
                     reclaimed = True

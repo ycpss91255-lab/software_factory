@@ -16,7 +16,9 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+import background_view  # noqa: E402
 import bounded_run  # noqa: E402
 import herdr_space  # noqa: E402
 
@@ -28,6 +30,8 @@ DEFAULT_WARN_PANES = 8
 MIN_ROWS = 16
 MIN_COLS = 60
 MIN_WIDTH = 2 * (MIN_COLS + 2)
+MIN_HEIGHT = len(LEFT) * MIN_ROWS
+WINDOW_SMALL = f"視窗太小，至少需要寬 {MIN_WIDTH} 字、高 {MIN_HEIGHT} 行"
 VERSION = 1
 
 
@@ -305,6 +309,26 @@ def _tab_width(rects):
     return max(r["x"] + r["width"] for r in rects.values()) - min(r["x"] for r in rects.values())
 
 
+def _tab_height(rects):
+    return max(r["y"] + r["height"] for r in rects.values()) - min(r["y"] for r in rects.values())
+
+
+def _fit_window(h, box, pane):
+    if h.machine:
+        return
+
+    def size():
+        rects = {p["pane_id"]: p["rect"] for p in h.layout(pane)["panes"]}
+        return _tab_width(rects), _tab_height(rects)
+
+    background_view.fit(box, size, (MIN_WIDTH, MIN_HEIGHT))
+
+
+def _window_hint(h, target, width, height):
+    rows = MIN_ROWS * max(sum(split_key(k)[1] == 1 for k in col) for col in target)
+    return f"（{WINDOW_SMALL}）" if not h.machine and (width < MIN_WIDTH or height < rows) else ""
+
+
 def _column_ratio(ratio, width):
     left = ratio * width
     return ratio if min(left, width - left) >= MIN_WIDTH / 2 else DEFAULT_RATIO
@@ -382,6 +406,7 @@ def rebalance(tab, box, *, workspace=None, machine=None, run=None):
     t["column"] = [k for k in t["column"] if t["slots"].get(k) in live]
     t["slots"] = {k: p for k, p in t["slots"].items() if p in live}
     before = t.get("ratio")
+    _fit_window(h, box, t["slots"][LEAD])
     renamed = repair_labels(h, t, box)
     changed = _rebalance(h, t) or renamed
     if not changed and t.get("ratio") == before:
@@ -591,14 +616,18 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
             name = agent.get("name") or ""
             if not name.startswith(herdr_space.prefix(code, n)) or role_of_agent(name) != LEAD:
                 raise TeamLayoutError(f"i{n} 的 lead 位 {lead} 已由 {name} 使用")
-    rects = {p["pane_id"]: p["rect"] for p in h.layout(lead or next(iter(live)))["panes"]}
+    anchor = lead or next(iter(live))
+    if not os.path.exists(table_path(box, n)):
+        save_table(box, n, t)
+    _fit_window(h, box, anchor)
+    rects = {p["pane_id"]: p["rect"] for p in h.layout(anchor)["panes"]}
     if restoring:
         columns = columns_of(rects, live)
         expected = [[t["slots"][k] for k in col if k != LEAD] for col in target]
         if columns != [col for col in expected if col] or (not expected[0] and len(live) > 1):
             raise TeamLayoutError(f"i{n} 無法安全補回左上角 lead，保留原分頁")
-    tab_h = max(r["y"] + r["height"] for r in rects.values()) - min(r["y"] for r in rects.values())
-    tab_w = _tab_width(rects)
+    tab_w, tab_h = _tab_width(rects), _tab_height(rects)
+    hint = _window_hint(h, target, tab_w, tab_h)
     cap = tab_h // MIN_ROWS
     if not created and order and (tab_w < MIN_WIDTH or any(len(col) > cap for col in target)):
         warnings.append(f"i{n} tab 寬 {tab_w}、高 {tab_h} 行，{key} 既有位置無法調整")
@@ -606,7 +635,7 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
         save_table(box, n, t)
         return {"pane_id": t["slots"][key], "tab_id": tab_id, "created": False, "warnings": warnings}
     if order and tab_w < MIN_WIDTH:
-        _refuse(box, n, f"i{n} tab 寬 {tab_w}，兩欄欄寬不足，至少需要 {MIN_WIDTH} 字；{key} 未建立")
+        _refuse(box, n, f"i{n} tab 寬 {tab_w}，兩欄欄寬不足，至少需要 {MIN_WIDTH} 字；{key} 未建立{hint}")
     if not restoring and len(target[1]) > cap and _finished(t):
         retired = _retire_finished(h, t, box, n, tab_id, target=target, cap=cap)
         save_table(box, n, t)
@@ -614,7 +643,7 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
             return ensure_slot(tab, role, box, instance=instance, workspace=workspace, machine=machine, cwd=cwd,
                                env=env, research=research, ratio=ratio, warn_panes=warn_panes, run=run, warn=warn, agent_name=agent_name)
     if order and any(len(col) > cap for col in target):
-        _refuse(box, n, f"i{n} tab 寬 {tab_w}、高 {tab_h} 行，每欄最多 {cap} 個 {MIN_ROWS} 行的 pane；{key} 未建立")
+        _refuse(box, n, f"i{n} tab 寬 {tab_w}、高 {tab_h} 行，每欄最多 {cap} 個 {MIN_ROWS} 行的 pane；{key} 未建立{hint}")
     reflow(h, t, target, rects, _column_ratio(ratio, tab_w), cwd, env)
     repair_labels(h, t, box, {key: agent_name})
     t["column"] = order
