@@ -61,3 +61,19 @@ class StandardHooks(unittest.TestCase):
         self.cli("--delegated-upgrade")
         for path, data in expected.items():
             self.assertEqual(json.loads(path.read_text()), data)
+
+    def test_upgrade_replaces_retired_standard_and_updates_command(self):
+        expected = self.legacy(self.claude, "hooks", lambda events: None)
+        module = self.case.app / "shared/ws_harness.py"
+        hooks = self.case.app / "hooks"
+        old, new = "coordinator_stop.py", "replacement_stop.py"
+        (hooks / old).rename(hooks / new)
+        module.write_text(module.read_text().replace(old, new).replace(
+            '"coordinator_watch.py")}', '"coordinator_watch.py") + " --new"}'))
+        self.case.release("1.2.0")
+        self.cli("--delegated-upgrade")
+        events = expected["hooks"]
+        stop = events["Stop"][0]["hooks"][0]
+        stop["command"] = stop["command"].replace(old, new)
+        events["PreToolUse"][1]["hooks"][0]["command"] += " --new"
+        self.assertEqual(json.loads(self.settings.read_text()), expected)
