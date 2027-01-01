@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import bounded_run  # noqa: E402
 import pr_gates  # noqa: E402
+import remote_consent  # noqa: E402
 from approval_prompt import parse_prompt  # noqa: E402
 import team_layout  # noqa: E402
 import tool_paths  # noqa: E402
@@ -880,7 +881,7 @@ def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False,
     return base + settings_args(kind, model, effort) + approval_args(kind, add_dirs)
 
 
-def submit_message(task_ref, schema_ref, result_ref, extra=""):
+def submit_message(task_ref, schema_ref, result_ref, extra="", remote_grant=""):
     comment_ref = re.sub(r"\.result\.json$", ".comment.md", result_ref)
     name = os.path.basename(task_ref).removesuffix(".task.md")
     if re.fullmatch(r"(?:[a-z0-9]{1,5}-)?i\d+-(?:[a-z0-9]+-)?builder(?:-r\d+)?", name):
@@ -892,7 +893,7 @@ def submit_message(task_ref, schema_ref, result_ref, extra=""):
             f"用 CLI 內建的編輯功能，codex 為 apply_patch、claude 為 Write；不得先寫到 worktree 或其他位置再複製），"
             f"必須符合 JSON Schema {schema_ref}。"
             f"交接留言與 review 只寫入 {comment_ref}，由 lead 排入佇列送出。請勿自行發布留言與 review。"
-            f"{publish}"
+            f"{publish}{remote_grant}"
             f"指令避免過長的單一字詞（核准提示換行時會被硬切而無法判讀；gh api 改用 -f／-F 帶欄位或環境變數，#547）。"
             f"{extra}最後只回覆 DONE。")
 
@@ -1538,7 +1539,8 @@ def run():
             ssh_run(f"if not exist {rb} mkdir {rb}")
             scp_put(a.task_file, os.path.basename(a.task_file))
             scp_put(a.schema_file, os.path.basename(a.schema_file))
-        msg = submit_message(task_ref, schema_ref, result_ref, extra)
+        msg = submit_message(task_ref, schema_ref, result_ref, extra,
+                             remote_consent.grant(_opt(a, "ws"), _opt(a, "config")))
 
         def partial_draft(scr):
             draft = "".join("".join(input_box(scr) or []).split())
