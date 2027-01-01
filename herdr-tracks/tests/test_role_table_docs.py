@@ -41,3 +41,15 @@ class RoleTableTest(unittest.TestCase):
                 self.assertEqual(len(row), len(header))
                 for field in fields:
                     self.assertNotIn(row[header.index(field)], ("", "-", "—"), field)
+
+    def test_r58_and_coordinator_allow_reading_issue_and_comments_for_dispatch(self):
+        lines = (REFS / "enforcement-map.md").read_text(encoding="utf-8").splitlines()
+        rules = [cells(line)[1] for line in lines if re.match(r"^\|\s*R58\s*\|", line)]
+        self.assertEqual(len(rules), 1)
+        header, rows = role_table()
+        coordinator = [row for row in rows if "coordinator" in row[0]]
+        self.assertEqual(len(coordinator), 1)
+        for policy in (rules[0], coordinator[0][header.index("可以做什麼")]
+                       if "可以做什麼" in header else ""):
+            self.assertIn("派工", policy)
+            self.assertRegex(policy, r"(?<!不)(?<!禁)(?<!不得)讀(?:取)?[^。；]*內文[^。；]*留言")
