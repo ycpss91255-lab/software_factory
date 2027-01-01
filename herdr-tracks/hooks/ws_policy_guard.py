@@ -96,18 +96,18 @@ def sort_allowed(prog, words, cwd, writable):
         for name, value in options)
 
 
-def tree_changes(prog, args, redirects):
+def path_changes(prog, args, redirects):
     words = without_redirects(args, redirects)
     options = [a for a in words if a.startswith("-")]
     targeted = ("-t", "--target-directory")
     paths = [a for before, a in zip(["", *words], words)
-             if not a.startswith("-") and not (prog == "mv" and before in targeted)]
+             if not a.startswith("-") and not (prog == "mv" and before in targeted)
+             and not (prog == "chmod" and before.startswith("--ref") and "=" not in before)]
     if prog == "mv" and not any(a.partition("=")[0] in targeted for a in options):
-        return paths[:-1]
-    if prog == "chmod" and not any(
-            a.startswith("--rec") or (not a.startswith("--") and "R" in a) for a in options):
-        return []
-    return paths
+        paths = paths[:-1]
+    tree = prog != "chmod" or any(
+        a.startswith("--rec") or (not a.startswith("--") and "R" in a) for a in options)
+    return [(path, tree) for path in paths]
 
 
 def output_allowed(prog, args, cwd, writable):
@@ -216,7 +216,7 @@ def shell_allowed(command, cwd, writable):
         if problem or not all(writable(path, cwd) for path in writes):
             return False
         if prog in ("rm", "mv", "chmod") and not all(
-                writable(path, cwd, tree=True) for path in tree_changes(prog, args, redirects)):
+                writable(path, cwd, tree=tree) for path, tree in path_changes(prog, args, redirects)):
             return False
         if prog == "cd":
             if len(args) != 1 or separators[index:index + 1] != ["&&"] or args[0].startswith("-"):
