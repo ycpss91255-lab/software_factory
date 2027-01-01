@@ -15,6 +15,23 @@ GATE_ONLY = {"task_hash": BAD, "blockers": dict(GOOD, blockers=["缺少權限"])
 
 
 class DrivePrecheck(unittest.TestCase):
+    def test_result_and_comment_share_three_retries(self):
+        worker = idle.IdleFallbackTest()
+
+        def invalid_comment():
+            worker.write_result()
+            path = next(worker.box.glob("worker.*.result.json"))
+            path.with_name(path.name.replace(".result.json", ".comment.md")).write_text(INVALID)
+
+        events = [(0, lambda: worker.write_result("{}"))] + [(0, invalid_comment)] * 5
+        code, output, prompts, _ = worker.drive(idle.MATCHED, events)
+        self.assertEqual(code, 4, output)
+        self.assertEqual(len(prompts), 4)
+        self.assertIn("結果不合格", prompts[1])
+        for prompt in prompts[2:]:
+            self.assertIn("blockers", prompt)
+        self.assertIn("blockers", output["error"])
+
     def submit(self, *bodies):
         worker = idle.IdleFallbackTest()
 
