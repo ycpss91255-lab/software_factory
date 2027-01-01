@@ -281,6 +281,23 @@ class PacketUpgradeTest(unittest.TestCase):
         for issue in issues:
             self.assertIn("新增一項需求。", issue)
 
+    def test_upgrade_spec_packet_contains_changed_pr_body(self):
+        s = self.review.s
+        s.io.snap["body"] += "\n補充一段說明。\n"
+        bodies = []
+
+        def capture(argv):
+            if "review-spec" in argv[argv.index("--name") + 1]:
+                task = Path(argv[argv.index("--task-file") + 1]).read_text()
+                packet, = [p for p in Path(s.box).glob(f"*-{shared.G}.json") if str(p) in task]
+                bodies.append(json.loads(packet.read_text())["body"])
+            return s.drive(argv)
+
+        self.cli(drive=capture)
+        self.assertTrue(bodies)
+        for body in bodies:
+            self.assertIn("補充一段說明。", body)
+
     def test_upgrade_records_new_minor_and_finishes(self):
         s = self.review.s
         s.io.body += "\n新增一項需求。\n"
