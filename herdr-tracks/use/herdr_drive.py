@@ -537,6 +537,12 @@ def reported_status(reply):
     return ((reply.get("result") or {}).get("agent") or {}).get("agent_status")
 
 
+def prompt_accepted(result):
+    if isinstance(result, (list, tuple)):
+        return result[0] == 0
+    return not (isinstance(result, dict) and result.get("error"))
+
+
 def confirm_start(call, read, target, text, send_enter, kind, sleep, include_screen):
     sent, polls = False, 0
     while True:
@@ -607,7 +613,11 @@ def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_
             n += 1
             sleep(CLEAR_PAUSE_S)
     result = call(["agent", "prompt", target, text, *opts])
-    if "agent_prompt_stalled" in json.dumps(result):
+    stalled = "agent_prompt_stalled" in json.dumps(result)
+    if not stalled and not on_stall and "--wait" not in opts and prompt_accepted(result):
+        (sleep or time.sleep)(RETRY_INTERVAL_S)
+        stalled = matches_draft(without_suggestion(read() or ""), text)
+    if stalled:
         if not on_stall:
             return confirm_start(call, read, target, text, lambda: send_key("enter"), kind, sleep or time.sleep,
                                  include_screen)
