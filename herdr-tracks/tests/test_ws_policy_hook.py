@@ -58,6 +58,11 @@ class WorkspacePolicyTest(WsCase):
                 results = self.hook_results(tool, **args)
                 self.assertTrue(any(reason is not None for reason in results))
 
+    def test_cd_without_writes_is_allowed(self):
+        for command in ("cd .box", "cd .herdr-tracks; ls", "cd .herdr-tracks\nls"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.denial("Bash", command=command))
+
     def test_relative_write_after_cd_to_protected_directory_is_denied(self):
         for command in (
             "cd .herdr-tracks; touch x",
