@@ -54,7 +54,7 @@ HOOK_REVIEW = """  PreToolUse hooks
 
 
 class CodexHookReviewTest(unittest.TestCase):
-    READS = ("read", "wait", "get", "list", "wait-output")
+    READS = ("read", "wait", "get", "list", "wait-output", "process-info")
 
     def setUp(self):
         self.tmp = _paths.tmpdir()
