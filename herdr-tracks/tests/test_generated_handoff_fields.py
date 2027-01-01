@@ -21,6 +21,11 @@ def conclusion(slot):
     return f"核對完成（{slot}）"
 
 
+def problems(text):
+    return [dict(file="herdr-tracks/use/lead_run.py:1765", issue=text, fix="補上說明", severity="minor",
+                 needs_decision="none")]
+
+
 class GeneratedHandoffFields(unittest.TestCase):
     def run_fields(self, target=None, change=None, always=False, driver_checks=False):
         io, drive = PublishedInbox(), chain_drive()
@@ -88,3 +93,13 @@ class GeneratedHandoffFields(unittest.TestCase):
                 self.assertEqual(block["head_sha"], run.io.head)
                 self.assertEqual(block["task_hash"], handoff.parse(run.calls[slot][-1][1])["task_hash"])
                 self.assertIn(rounds.get(slot, ""), handoff.before_block(body, handoff.blocks(body)[-1]))
+
+    def test_problem_list_reaches_the_comment(self):
+        for slot in ("review-spec", "review-standards", "tester"):
+            with self.subTest(slot=slot):
+                listed = problems("留言缺少輸入說明")
+                run = self.run_fields(slot, lambda result: result.update(findings=listed))
+                body = self.comment(run, slot)
+                for key in ("file", "issue", "severity"):
+                    self.assertIn(listed[0][key], body)
+                self.assertEqual(run.code, 0, run.io.records[-1:])
