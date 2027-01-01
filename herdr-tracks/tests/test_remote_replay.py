@@ -441,6 +441,15 @@ if "RESIDUE_DIR=" in cmd and len(list((root / "started").iterdir())) == 3 and no
         self.assertEqual(starts[:2], [["1", "0"], ["1", "1"]])
         self.assertNotIn("1", [n for n, _ in starts[2:]])
 
+    def test_session_pack_limit(self):
+        for n in range(1, 9):
+            self.pair(n)
+        self.watch_git("checkout", "ls-files")
+        code, report = self.replay(8)
+        self.assertEqual(code, 0, report)
+        self.assertIn("ls-files", (self.root / "snapshots").read_text())
+        self.assertLessEqual(self.snapshot_peak(), 4)
+
     def test_remote_matches_local_verdict_and_failure_names(self):
         self.pair(1)
         self.pair(2, "test_other")
