@@ -480,8 +480,10 @@ def check_roles(add, cfg, ws=None):
 def check_chain(add, cfg, ws=None):
     fix = "修正 [roles] 的 test_writers、acceptance、code_review、final_review（見 references/config.md）"
     try:
-        builder = roles.load_roles(cfg)["coding"]
-        chain = roles.load_chain(cfg, ws)
+        kinds, chain = roles.assignments(cfg, ws)
+        builder = kinds["coding"]
+        for warning in roles.review_warning(builder, chain["code_review"]):
+            add(True, "第一關審查", "⚠ " + warning)
         bad = {v[0]: v[2] for v in roles.check_chain_vendor(cfg, ws)}
     except ValueError as e:
         add(False, "鏈路角色", str(e), fix)

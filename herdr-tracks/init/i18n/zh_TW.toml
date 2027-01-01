@@ -326,6 +326,8 @@ pr_hint = "。請用 PR 補進 repo（只有一份 AGENTS.md，CLAUDE.md 是指�
 no_apply = "init 不寫入 repo：請用 PR 補上 AGENTS.md（以及指向它的符號連結 CLAUDE.md），再重跑 init"
 
 [roles_item]
+switch_prompt = "允許程式依下列 JSON 規則自動切換角色嗎？"
+switch_help = '角色順序與週額度保留百分比範例 {{"priority":{{"coding":["codex","agy"]}},"reserve":{{"codex":10,"agy":15}}}}'
 question = "TDD 角色鏈路由哪些 agent 擔任？（寫測試的 tester 依序、驗收 tester、code reviewer、最後把關；按 Enter 沿用由設定檔算出的建議值）"
 prompt_test_writers = "寫測試的 tester（以逗號分隔、依序；由他們提交紅燈測試）"
 prompt_acceptance = "驗收 tester（重跑紅綠燈並以意外輸入打程式）"
