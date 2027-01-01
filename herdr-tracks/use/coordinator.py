@@ -424,7 +424,7 @@ def warn_missing_config(rows, cfg_path=None):
 
 
 def lead_run_command(config, issue, slug, ws, cwd, base=None, branch_type=None, no_behavior=False,
-                     skip_issue_lint=None, abandon=None, decision=None, decided_by="coordinator"):
+                     skip_issue_lint=None, abandon=None, decision=None, decided_by="coordinator", test_host=None):
     q = shlex.quote
     parts = ["HERDR_TRACKS_CONFIG=" + q(config), "python3", "-I", q(os.path.join(HERE, "lead_run.py")), "--config", q(config), "--issue", str(issue),
              "--slug", q(slug), "--ws", q(ws), "--cwd", q(cwd)]
@@ -444,6 +444,8 @@ def lead_run_command(config, issue, slug, ws, cwd, base=None, branch_type=None, 
             raise ValueError(f"decided_by 只能是 coordinator 或 owner：{decided_by!r}")
         if decided_by == "owner":
             parts += ["--decided-by", "owner"]
+    if test_host:
+        parts.append("--test-host=" + q(test_host))
     return " ".join(parts)
 
 
@@ -1087,6 +1089,32 @@ def check_dependencies(gh, repo, n, reason):
     return True
 
 
+def _unrecorded_leads(q, rows):
+    import expand
+    return {n for n, entry in q["issues"].items()
+            if entry.get("status") == "queued" and not expand.paused(entry) and entry.get("launch")
+            and (n not in rows or entry.get("retry")) and not _is_live(rows.get(n))
+            and lead_running(entry["launch"]["box"], n)}
+
+
+def _record_started(state, q, skipped):
+    table = StatusTable.load(state)
+    started = [n for n in (x["issue"] for x in skipped if x["reason"] == "in_progress")
+               if q["issues"][n].get("launch") and (n not in table.rows or q["issues"][n].get("retry"))
+               and not _is_live(table.rows.get(n))]
+    for n in started:
+        launch = q["issues"][n]["launch"]
+        table.dispatched(n, launch["at"], config=launch["config"], box=launch["box"])
+        row = table.rows[n]
+        row["lead_command"] = launch["lead_command"]
+        if launch["test_host"]:
+            row["test_host"] = launch["test_host"]
+        else:
+            row.pop("test_host", None)
+    if started:
+        table.save(state)
+
+
 def expand_plan(state, gh=None, resources=None):
     import expand
     q = expand.load_queue(state)
@@ -1097,11 +1125,13 @@ def expand_plan(state, gh=None, resources=None):
         cfg = tomllib.load(f)
     gh = gh or _default_gh(cfg)
     rows = StatusTable.load(state).rows
-    live = {n for n, r in rows.items() if _is_live(r)}
+    started = _unrecorded_leads(q, rows)
+    live = {n for n, r in rows.items() if _is_live(r)} | started
     cap = (resources or expand.capacity)(cfg, running=len(live), machine=q["options"].get("machine"))
     held = {n: "done" if r.get("state") == "完成" or _cleanly_closed(r)
             else "in_progress" if r.get("state") in LIVE_STATES else "kept"
             for n, r in rows.items() if r.get("state") in LIVE_STATES + KEEP_STATES + ("完成",)}
+    held.update(dict.fromkeys(started, "in_progress"))
     return expand.plan(q, live, lambda n: expand.relations(gh, cfg["forge"]["repo"], n), cap, held), q
 
 
@@ -1130,6 +1160,7 @@ def run_expand(a, run, launcher, ts, gh, resources):
            for h in (p["capacity"] or {}).get("hosts", [])):
         summary["pause_commands"] = pause_commands(a.state, StatusTable.load(a.state).rows, run or _herdr_run)
     if not getattr(a, "dry_run", False):
+        _record_started(a.state, q, p["skipped"])
         for x in p["skipped"]:
             q["issues"][x["issue"]]["status"] = "closed" if x["reason"] == "closed" else "dispatched"
         if p["skipped"]:
@@ -1143,9 +1174,14 @@ def run_expand(a, run, launcher, ts, gh, resources):
             for k in ("base", "branch_type", "machine", "workspace", "box"):
                 if o.get(k) is not None:
                     argv += ["--" + k.replace("_", "-"), o[k]]
+            test_host = next(assignments, None)
+            q["issues"][n].update(files=files, launch={
+                "at": ts, "config": o["config"], "box": _team_box(argparse.Namespace(**o)), "test_host": test_host,
+                "lead_command": lead_run_command(o["config"], n, slug, o["ws"], o["cwd"], o.get("base"),
+                                                 o.get("branch_type"), test_host=test_host)})
+            expand.save_queue(a.state, q)
             try:
-                rc = main(argv, run=run, launcher=launcher, now=ts, gh=gh, test_host=next(assignments, None),
-                          from_queue=True)
+                rc = main(argv, run=run, launcher=launcher, now=ts, gh=gh, test_host=test_host, from_queue=True)
             except Exception as e:  # noqa: BLE001
                 _emit({"error": str(e)[:300], "blocked": n})
                 rc = 1
@@ -1708,9 +1744,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             launcher = lead.launch
         _warn_state_in_worktree(a.state)
         cmd = lead_run_command(a.config, a.issue, a.slug, a.ws, a.cwd, a.base,
-                               a.branch_type, a.no_behavior, skip_issue_lint=a.skip_issue_lint)
-        if test_host:
-            cmd += " --test-host=" + shlex.quote(test_host)
+                               a.branch_type, a.no_behavior, skip_issue_lint=a.skip_issue_lint, test_host=test_host)
         snapshot = None
         snapshot_error = "尚未啟動 lead"
         try:
