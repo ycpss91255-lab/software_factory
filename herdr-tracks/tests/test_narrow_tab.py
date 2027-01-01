@@ -267,6 +267,31 @@ class NarrowTabTest(unittest.TestCase):
         self.assertEqual(len(self.size_reports("48")), 1, self.io.posted)
         self.assertEqual(list(self.local.records.iterdir()), [])
 
+    def test_partial_resize_keeps_one_report_until_both_reviewers_start(self):
+        self.resize_after_builder((110, 40))
+        self.hold_spec_review()
+        self.dispatch()
+
+        def widen():
+            self.local.clients = [(203, 40)]
+            raise Interrupted
+
+        with self.assertRaises(Interrupted):
+            self.verify_waiting(self.runner, widen)
+        self.assertEqual(len(self.size_reports("視窗太小")), 1)
+        self.resume(self.runner)
+
+        def restore():
+            self.assertIn("i7-claude-review-spec", self.drive.started)
+            self.assertNotIn("i7-claude-review-standards", self.drive.started)
+            self.restore_window()
+            self.finish_spec_review()
+
+        result = self.verify_waiting(self.runner, restore)
+        self.assertEqual(result.get("review"), "pass", result)
+        self.assertIn("i7-claude-review-standards", self.drive.started)
+        self.assertEqual(len(self.size_reports("視窗太小")), 1)
+
     def test_restarted_lead_does_not_repeat_size_report(self):
         def interrupt():
             raise Interrupted
