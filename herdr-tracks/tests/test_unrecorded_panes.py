@@ -23,11 +23,21 @@ def with_other_workspace(herdr, closes):
         if rc or argv[1] != "list":
             return rc, out
         key = argv[0] + "s"
-        rows = [dict(row, workspace_id="w1") for row in json.loads(out)["result"][key]]
-        if "--workspace" not in argv:
-            rows.append(other)
+        rows = [dict(row, workspace_id="w1") for row in json.loads(out)["result"][key]] + [other]
+        if "--workspace" in argv:
+            wanted = argv[argv.index("--workspace") + 1]
+            rows = [row for row in rows if row["workspace_id"] == wanted]
         return 0, json.dumps({"result": {key: rows}})
     return run
+
+
+class PaneListHerdr(StatefulHerdr):
+    def __call__(self, argv):
+        rc, out = super().__call__(argv)
+        if argv[:2] != ["pane", "list"]:
+            return rc, out
+        panes = [{k: a[k] for k in ("workspace_id", "tab_id", "pane_id")} for a in self.agents]
+        return 0, json.dumps({"result": {"panes": panes}})
 
 
 def add_foreign_agent(herdr, pane):
@@ -118,7 +128,7 @@ class WatchUnrecorded(unittest.TestCase):
             tabs.append({"workspace_id": ws, "tab_id": tab, "label": f"i{n}"})
             agents.append({"workspace_id": ws, "tab_id": tab, "pane_id": f"{ws}:p{n}",
                            "name": f"sf-i{n}-tester-r15"})
-        self.herdr = StatefulHerdr(agents, tabs)
+        self.herdr = PaneListHerdr(agents, tabs)
         notices = [self.poll(t, forge={10: waiting}.get) for t in (100, 410)]
         self.assertCountEqual(self.herdr.tabs, tabs[1:])
         self.assertCountEqual(self.herdr.agents, agents[1:])
@@ -169,7 +179,7 @@ class WatchUnrecorded(unittest.TestCase):
         self.ws = _paths.tmpdir()
         configure_code(self.ws, "sf")
         row = {"workspace_id": "w1", "tab_id": "w1:t7"}
-        self.herdr = StatefulHerdr([dict(row, pane_id="w1:p7", name="sf-i7-tester-r15")],
+        self.herdr = PaneListHerdr([dict(row, pane_id="w1:p7", name="sf-i7-tester-r15")],
                                    [dict(row, label="i7")], never={"w1:t7", "w1:p7"})
         notices = [self.poll(t) for t in (100, 130, 410)]
         self.assertRegex(notices[0], r"#7.*殘留.*(w1:p7|sf-i7-tester-r15)")
