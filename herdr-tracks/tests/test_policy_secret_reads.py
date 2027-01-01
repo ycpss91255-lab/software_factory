@@ -908,6 +908,18 @@ class SecretReads(unittest.TestCase):
                 with self.subTest(command=command, forbidden=forbidden):
                     self.assertDenied(f"{command} {forbidden}")
 
+    def test_cd_options_relative_reads(self):
+        config = self.home / ".ssh/config"
+        config.parent.mkdir()
+        config.touch()
+        for option in ("-P", "--"):
+            with self.subTest(option=option, directory=self.home):
+                self.assertDenied(f"cd {option} ~ && cat .ssh/config", "tester")
+            with self.subTest(option=option, directory=self.box):
+                command = f"cd {option} {self.box} && cat report"
+                result = self.check_command(command, "tester")
+                self.assertEqual(result.stdout.strip(), "allow", result.stderr)
+
     def test_cd_home_relative_reads(self):
         sub = self.wt / "sub"
         sub.mkdir()
