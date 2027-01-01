@@ -11,7 +11,7 @@ import coordinator
 import lead_run
 import test_first_dispatch as fixtures
 from test_expand import abandon_notice
-from init_helpers import fake_gh_cli
+from init_helpers import fake_gh_cli, topic_record
 
 
 def setUpModule():
@@ -25,8 +25,14 @@ class Prelaunch(unittest.TestCase):
         self.addCleanup(self.team.doCleanups)
         self.state = self.team.ws / ".box/coord/state.json"
         self.state.parent.mkdir(parents=True, exist_ok=True)
+        self.record_topic()
+
+    def record_topic(self):
+        topic_record(self.team.ws, body=fixtures.ISSUE, comments=self.team.comments)
 
     def call(self, command, *args):
+        if command == "dispatch":
+            self.record_topic()
         buf = io.StringIO()
         with redirect_stdout(buf), redirect_stderr(buf), patch("subprocess.run", self.team.command):
             if command == "lead":
@@ -216,6 +222,7 @@ class Prelaunch(unittest.TestCase):
                 self.assertNotIn(rc, (0, 130), out)
 
     def batch(self):
+        self.record_topic()
         args = [*self.team.args]
         at = args.index("--issue")
         args[at:at + 4] = ["--issues", "7:demo"]

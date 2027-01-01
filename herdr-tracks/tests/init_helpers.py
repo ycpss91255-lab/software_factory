@@ -131,7 +131,7 @@ def complete_marker(ws, skill_version=None, drop=(), states=None, versions=None,
     return init.marker_path(ws)
 
 
-def topic_record(ws, number=7, body="", comments=(), single=True):
+def topic_record(ws, number=7, body="", comments=(), single=True, box=None):
     import json
     from unittest.mock import patch
     from test_coordinator_cli import CFG, cli
@@ -142,6 +142,7 @@ def topic_record(ws, number=7, body="", comments=(), single=True):
         config.flush()
         os.environ.pop("HERDR_TRACKS_AGENT", None)
         rc, out = cli(["topic", "--config", config.name, "--ws", str(ws), "--issue", str(number),
+                       *(["--box", str(box)] if box else []),
                        "--single", "yes" if single else "no", "--reason", "單一需求" if single else "兩項需求"],
                       gh=lambda *args: json.dumps(data))
         if rc:
@@ -239,6 +240,8 @@ def dispatched(test, argv, home=None, docker=None):
     state = state_file(ws)
     if os.path.exists(state):
         return
+    box = argv[argv.index("--box") + 1] if "--box" in argv else None
+    topic_record(ws, int(argv[argv.index("--issue") + 1]), body=GOOD_ISSUE, box=box)
     args = []
     for i, word in enumerate(argv):
         if word in DISPATCH_FLAGS:

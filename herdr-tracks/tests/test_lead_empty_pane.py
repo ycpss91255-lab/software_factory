@@ -33,6 +33,8 @@ def command():
             print('{"allow_merge_commit":true}')
         elif key == "api repos/o/r/rules/branches/main":
             print('[{"type":"pull_request"},{"type":"non_fast_forward"},{"type":"merge_queue","parameters":{"merge_method":"MERGE"}}]')
+        elif key == "api repos/o/r/rulesets":
+            print("[]")
         elif key == "api user":
             print(os.environ["GH_TOKEN"])
         elif key == "issue view":

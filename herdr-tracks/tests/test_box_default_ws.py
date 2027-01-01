@@ -79,7 +79,7 @@ class LeadRunBoxTest(unittest.TestCase):
 
 
 class CoordinatorStateWarnTest(unittest.TestCase):
-    def test_state_inside_worktree_warns(self):
+    def test_state_inside_worktree_is_rejected(self):
         tmp = _paths.tmpdir()
         cfg = os.path.join(tmp, "c.toml")
         with open(cfg, "w", encoding="utf-8") as f:
@@ -87,14 +87,16 @@ class CoordinatorStateWarnTest(unittest.TestCase):
         src = os.path.join(tmp, "p_ws", "src")
         os.makedirs(src)
         git("init", "-q", cwd=src)
-        err = io.StringIO()
-        with redirect_stdout(io.StringIO()), redirect_stderr(err):
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(out):
             complete_marker(os.path.join(tmp, "p_ws"))
             topic_record(os.path.join(tmp, "p_ws"))
-            coordinator.main(["dispatch", "--config", cfg, "--issue", "7", "--slug", "demo", "--ws", os.path.join(tmp, "p_ws"),
+            rc = coordinator.main(["dispatch", "--config", cfg, "--issue", "7", "--slug", "demo", "--ws", os.path.join(tmp, "p_ws"),
                               "--cwd", src, "--state", os.path.join(src, "s.json")],
                              launcher=lambda *a, **k: "i7-claude-lead", now=1)
-        self.assertIn("git 工作樹", err.getvalue())
+        self.assertNotEqual(rc, 0, out.getvalue())
+        self.assertIn(".box/coord/state.json", out.getvalue())
+        self.assertFalse(os.path.exists(os.path.join(src, "s.json")))
 
     def test_state_outside_worktree_no_warning(self):
         tmp = _paths.tmpdir()
