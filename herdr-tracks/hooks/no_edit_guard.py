@@ -24,7 +24,8 @@ ALLOWED_EDIT_FLAGS = {"-R", "--repo", "--add-label", "--remove-label", "--add-as
 BASE_FLAGS = {"--base", "-B"}
 SEPARATORS = {";", "&&", "||", "|", "&", "\n", "(", ")", "`", "$(", ";;"}
 UNRESOLVED = re.compile(r"[${}`]")
-SUBSTITUTION = re.compile(r"`[^`]*`|\$\([^()]*\)")
+SUBSTITUTION = re.compile(r"""`[^`]*`|\$\(\([^()]*\)\)|\$\((?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^()'"\\])*\)""", re.S)
+SUBSTITUTION_START = re.compile(r"\([;&|()`<>\n]*")
 LABEL_PATH = re.compile(r"(?:^|/)labels(?:/|$)")
 CONTENT_PATH = re.compile(r"(?:^|/)(?:issues|pulls|comments|reviews)(?:/|$)")
 TARGET_PATH = re.compile(r"(?:^|/)(?:issues|pulls)/\d+$|(?:^|/)(?:issues|pulls)/comments/\d+$|(?:^|/)pulls/\d+/reviews/\d+$")
@@ -109,14 +110,21 @@ def _api_method(options):
     return next((v.upper() for f, v in reversed(options) if f in ("-X", "--method")), None)
 
 
-def _unresolved_removal(args):
+def _unresolved_removal(args, truncated):
     words, options = _gh_arguments(args)
-    method = _api_method(options)
-    if words[:1] != ["api"] or len(words) < 2 or not method:
+    if words[:1] != ["api"]:
         return False
-    if UNRESOLVED.search(words[1]):
+    missing = "$" if truncated else ""
+    method = _api_method(options) or missing
+    path = words[1] if len(words) > 1 else missing
+    if UNRESOLVED.search(path):
         return method in ("DELETE", "PUT") or bool(UNRESOLVED.search(method))
-    return bool(UNRESOLVED.search(method) and LABEL_PATH.search(unquote(words[1].split("?")[0])))
+    return bool(UNRESOLVED.search(method) and LABEL_PATH.search(unquote(path.split("?")[0])))
+
+
+def _opens_substitution(tokens, index):
+    return tokens[index] == "`" or (tokens[index - 1].endswith("$")
+                                    and bool(SUBSTITUTION_START.fullmatch(tokens[index])))
 
 
 def _has_unresolved_removal(text):
@@ -126,12 +134,15 @@ def _has_unresolved_removal(text):
             tokens = _tokens(text)
         except ValueError:
             return False
+        collapsed = SUBSTITUTION.sub("$", text)
         for i, token in enumerate(tokens):
             if token == "gh" or token.endswith("/gh"):
-                end = next((j for j in range(i + 1, len(tokens)) if tokens[j] in SEPARATORS), len(tokens))
-                if _unresolved_removal(tokens[i + 1:end]):
+                end = next((j for j in range(i + 1, len(tokens))
+                            if tokens[j] in SEPARATORS or _opens_substitution(tokens, j)), len(tokens))
+                truncated = collapsed == text and end < len(tokens) and _opens_substitution(tokens, end)
+                if _unresolved_removal(tokens[i + 1:end], truncated):
                     return True
-        previous, text = text, SUBSTITUTION.sub("$", text)
+        previous, text = text, collapsed
     return False
 
 
