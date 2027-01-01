@@ -99,10 +99,10 @@ class CommitPolicyTest(unittest.TestCase):
             with self.subTest(role=role):
                 self.assertEqual(self.d(SCRIPT, role)[0], "deny")
 
-    def test_lead_commits_and_mentions_unaffected(self):
+    def test_admin_commits_and_mentions_unaffected(self):
         for cmd in MENTIONS:
             with self.subTest(cmd=cmd):
-                self.assertEqual(self.d(cmd, "lead")[0], "allow")
+                self.assertEqual(self.d(cmd, "admin")[0], "allow")
         self.assertEqual(self.d("grep -rn 'git commit' herdr-tracks/skills")[0], "allow")
 
 

@@ -704,13 +704,13 @@ def supplemented_issue(body, records, trusted):
     return body_lint.with_supplements(body, supplements) if supplements else body
 
 
-def issue_problems(body, fix, research, bug, lint):
+def issue_problems(body, fix, research, bug, lint, ws=None):
     problems = [] if research else [f"Test seams：{error}" for error in seams.parse_seams(body)[1]]
     if lint:
         labels = ["research"] if research else []
         if bug:
             labels.append("bug")
-        problems.extend(body_lint.check_issue_submission(body, "bug" if fix else "feature", labels))
+        problems.extend(body_lint.check_issue_submission(body, "bug" if fix else "feature", labels, ws))
     return problems
 
 
@@ -2794,7 +2794,7 @@ class Runner:
         bug = lint and has_label and has_label(issue, "bug")
 
         def errors(body):
-            return issue_problems(body, self.branch.startswith("fix/"), research, bug, lint)
+            return issue_problems(body, self.branch.startswith("fix/"), research, bug, lint, self.ws)
 
         problems = errors(text)
         if round_restart.read_state(self.box, self.n).get("research_pending_issue") == issue:

@@ -64,7 +64,7 @@ class InPlaceEditTest(unittest.TestCase):
         for cmd in NOT_DENIED:
             with self.subTest(cmd=cmd):
                 self.assertNotEqual(self.d(cmd)[0], "deny")
-        self.assertEqual(self.d('git commit -m "docs: 不用 sed -i 改檔（#303）"', "lead")[0], "allow")
+        self.assertEqual(self.d('git commit -m "docs: 不用 sed -i 改檔（#303）"', "admin")[0], "allow")
 
     def test_pilot_line_rejected_by_approvals_not_escalated(self):
         h = FakeHerdr(CODEX_SCREEN.format(cmd=PILOT))
