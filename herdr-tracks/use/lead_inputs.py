@@ -320,6 +320,37 @@ class Flow:
             return module in sys.stdlib_module_names and module not in RUNNERS
         return isinstance(call.func, ast.Name) and hasattr(builtins, name)
 
+    def origins(self, node):
+        if isinstance(node, ast.Name):
+            scope = self.owner(node) or self.tree
+            for item in ast.walk(scope):
+                if isinstance(item, (ast.AnnAssign, ast.NamedExpr)) and getattr(item.target, "id", None) == node.id:
+                    yield item.value
+                elif isinstance(item, ast.withitem) and getattr(item.optional_vars, "id", None) == node.id:
+                    yield item.context_expr
+            yield from self.sources(node.id, node)
+            if scope is not self.tree:
+                yield from (item.value for item in self.tree.body if isinstance(item, ast.Assign)
+                            and any(getattr(target, "id", None) == node.id for target in item.targets))
+        elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in ("self", "cls"):
+            yield from (item.value for item in self.nodes if isinstance(item, ast.Assign)
+                        and any(getattr(target, "attr", getattr(target, "id", None)) == node.attr
+                                for target in item.targets))
+
+    def produced(self, node, seen):
+        for item in ast.walk(node):
+            if item in seen:
+                continue
+            seen.add(item)
+            if isinstance(item, ast.Call) and not self.transparent(item):
+                func = item.func
+                if not (isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name)
+                        and self.plain(func.value.id, func)):
+                    return True
+            if any(value is not None and self.produced(value, seen) for value in self.origins(item)):
+                return True
+        return False
+
     def passed(self, call, node, keyword, path):
         func = call.func
         name = getattr(func, "attr", getattr(func, "id", ""))
@@ -344,7 +375,9 @@ class Flow:
         elif JUDGES.match(name) or self.modules.get(root(func), "").startswith("test") or name in self.classes:
             yield "unknown"
         elif root(func) in self.modules:
-            yield "input"
+            judged = self.modules[root(func)] not in sys.stdlib_module_names and any(
+                self.produced(item, set()) for item in (*call.args, *(item.value for item in call.keywords)))
+            yield "unknown" if judged else "input"
         elif not isinstance(func, (ast.Attribute, ast.Subscript)) or isinstance(func.value, ast.Name) and func.value.id in ("self", "cls"):
             yield "unknown"
         elif isinstance(func.value, ast.Name) and self.plain(func.value.id, func):
