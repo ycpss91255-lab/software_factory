@@ -1,3 +1,4 @@
+from unittest.mock import patch as patch_environment
 import json
 import os
 import shlex
@@ -63,6 +64,7 @@ esac
                 self.calls.write_text("")
                 self.assertEqual(self.stop(name), [])
 
+    @patch_environment.dict("os.environ", HERDR_TRACKS_ROLE="dispatcher")
     def test_coordinator_reuses_plan_until_queue_changes(self):
         first = self.stop("sf-coordinator")
         self.assertIn("api graphql", first)
@@ -258,6 +260,7 @@ echo probe_ok=1
                 else:
                     self.assertEqual(out, "")
 
+    @patch_environment.dict("os.environ", HERDR_TRACKS_ROLE="dispatcher")
     def test_reminded_request_stays_silent_when_queue_changes(self):
         ask = ("user", "請調整優先順序", {"uuid": "u1", "origin": {"kind": "human"}})
         out, _ = self.discuss(ask)
@@ -306,12 +309,14 @@ echo probe_ok=1
         self.assertEqual(json.loads(out)["decision"], "block")
         self.assertIn("要求", json.loads(out)["reason"])
 
+    @patch_environment.dict("os.environ", HERDR_TRACKS_ROLE="dispatcher")
     def test_null_message_preserves_expand(self):
         out, _ = self.discuss(("user", "", {"message": None}))
         self.assertTrue(self.hook_stderr.strip())
         self.assert_blocked(out)
         self.assertIn("expand", json.loads(out)["reason"])
 
+    @patch_environment.dict("os.environ", HERDR_TRACKS_ROLE="dispatcher")
     def test_ready_issue_and_unrecorded_request_are_reported_together(self):
         ask = ("user", "請把匯出功能排到第一優先")
         out, _ = self.discuss(ask)
@@ -464,6 +469,7 @@ echo probe_ok=1
         self.assertTrue(out, "缺少討論記錄提醒")
         self.assertRegex(json.loads(out)["reason"], "要求|優先")
 
+    @patch_environment.dict("os.environ", HERDR_TRACKS_ROLE="dispatcher")
     def test_pause_suppresses_ready_reminder_until_resume(self):
         path = self.root / "state.queue.json"
         for scope in ("queue", "issue"):
@@ -481,6 +487,7 @@ echo probe_ok=1
                 self.assert_blocked(self.stop("sf-coordinator")[0])
                 self.assertEqual(paused, "")
 
+    @patch_environment.dict("os.environ", HERDR_TRACKS_ROLE="dispatcher")
     def test_issue_pause_keeps_other_ready_issue(self):
         path = self.root / "state.queue.json"
         queue = json.loads(path.read_text())
@@ -496,6 +503,7 @@ echo probe_ok=1
         self.assertIn("#772", decision["reason"])
         self.assertNotIn("#771", decision["reason"])
 
+    @patch_environment.dict("os.environ", HERDR_TRACKS_ROLE="dispatcher")
     def test_only_transcript_titled_coordinator_is_blocked(self):
         for name in ("sf-coordinator", "front-desk"):
             with self.subTest(coordinator=name):
@@ -511,10 +519,12 @@ echo probe_ok=1
             with self.subTest(title=title):
                 self.assertEqual(self.stop(title)[1], [])
 
+    @patch_environment.dict("os.environ", HERDR_TRACKS_ROLE="dispatcher")
     def test_ready_queue_blocks_coordinator_before_first_state(self):
         (self.root / "state.json").unlink()
         self.assert_blocked(self.stop("sf-coordinator")[0])
 
+    @patch_environment.dict("os.environ", HERDR_TRACKS_ROLE="dispatcher")
     def test_reused_plan_still_blocks_coordinator(self):
         out, calls = self.stop("sf-coordinator")
         self.assert_blocked(out)
@@ -524,6 +534,7 @@ echo probe_ok=1
         self.assertEqual(calls, [])
 
 
+    @patch_environment.dict("os.environ", HERDR_TRACKS_ROLE="dispatcher")
     def test_only_coordinator_blocks_for_ready_issue(self):
         self.configure("front-desk")
 
