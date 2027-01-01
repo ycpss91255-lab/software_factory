@@ -46,3 +46,18 @@ class StandardHooks(unittest.TestCase):
         before = [path.read_bytes() for path in paths]
         self.cli("--delegated-upgrade")
         self.assertEqual([path.read_bytes() for path in paths], before)
+
+    def test_local_edits_after_acceptance_survive_upgrade(self):
+        expected = {}
+        for relative, section in ((self.claude, "hooks"), (".codex/hooks.json", "hooks"),
+                                  (".agents/hooks.json", "herdr-tracks")):
+            data = self.legacy(relative, section, lambda events: None)
+            data["env"]["LOCAL"] = "two"
+            data[section]["PreToolUse"][0]["hooks"][-1]["command"] = "echo edited"
+            path = self.case.root / relative
+            path.write_text(json.dumps(data))
+            expected[path] = data
+        fixtures.trust_codex_hooks(self.case.home, self.case.ws)
+        self.cli("--delegated-upgrade")
+        for path, data in expected.items():
+            self.assertEqual(json.loads(path.read_text()), data)
