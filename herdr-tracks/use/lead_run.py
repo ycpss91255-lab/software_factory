@@ -234,6 +234,10 @@ class HandoffRejected(RuntimeError):
     pass
 
 
+class HandoffExhausted(HandoffRejected):
+    pass
+
+
 REVIEW_SETTINGS = {"tester": "acceptance", "reviewer-spec": "code_review",
                    "reviewer-standards": "code_review", "reviewer-final": "final_review"}
 
@@ -1125,21 +1129,22 @@ class Runner:
         original = f"{name}.{task_digest(task, schema)}"
         while True:
             fixes = round_restart.read_state(self.box, self.n).get("handoff_fixes", {})
-            count, used = fixes.get(original, (0, 0))
+            count, used, *cause = fixes.get(original, (0, 0))
             request = task
             if count:
-                request += (f"\n\n【第 {count} 次修正交接】\n你剛完成的交接留言未送出：{handoff.NO_DECISIONS}。\n"
+                request += (f"\n\n【第 {count} 次修正交接】\n你剛完成的交接留言未送出：{cause[0] if cause else handoff.NO_DECISIONS}。\n"
                             "不重做已完成的工作，不重複提交或推送。"
                             f"參考同一暫存目錄的 {original}.comment.md 與 {original}.result.json，"
                             "把改正後的完整留言寫到本次指定的留言檔，結果檔沿用原本的內容寫到本次指定的路徑。")
             try:
                 return self._drive_step(name, kind, gh_user, role, request, schema, poll_s, instance, corrected=bool(count))
             except HandoffRejected as exc:
-                exhausted = used == MAX_HANDOFF_FIXES
-                fixes[original] = (count + 1, 1 if exhausted else used + 1)
+                exhausted = used == MAX_HANDOFF_FIXES or isinstance(exc, HandoffExhausted)
+                fixes[original] = (count + 1, 1 if exhausted else used + 1, str(exc))
                 round_restart.update_state(self.box, self.n, handoff_fixes=fixes)
                 if exhausted:
-                    raise DriveFailed(f"{name} 的交接留言修正 {used} 次仍不合格：{exc}") from exc
+                    reason = handoff._AGENT_NAME.sub("agent", str(exc))
+                    raise DriveFailed(f"{name} 的交接留言多次修正仍不合格：{reason}") from exc
 
     def _prompt_agent(self, name):
         agents = self._approval_herdr("agent", "list").get("result", {}).get("agents", [])
@@ -1524,7 +1529,7 @@ class Runner:
                 if review and not head:
                     head = (handoff.parse(body) or {}).get("head_sha")
                 head = head if review else None
-                errors = handoff.decision_errors(handoff.parse(body))
+                errors = pr_gates.draft_handoff_errors(body, role != "research")
                 if errors and (corrected or not data.get("cached")
                                or not self.io.worker_published(self.n, pr, head, gh_user, path.name)):
                     raise HandoffRejected("；".join(errors))
@@ -1554,6 +1559,8 @@ class Runner:
                 self._deliver_major_escalations()
             raise DriverRunning("running", data.get("agent_status") or "")
         error = data.get("error") or f"herdr_drive 結束碼 {rc}"
+        if rc == 4 and error.startswith(herdr_drive.HANDOFF_REJECTED):
+            raise HandoffExhausted(error.removeprefix(herdr_drive.HANDOFF_REJECTED))
         if rc != 4 or error.startswith("結果檔仍不合格"):
             raise DriveFailed(error)
         exhausted = set(prior.get("exhausted", []))
@@ -1918,7 +1925,8 @@ class Runner:
                 f"交接留言結尾的 JSON 區塊只能有下列 {len(handoff.KEYS)} 個欄位（{'、'.join(handoff.KEYS)}），不得新增或刪除欄位；"
                 f"多一個欄位（如 id、axis）或少一個（如 task_hash），PR 閘門 handoff_schema 一律判定不合格。{who}"
                 f"task_hash 固定填本任務的值 {th}，不要改；{sha}"
-                f"status 只能是 {'、'.join(handoff.STATUSES)}；decisions、blockers 是字串陣列，next 是字串。\n"
+                f"status 只能是 {'、'.join(handoff.STATUSES)}；decisions、blockers 是字串陣列，next 是字串。"
+                "區塊內不寫工具、產品或模型名稱，只寫角色；需要指出產品限制時寫在留言正文。送出前會以 PR 閘門的同一組規則檢查。\n"
                 + handoff.skeleton(phase, role, self.n, pr, head, th))
 
     def commit_approval(self, role, kind):
@@ -2852,7 +2860,8 @@ class Runner:
         if state.get("local_counts_decision") == key:
             return
         self.ctx.pop("local_dispatched", None)
-        round_restart.update_state(self.box, self.n, local_counts={}, local_events={}, local_counts_decision=key)
+        round_restart.update_state(self.box, self.n, local_counts={}, local_events={}, handoff_failures=[],
+                                   local_counts_decision=key)
 
     def _local_decision(self, category, feedback, source, event):
         limit = self.LOCAL_LIMITS.get(source, 0)
@@ -2901,6 +2910,8 @@ class Runner:
             return self._local_decision("分支落後", f"patch-id {pid} 相同。{feedback.splitlines()[0]}", "sync",
                                         f"sync:{self.ctx.get('head') or ''}:{pid}")
         if self.ctx.get("gate_redo"):
+            if self.ctx.get("gate_key") in self._handoff_redos():
+                return True
             return self._local_decision("交接格式", feedback, "handoff", self.ctx.get("gate_key"))
         rnd = self.ctx.get("verdict_round")
         if not rnd:
@@ -3505,18 +3516,13 @@ class Runner:
                     round_restart.update_state(self.box, self.n, failed_checks=dict(head=head, gates=failed))
                 if all(g["name"] == "handoff_schema" for g in failed):
                     key = self._handoff_fail_key(snap, binding)
-                    seen = self.ctx.setdefault("handoff_seen", set())
-                    if key in seen:
+                    if key in self.ctx.get("handoff_seen", ()):
                         if self._local_stop("handoff", "交接補件仍不合格：" + bad[0]):
                             return self._verify(issue)
                         return self._stop(f"已退回補交接留言，但同一個 head 上同一則交接留言仍不合格（{bad[0]}）", "coordinator_decision")
-                    targets, unknown = self._handoff_targets(snap)
-                    if unknown:
-                        return self._stop("交接區塊不合格，但判定不出寫出留言的角色（內文沒有 spec-r<n>／standards-r<n>／tester-r<n> 識別）："
-                                          + "；".join(unknown), "coordinator_decision")
-                    seen.add(key)
-                    self.ctx["gate_key"] = key
-                    self.ctx["gate_redo"] = [dict(t, head=self._snap_head(snap, binding)) for t in targets]
+                    problem = self._queue_handoff_redo(snap, binding)
+                    if problem:
+                        return self._stop(problem, "coordinator_decision")
                 return {"gates_ok": False, "review": "return", "feedback": "\n".join(f"{i}. {x}" for i, x in enumerate(bad, 1))}
             self.ctx["round"] += 1
             self.ctx["verdict_round"] = None
@@ -4300,6 +4306,7 @@ class Runner:
                 return reason
         snap = dict(snap, issue_decisions=self._comment_records())
         g = pr_gates.gate_handoff(snap, cfg)
+        self.ctx["merge_handoff"] = snap if g["status"] == "fail" else None
         if g["status"] != "fail":
             g = pr_gates.gate_decision_records(snap, cfg)
         if g["status"] == "fail":
@@ -4409,6 +4416,35 @@ class Runner:
         fails = pr_gates.handoff_failures(snap, dict(pr_gates.DEFAULTS, trusted_authors=self.handoff_authors()))
         ids = sorted(f"{(f['author'] or '').strip().lower()}\n{f['raw']}" for f in fails)
         return f"{head}:" + hashlib.sha256("\n\n".join(ids).encode("utf-8")).hexdigest()[:16]
+
+    def _queue_handoff_redo(self, snap, binding=None):
+        key = self._handoff_fail_key(snap, binding)
+        head = self._snap_head(snap, binding)
+        targets, unknown = self._handoff_targets(snap)
+        if unknown:
+            return ("交接區塊不合格，但判定不出寫出留言的角色（內文沒有 spec-r<n>／standards-r<n>／tester-r<n> 識別）："
+                    + "；".join(unknown))
+        sent = [k for k in self._handoff_redos() if k.startswith(f"{head}:")]
+        if key not in sent and len(sent) >= MAX_HANDOFF_FIXES:
+            return f"同一個 head 已補交接 {len(sent)} 次，仍有不合格的交接留言"
+        self.ctx.setdefault("handoff_seen", set()).add(key)
+        self.ctx["gate_key"] = key
+        self.ctx["gate_redo"] = [dict(t, head=head) for t in targets]
+        return None
+
+    def _handoff_redos(self):
+        saved = round_restart.read_state(self.box, self.n).get("handoff_failures")
+        return saved if isinstance(saved, list) else []
+
+    def redo_merge_handoff(self, issue, why, binding=None):
+        snap = self.ctx.pop("merge_handoff", None)
+        if not snap or self._handoff_fail_key(snap, binding) in self.ctx.get("handoff_seen", ()):
+            return False
+        if not self._handoff_targets(snap)[0] or self._queue_handoff_redo(snap, binding):
+            return False
+        self.release_final()
+        self.fix(issue, why)
+        return True
 
     def _handoff_targets(self, snap):
         last, _ = round_restart.last_round(round_restart.read_state(self.box, self.n))
@@ -4970,19 +5006,17 @@ class Runner:
         if "final_arrival" in state or "final_ticket" in state:
             state = round_restart.update_state(self.box, self.n, remove=("final_arrival", "final_ticket"))
         rec = round_restart.round_record(state, vr) if vr else {}
-        if gk:
-            counted = state.get("handoff_failures") if isinstance(state.get("handoff_failures"), list) else []
-            if gk not in counted:
-                round_restart.update_state(self.box, self.n, handoff_failures=counted + [gk])
-                self._save_rounds(self.fix_rounds() + 1)
-        elif not isinstance(rec.get("fix"), dict):
-            self._save_rounds(self.fix_rounds() + 1)
         redo = self.ctx.pop("gate_redo", None)
+        if not redo and not isinstance(rec.get("fix"), dict):
+            self._save_rounds(self.fix_rounds() + 1)
         if redo:
+            sent = self._handoff_redos()
+            if gk and gk not in sent:
+                round_restart.update_state(self.box, self.n, handoff_failures=[*sent, gk])
             try:
                 for t in redo:
                     if t["axis"] is None:
-                        self._builder(feedback)
+                        self._builder(feedback + "\n只補一則合格的交接留言，不重做已完成的工作，不改程式。")
                     else:
                         self._redo_handoff(t)
             except ReviewUnsent as e:
@@ -5097,7 +5131,7 @@ class Runner:
         io.audit_section = lambda issue: approvals.audit_section(self.audit_file)
         io.usage_section = lambda issue: usage.table(usage.report(self.ws, issue))
         io.decision_authors = sorted(self.trusted_authors())
-        io.merge_guard = self.merge_guard
+        io.merge_guard, io.redo_merge_handoff = self.merge_guard, self.redo_merge_handoff
         io.needs_activation = lambda issue: bool(report.ACTIVATION_CHECK.search(self._contract()[1] or ""))
         io.release_final = self.release_final
         io.record_merged = self.record_merged
