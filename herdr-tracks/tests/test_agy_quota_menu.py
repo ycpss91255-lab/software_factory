@@ -11,7 +11,7 @@ from test_drive_login_screen import AGY_IDLE
 from test_lead_auto_roles import AutoCase
 from test_lead_quota_builder import RepeatedQuotaScreens
 from test_lead_restart import ScriptedCase
-from test_quota_drive import QuotaDrive, sent_result_path
+from test_quota_drive import CODEX_IDLE, QuotaDrive, sent_result_path
 from test_state_before_submit import STALLED
 
 NOTICE = """⚠ You've reached your Google AI Ultra quota limit. Resets Jan 5 at 8:46 AM.
@@ -82,6 +82,19 @@ class AgyQuotaTest(unittest.TestCase):
         for history in (NOTICE, SCREEN):
             with self.subTest(history=history):
                 run = QuotaDrive("agy", history + EMPTY_IDLE)
+                run.on_prompt = finish
+                code, result = run.run()
+                self.assertEqual((code, result["status"]), (0, "ok"), result)
+                self.assertEqual(run.sent, ["prompt"])
+
+    def test_past_menu_with_status_above_input_allows_dispatch(self):
+        def finish(message):
+            Path(sent_result_path(message)).write_text("{}")
+            return "{}"
+
+        for kind, idle in (("agy", AGY_IDLE), ("agy", EMPTY_IDLE), ("codex", CODEX_IDLE)):
+            with self.subTest(kind=kind, idle=idle):
+                run = QuotaDrive(kind, SCREEN + STATUS + "\n" + idle)
                 run.on_prompt = finish
                 code, result = run.run()
                 self.assertEqual((code, result["status"]), (0, "ok"), result)
