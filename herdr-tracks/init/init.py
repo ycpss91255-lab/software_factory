@@ -399,12 +399,12 @@ def _choose(item, inp, out):
         out.write(f"  {retry}; {tr('init.choose_help', enter=enter)}\n")
 
 
-def _final_trust(plan, home, approved, answers):
+def _final_trust(plan, home, approved, answers, accepted=None):
     import target
     item = next((i for i in approved if i.name == "trust"), None)
     if item is None:
         return
-    options = {"plan_harness": any(i.name == "ws-harness" for i in approved)}
+    options = {"plan_harness": any(i.name == "ws-harness" for i in approved), "accepted": accepted}
     for q, value in answers:
         if q.key == target.KEY:
             options["preview_target"] = value
@@ -565,7 +565,7 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
         raise InitError(tr("upgrade.install_failed", error=", ".join(skipped)))
     if approved or answers or marker_only or grant_prompt:
         if deferred:
-            _final_trust(plan, home, approved, answers)
+            _final_trust(plan, home, approved, answers, (options or {}).get("accepted"))
             _preview(out, plan, deferred, answers, ws)
         elif answers:
             out.write("\n" + tr("init.will_write") + "\n")
