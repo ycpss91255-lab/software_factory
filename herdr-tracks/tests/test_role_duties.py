@@ -114,7 +114,9 @@ class RoleDuties(unittest.TestCase):
             (box / "lead-1.state.json").write_text("{}", encoding="utf-8")
             for command in ("issue view 1", "issue view 1 -R o/r --json body", "issue view 1 --json body,comments",
                             "api repos/o/r/issues/1", "api repos/o/r/issues/1 --jq .body",
-                            "api repos/o/r/issues/1 --jq .", "api repos/o/r/pulls/3/files"):
+                            "api repos/o/r/issues/1 --jq .", "api repos/o/r/issues/1 --jq '{state, body}'",
+                            "api repos/o/r/issues/1 --jq '.state, .body'", "issue view 1 --comments --json body",
+                            "api repos/o/r/pulls/3/files"):
                 hook, cli = self.decisions("coordinator", f"{GH} {command}", ws)
                 with self.subTest(command=command, interface="policy"):
                     self.assertEqual((cli.returncode, cli.stdout.strip()), (2, "deny"), cli.stderr)
