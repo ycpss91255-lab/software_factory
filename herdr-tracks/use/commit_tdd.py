@@ -32,6 +32,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "shared"))
 import bounded_run  # noqa: E402
 import commit_lint  # noqa: E402
 from path_rules import is_test_path, not_tests  # noqa: E402
+import red_message  # noqa: E402
 import target  # noqa: E402
 
 PROTECTED = ("agent", "main", "master")
@@ -214,6 +215,8 @@ def commit(wt, msg_file, run, environ):
         raise Refused("沒有暫存的內容：先 git add <paths>，腳本不帶 -a、不建立空 commit")
     if rc != 1:
         raise Refused("無法確認暫存內容（git diff --cached 失敗）")
+    if commit_lint.kind(msg) == "red":
+        bats_summary_names(wt, commit_lint._clean(msg), run, env)
     if role == "test_writer":
         test_writer_scope(wt, msg, run, env, rec[4])
     if role == "builder":
@@ -238,6 +241,23 @@ def staged_paths(wt, run, env, *options):
     if rc != 0:
         raise Refused("無法列出暫存的檔案（git diff --cached --name-only 失敗）")
     return [p for p in out.split("\0") if p]
+
+
+def bats_summary_names(wt, msg, run, env):
+    is_bats, names = red_message.summary_failures(msg)
+    if not is_bats:
+        return
+    declared = []
+    paths = red_message.bats_paths(msg)
+    for path in paths:
+        rc, source, _ = run(["git", "-C", wt, "cat-file", "blob", f":{path}"], env=env)
+        if rc:
+            raise Refused(f"暫存內容沒有指令要執行的 {path}，無法核對測試名稱，拒絕提交（#1182）")
+        declared += red_message.bats_test_names(source)
+    unknown = red_message.unknown_bats_names(names, declared)
+    if unknown:
+        raise Refused(f"失敗輸出摘要的測試名稱不在 {'、'.join(paths)}：{'、'.join(unknown)}。"
+                      f"名稱須與測試檔完全相同，說明請寫在其他段落。可用的名稱：{'、'.join(declared) or '（無）'}（#1182）")
 
 
 def python_test_names(wt, revision, path, run, env):
