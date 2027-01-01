@@ -81,6 +81,16 @@ class ClaudePolicyGuardTest(WsCase):
                     records = [path.read_text(encoding="utf-8") for path in box.rglob("*") if path.is_file()]
                     self.assertTrue(any(command in text for text in records), records)
 
+    def test_box_copy_is_not_a_fixed_entry(self):
+        watch = "watch --all --stuck --state .box/coord/state.json --ws ."
+        for role, agent in (("lead", True), ("coordinator", True), (None, False)):
+            for root, code in ((self.app, 0), (Path(self.ws, ".box/herdr-tracks"), 2)):
+                with self.subTest(role=role, root=root.name):
+                    result = self.check_command(role, f"python3 -I {root}/use/coordinator.py {watch}", agent)
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    if code:
+                        self.assertIn(".box", result.stderr)
+
     def test_daily_coordinator_commands(self):
         ws = "/work/demo_ws"
         coordinator = f"python3 -I {ws}/.herdr-tracks/app/use/coordinator.py"
