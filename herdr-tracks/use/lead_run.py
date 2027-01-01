@@ -1273,13 +1273,15 @@ class Runner:
                 pr = pr_number(result.get("pr") or "") if role == "coding" else self.ctx.get("pr")
                 review = role in ("review", "final_review")
                 body = path.read_text(encoding="utf-8")
-                errors = handoff.decision_errors(handoff.parse(body))
-                if errors and (corrected or not data.get("cached")):
-                    raise HandoffRejected("；".join(errors))
                 head = self.ctx.get("head")
                 if review and not head:
                     head = (handoff.parse(body) or {}).get("head_sha")
-                self.io.worker_record(self.n, pr, body, head if review else None, author=gh_user, source=path.name)
+                head = head if review else None
+                errors = handoff.decision_errors(handoff.parse(body))
+                if errors and (corrected or not data.get("cached")
+                               or not self.io.worker_published(self.n, pr, head, gh_user, path.name)):
+                    raise HandoffRejected("；".join(errors))
+                self.io.worker_record(self.n, pr, body, head, author=gh_user, source=path.name)
             return result
         if rc == 3:
             scr = data.get("screen", "")
