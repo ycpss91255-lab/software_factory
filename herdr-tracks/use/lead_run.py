@@ -261,6 +261,10 @@ class WorkerNeedsHuman(DriveFailed):
     pass
 
 
+class ReviewUnsent(DriveFailed):
+    pass
+
+
 class PolicyEscalation(Exception):
     pass
 
@@ -703,7 +707,7 @@ def _default_drive(argv):
 
 
 STDERR_TAIL_LINES = 8
-_SECRET_KV = re.compile(r"(?i)\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY))(\s*[=:]\s*)\S+")
+_SECRET_KV = herdr_drive.SECRET_KV
 
 
 def stderr_tail(err, n=STDERR_TAIL_LINES):
@@ -795,6 +799,7 @@ class Runner:
         self.wait_for_quota = False
         self.still_running = False
         self.task_started = False
+        self.review_unsent = False
         self._apply_selection(self.selected)
 
     def role_waits(self):
@@ -1515,7 +1520,7 @@ class Runner:
                 pr = pr_number(result.get("pr") or "") if role == "coding" else self.ctx.get("pr")
                 review = role in ("review", "final_review")
                 body = path.read_text(encoding="utf-8")
-                head = self.ctx.get("head")
+                head = (handoff.parse(task) or {}).get("head_sha") or self.ctx.get("head")
                 if review and not head:
                     head = (handoff.parse(body) or {}).get("head_sha")
                 head = head if review else None
@@ -1523,7 +1528,8 @@ class Runner:
                 if errors and (corrected or not data.get("cached")
                                or not self.io.worker_published(self.n, pr, head, gh_user, path.name)):
                     raise HandoffRejected("；".join(errors))
-                self.io.worker_record(self.n, pr, body, head, author=gh_user, source=path.name)
+                sent = self.io.worker_record(self.n, pr, body, head, author=gh_user, source=path.name)
+                self.review_unsent = sent is False
             return result
         if rc == 3:
             scr = data.get("screen", "")
@@ -4443,9 +4449,18 @@ class Runner:
         name = (rec.get(axis) or {}).get("name") if isinstance(rec.get(axis), dict) else None
         tester = axis == "tester"
         final = axis == round_restart.FINAL
-        self._step(name or self.reviewer_name(axis, rnd), self.kind_of(axis),
-                   self.account_of(axis), "tester" if tester else "final_review" if final else "review",
-                   self.redo_handoff_task(axis, rnd, t["errors"], t.get("head") or ""), FINAL_SCHEMA if final else FIND_SCHEMA)
+        head = t.get("head") or ""
+        for attempt in range(2):
+            self.review_unsent = False
+            self._step(name or self.reviewer_name(axis, rnd), self.kind_of(axis),
+                       self.account_of(axis), "tester" if tester else "final_review" if final else "review",
+                       self.redo_handoff_task(axis, rnd, t["errors"], head), FINAL_SCHEMA if final else FIND_SCHEMA)
+            if not self.review_unsent:
+                return
+            if not attempt:
+                binding, _ = self._poll_while_locked(self._binding)
+                head = (binding or {}).get("head_sha") or head
+        raise ReviewUnsent(f"補寫交接期間 PR head 連續變動，{round_restart.identity(axis, rnd)} 的留言沒有送出")
 
     def patch_id(self, head=None):
         if self.patch_id_fn:
@@ -4968,6 +4983,8 @@ class Runner:
                         self._builder(feedback)
                     else:
                         self._redo_handoff(t)
+            except ReviewUnsent as e:
+                self._hold(str(e), e.reason)
             except DriveFailed as e:
                 self._hold(f"驅動補交接留言的 agent 失敗：{e}", e.reason)
             return

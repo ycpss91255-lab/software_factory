@@ -22,8 +22,8 @@ class ReusedZombieHerdr(ZombieShellHerdr):
     def __call__(self, *args, check=True):
         if args[:2] == ("pane", "process-info"):
             self.calls.append((self.now, args))
-            names = self.foreground if self.zombie else self.foreground[:1]
-            procs = [{"name": n, "pid": self.first_pid + i, "cwd": "/w"} for i, n in enumerate(names)]
+            names, first = (self.foreground, self.first_pid) if self.zombie else (("fish",), SHELL_PID)
+            procs = [{"name": n, "pid": first + i, "cwd": "/w"} for i, n in enumerate(names)]
             return {"id": "cli:pane:process_info", "type": "pane_process_info",
                     "result": {"process_info": {"pane_id": args[args.index("--pane") + 1], "shell_pid": SHELL_PID,
                                                 "foreground_process_group_id": SHELL_PID,

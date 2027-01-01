@@ -6,6 +6,7 @@ import unittest
 from unittest import mock
 
 import _paths  # noqa: F401
+from fake_herdr import recording_herdr
 import herdr_drive as hd  # noqa: E402
 import lead_run  # noqa: E402
 from test_lead_run import make  # noqa: E402
@@ -58,7 +59,7 @@ class RemoteGuardCmdTest(unittest.TestCase):
         with mock.patch.object(hd, "MACHINE", "Win"), \
                 mock.patch.dict(hd.SSH, {"target": "u@h", "key": None, "box": "herdr_box"}), \
                 mock.patch.object(hd, "agent_status", return_value=None), \
-                mock.patch.object(hd, "herdr", side_effect=lambda *x, **k: calls.append(x) or {}), \
+                mock.patch.object(hd, "herdr", side_effect=recording_herdr(calls)), \
                 mock.patch.object(hd, "scp_put"), \
                 mock.patch.object(hd.subprocess, "run", side_effect=remote), \
                 mock.patch.object(hd.time, "sleep"):
