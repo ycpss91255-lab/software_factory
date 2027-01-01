@@ -72,6 +72,15 @@ class GhContentPolicyTest(unittest.TestCase):
                         self.assertEqual(rc, 2, err)
                         self.assertIn(reason, err)
 
+    def test_repo_before_action_keeps_read_commands_allowed(self):
+        for role in ("builder", "coordinator", "admin"):
+            for kind in ("issue", "pr"):
+                for option in ("", "-R o/r ", "--repo o/r ", "--repo=o/r ", "-R o/close "):
+                    for action in ("view 5", "list", "status"):
+                        with self.subTest(role=role, kind=kind, option=option, action=action):
+                            rc, err = check(f"GH_TOKEN=$(gh auth token --user a) gh {kind} {option}{action}", role)
+                            self.assertEqual(rc, 0, err)
+
 
 class GhCloseHookTest(unittest.TestCase):
     def test_repo_before_close_preserves_role_restriction(self):
