@@ -162,6 +162,32 @@ class BlockersDecidedTest(unittest.TestCase):
         self.assertIn("builder blockers[0]", detail)
         self.assertRegex(detail, r"createdAt|時間")
 
+    def test_decision_on_new_report_clears_repeated_blocker(self):
+        link = ISSUE + "#issuecomment-105"
+        repeated = handoff(ISSUE + "#issuecomment-104", 4)
+        snapshot = self.snapshot(handoff(REPORT, 2, report=True), handoff(link, 5, report=True),
+                                 ruling(link, minute=6), comments=[handoff(), repeated])
+        check(snapshot, 0)
+
+    def test_report_clears_only_listed_blockers(self):
+        items = [REASON, f"缺少測試資料（{ISSUE}）"]
+        report = handoff(REPORT, 2, report=True)
+        output = check(self.snapshot(report, ruling(REPORT), comments=[handoff(blockers=items)]), 1)
+        self.assertIn("builder blockers[1]", output)
+        self.assertNotIn("builder blockers[0]", output)
+
+    def test_untrusted_report_cannot_clear_blocker(self):
+        report = dict(handoff(REPORT, 2, report=True), author="guest")
+        self.assertIn("builder blockers[0]", check(self.snapshot(report, ruling(REPORT)), 1))
+
+    def test_report_without_url_named_by_gate(self):
+        report = handoff(REPORT, 2, report=True)
+        del report["url"]
+        output = check(self.snapshot(report, ruling(REPORT)), 1)
+        detail = next(line for line in output.splitlines() if "decision_records" in line)
+        self.assertIn("builder blockers[0]", detail)
+        self.assertRegex(detail, r"(?i)url|網址|連結")
+
     def test_unresolved_blockers(self):
         unrelated = handoff(REPORT, 2, [f"缺少其他資料（{ISSUE}）"], report=True)
         newer = handoff(ISSUE + "#issuecomment-104", 4, [f"缺少新權限（{ISSUE}）"])
